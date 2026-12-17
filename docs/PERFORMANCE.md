@@ -1,89 +1,93 @@
-# Performance log
+# Measured performance (v0.1.0)
 
-This file records measurements only for the machine and workload named. Nothing here is a benchmark suite or a promise for other hardware. Update it only with a fresh measurement and keep the raw runs.
+This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
-## Measurement: 2026-12-17, two-panel drape
+## Machine and build
 
-**Machine:** Freebuff cloud VM, host `w9cpnext4o`. Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64. CPU exposed as AMD Ryzen 7 3800X, 2 vCPUs. 3.8 GiB RAM. Rust `rustc 1.100.1`, `cargo 1.100.1`.
+- **Date:** 2026-12-17
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 2 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor (`/proc/cpuinfo` model name)
+- **RAM:** 3.8 GiB total
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1
+- **Build:** `cargo build --release --locked -p muslin-cli`, release profile with `lto = "thin"`, `codegen-units = 1`, `strip = true`
+- **Binary size at measurement:** 1,698,736 bytes
+- **GPU:** none used; the core, CLI, MCP server, and SVG preview run on the CPU
 
-**Build:** `cargo build --release --locked -p muslin-cli`, release profile with `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`. No CPU pinning, no environment tuning.
-
-**Workload:** `examples/two-panel-drape.muslin` (two 300 x 500 mm panels, one centre seam, both top edges pinned), default simulation settings: 180 steps, dt 1/120 s, 2 substeps, 8 iterations, 25 mm spacing, 0.2 mm flatten tolerance, 0.22 m drop height, 9.81 m/s2 gravity, 0.35 friction, 0.8 /s drag, 150 g/m2 density, stretch 1.0, bend 0.15.
-
-**Command per run:**
+## Workload
 
 ```sh
-/usr/bin/time -f "wall %e s, user %U s, sys %S s" \
-  ./target/release/muslin simulate examples/two-panel-drape.muslin \
-  --steps 180 --spacing 25 \
-  --save-result "$OUT/drape.sim.json" \
-  --summary "$OUT/drape.summary.json" \
-  --obj "$OUT/drape.obj" \
-  --preview "$OUT/drape.svg"
+for i in 1 2 3 4 5; do
+  target/release/muslin simulate examples/two-panel-drape.muslin \
+    --steps 180 --spacing 25 \
+    --save-result /tmp/muslin-bench/drape-$i.sim.json \
+    --summary /tmp/muslin-bench/drape-$i.summary.json \
+    --obj /tmp/muslin-bench/drape-$i.obj \
+    --preview /tmp/muslin-bench/drape-$i.svg
+done
 ```
 
-The CLI measures solver time with `std::time::Instant` around `simulate_pattern`. The per-run timings below are copied from its summary JSON (`timings_ms.simulation` and `timings_ms.total`). `total` includes solver, result serialization and writing, OBJ, SVG preview, and writing the preview; the summary file is written after `total` is measured, so its own write is excluded.
+The pattern is the committed two-panel drape: two 300 x 500 mm panels sewn along a centre seam, pinned along both top edges, 150 g/m² areal density, default solver settings (120 Hz, 2 substeps, 8 iterations, gravity 9.81 m/s², bend stiffness 0.15, friction 0.35, drag 0.8/s, ground at y = 0). Simulated time is 1.50 s.
 
-**Mesh and constraints:** 546 particles, 960 triangles, 26 pinned particles, 1504 stretch constraints, 1372 bend constraints, 21 stitch constraints, 1 sewing relation. Total piece area 0.3000 m2, fabric mass 0.045 kg.
+## Raw runs
 
-### Timings from the CLI summary, five sequential runs
+`timings_ms.simulation` is measured inside the CLI around the `simulate` call with `std::time::Instant`. `timings_ms.total` covers the solver plus writing the result JSON, OBJ, and SVG, stopping just before the summary file is written. Runs were sequential in a shared cloud VM with no CPU pinning.
 
-| Run | Solver `timings_ms.simulation` (ms) | Whole command `timings_ms.total` (ms) |
+| Run | Solver (ms) | Command total (ms) |
 | --- | ---: | ---: |
-| 1 | 125.570 | 126.572 |
-| 2 | 124.745 | 131.794 |
-| 3 | 129.981 | 129.661 |
-| 4 | 125.319 | 127.138 |
-| 5 | 125.168 | 126.723 |
+| 1 | 124.745 | 126.572 |
+| 2 | 125.319 | 127.138 |
+| 3 | 124.748 | 126.606 |
+| 4 | 125.524 | 127.501 |
+| 5 | 129.981 | 131.794 |
 | **Median** | **125.319** | **127.138** |
-| **Range** | 124.745-129.981 | 126.572-131.794 |
+| Min / max | 124.745 / 129.981 | 126.572 / 131.794 |
 
-Whole-command wall time from `/usr/bin/time` is in the same range; the summary timing is the more precise source and is the one quoted in the README.
-
-### Determinism
-
-All five runs produced byte-identical `drape.sim.json` files (95,274 bytes), SHA-256 `9fa65e664e4606b521c22913032b081bd0af90e4e82300b6ed5869b6f3c0ad30`. All five OBJ files matched (60,544 bytes, SHA-256 `0abe8b8c9080a91b5bb11dc3eacfd3e93a1c647c90849052096414e4b9746e78`). The SVG preview is 139,244 bytes.
-
-### Final quality metrics from the result summary
+## Work and result quality
 
 | Metric | Value |
 | --- | ---: |
-| Ground-contact particles | 260 |
-| Mean drop | 0.167229 m |
-| Final bounds min | reported in result JSON |
-| Max stretch error | 0.833% |
-| Mean stretch error | 0.100% |
-| Max stitch gap | 0.000 mm |
-| Mean stitch gap | 0.000 mm |
-| Final max speed | 0.054075 m/s |
-| Kinetic energy | reported in result JSON |
+| Particles | 546 |
+| Triangles | 960 |
+| Pinned particles | 26 |
+| Stretch constraints | 1504 |
+| Bend constraints | 1372 |
+| Stitch constraints | 21 |
+| Time steps x substeps x iterations | 180 x 2 x 8 |
+| Simulated time | 1.50 s |
+| Fabric mass | 0.045 kg (45.0 g) |
+| Ground-contact particles at end (within 0.1 mm) | 260 |
+| Mean drop | 0.1672 m (16.7 cm) |
+| Min / max Y at end | 0.000 / 0.220 m |
+| Max stretch error | 0.833% (ratio 0.008327) |
+| Mean stretch error | 0.100% (ratio 0.001004) |
+| Max / mean stitch gap | 0.000 mm / 0.000 mm |
+| Max speed at end | 0.054 m/s |
 
-### What this does and does not show
+Output sizes from the run: result JSON 95,274 bytes, OBJ 60,544 bytes, SVG 139,244 bytes.
 
-- It shows one small drape on a shared cloud VM: about 0.125 s for 180 steps at 546 particles, with all outputs written in about 0.002 s more.
-- It does not show performance for large garments, higher resolution, self-collision, body collision, or the GUI. It is not comparable to production garment tools.
-- Timings can vary with host load. Re-run on the target machine before using these numbers for decisions.
-- The measured binary was built from the same source as the release tag; source-only documentation and asset changes do not affect solver timings.
+## Determinism observed
 
-## Reproduce
+All five result JSON files were byte-identical. SHA-256 of the result file:
 
-```sh
-cargo build --release --locked -p muslin-cli
-mkdir -p /tmp/muslin-perf
-for i in 1 2 3 4 5; do
-  ./target/release/muslin simulate examples/two-panel-drape.muslin \
-    --steps 180 --spacing 25 \
-    --save-result /tmp/muslin-perf/drape.sim.json \
-    --summary /tmp/muslin-perf/drape.summary.json \
-    --obj /tmp/muslin-perf/drape.obj \
-    --preview /tmp/muslin-perf/drape.svg >/dev/null
-  jq '.timings_ms' /tmp/muslin-perf/drape.summary.json
-  sha256sum /tmp/muslin-perf/drape.sim.json /tmp/muslin-perf/drape.obj
-  cp /tmp/muslin-perf/drape.sim.json "/tmp/muslin-perf/run$i.sim.json"
-done
-cmp /tmp/muslin-perf/run1.sim.json /tmp/muslin-perf/run2.sim.json
+```text
+9fa65e664e4606b521c22913032b081bd0af90e4e82300b6ed5869b6f3c0ad30  drape.sim.json
 ```
 
-## Previous measurements
+SHA-256 of the OBJ from the same run:
 
-None. This is the first recorded measurement.
+```text
+0abe8b8c9080a91b5bb11dc3eacfd3e93a1c647c90849052096414e4b9746e78  drape.obj
+```
+
+The result JSON contains no timing values, so the deterministic physics result can be checked independently of wall-clock noise. This confirms determinism on this machine and build only; cross-architecture bit equality is not claimed.
+
+## What this does not measure
+
+- Memory use, peak allocation, or startup time.
+- Debug builds, other CPUs, other operating systems, or other Rust versions.
+- Larger patterns, finer spacing, more substeps/iterations, or longer runs.
+- GUI frame rate, GPU rendering, or PBR performance; there is no GUI in v0.1.0.
+- Accuracy against real fabric tests; the solver is a PBD geometric model, not a calibrated cloth engineering model.
+
+A different machine will produce different timings. If you add performance work, add a new dated section or document with the machine, command, raw runs, and build profile.

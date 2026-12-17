@@ -1,169 +1,165 @@
 # Muslin CLI reference (v0.1.0)
 
-Binary: `muslin` (`muslin.exe` on Windows). It is headless: no window, no GPU, no network. Every command writes its normal output to stdout, errors to stderr, and exits 0 on success or 1 on failure. `--help` and `--version` work on the top-level command and every subcommand.
+`muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
+
+All commands that write files create missing parent directories. The global flags `--help` and `--version` are available at every level.
 
 ```text
-muslin <COMMAND>
-
-  new        Create a .muslin pattern from a built-in template
-  open       Validate and summarise a .muslin file
-  simulate   Mesh and drape a pattern headlessly, optionally writing outputs
-  export     Write an OBJ mesh from a saved simulation result
-  render     Write an SVG preview from a saved simulation result
-  batch      Run a script of commands
-  mcp        Run the MCP server over stdio
+muslin --version
+muslin --help
+muslin <command> --help
 ```
 
-Global flags: `-h, --help`, `-V, --version`.
+## Commands
 
-## Exit codes
-
-| Code | Meaning |
+| Command | Purpose |
 | --- | --- |
-| 0 | Success |
-| 1 | The command failed; stderr starts with `error: ` and explains what to fix |
-| 2 | The command line itself was malformed (unknown flag, missing value, bad number) |
+| `new` | Create a pattern file from a built-in template |
+| `open` | Load, validate, and summarise a pattern file |
+| `simulate` | Run the cloth solver headlessly and write optional outputs |
+| `export` | Write an OBJ mesh from a saved simulation result |
+| `render` | Write an SVG preview from a saved simulation result |
+| `batch` | Run a script of Muslin commands |
+| `mcp` | Serve Model Context Protocol over stdio |
 
-## `muslin new`
+### `muslin new`
 
 ```text
-muslin new <OUTPUT> [--template drape|panel] [--name <NAME>] [--force]
+muslin new <OUTPUT> [--template drape|panel] [--name NAME] [--force]
 ```
 
-Writes a ready-to-simulate `.muslin` pattern file.
+| Option | Default | Description |
+| --- | --- | --- |
+| `--template` | `drape` | `drape`: two 300 x 500 mm panels sewn along a centre seam, pinned along both top edges. `panel`: one 300 x 400 mm panel pinned along its top edge. |
+| `--name` | template name | Pattern display name. |
+| `--force` | off | Overwrite an existing output file. Without it, an existing file is an error. |
 
-- `<OUTPUT>`: target path. Parent directories are created if needed.
-- `--template`: `drape` (default; two 300 x 500 mm pieces sewn at the centre, pinned at both top edges) or `panel` (one 300 x 400 mm piece pinned at the top).
-- `--name`: pattern name. Defaults to the template name.
-- `--force`: overwrite an existing file. Without it, the command refuses to replace an existing path so a stray command cannot destroy hand edits.
-
-Example:
+The file is validated before writing. Example:
 
 ```sh
-muslin new drape.muslin --name "My first drape"
-muslin new panel.muslin --template panel --force
+muslin new examples/out/drape.muslin --name "Drape study" --template drape
 ```
 
-## `muslin open`
+### `muslin open`
 
 ```text
 muslin open <INPUT> [--json]
 ```
 
-Loads a `.muslin` file, runs full validation, and prints a summary: name, units, schema version, counts (pieces, seam lines, internal lines, sewing relations, pin groups), total piece area, and piece bounds. Without `--json` it prints short labelled lines. With `--json` it prints the summary as one JSON object on stdout. Errors (missing file, unreadable JSON, validation failure) exit 1 with a readable message.
+Loads and validates a `.muslin` file and prints a summary: name, units, piece/seam/internal/sewing/pin counts, and total flattened area. `--json` prints the `PatternSummary` object as pretty JSON. This command does not open a GUI.
 
-Example:
-
-```sh
-muslin open examples/two-panel-drape.muslin
-muslin open examples/two-panel-drape.muslin --json
-```
-
-## `muslin simulate`
+### `muslin simulate`
 
 ```text
 muslin simulate <INPUT> [OPTIONS]
 ```
 
-Loads and validates a pattern, meshes it, runs the cloth solver, prints a summary, and optionally writes outputs.
+Runs the solver on the pattern and prints a summary. All outputs are optional. Flags not given use the defaults in [SPEC.md](SPEC.md#61-configuration-defaults).
 
-| Option | Default | Meaning |
+| Option | Default | Description |
 | --- | --- | --- |
-| `--steps <N>` | 180 | Simulation steps |
-| `--dt <SECONDS>` | 0.0083333 (1/120) | Time per step |
-| `--substeps <N>` | 2 | Solver substeps per step |
-| `--iterations <N>` | 8 | Constraint iterations per substep |
-| `--spacing <MM>` | 25 | Mesh spacing (2..=200 mm) |
-| `--flatten-tolerance <MM>` | 0.2 | Bezier flattening tolerance |
-| `--drop-height <METRES>` | 0.22 | Start height of the cloth above the ground |
-| `--ground-y <METRES>` | 0.0 | Ground plane height |
-| `--gravity <M/S2>` | 9.81 | Downward acceleration along -Y |
-| `--friction <0..=1>` | 0.35 | Tangential friction when touching the ground |
-| `--drag <PER_SECOND>` | 0.8 | Linear air drag coefficient |
-| `--density <G/M2>` | 150 | Areal fabric density |
-| `--stretch <0..=1>` | 1.0 | Stretch constraint stiffness |
-| `--bend <0..=1>` | 0.15 | Bend constraint stiffness |
-| `--save-result <PATH>` | none | Write the full `SimulationResult` JSON |
-| `--summary <PATH>` | none | Write a combined summary JSON with timings and output paths |
-| `--obj <PATH>` | none | Write the Wavefront OBJ mesh |
-| `--preview <PATH>` | none | Write the software SVG preview |
-| `--preview-width <PX>` | 1200 | Preview width (320..=4096) |
-| `--preview-height <PX>` | 800 | Preview height (240..=4096) |
+| `--steps N` | 180 | Number of time steps. |
+| `--spacing MM` | 25 | Mesh target spacing in millimetres, 2..=200. |
+| `--substeps N` | 2 | Solver substeps per time step. |
+| `--iterations N` | 8 | Constraint iterations per substep. |
+| `--friction X` | 0.35 | Ground friction factor, 0..=1. |
+| `--bend-stiffness X` | 0.15 | Bend projection stiffness, 0..=1. |
+| `--drop-height M` | 0.22 | Initial flat layout height above ground, in metres. |
+| `--save-result PATH` | none | Write the full `SimulationResult` JSON. |
+| `--summary PATH` | none | Write the `SummaryReport` JSON: metrics, sewing stats, output paths, and timings. |
+| `--obj PATH` | none | Write the final mesh as Wavefront OBJ. |
+| `--preview PATH` | none | Write the 1200 x 800 software SVG preview. |
 
-Output files are written in a fixed order: result, OBJ, preview, summary. If a later write fails, earlier files remain. Parent directories are created. Outputs are deterministic for a given input, options, and build target. The result file does not contain wall-clock timings; the summary file does.
+`--save-result` is what `muslin export` and `muslin render` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly.
 
-Example:
+The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts, ground contact count, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, measured local time, and output paths. The JSON summary report has this shape:
 
-```sh
-muslin simulate examples/two-panel-drape.muslin --steps 180 --spacing 25 \
-  --save-result out/drape.sim.json --summary out/drape.summary.json \
-  --obj out/drape.obj --preview out/drape.svg
+```json
+{
+  "muslin_version": "0.1.0",
+  "simulation": { "pattern_name": "...", "particle_count": 546, "...": "..." },
+  "sewing": [
+    {
+      "id": "centre-seam",
+      "length_a_mm": 500.0,
+      "length_b_mm": 500.0,
+      "stitch_constraints": 21,
+      "...": "..."
+    }
+  ],
+  "outputs": {
+    "result": "out/drape.sim.json",
+    "summary": "out/drape.summary.json",
+    "obj": "out/drape.obj",
+    "preview": "out/drape.svg"
+  },
+  "timings_ms": { "simulation": 125.3, "total": 128.0 }
+}
 ```
 
-## `muslin export`
+`timings_ms.simulation` is the time inside the solver. `timings_ms.total` covers the solver, JSON result, OBJ, and SVG writes, up to the moment before the summary file itself is written. These are local wall-clock measurements from `std::time::Instant`; they are not a cross-machine benchmark.
+
+### `muslin export`
 
 ```text
-muslin export <RESULT> --obj <OUTPUT>
+muslin export <RESULT.json> --obj <OUTPUT.obj>
 ```
 
-Reads a saved simulation result JSON, validates it, and writes the OBJ mesh. OBJ written from a saved result is byte-identical to the OBJ written by `simulate --obj` for the same run. There is no other export format in v0.1.0; `--obj` is required.
+Loads a result saved by `simulate --save-result`, validates it, and writes Wavefront OBJ (metres, Y up, smooth normals, one `g` group per piece). Exporting from a saved result gives byte-identical output to `simulate --obj` for the same result.
 
-## `muslin render`
+### `muslin render`
 
 ```text
-muslin render <RESULT> [--svg <OUTPUT>] [--width <PX>] [--height <PX>]
+muslin render <RESULT.json> --svg <OUTPUT.svg> [--width 1200] [--height 800]
 ```
 
-Reads a saved simulation result JSON, validates it, and writes the software SVG preview. `--svg` defaults to `preview.svg`; `--width` defaults to 1200 (320..=4096); `--height` defaults to 800 (240..=4096). This is a headless preview, not a PBR render or a GUI screenshot.
+Renders the software SVG preview from a saved result. Width must be 320..=4096 and height 240..=4096. This is the same renderer used by `simulate --preview`, with no GPU and no PBR.
 
-## `muslin batch`
-
-```text
-muslin batch <SCRIPT>
-```
-
-Runs one command per line. Lines may be blank. `#` starts a comment. Tokens are split on ASCII whitespace, `key=value` pairs are options, and the rest are positional arguments. Values may be single-quoted or double-quoted; double quotes support `\"` and `\\` escapes; a backslash escapes the next character outside quotes. Each command's first output line is prefixed with `[line]` and continuation lines are indented. A failing line stops the batch and exits 1 with the file, line number, command, and cause.
-
-Batch keywords: `new`, `open`, `save`, `simulate`, `export`, `render`, `status`. `save <PATH>` writes the currently loaded pattern; `open` and `new` replace the loaded pattern; `status` prints the loaded pattern and last simulation made during this batch. `simulate` accepts every `muslin simulate` option as `key=value` using underscores (`bend_stiffness`, etc.; see the example script).
-
-Example:
-
-```text
-# Create, simulate, export and render in one script.
-new out/drape.muslin template=drape name="Two-panel drape"
-simulate steps=180 spacing=25 substeps=2 iterations=8 \
-  save_result=out/drape.sim.json summary=out/drape.summary.json \
-  obj=out/drape.obj preview=out/drape.svg
-export out/drape.sim.json out/exported.obj
-render out/drape.sim.json out/rendered.svg width=1200 height=800
-```
-
-Note: a trailing `\` is not a line continuation in batch scripts; each command must be on one line. The `examples/batch.muslin-script` file shows the one-line form.
-
-See [examples/batch.muslin-script](../examples/batch.muslin-script) for a runnable 7-command script.
-
-## `muslin mcp`
+### `muslin mcp`
 
 ```text
 muslin mcp [--load <PATTERN.muslin>]
 ```
 
-Runs the Model Context Protocol server on stdin/stdout. `--load` loads and validates a pattern before serving. Protocol logs, if any, go to stderr so stdout stays valid JSON-RPC. See [MCP.md](MCP.md).
+Starts the MCP server on stdin/stdout. If `--load` is given, the pattern is loaded and validated before the server starts; a failure exits with status 1 and an error on stderr, with nothing on stdout. Once running, stdout contains only newline-delimited JSON-RPC messages. See [MCP.md](MCP.md).
 
-## Environment and files
+## Batch scripts
 
-The CLI has no configuration files and reads no environment variables. It reads and writes paths relative to the current directory. Temp files are not used. On error, no partial pattern or result file is rewritten in place: `Pattern::save` and `SimulationResult::save` write via `pretty(..)` then create the file.
-
-## Scripted CI use
-
-Every command is non-interactive, so CI can do:
-
-```sh
-muslin new panel.muslin --template panel --force
-muslin simulate panel.muslin --steps 20 --spacing 50 --substeps 1 --iterations 4 \
-  --save-result panel.sim.json --obj panel.obj --preview panel.svg --summary panel.summary.json
-muslin export panel.sim.json --obj panel-export.obj
-muslin render panel.sim.json --svg panel-render.svg --width 640 --height 420
+```text
+muslin batch <SCRIPT>
 ```
 
-See [examples/quickstart.sh](../examples/quickstart.sh) for the short version and [docs/SPEC.md](SPEC.md) for exact semantics.
+A batch script is UTF-8 text. One command per line. Blank lines and lines starting with `#` are ignored. Tokens are separated by whitespace. Use double or single quotes for values with spaces, for example `name="Two panel drape"`. A `#` outside quotes starts a comment. Backslash escapes the next character inside double quotes and outside quotes. An unterminated quote is an error.
+
+The runner stops at the first failing line. The error includes the line number and command. Output lines are prefixed with `[line]`.
+
+### Batch commands
+
+| Command | Syntax | Notes |
+| --- | --- | --- |
+| `new` | `new <output> [template=drape\|panel] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
+| `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
+| `save` | `save <output.muslin>` | Saves the current pattern. |
+| `simulate` | `simulate [steps=N] [spacing=MM] [substeps=N] [iterations=N] [friction=X] [bend_stiffness=X] [drop_height=M] [save_result=PATH] [summary=PATH] [obj=PATH] [preview=PATH]` | Options only, no positional arguments. Requires a current pattern. |
+| `export` | `export <result.json> <output.obj>` | Two positional paths. |
+| `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Two positional paths. |
+| `status` | `status` | Prints the current pattern and last batch simulation (if any). |
+
+Unknown commands, unknown options, and positional arguments in the wrong place are errors. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive).
+
+Example (`examples/batch.muslin-script`, run from the repository root):
+
+```text
+open examples/two-panel-drape.muslin
+simulate steps=180 spacing=25 save_result=examples/out/drape.sim.json summary=examples/out/drape.summary.json obj=examples/out/drape.obj preview=examples/out/drape.svg
+export examples/out/drape.sim.json examples/out/drape-export.obj
+render examples/out/drape.sim.json examples/out/drape-render.svg width=1200 height=800
+status
+```
+
+## Interpreting solver output
+
+- `Stretch error: max X%` is the largest relative change in any stretch-constraint edge compared with its rest length. With the defaults, the measured drape gives 0.833% max and 0.100% mean.
+- `stitch gap` is the distance between paired seam particles. Stitched seams are held together by zero-rest constraints, so the measured template reports 0.000 mm.
+- `Ground contact` counts particles within 0.1 mm of the ground plane.
+- The solver is PBD, not a validated fabric engineering model. Treat the output as a deterministic geometric drape, not certified cloth physics.
