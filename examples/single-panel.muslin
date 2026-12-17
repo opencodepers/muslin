@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "name": "Single muslin panel",
+  "units": "mm",
+  "pieces": [
+    {
+      "id": "panel",
+      "name": "Drape panel",
+      "outline": {
+        "start": [
+          -150.0,
+          0.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              150.0,
+              0.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              150.0,
+              400.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              -150.0,
+              400.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              -150.0,
+              0.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    }
+  ],
+  "sewing": [],
+  "pins": [
+    {
+      "id": "pin-top-edge",
+      "piece": "panel",
+      "target": {
+        "kind": "seam",
+        "seam": "top"
+      }
+    }
+  ]
+}

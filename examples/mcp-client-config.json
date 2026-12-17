@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "muslin": {
+      "command": "/absolute/path/to/muslin",
+      "args": ["mcp", "--load", "/absolute/path/to/examples/two-panel-drape.muslin"]
+    }
+  }
+}

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Package a built muslin binary for Linux or macOS.
+# Usage: bash scripts/package-unix.sh <tag> <label>
+# Run from the repository root after `cargo build --release --locked -p muslin-cli`.
+set -euo pipefail
+
+tag="${1:?usage: package-unix.sh <tag> <label>}"
+label="${2:?usage: package-unix.sh <tag> <label>}"
+
+stage="dist/.stage"
+rm -rf "$stage"
+mkdir -p "$stage"
+cp target/release/muslin "$stage/muslin"
+chmod +x "$stage/muslin"
+cp README.md LICENSE "$stage/"
+
+suffix=""
+if [ "$label" = "macos" ]; then
+  suffix="-$(uname -m)"
+fi
+archive="muslin-${tag}-${label}${suffix}.tar.gz"
+
+tar -czf "dist/${archive}" -C "$stage" muslin README.md LICENSE
+rm -rf "$stage"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  hash="$(sha256sum "dist/${archive}" | awk '{print $1}')"
+else
+  hash="$(shasum -a 256 "dist/${archive}" | awk '{print $1}')"
+fi
+printf '%s  %s\n' "$hash" "$archive" > "dist/${archive}.sha256"
+
+echo "Packaged dist/${archive}"
+cat "dist/${archive}.sha256"

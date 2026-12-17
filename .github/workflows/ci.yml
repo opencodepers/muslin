@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Format and clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+      - name: CLI smoke test (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cargo run --quiet --locked -p muslin-cli -- new "${RUNNER_TEMP}/muslin-smoke.muslin" --force --name "CI smoke"
+          cargo run --quiet --locked -p muslin-cli -- open "${RUNNER_TEMP}/muslin-smoke.muslin"
+      - name: CLI smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo run --quiet --locked -p muslin-cli -- new "$env:RUNNER_TEMP\muslin-smoke.muslin" --force --name "CI smoke"
+          cargo run --quiet --locked -p muslin-cli -- open "$env:RUNNER_TEMP\muslin-smoke.muslin"

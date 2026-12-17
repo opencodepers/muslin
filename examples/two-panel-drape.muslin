@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "name": "Two-panel muslin drape",
+  "units": "mm",
+  "pieces": [
+    {
+      "id": "front",
+      "name": "Front panel",
+      "outline": {
+        "start": [
+          -300.0,
+          0.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              0.0,
+              500.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              -300.0,
+              500.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              -300.0,
+              0.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    },
+    {
+      "id": "back",
+      "name": "Back panel",
+      "outline": {
+        "start": [
+          0.0,
+          0.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              300.0,
+              0.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              300.0,
+              500.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              0.0,
+              500.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    }
+  ],
+  "sewing": [
+    {
+      "id": "centre-seam",
+      "name": "Centre seam",
+      "a": {
+        "piece": "front",
+        "seam": "right"
+      },
+      "b": {
+        "piece": "back",
+        "seam": "left"
+      },
+      "reverse_b": true
+    }
+  ],
+  "pins": [
+    {
+      "id": "pin-front-top",
+      "piece": "front",
+      "target": {
+        "kind": "seam",
+        "seam": "top"
+      }
+    },
+    {
+      "id": "pin-back-top",
+      "piece": "back",
+      "target": {
+        "kind": "seam",
+        "seam": "top"
+      }
+    }
+  ]
+}

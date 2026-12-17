@@ -1,0 +1,11 @@
+# Run from the repository root:
+#   muslin batch examples/batch.muslin-script
+# or, without installing:
+#   cargo run --release --locked -p muslin-cli -- batch examples/batch.muslin-script
+# Outputs go to examples/out/ (ignored by git).
+
+open examples/two-panel-drape.muslin
+simulate steps=180 spacing=25 save_result=examples/out/drape.sim.json summary=examples/out/drape.summary.json obj=examples/out/drape.obj preview=examples/out/drape.svg
+export examples/out/drape.sim.json examples/out/drape-export.obj
+render examples/out/drape.sim.json examples/out/drape-render.svg width=1200 height=800
+status
