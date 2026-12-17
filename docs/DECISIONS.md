@@ -386,3 +386,52 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 - Confirm the FBX SDK or converter strategy before a later release; none is bundled in v0.4.0.
 - Calibrate or replace the fit-score weights and thresholds in `fit.rs`/`pipeline.rs` with fitting data; today they are transparent heuristics, and the default pleated skirt run stays at 74.3 because mean strain is just over 2%.
 - Improve the parametric blocks and sketch tracer for darts, multi-piece sketches, sleeves from sketches, closures, grading, and more garment families; today they are simple blocks and a single mirrored back proposal.
+
+
+## D-47: Fabric material previews are procedural WGSL patterns, not image assets
+
+**Context.** v0.6.0 asks for per-fabric material previews in the 3D viewport and headless renderer, including real procedural or generated textures/normal maps where appropriate (denim twill, knit rib, wool, leather grain). The project must stay offline, dependency-light, and free of copied copyrighted assets.
+
+**Decision.** Generate every material pattern in the fragment shader from pattern-space millimetre coordinates. Each `FabricKind` maps to a pattern id and a PBR-ish parameter set (base colour, roughness, sheen, specular): plain weave (cotton poplin), denim twill, silk, knit rib, wool, leather grain, organza weave, and neoprene matte. The shader perturbs the normal and shading analytically; no image files, normal-map PNGs, or downloaded textures are shipped or loaded. The renderer and docs state that the patterns are generated.
+
+**Consequences.** Materials are deterministic, tiny, and license-clean, and they work on llvmpipe with no asset pipeline. They are stylised procedural approximations, not scan-accurate or physically measured BRDFs. glTF/GLB export still has no material textures; the patterns exist only in the Muslin viewport and renderer.
+
+## D-48: Camera presets, orthographic toggle, fit-to-garment, and focus
+
+**Context.** The v0.5 viewport had orbit yaw/pitch/distance/target/FOV only. v0.6.0 needs orthographic/perspective, focus/reset, fit-to-garment, and front/back/side/three-quarter presets in the app, CLI, and MCP.
+
+**Decision.** Add `CameraPreset::{Front, Back, Side, ThreeQuarter}` with fixed yaw/pitch/distance/target values, an `orthographic` flag on `Camera`, `fit_to_bounds` over the cloth bounds, and `focus` on a selected piece. Presets set the orbit angles; `--fit` / `fit_to_garment` overrides distance and target from the garment bounds; orthographic projection uses an ortho scale derived from the perspective distance and FOV so framing stays comparable. Expose `--camera-preset`, `--ortho`, `--fit` in the CLI and editor, `camera_preset`, `orthographic`, `fit_to_garment` in MCP `render_viewport`, and toolbar/inspector controls in the app.
+
+**Consequences.** Camera framing is reproducible across CLI, MCP, and app. Presets are fixed bookmarks; user-saved camera bookmarks are not implemented. Fit uses the simulated cloth bounds, so it depends on the last simulation result.
+
+## D-49: Studio look presets and turntable frames
+
+**Context.** v0.6.0 asks for better lighting presets, background/floor options, an optional turntable render, and a clean render output for showcase images, while keeping the Meridian look and Lucide-only icons.
+
+**Decision.** Add `LightingPreset::{Studio, Dusk, Neutral}` (analytic key/fill/rim plus ambient, no HDRI or image-based lighting), `BackgroundStyle::{Studio, Neutral, Clean}`, and `FloorStyle::{Grid, Plain, None}`. A clean render is the combination of `clean` background, `plain` or `none` floor, and no overlays. Turntable rendering takes `N` frames (1..=240) around the garment at a fixed elevation and writes `PREFIX_000.png` ... with deterministic names; it is still-image output, not a video encoder. The app exposes the same presets in a Studio inspector section and toolbar; CLI/MCP expose matching flags/arguments.
+
+**Consequences.** Showcase renders are reproducible with one command and need no external assets. Lighting is a stylised studio approximation, not a calibrated light stage. Turntable output is a frame sequence; assembling a GIF or video is left to external tools.
+
+## D-50: Inspection overlays are render-only and stored as optional result geometry
+
+**Context.** v0.6.0 needs selected piece highlight, seam lines, pins/tacks, collision points, wireframe toggle, and a measurements readout in the 3D view and 2D canvas, plus headless flags for each state.
+
+**Decision.** Extend `SimulationResult` (schema stays 1) with optional `seam_lines`, `pinned_particles`, and `tacks`, defaulted and skipped when empty; validation checks all particle and piece indices. `ClothFrame` carries the same overlay geometry. The renderer draws selection as a shader tint plus outline, seams/pins/tacks/collision as line or point markers through a line pipeline, wireframe as an edge overlay, and the measurements readout as a built-in 5x7 bitmap font in headless renders (egui text in the app; the 2D canvas draws pin markers and a readout). CLI `--overlay LIST|all|none` and `--selected-piece N`, editor `--overlay`/`--selected-piece`, and MCP `overlays`/`selected_piece` select the states; `--ui-demo studio-overlays` enables all overlays for screenshots.
+
+**Consequences.** Overlays are inspection aids and are not exported to OBJ/glTF. Collision points are sampled from the final result, not a continuous contact manifold. The headless readout uses a fixed bitmap font so it works without a font stack; the app uses egui text. `RenderSettings` is now `Clone` rather than `Copy` because it carries per-piece fabric overrides and overlay state.
+
+## D-51: Performance numbers are release-binary wall times on the named machine
+
+**Context.** v0.6.0 asks for measured viewport/render times and simulation-while-viewing on the named machine, with no unmeasured FPS claims.
+
+**Decision.** Measure with the release binaries on the same cloud VM named in [PERFORMANCE.md](PERFORMANCE.md), three runs per workload, reporting all runs and the median wall time. Workloads: `render-3d` default 1400x1400, `render-3d` 900x900 with all overlays, a 12-frame 700x700 turntable, headless `muslin-editor --screenshot` studio at 1600x1000 with 30 steps and with 1 step, and `simulate` 120 steps. Wall time includes process startup, simulation where applicable, rendering, and PNG encoding. Do not convert these numbers into FPS or claim hardware-GPU performance.
+
+**Consequences.** The numbers are local and reproducible with the listed commands, not a benchmark. Windowed frame rate, live pointer interaction, and hardware GPU rendering remain unmeasured because the VM has no display server or GPU.
+
+## D-52: Cudic was offline for v0.6.0; local decisions and release discipline
+
+**Context.** Cudic has been offline for months, including the v0.6.0 cycle. Product and engineering questions could not be sent for approval in real time.
+
+**Decision.** Make the calls locally and record them here (D-47 to D-52) instead of blocking. Keep all work offline and add no new services, network calls, or dependencies. Reuse the existing release workflow and packaging scripts: Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined `SHA256SUMS.txt`, notes with sizes and hashes, and post-publish download verification with `sha256sum -c`. Generate showcase images with the release binary on llvmpipe, inspect them, and commit only the intended files. Never claim unmeasured speed or cross-machine performance.
+
+**Consequences.** These decisions are reviewable and reversible; Cudic can override any of them later. Open manual QA items (windowed pointer/modal interaction, hardware GPU performance) are listed in the release notes and PERFORMANCE.md.

@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.5.0");
+    assert_eq!(result["serverInfo"]["version"], "0.6.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,8 +1063,101 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "0.5.0");
+    assert_eq!(regression["report"]["muslin_version"], "0.6.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "0.5.0");
+    assert_eq!(tools["server"]["version"], "0.6.0");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn render_viewport_studio_options_and_turntable_flow() {
+    let dir = temp_dir("studio-render");
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "Studio tee" }),
+    );
+    ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true, "steps": 8, "spacing_mm": 55.0, "substeps": 1, "iterations": 4
+        }),
+    );
+    let png_path = dir.join("studio.png");
+    let result = call_tool(
+        &mut server,
+        3,
+        "render_viewport",
+        json!({
+            "path": png_path.to_string_lossy(),
+            "width": 240,
+            "height": 300,
+            "camera_preset": "front",
+            "orthographic": true,
+            "fit_to_garment": true,
+            "lighting": "dusk",
+            "background": "clean",
+            "floor_style": "plain",
+            "fabric": "denim",
+            "overlays": ["all"],
+            "selected_piece": 0
+        }),
+    );
+    if result["isError"] == false {
+        let rendered = result["structuredContent"].clone();
+        assert_eq!(rendered["format"], "png");
+        assert_eq!(rendered["width"], 240);
+        assert_eq!(rendered["height"], 300);
+        assert!(rendered["bytes"].as_u64().unwrap() > 2000);
+        let png = fs::read(&png_path).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    } else {
+        let message = result["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.contains("no graphics adapter") || message.contains("creating wgpu renderer"),
+            "render_viewport studio failed unexpectedly: {message}"
+        );
+    }
+
+    let frames_dir = dir.join("frames");
+    let first_path = dir.join("first.png");
+    let result = call_tool(
+        &mut server,
+        4,
+        "render_viewport",
+        json!({
+            "path": first_path.to_string_lossy(),
+            "width": 160,
+            "height": 200,
+            "turntable_frames": 3,
+            "turntable_dir": frames_dir.to_string_lossy(),
+            "turntable_prefix": "turn"
+        }),
+    );
+    if result["isError"] == false {
+        let rendered = result["structuredContent"].clone();
+        assert_eq!(rendered["frames"], 3);
+        for index in 0..3 {
+            assert!(frames_dir.join(format!("turn_{index:03}.png")).exists());
+        }
+        assert!(first_path.exists());
+    } else {
+        let message = result["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.contains("no graphics adapter") || message.contains("creating wgpu renderer"),
+            "render_viewport turntable failed unexpectedly: {message}"
+        );
+    }
+    let bad = tool_error(
+        &mut server,
+        5,
+        "render_viewport",
+        json!({ "path": png_path.to_string_lossy(), "overlays": ["bogus"] }),
+    );
+    assert!(bad.contains("unknown overlay"), "{bad}");
     let _ = fs::remove_dir_all(&dir);
 }

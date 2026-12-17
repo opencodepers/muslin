@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/showcase/avatar-measurements-panel.png" alt="Muslin editor: custom avatar measurements, pose blend, and live seam pair lengths" width="100%">
+  <img src="assets/showcase/studio-clean-render.png" alt="Muslin 3D studio: denim T-shirt on the avatar in a clean studio render" width="100%">
 </p>
 
 <h1 align="center">Muslin</h1>
@@ -10,14 +10,42 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/version-v0.5.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.5.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/version-v0.6.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.6.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v0.5.0 is the solver hardening and editor depth release.** The 2D editor now shows live seam pair lengths and mismatch warnings while you edit, supports custom avatar measurements (height, chest, waist, hip) and pose blending, per-piece fabric overrides, drag-edited tacks and pleats, and a multi-format Export modal (OBJ, retopo OBJ, glTF, GLB, frame sequences, animation cache). The solver adds an implicit CFL-capped pressure mode for high pressure on light fabric, fixes high-wind and collision-grid instabilities, ships a deterministic 8-scene regression pack, and evaluates an optional XPBD solver against PBD (PBD stays the default). CLI, MCP (21 tools), and the editor share the same core code. The v0.4.0 offline design assistant and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
+> **v0.6.0 is the 3D studio release.** The 3D viewport and headless renderer now have per-fabric material previews with generated procedural WGSL patterns (denim twill, knit rib, wool, leather grain, silk, organza weave, neoprene matte, plain weave), inspection overlays (selected piece highlight, seam lines, pins/tacks, collision points, wireframe, measurements readout), camera presets with orthographic/perspective, focus/reset and fit-to-garment, studio lighting/background/floor presets, clean showcase renders, and N-frame turntable output. CLI, MCP (21 tools), and the editor share the same options. The v0.5.0 solver hardening and editor depth, v0.4.0 offline design assistant, and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
 ## Showcase
 
-These are real images from the v0.5.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
+These are real images from the v0.6.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
+
+### v0.6.0 3D studio
+
+![Clean studio render of the denim T-shirt on the avatar](assets/showcase/studio-clean-render.png)
+
+*Clean studio render (`muslin render-3d ... --camera-preset three-quarter --lighting studio --background clean --floor-style plain --fabric denim`, 450 x 450, release binary on llvmpipe). The denim twill pattern is generated in the fragment shader from pattern-space millimetres; no image textures are used.*
+
+![All inspection overlays on the denim T-shirt](assets/showcase/studio-overlays.png)
+
+*All inspection overlays (`--camera-preset front --lighting studio --background studio --floor-style grid --fabric denim --overlay all --selected-piece 0`, 450 x 450). The selected front piece is tinted and outlined; seam lines, pins, tacks, collision points, wireframe edges, and the measurements readout are drawn by the same renderer used by the app and MCP.*
+
+![Studio panel in the editor](assets/showcase/studio-panel.png)
+
+*Studio inspector and 3D toolbar in the editor (`muslin-editor --pattern examples/tshirt.muslin --mode studio --ui-demo studio --overlay all --selected-piece 0 --camera-preset front --steps 30 --fabric denim --width 1200 --height 750 --screenshot ...`, 1200 x 750). The Studio section has camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable controls; the 2D canvas shows pin markers and a measurements readout.*
+
+Material previews (320 x 320, same camera, clean background, plain floor, release `muslin render-3d` on llvmpipe):
+
+| Denim twill | Knit rib | Leather grain | Wool | Silk |
+| --- | --- | --- | --- | --- |
+| ![Denim material preview](assets/showcase/studio-material-denim.png) | ![Knit rib material preview](assets/showcase/studio-material-knit-jersey.png) | ![Leather grain material preview](assets/showcase/studio-material-leather.png) | ![Wool material preview](assets/showcase/studio-material-wool.png) | ![Silk material preview](assets/showcase/studio-material-silk.png) |
+
+*All patterns are procedural and generated in WGSL; roughness, sheen, and specular differ per fabric. They are stylised approximations, not scan-accurate textures.*
+
+Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid floor, release `muslin render-3d` on llvmpipe):
+
+| 0° | 90° | 180° | 270° |
+| --- | --- | --- | --- |
+| ![Turntable frame 0](assets/showcase/studio-turntable-000.png) | ![Turntable frame 1](assets/showcase/studio-turntable-001.png) | ![Turntable frame 2](assets/showcase/studio-turntable-002.png) | ![Turntable frame 3](assets/showcase/studio-turntable-003.png) |
 
 ### v0.5.0 editor depth
 
@@ -118,7 +146,7 @@ These are real images from the v0.5.0 app and renderer, not mockups. UI images c
 - **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
 - **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v0.5.0
+## What the assistant and UI cannot do in v0.6.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
 
@@ -133,7 +161,10 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **XPBD is an opt-in evaluation path** with one compliance mapping; PBD remains the default and is recommended. Regression hashes are deterministic on one machine/build, not a cross-architecture bit-equality guarantee. The fast/tight scene is a stress test, not continuous collision detection.
 - **Retopology is automatic pairing plus shelf-packed UVs**, not seam-aware unwrap or decimation; glTF has no materials/textures; colour is recorded in the pattern/report name, not painted on the mesh.
 - **Live window interaction was not manually tested** in the cloud VM because there is no display server, including v0.5 pointer drag of tacks/pleats, modal clicks, and measurement/blend fields. UI verification used the headless screenshot path with the real app state and Rust tests of the drag/edit logic.
-- Not yet a 60% clone of Marvelous Designer; the 3D studio (material previews, selection overlays, orthographic toggle) is planned for v0.6.0.
+- **The 3D studio materials are procedural shader patterns**, not scan-accurate textures or measured BRDFs; there is no HDRI/image-based lighting, no external texture assets, and glTF/GLB export still has no materials or textures.
+- **Camera presets are fixed bookmarks** (front/back/side/three-quarter); user-saved bookmarks are not implemented. Fit uses the last simulation result's cloth bounds. Turntable output is a PNG frame sequence, not a video/GIF encoder. Overlays are render-only and not exported; collision points are sampled from the final result.
+- **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; verification used headless screenshots with real UI state and Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
+- Not yet a 60% clone of Marvelous Designer; the next planned slot is v0.7.0 (seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target).
 
 ## Quick start
 
@@ -147,7 +178,7 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v0.5.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.5.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v0.6.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.6.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
 
 ### Solver hardening and editor depth from the CLI (v0.5.0)
 
@@ -177,6 +208,37 @@ Release archives for v0.5.0 are on the [Releases page](https://github.com/openco
 ```
 
 Implicit pressure is a CFL-capped velocity update (not a closed-volume gas law); see [docs/DECISIONS.md](docs/DECISIONS.md#d-41-implicit-pressure-is-a-velocity-limited-cfl-cap-not-a-gas-law). PBD stays the default after the XPBD evaluation; raw per-scene timings are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+### 3D studio from the CLI (v0.6.0)
+
+```sh
+# Simulate the T-shirt, then render a clean studio showcase image.
+./target/release/muslin simulate examples/tshirt.muslin --avatar --steps 120 \
+  --spacing 30 --iterations 10 --fabric denim --save-result tshirt.sim.json
+./target/release/muslin render-3d tshirt.sim.json --png studio-clean.png \
+  --width 900 --height 900 --camera-preset three-quarter --lighting studio \
+  --background clean --floor-style plain --fabric denim
+
+# Material previews (procedural WGSL patterns; no image assets).
+./target/release/muslin render-3d tshirt.sim.json --png material-leather.png \
+  --width 700 --height 700 --camera-preset three-quarter --distance 2.1 \
+  --target-y 1.15 --lighting studio --background clean --floor-style plain --fabric leather
+
+# Inspection overlays: selection, seams, pins, tacks, collision, wireframe, measurements.
+./target/release/muslin render-3d tshirt.sim.json --png overlays.png \
+  --width 900 --height 900 --camera-preset front --overlay all --selected-piece 0
+
+# Orthographic fit-to-garment and a 12-frame turntable.
+./target/release/muslin render-3d tshirt.sim.json --png ortho.png \
+  --camera-preset side --ortho --fit --lighting neutral --background neutral --floor-style plain
+./target/release/muslin render-3d tshirt.sim.json --png turn.png \
+  --width 700 --height 700 --camera-preset three-quarter --lighting studio \
+  --background neutral --floor-style grid --turntable 12 --turntable-dir turn --turntable-prefix frame
+
+# Headless editor studio state with all overlays and the Studio inspector visible.
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode studio \
+  --ui-demo studio-overlays --steps 30 --fabric denim --screenshot studio-panel.png
+```
 
 ### Design from a prompt or sketch (v0.4.0)
 
@@ -274,33 +336,32 @@ The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-0
 
 ## Measured on this machine
 
-These are local numbers from small runs, not a benchmark or a cross-machine claim. v0.5.0 numbers were measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **4 exposed vCPUs**, **7.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed.
+These are local numbers from small runs, not a benchmark or a cross-machine claim. v0.6.0 numbers were measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **4 exposed vCPUs**, **7.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding.
 
-| Measurement (v0.5.0, release profile) | Result |
+| Measurement (v0.6.0, release profile) | Result |
 | --- | --- |
-| `muslin regression --dir examples/regression --runs 2` (8 scenes x 2 runs, PBD default) | 2087.1 ms reported elapsed, 2091 ms wall; all 8 scenes deterministic and stable; no errors |
-| Same pack with XPBD in every scene (`--solver xpbd`) | 2295.5 ms reported elapsed, 2300 ms wall; all deterministic and stable; about 10% slower overall; higher mean stretch on 6 of 8 scenes |
-| PBD vs XPBD decision | Keep PBD as default; XPBD stays opt-in for evaluation (D-42) |
-| Organza T-shirt, 40 steps, 35 mm, 8 iterations, 6000 Pa, direct pressure | 127.9 ms solver time; final max speed 26,788 m/s; mean stretch 1071.7% (unstable stress run) |
-| Same with `--pressure-mode implicit` | 175.4 ms solver time; final max speed 5.065 m/s; mean stretch 7.875%; stays bounded (D-41) |
-| Regression hashes (PBD, 2 runs each, identical) | `tshirt_cotton` `376b9809fa963795`; `layered_wool_tpose` `ec42dcfd09ac9a2e`; `pleated_skirt_denim` `c1861c4645e1af7b`; `high_wind_silk` `b1af38f09170e0da`; `high_pressure_organza_implicit` `3493dfc297912c60`; `stretchy_knit_custom` `868a737a7c450e33`; `fast_tight_silk` `567b65a4150bf4cf`; `layered_piece_fabric` `6179f462cb030633` |
-| Editor headless glb export (8 steps) | wrote 134,232-byte GLB; frame export wrote `cloth_0000.obj` and `cloth_0001.obj` |
-| Showcase images | `seam-mismatch-hints.png` 444,370; `avatar-measurements-panel.png` 544,419; `export-dialog.png` 557,520; `tack-drag.png` 412,807; `pleat-drag.png` 415,452 bytes (release `muslin-editor`, llvmpipe) |
-| Existing v0.4.0 and v0.3.0 scenes | still pass; older numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| `muslin render-3d` 1400 x 1400, default studio look, no overlays | 145.9 ms median (runs 145.9, 162.3, 112.2 ms) |
+| `muslin render-3d` 900 x 900, all overlays, selected piece 0 | 118.4 ms median (runs 118.6, 111.7, 118.4 ms) |
+| `muslin render-3d` turntable, 12 frames at 700 x 700 | 303.9 ms median total (runs 360.6, 296.1, 303.9 ms; about 25.3 ms per frame including startup amortised) |
+| `muslin-editor --screenshot` studio 1600 x 1000, 30 steps (simulation-while-viewing) | 387.1 ms median (runs 403.2, 386.2, 387.1 ms) |
+| Same, 1 step baseline (startup + UI + viewport) | 175.5 ms median (runs 175.5, 159.4, 182.9 ms) |
+| `muslin simulate` 120 steps, 30 mm, 10 iterations, denim, avatar | 616.0 ms median (runs 616.0, 585.9, 643.5 ms) |
+| Showcase images | `studio-clean-render.png` 87,796; `studio-overlays.png` 138,469; `studio-panel.png` 452,942; material previews 65,017-93,384; turntable frames 62,572-78,516 bytes (release binaries, llvmpipe) |
+| Existing v0.5.0 and older scenes | still pass; older numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
-See [docs/DECISIONS.md](docs/DECISIONS.md) for D-41 to D-46 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for per-scene run times, commands, hashes, and caveats. No speedup over v0.4.0 is claimed because workloads differ, and windowed interaction is not measured.
+No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU. See [docs/DECISIONS.md](docs/DECISIONS.md) for D-47 to D-52 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for commands, all runs, showcase sizes, and caveats. No speedup over v0.5.0 is claimed because workloads differ.
 
 ## How it fits together
 
 ```text
 crates/muslin-core   pattern model, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
-crates/muslin-render wgpu 3D viewport renderer (avatar, cloth, floor, camera, PNG readback)
-crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints and drag handles, 3D viewport, worker simulation, timeline, physics/avatar/export + design assistant inspector
+crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
+crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/export + design assistant inspector
 crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 21 tools, protocol tests
 crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, export, render, render-3d, regression, pattern edits, batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
-assets/showcase/     real app screenshots and wgpu viewport renders, including v0.5 seam hints, measurements/pose blend, export dialog, tack/pleat drag
+assets/showcase/     real app screenshots and wgpu studio renders, including v0.6 material previews, clean render, overlays, turntable frames, Studio panel, and v0.5 editor depth images
 scripts/             release packaging helpers
 ```
 
@@ -350,7 +411,7 @@ Dependencies are deliberately small: `serde`/`serde_json` for files, `spade` for
 }
 ```
 
-The snippet is abridged. The full schema, validation rules, mesh algorithm, solver equations, export formats, and v0.3.0/v0.4.0/v0.5.0 additions are in [docs/SPEC.md](docs/SPEC.md).
+The snippet is abridged. The full schema, validation rules, mesh algorithm, solver equations, export formats, and v0.3.0/v0.4.0/v0.5.0/v0.6.0 additions are in [docs/SPEC.md](docs/SPEC.md).
 
 ## Roadmap
 
@@ -359,14 +420,14 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v0.3.0**: self-collision, cloth-to-cloth friction, layering, fabric presets, wind/gusts, pressure, tacks, pleats, solver-driven internal lines/darts, avatar S/M/L sizes and poses, glTF/GLB/OBJ frames/animation cache/retopo+UV export, CLI/MCP parity, layered showcase, headless UI for the new physics.
 - **Done, v0.4.0**: offline deterministic AI design workflow pulled forward from the old v0.7.0 slot — prompt/spec/sketch to validated pattern, automatic sewing proposal with mismatch report, editor Design assistant review panel, fit critique and ease/length retry loop with recorded iterations, one-command flow to retopo/UV and glTF/GLB/OBJ, 7 new MCP tools, `docs/AI.md`, sample sketch/spec, real showcase renders.
 - **Done, v0.5.0**: solver hardening and editor depth — live seam-length hints, custom measurements and pose blend, per-piece fabric overrides, drag-edited tacks/pleats, multi-format UI export, implicit pressure, regression scene pack with deterministic hashes, XPBD evaluation (PBD kept), wind/grid/collider fixes, headless flags and tests.
-- **Next, v0.6.0**: 3D studio — material previews, selection overlays, orthographic toggle.
-- **v0.7.0** (was v0.6.0): seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target.
+- **Done, v0.6.0**: 3D studio — procedural fabric material previews, inspection overlays, camera presets with orthographic/focus/fit, studio lighting/background/floor presets, clean renders, turntable frames, measured performance, CLI/MCP/editor parity, real showcase images.
+- **Next, v0.7.0** (was v0.6.0): seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target.
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46.
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52.
 
 ## Decisions, brand, and status
 
-Cudic was offline during v0.1.0 through v0.5.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
+Cudic was offline during v0.1.0 through v0.6.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 - Design assistant, offline path, and limits: [docs/AI.md](docs/AI.md)

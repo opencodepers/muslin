@@ -54,6 +54,33 @@ Headless editor depth demos (real UI through offscreen wgpu; no display server):
   --screenshot examples/out/editor-export.png
 ```
 
+## 3D studio from the CLI (v0.6.0)
+
+```sh
+# Simulate the T-shirt, then render a clean studio showcase image.
+./target/release/muslin simulate examples/tshirt.muslin --avatar --steps 120 \
+  --spacing 30 --iterations 10 --fabric denim --save-result examples/out/tshirt.sim.json
+./target/release/muslin render-3d examples/out/tshirt.sim.json --png examples/out/studio-clean.png \
+  --width 900 --height 900 --camera-preset three-quarter --lighting studio \
+  --background clean --floor-style plain --fabric denim
+
+# Material preview, all overlays, orthographic fit, and a 12-frame turntable.
+./target/release/muslin render-3d examples/out/tshirt.sim.json --png examples/out/material-leather.png \
+  --width 700 --height 700 --camera-preset three-quarter --distance 2.1 --target-y 1.15 \
+  --lighting studio --background clean --floor-style plain --fabric leather
+./target/release/muslin render-3d examples/out/tshirt.sim.json --png examples/out/overlays.png \
+  --width 900 --height 900 --camera-preset front --overlay all --selected-piece 0
+./target/release/muslin render-3d examples/out/tshirt.sim.json --png examples/out/ortho.png \
+  --camera-preset side --ortho --fit --lighting neutral --background neutral --floor-style plain
+./target/release/muslin render-3d examples/out/tshirt.sim.json --png examples/out/turn.png \
+  --width 700 --height 700 --camera-preset three-quarter --lighting studio \
+  --background neutral --floor-style grid --turntable 12 --turntable-dir examples/out/turn --turntable-prefix frame
+
+# Headless editor studio state with all overlays and the Studio inspector visible.
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode studio \
+  --ui-demo studio-overlays --steps 30 --fabric denim --screenshot examples/out/studio-panel.png
+```
+
 ## Design from a prompt, sketch, or spec (v0.4.0)
 
 These run offline with no API keys. The design assistant is deterministic and rule-based (not a neural model); see [docs/AI.md](../docs/AI.md) for what it understands and its limits.

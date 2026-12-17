@@ -11,7 +11,7 @@ use std::path::PathBuf;
     name = "muslin",
     version,
     about = "Muslin - open-source 3D clothing design and cloth simulation",
-    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.5.0 hardens the solver and deepens the editor: custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure, an optional XPBD solver, a regression scene pack, live seam mismatch hints, drag-edited tacks and pleats, and multi-format export from the editor and headless CLI/MCP.",
+    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.6.0 turns the 3D viewport into a studio: procedural fabric material previews, camera presets with orthographic and fit controls, lighting/background/floor presets, inspection overlays, turntable renders, and measured render timings. It keeps the v0.5 solver hardening, editor depth, CLI/MCP parity, and offline deterministic workflow.",
     after_help = "The Muslin editor (muslin-editor) exposes the same design panel, fabrics, wind, pressure, layers, tacks, pleats, and avatar presets, and renders headless screenshots with --screenshot."
 )]
 pub struct Cli {
@@ -144,9 +144,11 @@ impl From<TemplateArg> for TemplateKind {
 /// Fabric preset accepted by `muslin simulate --fabric`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum FabricArg {
+    #[value(alias = "cotton_poplin")]
     CottonPoplin,
     Denim,
     Silk,
+    #[value(alias = "knit_jersey")]
     KnitJersey,
     Wool,
     Leather,
@@ -165,6 +167,81 @@ impl From<FabricArg> for muslin_core::FabricKind {
             FabricArg::Leather => muslin_core::FabricKind::Leather,
             FabricArg::Organza => muslin_core::FabricKind::Organza,
             FabricArg::Neoprene => muslin_core::FabricKind::Neoprene,
+        }
+    }
+}
+
+/// Camera preset accepted by `muslin render-3d --camera-preset`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum CameraPresetArg {
+    Front,
+    Back,
+    Side,
+    #[value(name = "three-quarter", alias = "three_quarter", alias = "3q")]
+    ThreeQuarter,
+}
+
+impl From<CameraPresetArg> for muslin_render::CameraPreset {
+    fn from(value: CameraPresetArg) -> Self {
+        match value {
+            CameraPresetArg::Front => muslin_render::CameraPreset::Front,
+            CameraPresetArg::Back => muslin_render::CameraPreset::Back,
+            CameraPresetArg::Side => muslin_render::CameraPreset::Side,
+            CameraPresetArg::ThreeQuarter => muslin_render::CameraPreset::ThreeQuarter,
+        }
+    }
+}
+
+/// Studio lighting preset accepted by `muslin render-3d --lighting`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum LightingArg {
+    Studio,
+    Dusk,
+    Neutral,
+}
+
+impl From<LightingArg> for muslin_render::LightingPreset {
+    fn from(value: LightingArg) -> Self {
+        match value {
+            LightingArg::Studio => muslin_render::LightingPreset::StudioSoftbox,
+            LightingArg::Dusk => muslin_render::LightingPreset::Dusk,
+            LightingArg::Neutral => muslin_render::LightingPreset::Neutral,
+        }
+    }
+}
+
+/// Background style accepted by `muslin render-3d --background`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BackgroundArg {
+    Studio,
+    Neutral,
+    Clean,
+}
+
+impl From<BackgroundArg> for muslin_render::BackgroundStyle {
+    fn from(value: BackgroundArg) -> Self {
+        match value {
+            BackgroundArg::Studio => muslin_render::BackgroundStyle::Studio,
+            BackgroundArg::Neutral => muslin_render::BackgroundStyle::Neutral,
+            BackgroundArg::Clean => muslin_render::BackgroundStyle::Clean,
+        }
+    }
+}
+
+/// Floor style accepted by `muslin render-3d --floor-style`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FloorStyleArg {
+    Grid,
+    Plain,
+    None,
+}
+
+impl From<FloorStyleArg> for muslin_render::FloorStyle {
+    fn from(value: FloorStyleArg) -> Self {
+        match value {
+            FloorStyleArg::Grid => muslin_render::FloorStyle::Grid,
+            FloorStyleArg::Plain => muslin_render::FloorStyle::Plain,
+            FloorStyleArg::None => muslin_render::FloorStyle::None,
         }
     }
 }
@@ -646,6 +723,42 @@ pub struct Render3dArgs {
     /// Do not draw the studio floor and grid.
     #[arg(long)]
     pub no_floor: bool,
+    /// Camera framing preset.
+    #[arg(long, value_enum)]
+    pub camera_preset: Option<CameraPresetArg>,
+    /// Use an orthographic projection.
+    #[arg(long)]
+    pub ortho: bool,
+    /// Fit the camera to the garment bounds.
+    #[arg(long)]
+    pub fit: bool,
+    /// Studio lighting preset.
+    #[arg(long, value_enum)]
+    pub lighting: Option<LightingArg>,
+    /// Background style.
+    #[arg(long, value_enum)]
+    pub background: Option<BackgroundArg>,
+    /// Floor style.
+    #[arg(long, value_enum)]
+    pub floor_style: Option<FloorStyleArg>,
+    /// Fabric material preview override (default uses the result's fabric).
+    #[arg(long, value_enum)]
+    pub fabric: Option<FabricArg>,
+    /// Comma-separated overlays: selection,seams,pins,tacks,collision,wireframe,measurements, or all/none.
+    #[arg(long)]
+    pub overlay: Option<String>,
+    /// Selected piece index for the selection overlay and readout.
+    #[arg(long)]
+    pub selected_piece: Option<usize>,
+    /// Render a turntable sequence with this many frames (0 disables).
+    #[arg(long, default_value_t = 0)]
+    pub turntable: u32,
+    /// Output directory for turntable frames.
+    #[arg(long)]
+    pub turntable_dir: Option<PathBuf>,
+    /// File prefix for turntable frames.
+    #[arg(long, default_value = "frame")]
+    pub turntable_prefix: String,
 }
 
 /// Arguments for `muslin add-piece`.

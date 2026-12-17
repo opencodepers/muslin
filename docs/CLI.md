@@ -55,6 +55,10 @@ The desktop app is a separate binary in the `muslin-app` crate. It opens with th
 muslin-editor [pattern.muslin]
 muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first]
               [--width 1600] [--height 1000] [--yaw DEG --pitch DEG --distance M]
+              [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit]
+              [--lighting studio|dusk|neutral] [--background studio|neutral|clean]
+              [--floor-style grid|plain|none] [--overlay LIST|all|none] [--selected-piece N]
+              [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]
               [--pattern FILE] [--fabric NAME] [--wind-speed M/S] [--wind-gust M/S]
               [--wind-direction DEG] [--pressure PA] [--pressure-pieces a,b]
               [--pressure-mode direct|implicit] [--solver pbd|xpbd]
@@ -62,15 +66,15 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
               [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM]
               [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]
               [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH]
-              [--ui-demo sewing|measurements|export-dialog|tack-drag|pleat-drag]
+              [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays]
               [--no-self-collision] [--layer-gap MM] [--steps N]
               [--design-prompt TEXT | --design-sketch FILE]
 ```
 
-- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width) and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
-- **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--pattern` loads a specific pattern file.
+- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes a Studio section (camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, turntable frames/render), plus fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. The 3D toolbar has six Lucide icon buttons (reset, fit, ortho, wireframe, avatar, floor). In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width), pin markers and a measurements readout draw on the canvas, and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
+- **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--camera-preset front|back|side|three-quarter` sets a framing preset; `--ortho`/`--perspective` toggles projection; `--fit` fits the camera to the garment bounds. `--lighting studio|dusk|neutral`, `--background studio|neutral|clean`, and `--floor-style grid|plain|none` set the studio look. `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N` set inspection overlays. `--turntable N --turntable-dir DIR --turntable-prefix PREFIX` writes N turntable frames. `--pattern` loads a specific pattern file.
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
-- **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, or sets an active tack/pleat drag handle.
+- **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), or enables all overlays with the front camera (`studio-overlays`).
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
 - The screenshot path runs the simulation synchronously before rendering the UI unless a design draft flag is used. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; a design draft screenshot takes about 70 ms. See [PERFORMANCE.md](PERFORMANCE.md).
 - **Not in the UI:** wind has no vertical component or numeric vector; gust frequency is fixed at the default; pressure piece selection supports all pieces or the selected piece only (not an arbitrary list); frame export uses the frames captured by the app's simulation. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Seam mismatch labels are hidden below 700 px canvas width. Live window pointer dragging is not covered by headless tests.
@@ -350,6 +354,18 @@ Renders the 3D viewport (avatar mannequin, shaded cloth, studio floor and grid) 
 | `--fov DEG` | 30 | Vertical field of view in degrees. |
 | `--no-avatar` | off | Do not draw the avatar mannequin. |
 | `--no-floor` | off | Do not draw the studio floor and grid. |
+| `--camera-preset PRESET` | none | Framing preset: `front`, `back`, `side`, or `three-quarter`. Overrides yaw/pitch/distance/target. |
+| `--ortho` | off | Use an orthographic projection instead of perspective. |
+| `--fit` | off | Fit the camera to the garment bounds from the result. |
+| `--lighting PRESET` | `studio` | Lighting preset: `studio` (softbox), `dusk`, or `neutral`. |
+| `--background STYLE` | `studio` | Background style: `studio`, `neutral`, or `clean`. |
+| `--floor-style STYLE` | `grid` | Floor style: `grid`, `plain`, or `none`. |
+| `--fabric NAME` | result fabric | Material preview override: `cotton-poplin`, `denim`, `silk`, `knit-jersey`, `wool`, `leather`, `organza`, `neoprene` (underscore aliases accepted). Patterns are procedural WGSL, not image textures. |
+| `--overlay LIST` | none | Comma-separated overlays: `selection`, `seams`, `pins`, `tacks`, `collision`, `wireframe`, `measurements`, or `all`/`none`. |
+| `--selected-piece N` | none | Piece index for the selection overlay and readout. |
+| `--turntable N` | 0 | Render N turntable frames (1..=240) around the garment instead of a single PNG. |
+| `--turntable-dir DIR` | `turntable` | Output directory for turntable frames. |
+| `--turntable-prefix PREFIX` | `frame` | File prefix for turntable frames (`PREFIX_000.png` ...). |
 
 The command prints the adapter name and PNG size. It needs a Vulkan-capable adapter; on machines without a GPU, Mesa lavapipe (`mesa-vulkan-drivers` plus `libvulkan1` on Debian/Ubuntu) works. If no adapter is available, the command exits with a clear error.
 
@@ -361,6 +377,21 @@ muslin simulate examples/layered.muslin --avatar --steps 90 --spacing 35 --subst
   --obj-frames frames --animation-cache layered.cache.json
 muslin render-3d layered.sim.json --png layered.png --width 1200 --height 1500 \
   --yaw 26 --pitch 8
+
+# Clean studio showcase render with denim material preview.
+muslin render-3d tshirt.sim.json --png studio-clean.png --width 900 --height 900 \
+  --camera-preset three-quarter --lighting studio --background clean \
+  --floor-style plain --fabric denim
+
+# All inspection overlays with piece 0 selected.
+muslin render-3d tshirt.sim.json --png overlays.png --width 900 --height 900 \
+  --camera-preset front --overlay all --selected-piece 0
+
+# Orthographic fit-to-garment and a 12-frame turntable.
+muslin render-3d tshirt.sim.json --png ortho.png --camera-preset side --ortho --fit
+muslin render-3d tshirt.sim.json --png turn.png --width 700 --height 700 \
+  --camera-preset three-quarter --lighting studio --background neutral \
+  --floor-style grid --turntable 12 --turntable-dir turn --turntable-prefix frame
 ```
 
 ## Pattern editing commands
@@ -455,7 +486,7 @@ The runner stops at the first failing line. The error includes the line number a
 | `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
 | `export` | `export <result.json> <output> [format=obj\|retopo\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false]` | Exports from a saved result. `format` defaults to `obj`. |
 | `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
-| `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true]` | wgpu 3D viewport render. Needs a Vulkan-capable adapter. |
+| `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]` | wgpu 3D studio render. Needs a Vulkan-capable adapter. |
 | `status` | `status` | Prints the current pattern and last batch simulation (if any). |
 
 Unknown commands, unknown options, and positional arguments in the wrong place are errors. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive).

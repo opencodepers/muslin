@@ -12,6 +12,38 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+fn apply_overlay_list(settings: &mut muslin_render::RenderSettings, list: &str) {
+    settings.show_selection = false;
+    settings.show_seams = false;
+    settings.show_pins = false;
+    settings.show_tacks = false;
+    settings.show_collision = false;
+    settings.show_wireframe = false;
+    settings.show_measurements = false;
+    for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        match name.to_ascii_lowercase().as_str() {
+            "all" => {
+                settings.show_selection = true;
+                settings.show_seams = true;
+                settings.show_pins = true;
+                settings.show_tacks = true;
+                settings.show_collision = true;
+                settings.show_wireframe = true;
+                settings.show_measurements = true;
+            }
+            "none" => {}
+            "selection" | "selected" => settings.show_selection = true,
+            "seams" | "seam" => settings.show_seams = true,
+            "pins" | "pin" => settings.show_pins = true,
+            "tacks" | "tack" => settings.show_tacks = true,
+            "collision" | "collisions" => settings.show_collision = true,
+            "wireframe" | "wire" => settings.show_wireframe = true,
+            "measurements" | "readout" => settings.show_measurements = true,
+            _ => {}
+        }
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -126,30 +158,82 @@ fn run() -> Result<()> {
             )?;
         }
         Command::Render3d(args) => {
-            let settings = muslin_render::RenderSettings {
+            let mut camera = muslin_render::Camera {
+                yaw_deg: args.yaw,
+                pitch_deg: args.pitch,
+                distance_m: args.distance,
+                target_m: [0.0, args.target_y, 0.0],
+                fov_deg: args.fov,
+                orthographic: args.ortho,
+            };
+            if let Some(preset) = args.camera_preset {
+                camera.apply_preset(preset.into());
+            }
+            let mut settings = muslin_render::RenderSettings {
                 width: args.width,
                 height: args.height,
-                camera: muslin_render::Camera {
-                    yaw_deg: args.yaw,
-                    pitch_deg: args.pitch,
-                    distance_m: args.distance,
-                    target_m: [0.0, args.target_y, 0.0],
-                    fov_deg: args.fov,
-                },
+                camera,
                 show_avatar: !args.no_avatar,
                 show_floor: !args.no_floor,
+                lighting: args
+                    .lighting
+                    .map(Into::into)
+                    .unwrap_or(muslin_render::LightingPreset::StudioSoftbox),
+                background: args
+                    .background
+                    .map(Into::into)
+                    .unwrap_or(muslin_render::BackgroundStyle::Studio),
+                floor_style: if args.no_floor {
+                    muslin_render::FloorStyle::None
+                } else {
+                    args.floor_style
+                        .map(Into::into)
+                        .unwrap_or(muslin_render::FloorStyle::Grid)
+                },
+                fabric: args.fabric.map(Into::into),
+                fit_to_garment: args.fit,
+                selected_piece: args.selected_piece,
                 ..muslin_render::RenderSettings::default()
             };
-            let outcome = ops::render_3d_result_file(&args.input, &args.png, &settings)?;
-            writeln!(
-                stdout,
-                "Rendered PNG: {} ({} x {}, {} bytes, adapter: {})",
-                args.png.display(),
-                outcome.width,
-                outcome.height,
-                outcome.bytes,
-                outcome.adapter
-            )?;
+            if let Some(list) = &args.overlay {
+                apply_overlay_list(&mut settings, list);
+            }
+            if args.turntable > 0 {
+                let dir = args.turntable_dir.clone().unwrap_or_else(|| {
+                    args.png
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(|p| p.join("turntable"))
+                        .unwrap_or_else(|| PathBuf::from("turntable"))
+                });
+                let outcome = ops::render_3d_turntable_file(
+                    &args.input,
+                    Some(&args.png),
+                    &dir,
+                    &args.turntable_prefix,
+                    args.turntable,
+                    &settings,
+                )?;
+                writeln!(
+                    stdout,
+                    "Rendered {} turntable frames to {} ({} bytes total, adapter: {})",
+                    outcome.frames,
+                    outcome.dir.display(),
+                    outcome.bytes,
+                    outcome.adapter
+                )?;
+            } else {
+                let outcome = ops::render_3d_result_file(&args.input, &args.png, &settings)?;
+                writeln!(
+                    stdout,
+                    "Rendered PNG: {} ({} x {}, {} bytes, adapter: {})",
+                    args.png.display(),
+                    outcome.width,
+                    outcome.height,
+                    outcome.bytes,
+                    outcome.adapter
+                )?;
+            }
         }
         Command::Design(args) => {
             let draft = ops::load_design_draft(

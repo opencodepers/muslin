@@ -16,11 +16,14 @@ use muslin_core::{
     remove_point, remove_seam, remove_tack, seam_length_report, set_outline_point, set_piece_layer,
     set_pleat, set_tack, simulate_with_frames, sketch_to_draft, AvatarMeasurements, AvatarSpec,
     BezierPath, BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind, PathSegment,
-    Pattern, Pleat, PointField, PoseBlend, PressureMode, SeamRef, SegmentGeometry, SewingRelation,
-    SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
-    TemplateKind, Vec2 as PVec2, Vec3,
+    Pattern, PinTarget, Pleat, PointField, PoseBlend, PressureMode, SeamRef, SegmentGeometry,
+    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
+    TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
 };
-use muslin_render::{Camera, ClothFrame, RenderSettings, ViewportRenderer};
+use muslin_render::{
+    BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
+    ViewportRenderer,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -369,6 +372,28 @@ pub struct HeadlessSettings {
     pub export_path: Option<PathBuf>,
     /// UI state to show in a screenshot (sewing, measurements, export-dialog, tack-drag, pleat-drag).
     pub ui_demo: Option<String>,
+    /// Camera framing preset applied before the screenshot.
+    pub camera_preset: Option<CameraPreset>,
+    /// Orthographic projection override.
+    pub orthographic: Option<bool>,
+    /// Fit the camera to the garment bounds before rendering.
+    pub fit_to_garment: Option<bool>,
+    /// Studio lighting preset.
+    pub lighting: Option<LightingPreset>,
+    /// Background style.
+    pub background: Option<BackgroundStyle>,
+    /// Floor style.
+    pub floor_style: Option<FloorStyle>,
+    /// Overlay names to enable (selection, seams, pins, tacks, collision, wireframe, measurements).
+    pub overlays: Option<Vec<String>>,
+    /// Selected piece index for overlays.
+    pub selected_piece: Option<usize>,
+    /// Turntable frame count for headless runs.
+    pub turntable_frames: Option<u32>,
+    /// Turntable output directory.
+    pub turntable_dir: Option<PathBuf>,
+    /// Turntable file prefix.
+    pub turntable_prefix: Option<String>,
 }
 
 #[derive(Clone)]
@@ -412,6 +437,19 @@ pub struct MuslinApp {
     camera: Camera,
     show_avatar: bool,
     show_floor: bool,
+    lighting: LightingPreset,
+    background: BackgroundStyle,
+    floor_style: FloorStyle,
+    fit_to_garment: bool,
+    show_selection: bool,
+    show_seams: bool,
+    show_pins: bool,
+    show_tacks: bool,
+    show_collision: bool,
+    show_wireframe: bool,
+    show_measurements: bool,
+    turntable_frames: u32,
+    turntable_dir: String,
     settings: AppSimSettings,
     tack_form: TackForm,
     pleat_form: PleatForm,
@@ -502,6 +540,19 @@ impl MuslinApp {
             camera: Camera::default(),
             show_avatar: true,
             show_floor: true,
+            lighting: LightingPreset::StudioSoftbox,
+            background: BackgroundStyle::Studio,
+            floor_style: FloorStyle::Grid,
+            fit_to_garment: false,
+            show_selection: true,
+            show_seams: true,
+            show_pins: true,
+            show_tacks: true,
+            show_collision: false,
+            show_wireframe: false,
+            show_measurements: false,
+            turntable_frames: 12,
+            turntable_dir: "turntable".to_owned(),
             settings: AppSimSettings::default(),
             tack_form,
             pleat_form,
@@ -629,6 +680,64 @@ impl MuslinApp {
         }
         if let Some(value) = headless.solver {
             self.settings.solver = value;
+        }
+        if let Some(preset) = headless.camera_preset {
+            self.camera.apply_preset(preset);
+        }
+        if let Some(value) = headless.orthographic {
+            self.camera.orthographic = value;
+        }
+        if let Some(value) = headless.fit_to_garment {
+            self.fit_to_garment = value;
+        }
+        if let Some(value) = headless.lighting {
+            self.lighting = value;
+        }
+        if let Some(value) = headless.background {
+            self.background = value;
+        }
+        if let Some(value) = headless.floor_style {
+            self.floor_style = value;
+        }
+        if let Some(overlays) = &headless.overlays {
+            self.show_selection = false;
+            self.show_seams = false;
+            self.show_pins = false;
+            self.show_tacks = false;
+            self.show_collision = false;
+            self.show_wireframe = false;
+            self.show_measurements = false;
+            for name in overlays {
+                match name.trim().to_ascii_lowercase().as_str() {
+                    "all" => {
+                        self.show_selection = true;
+                        self.show_seams = true;
+                        self.show_pins = true;
+                        self.show_tacks = true;
+                        self.show_collision = true;
+                        self.show_wireframe = true;
+                        self.show_measurements = true;
+                    }
+                    "none" => {}
+                    "selection" | "selected" => self.show_selection = true,
+                    "seams" | "seam" => self.show_seams = true,
+                    "pins" | "pin" => self.show_pins = true,
+                    "tacks" | "tack" => self.show_tacks = true,
+                    "collision" | "collisions" => self.show_collision = true,
+                    "wireframe" | "wire" => self.show_wireframe = true,
+                    "measurements" | "readout" => self.show_measurements = true,
+                    _ => {}
+                }
+            }
+        }
+        if let Some(index) = headless.selected_piece {
+            self.selected_piece = Some(index);
+        }
+        if let Some(frames) = headless.turntable_frames {
+            self.turntable_frames = frames.clamp(1, 240);
+        }
+        if let Some(dir) = &headless.turntable_dir {
+            self.turntable_dir = dir.display().to_string();
         }
         self.headless_ui = headless.ui_demo.clone();
         if headless.design_prompt.is_some() || headless.design_sketch.is_some() {
@@ -768,6 +877,24 @@ impl MuslinApp {
                 "pleat-start-drag" => self.demo_handle_drag(DragKind::PleatStart),
                 "pleat-drag" | "pleat-end-drag" => self.demo_handle_drag(DragKind::PleatEnd),
                 "measurements" => self.selected_piece = Some(0),
+                "studio" => {
+                    self.selected_piece = Some(0);
+                    self.show_selection = true;
+                    self.show_seams = true;
+                    self.show_pins = true;
+                    self.show_tacks = true;
+                }
+                "studio-overlays" => {
+                    self.selected_piece = Some(0);
+                    self.camera.apply_preset(CameraPreset::Front);
+                    self.show_selection = true;
+                    self.show_seams = true;
+                    self.show_pins = true;
+                    self.show_tacks = true;
+                    self.show_collision = true;
+                    self.show_wireframe = true;
+                    self.show_measurements = true;
+                }
                 _ => {}
             }
         }
@@ -806,13 +933,9 @@ impl MuslinApp {
         Ok(())
     }
 
-    fn render_viewport_rgba(
-        &self,
-        renderer: &ViewportRenderer,
-        px: [u32; 2],
-    ) -> Result<Vec<u8>, String> {
+    fn viewport_settings(&self, px: [u32; 2]) -> RenderSettings {
         let result = self.result.as_ref();
-        let settings = RenderSettings {
+        RenderSettings {
             width: px[0],
             height: px[1],
             camera: self.camera,
@@ -826,7 +949,31 @@ impl MuslinApp {
             pose_blend: result
                 .and_then(|r| r.config.pose_blend)
                 .or(self.settings.pose_blend),
-        };
+            fabric: Some(self.settings.fabric),
+            piece_fabrics: self.settings.piece_fabrics.clone(),
+            lighting: self.lighting,
+            background: self.background,
+            floor_style: self.floor_style,
+            fit_to_garment: self.fit_to_garment,
+            selected_piece: self.selected_piece,
+            show_selection: self.show_selection,
+            show_seams: self.show_seams,
+            show_pins: self.show_pins,
+            show_tacks: self.show_tacks,
+            show_collision: self.show_collision,
+            show_wireframe: self.show_wireframe,
+            show_measurements: false,
+            ground_y_m: result.map(|r| r.config.ground_y_m as f32).unwrap_or(0.0),
+        }
+    }
+
+    fn render_viewport_rgba(
+        &self,
+        renderer: &ViewportRenderer,
+        px: [u32; 2],
+    ) -> Result<Vec<u8>, String> {
+        let result = self.result.as_ref();
+        let settings = self.viewport_settings(px);
         let positions: Option<&[Vec3]> = if self.frames.is_empty() {
             result.map(|r| r.positions_m.as_slice())
         } else {
@@ -839,11 +986,121 @@ impl MuslinApp {
                     positions,
                     triangles: &result.triangles,
                     pieces: &result.pieces,
+                    pattern_positions_mm: if result.pattern_positions_mm.len() == positions.len() {
+                        Some(&result.pattern_positions_mm)
+                    } else {
+                        None
+                    },
+                    seam_lines: &result.seam_lines,
+                    pinned_particles: &result.pinned_particles,
+                    tacks: &result.tacks,
                 };
                 renderer.render_rgba(Some(&frame), &settings)
             }
             _ => renderer.render_rgba(None, &settings),
         }
+    }
+
+    fn fit_camera_to_garment(&mut self, aspect: f32) {
+        if let Some(result) = &self.result {
+            if !result.positions_m.is_empty() {
+                let mut min = [f32::INFINITY; 3];
+                let mut max = [f32::NEG_INFINITY; 3];
+                for p in &result.positions_m {
+                    let v = [p.x as f32, p.y as f32, p.z as f32];
+                    for axis in 0..3 {
+                        min[axis] = min[axis].min(v[axis]);
+                        max[axis] = max[axis].max(v[axis]);
+                    }
+                }
+                self.camera.fit_to_bounds(min, max, aspect);
+                self.fit_to_garment = false;
+                self.viewport_dirty = true;
+                self.status_message = "Camera fitted to garment.".to_owned();
+                return;
+            }
+        }
+        self.camera = Camera::default();
+        self.fit_to_garment = false;
+        self.viewport_dirty = true;
+        self.status_message = "Camera reset.".to_owned();
+    }
+
+    fn focus_selected_piece(&mut self, aspect: f32) {
+        let Some(result) = &self.result else {
+            self.status_message = "Run a simulation before focusing a piece.".to_owned();
+            return;
+        };
+        let Some(index) = self.selected_piece else {
+            self.status_message = "Select a piece before focusing.".to_owned();
+            return;
+        };
+        let Some(piece) = result.pieces.get(index) else {
+            return;
+        };
+        let start = piece.particle_range[0].min(result.positions_m.len());
+        let end = piece.particle_range[1].min(result.positions_m.len());
+        if start >= end {
+            return;
+        }
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for p in &result.positions_m[start..end] {
+            let v = [p.x as f32, p.y as f32, p.z as f32];
+            for axis in 0..3 {
+                min[axis] = min[axis].min(v[axis]);
+                max[axis] = max[axis].max(v[axis]);
+            }
+        }
+        let center = [
+            (min[0] + max[0]) * 0.5,
+            (min[1] + max[1]) * 0.5,
+            (min[2] + max[2]) * 0.5,
+        ];
+        let radius =
+            ((max[0] - min[0]).powi(2) + (max[1] - min[1]).powi(2) + (max[2] - min[2]).powi(2))
+                .sqrt()
+                * 0.5;
+        self.camera.focus(center, radius, aspect);
+        self.fit_to_garment = false;
+        self.viewport_dirty = true;
+        self.status_message = format!("Camera focused on piece '{}'.", piece.id);
+    }
+
+    /// Render a turntable sequence for the current result into `dir`.
+    pub fn render_turntable_to_dir(
+        &mut self,
+        dir: &Path,
+        frames: u32,
+        prefix: &str,
+        px: [u32; 2],
+    ) -> Result<usize, String> {
+        let Some(result) = self.result.as_ref() else {
+            return Err("Run a simulation before rendering a turntable.".to_owned());
+        };
+        let renderer = match &self.viewport_renderer {
+            Some(Ok(renderer)) => renderer,
+            _ => {
+                let created = ViewportRenderer::new()
+                    .map_err(|err| format!("creating wgpu renderer: {err}"))?;
+                self.viewport_adapter = created.adapter_description();
+                self.viewport_renderer = Some(Ok(created));
+                match self.viewport_renderer.as_ref() {
+                    Some(Ok(renderer)) => renderer,
+                    _ => return Err("wgpu renderer missing".to_owned()),
+                }
+            }
+        };
+        let settings = self.viewport_settings(px);
+        let positions: Option<&[Vec3]> = if self.frames.is_empty() {
+            None
+        } else {
+            let index = self.current_frame.min(self.frames.len() - 1);
+            Some(self.frames[index].positions_m.as_slice())
+        };
+        let written =
+            renderer.render_turntable_to_dir(result, positions, &settings, dir, frames, prefix)?;
+        Ok(written.len())
     }
 
     fn uses_avatar(pattern: &Pattern) -> bool {
@@ -2092,7 +2349,7 @@ impl MuslinApp {
                         draw_mark(ui.painter(), mark_rect.center(), 10.5);
                         ui.add_space(2.0);
                         ui.label(RichText::new("Muslin").size(15.0).strong().color(TEXT));
-                        pill(ui, "v0.5.0", MUTED);
+                        pill(ui, "v0.6.0", MUTED);
                         ui.add_space(12.0);
                         ui.separator();
                         ui.add_space(12.0);
@@ -2752,6 +3009,167 @@ impl MuslinApp {
             });
 
         ui.add_space(10.0);
+        section_label(ui, "Studio");
+        let viewport_aspect = if self.viewport_texture_size[0] > 0 {
+            self.viewport_texture_size[0] as f32 / self.viewport_texture_size[1].max(1) as f32
+        } else {
+            1.0
+        };
+        let studio_frame = egui::Frame::new()
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0_f32, LINE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Camera").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Reset").clicked() {
+                            self.camera = Camera::default();
+                            self.fit_to_garment = false;
+                            self.viewport_dirty = true;
+                        }
+                        if ui.small_button("Fit").clicked() {
+                            self.fit_camera_to_garment(viewport_aspect);
+                        }
+                        if ui.small_button("Focus").clicked() {
+                            self.focus_selected_piece(viewport_aspect);
+                        }
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    for preset in CameraPreset::ALL {
+                        if ui
+                            .selectable_label(false, preset.label())
+                            .on_hover_text(format!("Camera preset: {}", preset.label()))
+                            .clicked()
+                        {
+                            self.camera.apply_preset(preset);
+                            self.fit_to_garment = false;
+                            self.viewport_dirty = true;
+                        }
+                    }
+                });
+                let mut ortho = self.camera.orthographic;
+                if ui.checkbox(&mut ortho, "Orthographic projection").changed() {
+                    self.camera.orthographic = ortho;
+                    self.viewport_dirty = true;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Lighting").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.lighting;
+                        egui::ComboBox::from_id_salt("lighting-select")
+                            .selected_text(self.lighting.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for preset in LightingPreset::ALL {
+                                    ui.selectable_value(&mut self.lighting, preset, preset.label());
+                                }
+                            });
+                        if before != self.lighting {
+                            self.viewport_dirty = true;
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Background").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.background;
+                        egui::ComboBox::from_id_salt("background-select")
+                            .selected_text(self.background.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for style in BackgroundStyle::ALL {
+                                    ui.selectable_value(&mut self.background, style, style.label());
+                                }
+                            });
+                        if before != self.background {
+                            self.viewport_dirty = true;
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Floor").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.floor_style;
+                        egui::ComboBox::from_id_salt("floor-style-select")
+                            .selected_text(self.floor_style.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for style in FloorStyle::ALL {
+                                    ui.selectable_value(
+                                        &mut self.floor_style,
+                                        style,
+                                        style.label(),
+                                    );
+                                }
+                            });
+                        if before != self.floor_style {
+                            self.viewport_dirty = true;
+                        }
+                    });
+                });
+                ui.label(RichText::new("Overlays").size(11.0).color(MUTED));
+                ui.horizontal_wrapped(|ui| {
+                    let mut changed = false;
+                    changed |= ui.checkbox(&mut self.show_selection, "Selection").changed();
+                    changed |= ui.checkbox(&mut self.show_seams, "Seams").changed();
+                    changed |= ui.checkbox(&mut self.show_pins, "Pins").changed();
+                    changed |= ui.checkbox(&mut self.show_tacks, "Tacks").changed();
+                    changed |= ui.checkbox(&mut self.show_collision, "Collision").changed();
+                    changed |= ui.checkbox(&mut self.show_wireframe, "Wireframe").changed();
+                    changed |= ui
+                        .checkbox(&mut self.show_measurements, "Measurements")
+                        .changed();
+                    if changed {
+                        self.viewport_dirty = true;
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Turntable").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button("Render").clicked() {
+                            let dir = PathBuf::from(self.turntable_dir.clone());
+                            let frames = self.turntable_frames;
+                            let px = if self.viewport_texture_size[0] > 0 {
+                                self.viewport_texture_size
+                            } else {
+                                [1400, 1400]
+                            };
+                            match self.render_turntable_to_dir(&dir, frames, "frame", px) {
+                                Ok(count) => {
+                                    self.status_message = format!(
+                                        "Rendered {count} turntable frames to {}",
+                                        dir.display()
+                                    );
+                                }
+                                Err(err) => {
+                                    self.status_message = format!("Turntable failed: {err}");
+                                }
+                            }
+                        }
+                        ui.add(
+                            egui::DragValue::new(&mut self.turntable_frames)
+                                .range(1..=240)
+                                .speed(1)
+                                .suffix(" frames"),
+                        );
+                    });
+                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.turntable_dir)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Turntable output folder"),
+                );
+            });
+        if self.headless_ui.as_deref() == Some("studio") && self.headless_scroll_offset == 0.0 {
+            self.headless_scroll_offset =
+                (studio_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+
+        ui.add_space(10.0);
         section_label(ui, "Layers, tacks & pleats");
         egui::Frame::new()
             .fill(SURFACE_2)
@@ -3346,6 +3764,9 @@ impl MuslinApp {
         // Overlay toggles at the top-right.
         let buttons = [
             ("rotate-ccw", "Reset camera"),
+            ("maximize-2", "Fit to garment"),
+            ("box", "Orthographic / perspective"),
+            ("spline", "Wireframe overlay"),
             (
                 if self.show_avatar { "eye" } else { "eye-off" },
                 "Toggle avatar",
@@ -3371,16 +3792,14 @@ impl MuslinApp {
                 Stroke::new(1.0_f32, alpha(LINE_STRONG, 200)),
                 StrokeKind::Inside,
             );
-            let active_toggle = index > 0;
-            let color = if active_toggle {
-                if index == 1 && self.show_avatar || index == 2 && self.show_floor {
-                    TEXT
-                } else {
-                    FAINT
-                }
-            } else {
-                MUTED
+            let active = match index {
+                2 => self.camera.orthographic,
+                3 => self.show_wireframe,
+                4 => self.show_avatar,
+                5 => self.show_floor,
+                _ => false,
             };
+            let color = if index == 0 || active { TEXT } else { FAINT };
             draw_icon(&painter, button_rect.shrink(7.0), icon, color, 1.5);
             let clicked = resp.clicked();
             let _ = resp.on_hover_text(*tip);
@@ -3388,6 +3807,54 @@ impl MuslinApp {
                 toggle_actions.push(index);
             }
             bx -= 34.0;
+        }
+        if self.show_measurements {
+            if let Some(result) = &self.result {
+                let s = &result.summary;
+                let mut lines = vec![
+                    format!("FABRIC {}", self.settings.fabric.label().to_uppercase()),
+                    format!(
+                        "PARTICLES {}  TRIANGLES {}",
+                        s.particle_count, s.triangle_count
+                    ),
+                    format!("FABRIC MASS {:.1} G", s.fabric_mass_kg * 1000.0),
+                    format!("STITCH GAP MAX {:.2} MM", s.stitch_gap_max_mm),
+                    format!(
+                        "STRETCH MEAN {:.2}%  MAX {:.2}%",
+                        s.stretch_error_mean_ratio * 100.0,
+                        s.stretch_error_max_ratio * 100.0
+                    ),
+                    format!("SIM TIME {:.2} S", s.simulated_time_s),
+                ];
+                if let Some(index) = self.selected_piece {
+                    if let Some(piece) = result.pieces.get(index) {
+                        lines.push(format!("SELECTED {}", piece.id.to_uppercase()));
+                    }
+                }
+                let panel = Rect::from_min_size(
+                    Pos2::new(rect.left() + 14.0, rect.top() + 48.0),
+                    Vec2::new(286.0, lines.len() as f32 * 15.0 + 16.0),
+                );
+                painter.rect_filled(panel, CornerRadius::same(8), alpha(BG, 215));
+                painter.rect_stroke(
+                    panel,
+                    CornerRadius::same(8),
+                    Stroke::new(1.0_f32, alpha(LINE_STRONG, 200)),
+                    StrokeKind::Inside,
+                );
+                for (line_index, line) in lines.iter().enumerate() {
+                    painter.text(
+                        Pos2::new(
+                            panel.left() + 10.0,
+                            panel.top() + 8.0 + line_index as f32 * 15.0,
+                        ),
+                        Align2::LEFT_TOP,
+                        line,
+                        FontId::new(10.0, FontFamily::Monospace),
+                        if line_index == 0 { MUTED } else { TEXT },
+                    );
+                }
+            }
         }
         // Orbit and zoom interaction.
         if response.dragged() {
@@ -3412,9 +3879,22 @@ impl MuslinApp {
             match action {
                 0 => {
                     self.camera = Camera::default();
+                    self.fit_to_garment = false;
                     self.viewport_dirty = true;
                 }
                 1 => {
+                    let aspect = rect.width() / rect.height().max(1.0);
+                    self.fit_camera_to_garment(aspect);
+                }
+                2 => {
+                    self.camera.orthographic = !self.camera.orthographic;
+                    self.viewport_dirty = true;
+                }
+                3 => {
+                    self.show_wireframe = !self.show_wireframe;
+                    self.viewport_dirty = true;
+                }
+                4 => {
                     self.show_avatar = !self.show_avatar;
                     self.viewport_dirty = true;
                 }
@@ -3771,6 +4251,17 @@ impl MuslinApp {
                     alpha(WARNING, 210),
                     2.0,
                 );
+            }
+            // Pin markers on this piece.
+            for pin in self.pattern.pins.iter().filter(|pin| pin.piece == piece.id) {
+                let points: Vec<PVec2> = match &pin.target {
+                    PinTarget::Seam { seam } => seam_points(&self.pattern, index, seam),
+                    PinTarget::Point { at } => vec![*at],
+                };
+                for point in points {
+                    let pos = self.world_to_screen(rect, point);
+                    painter.circle_filled(pos, 2.8, SUCCESS);
+                }
             }
             // Internal lines.
             for line in &piece.internal_lines {
@@ -4284,6 +4775,62 @@ impl MuslinApp {
                 FontId::new(10.5, FontFamily::Monospace),
                 alpha(FAINT, 220),
             );
+        }
+        if self.show_measurements {
+            let mut lines = vec![
+                format!(
+                    "PATTERN {} PCS  {} SEAMS  {} PINS  {} TACKS  {} PLEATS",
+                    self.pattern.pieces.len(),
+                    self.pattern.sewing.len(),
+                    self.pattern.pins.len(),
+                    self.pattern.tacks.len(),
+                    self.pattern.pleats.len()
+                ),
+                format!("FABRIC {}", self.settings.fabric.label().to_uppercase()),
+            ];
+            if let Some(index) = self.selected_piece {
+                if let Some(piece) = self.pattern.pieces.get(index) {
+                    let poly = sample_path(&piece.outline, 16);
+                    let mut area = 0.0_f64;
+                    let mut perimeter = 0.0_f64;
+                    for i in 0..poly.len() {
+                        let a = poly[i];
+                        let b = poly[(i + 1) % poly.len()];
+                        area += a.x * b.y - b.x * a.y;
+                        perimeter += (b - a).length();
+                    }
+                    lines.push(format!(
+                        "SELECTED {}  {:.3} M2  {:.0} MM",
+                        piece.id.to_uppercase(),
+                        area.abs() * 0.5 / 1_000_000.0,
+                        perimeter
+                    ));
+                }
+            }
+            let width = 320.0_f32;
+            let panel = Rect::from_min_size(
+                Pos2::new(rect.right() - 14.0 - width, rect.top() + 38.0),
+                Vec2::new(width, lines.len() as f32 * 15.0 + 14.0),
+            );
+            painter.rect_filled(panel, CornerRadius::same(8), alpha(BG, 210));
+            painter.rect_stroke(
+                panel,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, alpha(LINE_STRONG, 200)),
+                StrokeKind::Inside,
+            );
+            for (line_index, line) in lines.iter().enumerate() {
+                painter.text(
+                    Pos2::new(
+                        panel.right() - 10.0,
+                        panel.top() + 7.0 + line_index as f32 * 15.0,
+                    ),
+                    Align2::RIGHT_TOP,
+                    line,
+                    FontId::new(9.5, FontFamily::Monospace),
+                    if line_index == 0 { MUTED } else { TEXT },
+                );
+            }
         }
     }
 
@@ -5061,5 +5608,64 @@ mod tests {
         let frame_count = std::fs::read_dir(dir.join("frames")).unwrap().count();
         assert!(frame_count >= 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn studio_settings_map_to_render_settings_and_camera_controls() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap();
+        app.result = Some(result);
+        app.selected_piece = Some(0);
+        app.settings.fabric = FabricKind::Denim;
+        app.lighting = LightingPreset::Dusk;
+        app.background = BackgroundStyle::Clean;
+        app.floor_style = FloorStyle::Plain;
+        app.show_selection = true;
+        app.show_seams = true;
+        app.show_pins = true;
+        app.show_tacks = true;
+        app.show_collision = true;
+        app.show_wireframe = true;
+        app.show_measurements = true;
+        let settings = app.viewport_settings([320, 400]);
+        assert_eq!(settings.fabric, Some(FabricKind::Denim));
+        assert_eq!(settings.lighting, LightingPreset::Dusk);
+        assert_eq!(settings.background, BackgroundStyle::Clean);
+        assert_eq!(settings.floor_style, FloorStyle::Plain);
+        assert!(settings.show_selection && settings.show_seams && settings.show_pins);
+        assert!(settings.show_tacks && settings.show_collision && settings.show_wireframe);
+        assert_eq!(settings.selected_piece, Some(0));
+
+        app.camera = Camera::preset(CameraPreset::Front);
+        app.fit_camera_to_garment(1.0);
+        assert!(app.camera.distance_m > 0.4);
+        assert!(!app.fit_to_garment);
+        app.focus_selected_piece(1.0);
+        assert!(app.status_message.contains("focused"));
+
+        let headless = HeadlessSettings {
+            camera_preset: Some(CameraPreset::Side),
+            orthographic: Some(true),
+            lighting: Some(LightingPreset::Neutral),
+            background: Some(BackgroundStyle::Studio),
+            floor_style: Some(FloorStyle::Grid),
+            overlays: Some(vec!["seams".to_owned(), "wireframe".to_owned()]),
+            selected_piece: Some(0),
+            steps: Some(2),
+            ..HeadlessSettings::default()
+        };
+        app.prepare_headless(320, 400, ViewMode::View3d, FrameSelect::Last, &headless)
+            .unwrap();
+        assert_eq!(app.camera.yaw_deg, 90.0);
+        assert!(app.camera.orthographic);
+        assert_eq!(app.lighting, LightingPreset::Neutral);
+        assert!(!app.show_selection && app.show_seams && !app.show_pins);
+        assert!(app.show_wireframe && !app.show_measurements);
     }
 }

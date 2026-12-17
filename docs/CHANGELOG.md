@@ -4,7 +4,40 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v0.5.0 (next planned slot is v0.6.0: 3D studio).
+See [ROADMAP.md](ROADMAP.md) for planned work after v0.6.0 (next planned slot is v0.7.0: retopology, UVs, and export).
+
+## [0.6.0] - 2026-12-17
+
+3D studio release: procedural fabric material previews, inspection overlays, camera presets with orthographic and fit-to-garment controls, studio lighting/background/floor presets, turntable frame rendering, measured performance, and CLI/MCP/editor parity.
+
+### Added
+
+- **Fabric material previews:** per-fabric PBR-ish presets in the 3D viewport and headless renderer for all eight fabrics, with generated WGSL patterns from pattern-space millimetres: plain weave (cotton poplin), denim twill, silk, knit rib, wool, leather grain, organza weave, and neoprene matte. Roughness, sheen, and specular differ per fabric. No image assets, normal-map files, or copied textures are used; the patterns are procedural and generated in the shader. CLI `--fabric`, editor `--fabric`, MCP `fabric`.
+- **Inspection overlays:** selected piece highlight (shader tint plus outline), seam lines, pins, tacks, collision points, wireframe toggle, and a measurements readout. `SimulationResult` gains optional `seam_lines`, `pinned_particles`, and `tacks` (schema stays 1, defaulted/skipped when empty, indices validated); `ClothFrame` carries the same geometry. The 2D canvas draws pin markers and a measurements readout; the 3D viewport draws the readout with egui; headless renders use a built-in 5x7 bitmap font. CLI `--overlay LIST|all|none` and `--selected-piece N`, editor `--overlay`/`--selected-piece`, MCP `overlays`/`selected_piece`, and `--ui-demo studio-overlays`.
+- **Camera controls:** `CameraPreset::{Front, Back, Side, ThreeQuarter}`, orthographic/perspective toggle, fit-to-garment from cloth bounds, and focus/reset. App toolbar and Studio inspector controls; CLI `--camera-preset`, `--ortho`, `--fit`; MCP `camera_preset`, `orthographic`, `fit_to_garment`.
+- **Studio look and turntable:** `LightingPreset::{Studio, Dusk, Neutral}`, `BackgroundStyle::{Studio, Neutral, Clean}`, `FloorStyle::{Grid, Plain, None}`, and clean render output (clean background, plain/none floor, no overlays). Turntable rendering writes N frames around the garment as `PREFIX_000.png` ... (1..=240 frames) in CLI, editor, and MCP (`--turntable`, `--turntable-dir`, `--turntable-prefix`; `turntable_frames`, `turntable_dir`, `turntable_prefix`). App Studio inspector section and expanded 3D toolbar.
+- **Editor headless flags:** `--camera-preset`, `--ortho`/`--perspective`, `--fit`, `--lighting`, `--background`, `--floor-style`, `--overlay`, `--selected-piece`, `--turntable`, `--turntable-dir`, `--turntable-prefix`, and `--ui-demo studio|studio-overlays`.
+- **Batch parity:** `render3d` batch command accepts `camera_preset`, `ortho`, `fit`, `lighting`, `background`, `floor_style`, `fabric`, `overlay`, `selected_piece`, `turntable`, `turntable_dir`, and `turntable_prefix`.
+- **Tests:** core test for overlay geometry and index validation; renderer tests for material presets, camera presets/ortho/fit, overlays, lighting/background/floor, and turntable; app test for studio settings mapping and camera controls; CLI test for studio render options and turntable; MCP test for `render_viewport` studio options and turntable flow.
+- **Showcase and docs:** real release-binary images in `assets/showcase/` (`studio-material-*.png`, `studio-clean-render.png`, `studio-overlays.png`, `studio-turntable-000..003.png`, `studio-panel.png`); [docs/releases/v0.6.0.md](releases/v0.6.0.md); updated README, CLI, MCP, SPEC, ROADMAP, PERFORMANCE, DECISIONS (D-47..D-52), and examples README.
+
+### Changed
+
+- Workspace and crate versions are 0.6.0; `Cargo.lock` updated; version pill and CLI/MCP versions are 0.6.0.
+- `RenderSettings` is now `Clone` instead of `Copy` (it carries per-piece fabric overrides, studio presets, and overlay state). `Camera` gains `orthographic`; `ClothFrame` gains overlay geometry.
+- The 3D toolbar has six buttons (reset, fit, ortho, wireframe, avatar, floor); the inspector gains a Studio section with camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable controls.
+- CLI `--fabric` accepts hyphenated names (`cotton-poplin`, `knit-jersey`) and the underscore aliases (`cotton_poplin`, `knit_jersey`); editor/MCP accept both forms.
+- Pattern and result schemas remain version 1; older files still load.
+
+### Known limitations
+
+- Windowed pointer/modal interaction and live camera dragging were not manually tested on a display in the cloud VM; verification used headless screenshots with real UI state and Rust tests of the settings/camera mapping.
+- Material patterns are procedural shader approximations, not scan-accurate textures or measured BRDFs; no HDRI/image-based lighting, no external texture assets, and glTF/GLB export still has no materials or textures.
+- Camera presets are fixed bookmarks; user-saved camera bookmarks are not implemented. Fit uses the last simulation result's cloth bounds.
+- Turntable output is a PNG frame sequence, not a video/GIF encoder.
+- Overlays are render-only inspection aids and are not exported to OBJ/glTF; collision points are sampled from the final result.
+- Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
+- macOS binaries are unsigned and unnotarised.
 
 ## [0.5.0] - 2026-12-17
 

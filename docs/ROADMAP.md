@@ -109,15 +109,20 @@ The cloth-physics and preset items originally planned here shipped in v0.3.0; th
 
 Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings and hashes are in [PERFORMANCE.md](PERFORMANCE.md); release notes are in [releases/v0.5.0.md](releases/v0.5.0.md).
 
-## v0.6.0 - 3D studio
+## v0.6.0 - 3D studio (shipped 2026-12-17)
 
 - [x] `wgpu` 3D viewport with PBR-ish fabric shading, studio lighting, and floor/grid.
-- [x] Camera orbit and zoom in the app; CLI/MCP camera yaw/pitch/distance/target/FOV controls. (Orthographic toggle and focus/reset are not implemented.)
-- [ ] Fabric material previews with textures/normal maps where assets allow.
+- [x] Camera orbit and zoom in the app; CLI/MCP camera yaw/pitch/distance/target/FOV controls; orthographic/perspective toggle, focus/reset, fit-to-garment, and front/back/side/three-quarter presets in app, CLI, and MCP.
+- [x] Fabric material previews with procedural/generated WGSL patterns (denim twill, knit rib, wool, leather grain, silk, organza weave, neoprene matte, plain weave) and per-fabric roughness/sheen/specular; no copied assets.
 - [x] Timeline playback: play, pause, scrub, frame-step, and replay from captured frames.
 - [x] Simulation controls in the UI with progress feedback and cancellation.
-- [ ] Selection and inspection overlays (piece, seam, pin, collision, wireframe).
-- [x] Measured viewport/simulation performance on named hardware; no unmeasured FPS claims.
+- [x] Selection and inspection overlays (selected piece highlight, seam lines, pins/tacks, collision points, wireframe toggle, measurements readout) in 3D and 2D, with headless flags for each state.
+- [x] Studio look: studio softbox/dusk/neutral lighting, studio/neutral/clean background, grid/plain/none floor, clean render output, and optional N-frame turntable in app, CLI, and MCP.
+- [x] Measured viewport/render times and simulation-while-viewing on named hardware in [PERFORMANCE.md](PERFORMANCE.md); no unmeasured FPS claims.
+- [x] CLI/MCP parity for camera, material, overlay, lighting/background/floor, and turntable options; docs updated (CLI, MCP, SPEC, README, CHANGELOG, DECISIONS D-47..D-52).
+- [x] Tests for new options; full suite green; fmt and clippy clean; CI 3 OS green.
+- [x] Version tag `v0.6.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, `.sha256` files, combined checksums, and notes listing sizes/hashes.
+- [x] Real showcase renders/screenshots generated with the release binary on llvmpipe, inspected, saved in `assets/showcase/`, and linked from README.
 - [x] Exit criteria: edit and simulate in the app, watch playback in a shaded 3D viewport, and save/reopen the project. (Window interaction verified through the headless UI path.)
 
 ## v0.7.0 - Retopology, UVs, and export (partly shipped in v0.3.0)

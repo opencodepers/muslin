@@ -51,8 +51,8 @@ pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
 pub use math::{Vec2, Vec3};
 pub use mesh::{
-    build_topology, ClothTopology, MeshConfig, PieceRegion, SewingMeshReport, TackPair,
-    TackTargetPair,
+    build_topology, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain, SewingMeshReport,
+    TackPair, TackTargetPair,
 };
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
@@ -74,8 +74,9 @@ pub use sewing::{
     LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
 };
 pub use sim::{
-    simulate, simulate_with_frames, PressureMode, ResultPieceRegion, SimConfig, SimulationFrame,
-    SimulationResult, SimulationSummary, SolverKind, RESULT_SCHEMA_VERSION,
+    simulate, simulate_with_frames, PressureMode, ResultPieceRegion, ResultSeamLine, ResultTack,
+    ResultTackTarget, SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
+    RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};

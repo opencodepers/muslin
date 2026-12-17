@@ -159,7 +159,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.5.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
+                        "instructions": "Muslin v0.6.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
                     }),
                 ))
             }
@@ -813,35 +813,142 @@ impl McpServer {
                 let args: RenderViewportArgs = parse_tool_args(name, arguments)?;
                 require_non_empty(name, "path", &args.path)?;
                 let result = self.require_result()?;
-                let settings = muslin_render::RenderSettings {
+                let mut camera = muslin_render::Camera {
+                    yaw_deg: args.yaw_deg.unwrap_or(24.0),
+                    pitch_deg: args.pitch_deg.unwrap_or(7.0),
+                    distance_m: args.distance_m.unwrap_or(3.55),
+                    target_m: [0.0, args.target_y_m.unwrap_or(0.96), 0.0],
+                    fov_deg: args.fov_deg.unwrap_or(30.0),
+                    orthographic: args.orthographic.unwrap_or(false),
+                };
+                if let Some(preset) = &args.camera_preset {
+                    camera = camera_with_preset(camera, preset)?;
+                }
+                let mut settings = muslin_render::RenderSettings {
                     width: args.width.unwrap_or(1400),
                     height: args.height.unwrap_or(1400),
-                    camera: muslin_render::Camera {
-                        yaw_deg: args.yaw_deg.unwrap_or(24.0),
-                        pitch_deg: args.pitch_deg.unwrap_or(7.0),
-                        distance_m: args.distance_m.unwrap_or(3.55),
-                        target_m: [0.0, args.target_y_m.unwrap_or(0.96), 0.0],
-                        fov_deg: args.fov_deg.unwrap_or(30.0),
-                    },
+                    camera,
                     show_avatar: args.show_avatar.unwrap_or(true),
                     show_floor: args.show_floor.unwrap_or(true),
+                    lighting: match &args.lighting {
+                        Some(value) => value.parse().map_err(ToolFailure::Tool)?,
+                        None => muslin_render::LightingPreset::StudioSoftbox,
+                    },
+                    background: match &args.background {
+                        Some(value) => value.parse().map_err(ToolFailure::Tool)?,
+                        None => muslin_render::BackgroundStyle::Studio,
+                    },
+                    floor_style: match &args.floor_style {
+                        Some(value) => value.parse().map_err(ToolFailure::Tool)?,
+                        None => muslin_render::FloorStyle::Grid,
+                    },
+                    fabric: match &args.fabric {
+                        Some(value) => {
+                            Some(value.parse().map_err(|err: muslin_core::MuslinError| {
+                                ToolFailure::Tool(err.to_string())
+                            })?)
+                        }
+                        None => None,
+                    },
+                    fit_to_garment: args.fit_to_garment.unwrap_or(false),
+                    selected_piece: args.selected_piece,
                     ..muslin_render::RenderSettings::default()
                 };
+                if let Some(overlays) = &args.overlays {
+                    for overlay in overlays {
+                        match overlay.trim().to_ascii_lowercase().as_str() {
+                            "all" => {
+                                settings.show_selection = true;
+                                settings.show_seams = true;
+                                settings.show_pins = true;
+                                settings.show_tacks = true;
+                                settings.show_collision = true;
+                                settings.show_wireframe = true;
+                                settings.show_measurements = true;
+                            }
+                            "none" => {}
+                            "selection" | "selected" => settings.show_selection = true,
+                            "seams" | "seam" => settings.show_seams = true,
+                            "pins" | "pin" => settings.show_pins = true,
+                            "tacks" | "tack" => settings.show_tacks = true,
+                            "collision" | "collisions" => settings.show_collision = true,
+                            "wireframe" | "wire" => settings.show_wireframe = true,
+                            "measurements" | "readout" => settings.show_measurements = true,
+                            other => {
+                                return Err(ToolFailure::Tool(format!(
+                                    "Invalid arguments for tool 'render_viewport': unknown overlay '{other}'"
+                                )))
+                            }
+                        }
+                    }
+                }
                 let renderer = muslin_render::ViewportRenderer::new()
                     .map_err(|err| ToolFailure::Tool(format!("creating wgpu renderer: {err}")))?;
                 let adapter = renderer.adapter_description();
-                let bytes = renderer
-                    .render_result_to_png(result, None, &settings, Path::new(&args.path))
-                    .map_err(|err| ToolFailure::Tool(format!("rendering 3D viewport: {err}")))?;
-                Ok(json!({
-                    "path": args.path,
-                    "format": "png",
-                    "width": settings.width,
-                    "height": settings.height,
-                    "bytes": bytes,
-                    "adapter": adapter,
-                    "stale": self.simulation_stale
-                }))
+                let frames = args.turntable_frames.unwrap_or(0);
+                if frames > 0 {
+                    let dir: std::path::PathBuf = args
+                        .turntable_dir
+                        .clone()
+                        .map(std::path::PathBuf::from)
+                        .unwrap_or_else(|| {
+                            Path::new(&args.path)
+                                .parent()
+                                .filter(|p| !p.as_os_str().is_empty())
+                                .map(|p| p.join("turntable"))
+                                .unwrap_or_else(|| std::path::PathBuf::from("turntable"))
+                        });
+                    let prefix = args.turntable_prefix.as_deref().unwrap_or("frame");
+                    let written = renderer
+                        .render_turntable_to_dir(
+                            result,
+                            None,
+                            &settings,
+                            Path::new(&dir),
+                            frames,
+                            prefix,
+                        )
+                        .map_err(|err| ToolFailure::Tool(format!("rendering turntable: {err}")))?;
+                    if let Some((first, _)) = written.first() {
+                        if let Some(parent) = Path::new(&args.path).parent() {
+                            if !parent.as_os_str().is_empty() {
+                                std::fs::create_dir_all(parent).map_err(|err| {
+                                    ToolFailure::Tool(format!("creating output directory: {err}"))
+                                })?;
+                            }
+                        }
+                        std::fs::copy(first, &args.path).map_err(|err| {
+                            ToolFailure::Tool(format!("copying first turntable frame: {err}"))
+                        })?;
+                    }
+                    let bytes: u64 = written.iter().map(|(_, bytes)| *bytes).sum();
+                    Ok(json!({
+                        "path": args.path,
+                        "format": "png",
+                        "width": settings.width,
+                        "height": settings.height,
+                        "bytes": bytes,
+                        "frames": written.len(),
+                        "dir": dir.display().to_string(),
+                        "adapter": adapter,
+                        "stale": self.simulation_stale
+                    }))
+                } else {
+                    let bytes = renderer
+                        .render_result_to_png(result, None, &settings, Path::new(&args.path))
+                        .map_err(|err| {
+                            ToolFailure::Tool(format!("rendering 3D viewport: {err}"))
+                        })?;
+                    Ok(json!({
+                        "path": args.path,
+                        "format": "png",
+                        "width": settings.width,
+                        "height": settings.height,
+                        "bytes": bytes,
+                        "adapter": adapter,
+                        "stale": self.simulation_stale
+                    }))
+                }
             }
             "render_preview" => {
                 let args: RenderPreviewArgs = parse_tool_args(name, arguments)?;
@@ -1459,6 +1566,39 @@ struct RenderViewportArgs {
     show_avatar: Option<bool>,
     #[serde(default)]
     show_floor: Option<bool>,
+    #[serde(default)]
+    camera_preset: Option<String>,
+    #[serde(default)]
+    orthographic: Option<bool>,
+    #[serde(default)]
+    fit_to_garment: Option<bool>,
+    #[serde(default)]
+    lighting: Option<String>,
+    #[serde(default)]
+    background: Option<String>,
+    #[serde(default)]
+    floor_style: Option<String>,
+    #[serde(default)]
+    fabric: Option<String>,
+    #[serde(default)]
+    overlays: Option<Vec<String>>,
+    #[serde(default)]
+    selected_piece: Option<usize>,
+    #[serde(default)]
+    turntable_frames: Option<u32>,
+    #[serde(default)]
+    turntable_dir: Option<String>,
+    #[serde(default)]
+    turntable_prefix: Option<String>,
+}
+
+fn camera_with_preset(
+    mut camera: muslin_render::Camera,
+    preset: &str,
+) -> std::result::Result<muslin_render::Camera, ToolFailure> {
+    let preset: muslin_render::CameraPreset = preset.parse().map_err(ToolFailure::Tool)?;
+    camera.apply_preset(preset);
+    Ok(camera)
 }
 
 fn draft_json(draft: &DesignDraft) -> std::result::Result<Value, ToolFailure> {
@@ -1852,7 +1992,19 @@ pub fn tool_definitions() -> Vec<Value> {
                 "target_y_m": { "type": "number", "default": 0.96, "description": "Camera look-at height in metres." },
                 "fov_deg": { "type": "number", "default": 30, "description": "Vertical field of view in degrees." },
                 "show_avatar": { "type": "boolean", "default": true, "description": "Draw the avatar mannequin." },
-                "show_floor": { "type": "boolean", "default": true, "description": "Draw the studio floor and grid." }
+                "show_floor": { "type": "boolean", "default": true, "description": "Draw the studio floor and grid." },
+                "camera_preset": { "type": "string", "enum": ["front", "back", "side", "three-quarter"], "description": "Camera framing preset." },
+                "orthographic": { "type": "boolean", "default": false, "description": "Use an orthographic projection." },
+                "fit_to_garment": { "type": "boolean", "default": false, "description": "Fit the camera to the garment bounds." },
+                "lighting": { "type": "string", "enum": ["studio", "dusk", "neutral"], "default": "studio", "description": "Studio lighting preset." },
+                "background": { "type": "string", "enum": ["studio", "neutral", "clean"], "default": "studio", "description": "Background style." },
+                "floor_style": { "type": "string", "enum": ["grid", "plain", "none"], "default": "grid", "description": "Floor style." },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Fabric material preview override; default uses the result fabric." },
+                "overlays": { "type": "array", "items": { "type": "string", "enum": ["selection", "seams", "pins", "tacks", "collision", "wireframe", "measurements", "all", "none"] }, "description": "Inspection overlays to draw." },
+                "selected_piece": { "type": "integer", "minimum": 0, "description": "Selected piece index for the selection overlay and readout." },
+                "turntable_frames": { "type": "integer", "minimum": 0, "maximum": 240, "default": 0, "description": "Render a turntable sequence with this many frames." },
+                "turntable_dir": { "type": "string", "description": "Output directory for turntable frames." },
+                "turntable_prefix": { "type": "string", "default": "frame", "description": "File prefix for turntable frames." }
             }), &["path"])
         }),
         json!({

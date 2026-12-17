@@ -492,11 +492,31 @@ impl BatchState {
         ensure_allowed(
             options,
             &[
-                "width", "height", "yaw", "pitch", "distance", "target_y", "fov", "avatar", "floor",
+                "width",
+                "height",
+                "yaw",
+                "pitch",
+                "distance",
+                "target_y",
+                "fov",
+                "avatar",
+                "floor",
+                "camera_preset",
+                "ortho",
+                "fit",
+                "lighting",
+                "background",
+                "floor_style",
+                "fabric",
+                "overlay",
+                "selected_piece",
+                "turntable",
+                "turntable_dir",
+                "turntable_prefix",
             ],
         )?;
         if positional.len() != 2 {
-            bail!("usage: render3d <result.sim.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true]");
+            bail!("usage: render3d <result.sim.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]");
         }
         let input = PathBuf::from(positional[0]);
         let png = PathBuf::from(positional[1]);
@@ -536,20 +556,116 @@ impl BatchState {
             Some(value) => parse_bool("floor", value)?,
             None => true,
         };
-        let settings = muslin_render::RenderSettings {
+        let mut camera = muslin_render::Camera {
+            yaw_deg: yaw,
+            pitch_deg: pitch,
+            distance_m: distance,
+            target_m: [0.0, target_y, 0.0],
+            fov_deg: fov,
+            orthographic: match options.get("ortho") {
+                Some(value) => parse_bool("ortho", value)?,
+                None => false,
+            },
+        };
+        if let Some(value) = options.get("camera_preset") {
+            let preset: muslin_render::CameraPreset =
+                value.parse().map_err(|err: String| anyhow!(err))?;
+            camera.apply_preset(preset);
+        }
+        let mut settings = muslin_render::RenderSettings {
             width,
             height,
-            camera: muslin_render::Camera {
-                yaw_deg: yaw,
-                pitch_deg: pitch,
-                distance_m: distance,
-                target_m: [0.0, target_y, 0.0],
-                fov_deg: fov,
-            },
+            camera,
             show_avatar,
             show_floor,
+            lighting: match options.get("lighting") {
+                Some(value) => value.parse().map_err(|err: String| anyhow!(err))?,
+                None => muslin_render::LightingPreset::StudioSoftbox,
+            },
+            background: match options.get("background") {
+                Some(value) => value.parse().map_err(|err: String| anyhow!(err))?,
+                None => muslin_render::BackgroundStyle::Studio,
+            },
+            floor_style: if !show_floor {
+                muslin_render::FloorStyle::None
+            } else {
+                match options.get("floor_style") {
+                    Some(value) => value.parse().map_err(|err: String| anyhow!(err))?,
+                    None => muslin_render::FloorStyle::Grid,
+                }
+            },
+            fabric: match options.get("fabric") {
+                Some(value) => Some(value.parse::<FabricKind>().map_err(|err| anyhow!(err))?),
+                None => None,
+            },
+            fit_to_garment: match options.get("fit") {
+                Some(value) => parse_bool("fit", value)?,
+                None => false,
+            },
+            selected_piece: match options.get("selected_piece") {
+                Some(value) => Some(parse_value("selected_piece", value)?),
+                None => None,
+            },
             ..muslin_render::RenderSettings::default()
         };
+        if let Some(list) = options.get("overlay") {
+            for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                match name.to_ascii_lowercase().as_str() {
+                    "all" => {
+                        settings.show_selection = true;
+                        settings.show_seams = true;
+                        settings.show_pins = true;
+                        settings.show_tacks = true;
+                        settings.show_collision = true;
+                        settings.show_wireframe = true;
+                        settings.show_measurements = true;
+                    }
+                    "none" => {}
+                    "selection" | "selected" => settings.show_selection = true,
+                    "seams" | "seam" => settings.show_seams = true,
+                    "pins" | "pin" => settings.show_pins = true,
+                    "tacks" | "tack" => settings.show_tacks = true,
+                    "collision" | "collisions" => settings.show_collision = true,
+                    "wireframe" | "wire" => settings.show_wireframe = true,
+                    "measurements" | "readout" => settings.show_measurements = true,
+                    other => bail!("unknown overlay '{other}'"),
+                }
+            }
+        }
+        let turntable: u32 = match options.get("turntable") {
+            Some(value) => parse_value("turntable", value)?,
+            None => 0,
+        };
+        if turntable > 0 {
+            let dir = options
+                .get("turntable_dir")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    png.parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .map(|p| p.join("turntable"))
+                        .unwrap_or_else(|| PathBuf::from("turntable"))
+                });
+            let prefix = options
+                .get("turntable_prefix")
+                .map(String::as_str)
+                .unwrap_or("frame");
+            let outcome = ops::render_3d_turntable_file(
+                &input,
+                Some(&png),
+                &dir,
+                prefix,
+                turntable,
+                &settings,
+            )?;
+            return Ok(vec![format!(
+                "Rendered {} turntable frames to {} ({} bytes total, adapter: {})",
+                outcome.frames,
+                outcome.dir.display(),
+                outcome.bytes,
+                outcome.adapter
+            )]);
+        }
         let outcome = ops::render_3d_result_file(&input, &png, &settings)?;
         Ok(vec![format!(
             "Rendered {} ({} x {}, {} bytes, adapter: {})",

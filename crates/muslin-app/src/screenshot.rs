@@ -26,11 +26,39 @@ pub fn render_screenshot(
     ctx.set_pixels_per_point(1.0);
     let mut app = MuslinApp::new(pattern_path, false);
     app.prepare_headless(width, height, mode, frame_select, headless_settings)?;
-    if let Some(camera) = camera {
+    if let Some(mut camera) = camera {
+        if let Some(preset) = headless_settings.camera_preset {
+            camera.apply_preset(preset);
+        }
+        if let Some(orthographic) = headless_settings.orthographic {
+            camera.orthographic = orthographic;
+        }
         app.set_camera(camera);
     }
     if let Some(px) = app.viewport_pixel_size(width, height) {
         app.prerender_viewport(&ctx, px)?;
+    }
+    if let Some(frames) = headless_settings.turntable_frames {
+        if frames > 0 {
+            let dir = headless_settings
+                .turntable_dir
+                .clone()
+                .unwrap_or_else(|| std::path::PathBuf::from("turntable"));
+            let prefix = headless_settings
+                .turntable_prefix
+                .as_deref()
+                .unwrap_or("frame");
+            let px = app
+                .viewport_pixel_size(width, height)
+                .unwrap_or([1400, 1400]);
+            let count = app.render_turntable_to_dir(&dir, frames, prefix, px)?;
+            println!(
+                "Wrote {count} turntable frames to {} ({} x {})",
+                dir.display(),
+                px[0],
+                px[1]
+            );
+        }
     }
     let raw_input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(

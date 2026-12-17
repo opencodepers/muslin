@@ -606,6 +606,48 @@ pub struct SimulationFrame {
     pub positions_m: Vec<Vec3>,
 }
 
+/// One seam line's particle chain stored for 3D inspection overlays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultSeamLine {
+    /// Piece identifier.
+    pub piece: String,
+    /// Seam line identifier on that piece.
+    pub seam: String,
+    /// Global particle indices along the seam.
+    pub particles: Vec<usize>,
+}
+
+/// Target of a resolved tack overlay.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ResultTackTarget {
+    /// Pin to one target particle.
+    Point {
+        /// Target particle index.
+        b: usize,
+    },
+    /// Pin to a line between two target particles.
+    Line {
+        /// First line particle index.
+        start: usize,
+        /// Second line particle index.
+        end: usize,
+    },
+}
+
+/// One resolved tack stored for 3D inspection overlays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultTack {
+    /// Tack identifier.
+    pub id: String,
+    /// Moving particle index.
+    pub a: usize,
+    /// Target particle or line.
+    pub target: ResultTackTarget,
+}
+
 /// Complete simulation output. This is also the file written by `--save-result`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -634,6 +676,15 @@ pub struct SimulationResult {
     /// Captured animation frames. Empty for `simulate`; populated by `simulate_with_frames`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub frames: Vec<SimulationFrame>,
+    /// Seam particle chains for 3D seam overlays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam_lines: Vec<ResultSeamLine>,
+    /// Pinned particle indices for 3D pin overlays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_particles: Vec<usize>,
+    /// Resolved tacks for 3D tack overlays.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tacks: Vec<ResultTack>,
 }
 
 impl SimulationResult {
@@ -723,6 +774,33 @@ impl SimulationResult {
             return Err(MuslinError::Simulation(
                 "result contains a non-finite pattern position".to_owned(),
             ));
+        }
+        for seam in &self.seam_lines {
+            if seam.particles.iter().any(|&index| index >= vertex_count) {
+                return Err(MuslinError::Simulation(
+                    "result seam line references a particle outside the particle range".to_owned(),
+                ));
+            }
+        }
+        if self
+            .pinned_particles
+            .iter()
+            .any(|&index| index >= vertex_count)
+        {
+            return Err(MuslinError::Simulation(
+                "result pinned particle index is outside the particle range".to_owned(),
+            ));
+        }
+        for tack in &self.tacks {
+            let target_ok = match tack.target {
+                ResultTackTarget::Point { b } => b < vertex_count,
+                ResultTackTarget::Line { start, end } => start < vertex_count && end < vertex_count,
+            };
+            if tack.a >= vertex_count || !target_ok {
+                return Err(MuslinError::Simulation(
+                    "result tack references a particle outside the particle range".to_owned(),
+                ));
+            }
         }
         for frame in &self.frames {
             if frame.positions_m.len() != vertex_count {
@@ -1404,6 +1482,30 @@ where
         })
         .collect::<Result<Vec<_>>>()?;
 
+    let seam_lines: Vec<ResultSeamLine> = topology
+        .seam_particles
+        .iter()
+        .map(|seam| ResultSeamLine {
+            piece: seam.piece.clone(),
+            seam: seam.seam.clone(),
+            particles: seam.particles.clone(),
+        })
+        .collect();
+    let tacks: Vec<ResultTack> = topology
+        .tack_pairs
+        .iter()
+        .enumerate()
+        .map(|(index, tack)| ResultTack {
+            id: format!("tack_{index}"),
+            a: tack.a,
+            target: match tack.target {
+                crate::mesh::TackTargetPair::Point(b) => ResultTackTarget::Point { b },
+                crate::mesh::TackTargetPair::Line(start, end) => {
+                    ResultTackTarget::Line { start, end }
+                }
+            },
+        })
+        .collect();
     let result = SimulationResult {
         schema_version: RESULT_SCHEMA_VERSION,
         muslin_version: VERSION.to_owned(),
@@ -1416,6 +1518,9 @@ where
         triangles,
         pattern_positions_mm: topology.pattern_positions_mm.clone(),
         frames: captured_frames,
+        seam_lines,
+        pinned_particles: topology.pinned_particles.clone(),
+        tacks,
     };
     result.validate()?;
     Ok((result, positions))
@@ -2914,5 +3019,46 @@ mod tests {
         );
         assert_eq!("pbd".parse::<SolverKind>().unwrap(), SolverKind::Pbd);
         assert_eq!("xpbd".parse::<SolverKind>().unwrap(), SolverKind::Xpbd);
+    }
+
+    #[test]
+    fn result_stores_overlay_geometry_and_validates_indices() {
+        let pattern =
+            crate::templates::create_pattern(crate::templates::TemplateKind::Tshirt, None);
+        let config = SimConfig {
+            avatar: true,
+            steps: 4,
+            spacing_mm: 60.0,
+            substeps: 1,
+            iterations: 2,
+            ..SimConfig::default()
+        };
+        let result = simulate(&pattern, &config).unwrap();
+        assert!(!result.seam_lines.is_empty());
+        assert!(result
+            .seam_lines
+            .iter()
+            .all(|seam| seam.particles.len() >= 2));
+        let mut bad = result.clone();
+        bad.seam_lines[0].particles.push(999_999);
+        assert!(bad.validate().is_err());
+        let mut bad_pin = result.clone();
+        bad_pin.pinned_particles.push(999_999);
+        assert!(bad_pin.validate().is_err());
+
+        let layered =
+            crate::templates::create_pattern(crate::templates::TemplateKind::Layered, None);
+        let layered_config = SimConfig {
+            steps: 2,
+            spacing_mm: 80.0,
+            substeps: 1,
+            iterations: 2,
+            ..SimConfig::default()
+        };
+        let layered_result = simulate(&layered, &layered_config).unwrap();
+        assert!(!layered_result.tacks.is_empty());
+        let mut bad_tack = layered_result.clone();
+        bad_tack.tacks[0].a = 999_999;
+        assert!(bad_tack.validate().is_err());
     }
 }

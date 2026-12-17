@@ -1,5 +1,5 @@
 # Package built muslin and muslin-editor binaries for Windows.
-# Usage: ./scripts/package-windows.ps1 -Tag v0.5.0 -Label windows-x86_64
+# Usage: ./scripts/package-windows.ps1 -Tag v0.6.0 -Label windows-x86_64
 # Run from the repository root after `cargo build --release --locked -p muslin-cli -p muslin-app`.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,

@@ -1,6 +1,6 @@
-# Muslin v0.4.0 specification
+# Muslin v0.6.0 specification
 
-Status: **implemented AI design workflow release**, 2026-12-17. Sections 1-10 describe the v0.1.0 foundation, section 11 describes the v0.2.0 additions, section 12 describes the v0.3.0 additions, and section 13 describes the v0.4.0 additions and amends earlier defaults where noted. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
+Status: **implemented 3D studio release**, 2026-12-17. Sections 1-10 describe the v0.1.0 foundation, section 11 describes the v0.2.0 additions, section 12 describes the v0.3.0 additions, section 13 describes the v0.4.0 additions, section 14 describes the v0.5.0 additions, and section 15 describes the v0.6.0 additions and amends earlier defaults where noted. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
 
 ## 1. Scope
 
@@ -534,3 +534,51 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - XPBD is evaluated with one compliance mapping and is not the default; regression hashes are deterministic on one machine/build, not across CPU architectures bit-for-bit.
 - The fast/tight scene is a stress test, not continuous collision detection.
 - Seam hints are hidden below 700 px canvas width; wind vector/gust frequency and arbitrary pressure piece lists remain CLI/MCP-only; glTF still has no materials or textures; macOS binaries are unsigned and unnotarised.
+
+
+## 15. v0.6.0 3D studio additions
+
+### 15.1 Fabric material previews
+
+- `FabricMaterial` in `muslin-render` maps each `FabricKind` to a base colour, roughness, sheen, specular, and procedural pattern id: 0 plain weave (cotton poplin), 1 denim twill, 2 knit rib, 3 wool, 4 leather grain, 5 organza weave, 6 neoprene matte, plus silk with its own sheen/specular. Patterns are generated in WGSL from pattern-space millimetre coordinates; no image files, normal-map PNGs, or external textures are loaded. The shader perturbs normals and shading analytically.
+- `RenderSettings.fabric` overrides the result's fabric for preview; `piece_fabrics` overrides per piece. CLI `--fabric`, editor `--fabric`, MCP `fabric`, and batch `fabric=...` accept the same fabric names (CLI clap values are hyphenated, with underscore aliases; editor/MCP accept both).
+- These are stylised procedural approximations, not scan-accurate textures or measured BRDFs. glTF/GLB export still has no materials or textures.
+
+### 15.2 Inspection overlays
+
+- `SimulationResult` (schema 1) gains optional `seam_lines` (`ResultSeamLine` with piece index, particle indices, and points), `pinned_particles`, and `tacks` (`ResultTack` with anchor/target particle indices and points); all are defaulted and skipped when empty. Validation checks particle and piece indices. `ClothFrame` carries the same overlay geometry.
+- Renderer overlays: selected piece highlight (shader tint plus outline), seam lines, pins, tacks, collision points, wireframe toggle, and a measurements readout. The app draws the readout with egui and the 2D canvas draws pin markers plus a readout; headless renders draw the readout with a built-in 5x7 bitmap font.
+- CLI `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N`; editor `--overlay` and `--selected-piece`; MCP `overlays` (array) and `selected_piece`; batch `overlay=...` and `selected_piece=...`. `--ui-demo studio-overlays` enables all overlays and the front camera for screenshots.
+- Overlays are render-only and are not exported to OBJ/glTF. Collision points are sampled from the final result.
+
+### 15.3 Camera controls
+
+- `CameraPreset::{Front, Back, Side, ThreeQuarter}` sets fixed yaw/pitch/distance/target framing. `Camera.orthographic` switches to an orthographic projection with an ortho scale derived from distance and FOV. `Camera::fit_to_bounds` fits the camera to the cloth bounds; `focus` targets a selected piece. Reset restores the default orbit.
+- App: 3D toolbar buttons (reset, fit, ortho, wireframe, avatar, floor) and Studio inspector controls. CLI: `--camera-preset`, `--ortho`, `--fit`; editor: `--camera-preset`, `--ortho`/`--perspective`, `--fit`; MCP: `camera_preset`, `orthographic`, `fit_to_garment`; batch: `camera_preset=...`, `ortho=true`, `fit=true`.
+- Presets are fixed bookmarks; user-saved camera bookmarks are not implemented. Fit uses the last simulation result's cloth bounds.
+
+### 15.4 Studio look and turntable
+
+- `LightingPreset::{Studio, Dusk, Neutral}` (analytic key/fill/rim plus ambient, no HDRI/IBL), `BackgroundStyle::{Studio, Neutral, Clean}`, and `FloorStyle::{Grid, Plain, None}`. A clean render uses `clean` background, `plain` or `none` floor, and no overlays.
+- Turntable rendering takes `N` frames (1..=240) around the garment at a fixed elevation and writes `PREFIX_000.png` ... deterministically. CLI `--turntable N --turntable-dir DIR --turntable-prefix PREFIX`; editor and MCP equivalents; batch `turntable=...`, `turntable_dir=...`, `turntable_prefix=...`. Output is a PNG frame sequence, not a video encoder.
+- App Studio inspector section exposes camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable frame count/render controls. The 3D toolbar has six Lucide icons (reset, fit, ortho, wireframe, avatar, floor); no glyphs or emoji.
+
+### 15.5 CLI, MCP, and editor parity
+
+- `muslin render-3d` adds `--camera-preset`, `--ortho`, `--fit`, `--lighting`, `--background`, `--floor-style`, `--fabric`, `--overlay`, `--selected-piece`, `--turntable`, `--turntable-dir`, `--turntable-prefix`.
+- `muslin-editor` adds `--camera-preset`, `--ortho`/`--perspective`, `--fit`, `--lighting`, `--background`, `--floor-style`, `--overlay`, `--selected-piece`, `--turntable`, `--turntable-dir`, `--turntable-prefix`, and `--ui-demo studio|studio-overlays`.
+- MCP `render_viewport` adds `camera_preset`, `orthographic`, `fit_to_garment`, `lighting`, `background`, `floor_style`, `fabric`, `overlays`, `selected_piece`, `turntable_frames`, `turntable_dir`, `turntable_prefix`. Tool count stays 21.
+- `RenderSettings` is now `Clone` (not `Copy`). Pattern and result schemas remain version 1; older files still load.
+
+### 15.6 Performance
+
+- Release-profile wall times for single renders, overlay renders, turntable frames, headless editor simulation-while-viewing, and simulation-only runs are recorded in [PERFORMANCE.md](PERFORMANCE.md) with the machine named. No FPS value is derived and no hardware GPU or windowed frame-rate claim is made.
+
+### 15.7 Known limitations (v0.6.0)
+
+- Windowed pointer/modal interaction and live camera dragging were not manually tested on a display; headless screenshots and Rust tests verify real UI state and settings/camera mapping.
+- Materials are procedural shader approximations; no HDRI/image-based lighting, no external texture assets, and glTF/GLB export still has no materials or textures.
+- Camera presets are fixed bookmarks; no user-saved bookmarks. Fit uses the last simulation result's cloth bounds.
+- Turntable output is a PNG frame sequence, not a video/GIF encoder.
+- Overlays are render-only and not exported; collision points are sampled from the final result.
+- Performance numbers are from one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made. macOS binaries are unsigned and unnotarised.

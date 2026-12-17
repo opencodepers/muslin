@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.5.0");
+    assert_eq!(version.trim(), "muslin 0.6.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.5.0");
+    assert_eq!(summary["muslin_version"], "0.6.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.5.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.6.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.5.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.6.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,7 +406,7 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.5.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.6.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "0.5.0");
+    assert_eq!(report["muslin_version"], "0.6.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 0.5.0 cloth mesh"));
+        .starts_with("# Muslin 0.6.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1444,7 +1444,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "0.5.0");
+    assert_eq!(report["muslin_version"], "0.6.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -1454,5 +1454,121 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
         report["scenes"][0]["run_hashes"][1]
     );
     assert_eq!(report["scenes"][0]["hash"].as_str().unwrap().len(), 16);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v06_studio_render_options_and_turntable_work() {
+    let dir = temp_dir("v06studio");
+    run_ok(&dir, &["new", "tshirt.muslin", "--template", "tshirt"]);
+    run_ok(
+        &dir,
+        &[
+            "simulate",
+            "tshirt.muslin",
+            "--avatar",
+            "--steps",
+            "8",
+            "--spacing",
+            "55",
+            "--substeps",
+            "1",
+            "--iterations",
+            "4",
+            "--save-result",
+            "result.json",
+        ],
+    );
+    let output = run_in(
+        &dir,
+        &[
+            "render-3d",
+            "result.json",
+            "--png",
+            "studio.png",
+            "--width",
+            "240",
+            "--height",
+            "300",
+            "--camera-preset",
+            "front",
+            "--ortho",
+            "--fit",
+            "--lighting",
+            "dusk",
+            "--background",
+            "clean",
+            "--floor-style",
+            "plain",
+            "--fabric",
+            "denim",
+            "--overlay",
+            "all",
+            "--selected-piece",
+            "0",
+        ],
+    );
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("Rendered PNG: studio.png"), "{stdout}");
+        let png = fs::read(dir.join("studio.png")).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() > 2000);
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("no graphics adapter") || stderr.contains("creating wgpu renderer"),
+            "render-3d studio failed unexpectedly: {stderr}"
+        );
+    }
+    let output = run_in(
+        &dir,
+        &[
+            "render-3d",
+            "result.json",
+            "--png",
+            "first.png",
+            "--width",
+            "160",
+            "--height",
+            "200",
+            "--turntable",
+            "3",
+            "--turntable-dir",
+            "frames",
+            "--turntable-prefix",
+            "turn",
+        ],
+    );
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("3 turntable frames"), "{stdout}");
+        for index in 0..3 {
+            let path = dir.join(format!("frames/turn_{index:03}.png"));
+            assert!(path.exists(), "missing {}", path.display());
+        }
+        assert!(dir.join("first.png").exists());
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("no graphics adapter") || stderr.contains("creating wgpu renderer"),
+            "render-3d turntable failed unexpectedly: {stderr}"
+        );
+    }
+    let err = run_err(
+        &dir,
+        &[
+            "render-3d",
+            "result.json",
+            "--png",
+            "bad.png",
+            "--camera-preset",
+            "nope",
+        ],
+    );
+    assert!(
+        err.contains("camera-preset") || err.contains("invalid value"),
+        "{err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

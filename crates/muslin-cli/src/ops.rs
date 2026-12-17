@@ -393,6 +393,58 @@ pub fn render_3d_result_file(
     })
 }
 
+/// Metrics from rendering a turntable sequence.
+#[derive(Clone, Debug)]
+pub struct TurntableOutcome {
+    /// Number of frames written.
+    pub frames: usize,
+    /// Output directory.
+    pub dir: PathBuf,
+    /// Total bytes written across all frames.
+    pub bytes: u64,
+    /// Graphics adapter used for the render.
+    pub adapter: String,
+}
+
+/// Load a saved result and render a turntable sequence to numbered PNG frames.
+/// Also writes frame 0 to `png` when provided.
+pub fn render_3d_turntable_file(
+    input: &Path,
+    png: Option<&Path>,
+    dir: &Path,
+    prefix: &str,
+    frames: u32,
+    settings: &muslin_render::RenderSettings,
+) -> Result<TurntableOutcome> {
+    let result = SimulationResult::load(input)
+        .with_context(|| format!("loading simulation result {}", input.display()))?;
+    let renderer = muslin_render::ViewportRenderer::new()
+        .map_err(|err| anyhow::anyhow!("creating wgpu renderer: {err}"))?;
+    let adapter = renderer.adapter_description();
+    let written = renderer
+        .render_turntable_to_dir(&result, None, settings, dir, frames, prefix)
+        .map_err(|err| anyhow::anyhow!("rendering turntable: {err}"))?;
+    if let Some(png) = png {
+        if let Some((first, _)) = written.first() {
+            if let Some(parent) = png.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .with_context(|| format!("creating directory {}", parent.display()))?;
+                }
+            }
+            fs::copy(first, png)
+                .with_context(|| format!("copying {} to {}", first.display(), png.display()))?;
+        }
+    }
+    let bytes = written.iter().map(|(_, bytes)| *bytes).sum();
+    Ok(TurntableOutcome {
+        frames: written.len(),
+        dir: dir.to_path_buf(),
+        bytes,
+        adapter,
+    })
+}
+
 /// Load a design draft from exactly one of prompt, spec JSON, or sketch file.
 pub fn load_design_draft(
     prompt: Option<&str>,

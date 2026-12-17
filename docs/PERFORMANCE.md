@@ -2,6 +2,86 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v0.6.0 measurements (2026-12-17)
+
+### Machine and build
+
+- **Date:** 2026-12-17
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 4 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor (`/proc/cpuinfo` model name)
+- **RAM:** 7.8 GiB total (`MemTotal` 8,126,620 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0f 2026-11-05)
+- **Build:** release profile (`cargo build --release --offline`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none; app UI renders use the headless `--screenshot` path
+
+### Workloads and commands
+
+```sh
+# Single 3D studio render, default settings (denim, studio lighting, grid floor, no overlays)
+./target/release/muslin render-3d /tmp/v06/result.json --png /tmp/v06/perf-render.png \
+  --width 1400 --height 1400
+
+# Same result with every inspection overlay and piece 0 selected
+./target/release/muslin render-3d /tmp/v06/result.json --png /tmp/v06/perf-overlay.png \
+  --width 900 --height 900 --overlay all --selected-piece 0
+
+# Turntable: 12 frames around the garment at 700 x 700
+./target/release/muslin render-3d /tmp/v06/result.json --png /tmp/v06/perf-turn.png \
+  --width 700 --height 700 --turntable 12 --turntable-dir /tmp/v06/perf-turn
+
+# Simulation-while-viewing: headless editor screenshot, 30 steps vs 1 step
+./target/release/muslin-editor --screenshot /tmp/v06/perf-editor.png --mode studio \
+  --width 1600 --height 1000 --steps 30 --fabric denim --pattern /tmp/v06/tshirt.muslin
+./target/release/muslin-editor --screenshot /tmp/v06/perf-editor1.png --mode studio \
+  --width 1600 --height 1000 --steps 1 --fabric denim --pattern /tmp/v06/tshirt.muslin
+
+# Simulation only, for comparison
+./target/release/muslin simulate /tmp/v06/tshirt.muslin --avatar --steps 120 \
+  --spacing 30 --iterations 10 --fabric denim --save-result /tmp/v06/perf-result.json
+```
+
+The result file `/tmp/v06/result.json` is the denim T-shirt on the avatar (`examples/tshirt.muslin`, 120 steps, 30 mm spacing, 10 iterations, 1410 particles, 2518 triangles). Each workload ran three times sequentially in the same VM session; wall time is measured around the whole process and includes startup, simulation where applicable, rendering, and PNG encoding. No CPU pinning was used.
+
+### Results (release profile, llvmpipe)
+
+| Workload | Runs (ms) | Median (ms) | Notes |
+| --- | --- | ---: | --- |
+| `render-3d` 1400 x 1400, default studio look, no overlays | 145.9, 162.3, 112.2 | 145.9 | 1.96 MB PNG; includes process startup and PNG encode |
+| `render-3d` 900 x 900, all overlays, selected piece 0 | 118.6, 111.7, 118.4 | 118.4 | selection, seams, pins, tacks, collision, wireframe, measurements |
+| `render-3d` turntable, 12 frames at 700 x 700 | 360.6, 296.1, 303.9 | 303.9 | 303.9 ms total, about 25.3 ms per frame including startup amortised |
+| `muslin-editor --screenshot` studio 1600 x 1000, 30 steps | 403.2, 386.2, 387.1 | 387.1 | simulation + viewport + egui UI + PNG encode |
+| `muslin-editor --screenshot` studio 1600 x 1000, 1 step | 175.5, 159.4, 182.9 | 175.5 | startup + UI + viewport baseline |
+| `simulate` 120 steps, 30 mm, 10 iterations, denim, avatar | 616.0, 585.9, 643.5 | 616.0 | solver + result JSON only |
+
+- The 30-step editor run took 387.1 ms median versus 175.5 ms for the 1-step baseline, so the extra 29 simulation steps plus the final frame capture added about 211.6 ms in this headless run. This is a wall-time comparison, not a frame-rate measurement.
+- The overlay render is smaller (900 x 900 vs 1400 x 1400) and still took 118.4 ms median; the overlay line pipeline and readout are included in that number.
+- No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU.
+
+### Showcase images generated for v0.6.0
+
+All images were produced with the release binaries on llvmpipe; none was edited or composited. Material previews and turntable frames come from `muslin render-3d` on the denim T-shirt result; the panel image comes from `muslin-editor --screenshot`.
+
+| Asset | Size (bytes) | Dimensions | Command summary |
+| --- | ---: | --- | --- |
+| `assets/showcase/studio-material-denim.png` | 83,590 | 320 x 320 | `render-3d ... --camera-preset three-quarter --distance 2.1 --target-y 1.15 --lighting studio --background clean --floor-style plain --fabric denim` |
+| `assets/showcase/studio-material-knit-jersey.png` | 85,428 | 320 x 320 | same, `--fabric knit-jersey` |
+| `assets/showcase/studio-material-leather.png` | 93,384 | 320 x 320 | same, `--fabric leather` |
+| `assets/showcase/studio-material-wool.png` | 91,332 | 320 x 320 | same, `--fabric wool` |
+| `assets/showcase/studio-material-silk.png` | 65,017 | 320 x 320 | same, `--fabric silk` |
+| `assets/showcase/studio-clean-render.png` | 87,796 | 450 x 450 | `render-3d ... --camera-preset three-quarter --lighting studio --background clean --floor-style plain --fabric denim` |
+| `assets/showcase/studio-overlays.png` | 138,469 | 450 x 450 | `render-3d ... --camera-preset front --lighting studio --background studio --floor-style grid --fabric denim --overlay all --selected-piece 0` |
+| `assets/showcase/studio-turntable-000.png` ... `-003.png` | 76,581; 62,572; 70,288; 78,516 | 320 x 320 | `render-3d ... --camera-preset three-quarter --lighting studio --background neutral --floor-style grid --fabric denim --turntable 4 --turntable-dir ... --turntable-prefix studio-turntable` |
+| `assets/showcase/studio-panel.png` | 452,942 | 1200 x 750 | `muslin-editor --pattern examples/tshirt.muslin --mode studio --ui-demo studio --overlay all --selected-piece 0 --camera-preset front --steps 30 --fabric denim --width 1200 --height 750 --screenshot ...` |
+
+### What this does not measure
+
+- Windowed frame rate, hardware GPU rendering, live pointer dragging, or manual clicks; the cloud VM has no display server. UI state and controls are covered by Rust tests and headless screenshots, not a live desktop session.
+- Memory use, isolated startup time, or garments larger than the shipped examples.
+- Cross-machine or cross-architecture performance; all numbers are from the named VM and build only.
+- Any speedup over v0.5.0; workloads differ, and no speedup is claimed.
+
 ## v0.5.0 measurements (2026-12-17)
 
 ### Machine and build

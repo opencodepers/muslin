@@ -121,6 +121,18 @@ pub struct TackPair {
     pub target: TackTargetPair,
 }
 
+/// Particle chain for one seam line, used by 3D inspection overlays.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamParticleChain {
+    /// Piece identifier.
+    pub piece: String,
+    /// Seam line identifier on that piece.
+    pub seam: String,
+    /// Global particle indices along the seam, in seam direction.
+    pub particles: Vec<usize>,
+}
+
 /// Cloth topology built from a pattern. Positions are still in pattern space.
 #[derive(Clone, Debug)]
 pub struct ClothTopology {
@@ -144,6 +156,8 @@ pub struct ClothTopology {
     pub pinned_particles: Vec<usize>,
     /// Per-relation sewing report.
     pub sewing_reports: Vec<SewingMeshReport>,
+    /// Particle chains for every seam line, used for 3D seam overlays.
+    pub seam_particles: Vec<SeamParticleChain>,
     /// Total flattened pattern area in square metres.
     pub total_area_m2: f64,
     /// Layer order of each particle, copied from its piece.
@@ -436,6 +450,21 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         tack_pairs.push(TackPair { a, target });
     }
 
+    let mut seam_particles = Vec::new();
+    for (piece_index, piece) in pattern.pieces.iter().enumerate() {
+        let offset = particle_offsets[piece_index];
+        let built = &built_pieces[piece_index];
+        for seam in &piece.seam_lines {
+            if let Some(local) = built.seam_boundary_indices.get(&seam.id) {
+                seam_particles.push(SeamParticleChain {
+                    piece: piece.id.clone(),
+                    seam: seam.id.clone(),
+                    particles: local.iter().map(|&index| offset + index).collect(),
+                });
+            }
+        }
+    }
+
     Ok(ClothTopology {
         pattern_name: pattern.name.clone(),
         pieces,
@@ -447,6 +476,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         stitch_pairs,
         pinned_particles,
         sewing_reports,
+        seam_particles,
         total_area_m2,
         layer_of_particle,
         shear_edges,

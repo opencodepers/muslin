@@ -10,7 +10,7 @@ use eframe::egui;
 use muslin_core::{
     AvatarMeasurements, BodyPose, BodySize, FabricKind, PoseBlend, PressureMode, SolverKind,
 };
-use muslin_render::Camera;
+use muslin_render::{BackgroundStyle, Camera, CameraPreset, FloorStyle, LightingPreset};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -258,6 +258,72 @@ fn parse_args() -> Result<Args, String> {
             "--ui-demo" => {
                 args.headless.ui_demo = Some(next("--ui-demo")?);
             }
+            "--camera-preset" => {
+                let value = next("--camera-preset")?;
+                args.headless.camera_preset = Some(
+                    value
+                        .parse::<CameraPreset>()
+                        .map_err(|err| format!("--camera-preset: {err}"))?,
+                );
+            }
+            "--ortho" => args.headless.orthographic = Some(true),
+            "--perspective" => args.headless.orthographic = Some(false),
+            "--fit" => args.headless.fit_to_garment = Some(true),
+            "--lighting" => {
+                let value = next("--lighting")?;
+                args.headless.lighting = Some(
+                    value
+                        .parse::<LightingPreset>()
+                        .map_err(|err| format!("--lighting: {err}"))?,
+                );
+            }
+            "--background" => {
+                let value = next("--background")?;
+                args.headless.background = Some(
+                    value
+                        .parse::<BackgroundStyle>()
+                        .map_err(|err| format!("--background: {err}"))?,
+                );
+            }
+            "--floor-style" => {
+                let value = next("--floor-style")?;
+                args.headless.floor_style = Some(
+                    value
+                        .parse::<FloorStyle>()
+                        .map_err(|err| format!("--floor-style: {err}"))?,
+                );
+            }
+            "--overlay" => {
+                let value = next("--overlay")?;
+                args.headless.overlays = Some(
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+            "--selected-piece" => {
+                args.headless.selected_piece = Some(
+                    next("--selected-piece")?
+                        .parse()
+                        .map_err(|_| "--selected-piece must be an index".to_owned())?,
+                );
+            }
+            "--turntable" => {
+                args.headless.turntable_frames = Some(
+                    next("--turntable")?
+                        .parse()
+                        .map_err(|_| "--turntable must be a frame count".to_owned())?,
+                );
+            }
+            "--turntable-dir" => {
+                args.headless.turntable_dir = Some(PathBuf::from(next("--turntable-dir")?));
+            }
+            "--turntable-prefix" => {
+                args.headless.turntable_prefix = Some(next("--turntable-prefix")?);
+            }
             "--steps" => {
                 args.headless.steps = Some(
                     next("--steps")?
@@ -287,7 +353,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo sewing|measurements|export-dialog|tack-drag|pleat-drag]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit] [--lighting studio|dusk|neutral] [--background studio|neutral|clean] [--floor-style grid|plain|none]\n      [--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none] [--selected-piece N] [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed)."
                 );
                 std::process::exit(0);
