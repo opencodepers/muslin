@@ -25,7 +25,7 @@ jobs:
           test -n "$url"
           curl -fsSL "$url" -o /tmp/muslin-v020.tar.gz
           tar -xzf /tmp/muslin-v020.tar.gz -C .
-          rm -f .github/workflows/sync-v0.2.0.yml
+          git checkout HEAD -- .github/workflows
       - name: Commit and push
         shell: bash
         run: |
