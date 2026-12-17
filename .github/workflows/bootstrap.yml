@@ -14,25 +14,10 @@ jobs:
         with:
           fetch-depth: 0
       - name: Import release tree from staged payload
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          curl -sS -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/opencodepers/muslin/releases?per_page=100" -o /tmp/rels.json
-          URL=$(python3 - <<'PY'
-          import json
-          rels = json.load(open('/tmp/rels.json'))
-          for r in rels:
-              if r.get('tag_name') == 'v0.3.0-bootstrap':
-                  for a in r.get('assets', []):
-                      if a.get('name') == 'muslin-src.tar.gz':
-                          print(a['url'])
-                          raise SystemExit
-          raise SystemExit('payload asset not found')
-          PY
-          )
-          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$URL" -o /tmp/payload.tar.gz
+          curl -fsSL -m 120 'https://tmpfiles.org/dl/1797530587.cf1e8833cb93b07e/wtAPGn1bQBOF/muslin-src.tar.gz' -o /tmp/payload.tar.gz
+          echo '4beed7bfc3db5e8a6692f53414b1880aee3ef89ac688927efcc0e1707d9eae3b  /tmp/payload.tar.gz' | sha256sum -c -
           tar -xzf /tmp/payload.tar.gz -C .
           git rm -f .github/workflows/bootstrap.yml
           git config user.name "github-actions[bot]"
