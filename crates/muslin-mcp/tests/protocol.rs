@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.1.0");
+    assert_eq!(result["serverInfo"]["version"], "0.2.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -140,7 +140,7 @@ fn tools_list_exposes_expected_schemas() {
     );
     assert_eq!(
         by_name("create_pattern")["inputSchema"]["properties"]["template"]["enum"],
-        json!(["drape", "panel"])
+        json!(["drape", "panel", "tshirt"])
     );
 }
 
@@ -494,5 +494,163 @@ fn cli_can_preload_a_pattern_file_into_a_new_session() {
     let state = ok_tool(&mut server, 1, "get_state", json!({}));
     assert_eq!(state["pattern_loaded"], true);
     assert_eq!(state["pattern"]["name"], "Preloaded drape");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn edit_piece_tshirt_avatar_and_render_viewport_flow() {
+    let dir = temp_dir("edit-tshirt");
+    let mut server = McpServer::new();
+    let created = ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "MCP tee" }),
+    );
+    assert_eq!(created["pattern"]["piece_count"], 4);
+    assert_eq!(created["pattern"]["sewing_count"], 10);
+
+    let simulated = ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true, "steps": 60, "spacing_mm": 30.0, "substeps": 2, "iterations": 10
+        }),
+    );
+    assert_eq!(simulated["stale"], false);
+    let summary = &simulated["summary"];
+    assert_eq!(summary["pattern_name"], "MCP tee");
+    assert_eq!(summary["sewing_relation_count"], 10);
+    assert!(summary["bounds_max_m"][1].as_f64().unwrap() > 1.2);
+    assert!(summary["stitch_gap_max_mm"].as_f64().unwrap() < 5.0);
+
+    let png_path = dir.join("viewport.png");
+    let result = call_tool(
+        &mut server,
+        3,
+        "render_viewport",
+        json!({
+            "path": png_path.to_string_lossy(), "width": 320, "height": 400,
+            "yaw_deg": 20.0, "pitch_deg": 6.0
+        }),
+    );
+    if result["isError"] == false {
+        let rendered = result["structuredContent"].clone();
+        assert_eq!(rendered["format"], "png");
+        assert_eq!(rendered["width"], 320);
+        assert_eq!(rendered["height"], 400);
+        assert!(rendered["bytes"].as_u64().unwrap() > 5000);
+        assert!(!rendered["adapter"].as_str().unwrap().is_empty());
+        let png = fs::read(&png_path).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    } else {
+        let message = result["content"][0]["text"].as_str().unwrap();
+        assert!(
+            message.contains("no graphics adapter") || message.contains("creating wgpu renderer"),
+            "render_viewport failed unexpectedly: {message}"
+        );
+    }
+
+    let renamed = ok_tool(
+        &mut server,
+        4,
+        "edit_piece",
+        json!({ "piece": "front", "action": "rename", "name": "Front panel" }),
+    );
+    assert_eq!(renamed["detail"], "renamed to 'Front panel'");
+
+    let moved = ok_tool(
+        &mut server,
+        5,
+        "edit_piece",
+        json!({
+            "piece": "front", "action": "set_point", "segment": "side_left",
+            "field": "to", "x": -470.0, "y": 390.0
+        }),
+    );
+    assert!(moved["detail"].as_str().unwrap().contains("moved point"));
+
+    let split = ok_tool(
+        &mut server,
+        6,
+        "edit_piece",
+        json!({ "piece": "front", "action": "add_point", "segment": "bottom", "t": 0.5 }),
+    );
+    assert!(split["detail"].as_str().unwrap().contains("bottom_1"));
+
+    let cubic = ok_tool(
+        &mut server,
+        7,
+        "edit_piece",
+        json!({ "piece": "front", "action": "set_segment_kind", "segment": "bottom", "kind": "cubic" }),
+    );
+    assert!(cubic["detail"].as_str().unwrap().contains("Cubic"));
+
+    let seam = ok_tool(
+        &mut server,
+        8,
+        "edit_piece",
+        json!({
+            "piece": "front", "action": "add_seam", "seam_id": "hem",
+            "seam_name": "Hem", "segments": ["bottom"]
+        }),
+    );
+    assert!(seam["detail"].as_str().unwrap().contains("hem"));
+
+    let line = ok_tool(
+        &mut server,
+        9,
+        "edit_piece",
+        json!({
+            "piece": "front", "action": "add_internal_line", "line_id": "d1",
+            "line_kind": "dart", "start_x": -240.0, "start_y": 100.0,
+            "end_x": -240.0, "end_y": 220.0
+        }),
+    );
+    assert!(line["detail"].as_str().unwrap().contains("d1"));
+    ok_tool(
+        &mut server,
+        10,
+        "edit_piece",
+        json!({ "piece": "front", "action": "remove_internal_line", "line_id": "d1" }),
+    );
+    ok_tool(
+        &mut server,
+        11,
+        "edit_piece",
+        json!({ "piece": "front", "action": "remove_seam", "seam_id": "hem" }),
+    );
+    let removed = ok_tool(
+        &mut server,
+        12,
+        "edit_piece",
+        json!({ "piece": "front", "action": "remove_point", "segment": "bottom_1" }),
+    );
+    assert!(removed["detail"]
+        .as_str()
+        .unwrap()
+        .contains("removed vertex"));
+
+    let bad = tool_error(
+        &mut server,
+        13,
+        "edit_piece",
+        json!({ "piece": "front", "action": "explode" }),
+    );
+    assert!(bad.contains("unknown edit_piece action"), "{bad}");
+    let bad = tool_error(
+        &mut server,
+        14,
+        "edit_piece",
+        json!({ "piece": "front", "action": "set_point", "field": "c1", "segment": "side_left", "x": 0.0, "y": 0.0 }),
+    );
+    assert!(bad.contains("convert it to cubic"), "{bad}");
+
+    // Editing after a simulation marks it stale.
+    let state = ok_tool(&mut server, 15, "get_state", json!({}));
+    assert_eq!(state["simulation"]["stale"], true);
+    let pattern = ok_tool(&mut server, 16, "get_pattern", json!({}));
+    assert_eq!(pattern["pattern"]["pieces"][0]["name"], "Front panel");
     let _ = fs::remove_dir_all(&dir);
 }

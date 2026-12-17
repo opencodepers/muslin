@@ -6,6 +6,46 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 Nothing yet. See [ROADMAP.md](ROADMAP.md) for planned releases.
 
+## [0.2.0] - 2026-12-17
+
+First desktop release: native Rust + wgpu editor, avatar cloth simulation, T-shirt example, headless 3D rendering, and extended CLI/MCP tools.
+
+### Added
+
+- `muslin-editor` desktop app (`muslin-app` crate) built with `eframe`/`egui` 0.31.1 and wgpu 24: dark Meridian v1.1 studio UI, bundled Inter and JetBrains Mono fonts, and Lucide icons parsed from inline SVG (no glyph or emoji icons).
+- 2D pattern view: draw and edit pieces, line and cubic Bezier outlines, seam lines, darts, grain lines, and internal guide lines; select and drag points, add/remove points, convert segments, zoom/pan, undo/redo, add rectangular pieces, and add sewing relations.
+- 3D viewport (`muslin-render` crate): avatar mannequin, cloth mesh, PBR-ish fabric shading, studio floor and grid, orbit camera, and offscreen RGBA8 rendering with PNG readback.
+- Worker-thread simulation in the app with progress frames, cancellation, and timeline playback (play/pause, frame step, scrub).
+- Avatar mannequin and body collision in `muslin-core` (`avatar` module, `SimConfig::avatar`), torso wrap, arm placement, and 5 mm inflated collision body.
+- Built-in `tshirt` template: four pieces (`front`, `back`, `sleeve_right`, `sleeve_left`) and ten sewing relations; the app opens with it and simulates it on the avatar automatically. Added `examples/tshirt.muslin`.
+- Pattern editing API in `muslin-core::edit` and CLI commands `add-piece`, `rename-piece`, `set-point`, `add-point`, `remove-point`, `set-segment`, `add-seam`, `add-internal-line`, and `add-sewing`.
+- CLI `new --template tshirt`, `simulate --avatar`, and `render-3d` (headless wgpu PNG with camera and avatar/floor toggles).
+- MCP tools `edit_piece` and `render_viewport`; `create_pattern` accepts `tshirt`; `run_simulation` accepts `avatar`. The server now exposes 12 tools.
+- Simulation frames for timeline playback (`simulate_with_frames`).
+- Headless app screenshot path (`muslin-editor --screenshot ... --mode studio|3d|2d`) that runs the real UI through offscreen `egui_wgpu` rendering without a display server.
+- Real showcase images in `assets/showcase/`: `editor-studio.png`, `editor-3d.png`, `editor-2d.png`, `tshirt-avatar.png`, `tshirt-side.png`.
+- Tests for the new CLI commands, avatar simulation, `edit_piece`, `render_viewport`, and T-shirt workflow.
+- Meridian v1.1 brand reconciliation in `docs/BRAND.md` and `crates/muslin-app/src/theme.rs`.
+- CI installs Mesa lavapipe on Ubuntu and runs a headless 3D render and screenshot smoke test; release workflow builds and packages both `muslin` and `muslin-editor`.
+
+### Changed
+
+- Workspace version is 0.2.0; workspace members are `muslin-core`, `muslin-mcp`, `muslin-cli`, `muslin-render`, and `muslin-app`.
+- `set_outline_point` now keeps a closed outline valid when its closing vertex is moved.
+- SVG preview footer now reads `HEADLESS RENDER / v<version>` instead of `NO GUI IN v0.1.0`.
+- Release archives now include `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and `examples/tshirt.muslin`.
+- README and docs updated for the desktop app, avatar, T-shirt, new CLI/MCP tools, and measured v0.2.0 performance.
+
+### Known limitations
+
+- The windowed app was verified through its headless screenshot path on software Vulkan (llvmpipe); live window interaction was not manually tested on a display in the cloud VM.
+- No self-collision, layering, wind, pressure, calibrated fabric presets, body sizes/poses, tacks, or pleats.
+- Internal lines, darts, and grain lines are editable and drawn but do not cut cloth or drive the solver.
+- T-shirt max stretch error is 65.968% on short sleeve-cap edges (mean 0.938%); see `docs/DECISIONS.md` D-22.
+- CLI lacks `remove-seam`, `remove-internal-line`, and piece deletion; batch lacks `avatar` and `render3d`.
+- No retopology, UV unwrap, FBX/glTF, or AI workflow.
+- macOS release binaries are not signed or notarised.
+
 ## [0.1.0] - 2026-12-17
 
 First public release: a headless foundation. There is no GUI in this version.
@@ -43,5 +83,6 @@ First public release: a headless foundation. There is no GUI in this version.
 - Solver is PBD with distance constraints, not a validated engineering cloth model.
 - Cross-platform determinism is tested behaviorally, not as bit-identical floating-point output across CPU architectures.
 
-[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/opencodepers/muslin/releases/tag/v0.2.0
 [0.1.0]: https://github.com/opencodepers/muslin/releases/tag/v0.1.0

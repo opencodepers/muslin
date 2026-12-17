@@ -1,14 +1,41 @@
 # Muslin examples
 
-These files work with the v0.1.0 binary. Run commands from the repository root.
+These files work with the v0.2.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
 
 | File | What it is |
 | --- | --- |
+| `tshirt.muslin` | Four-piece T-shirt (front, back, two sleeves) with ten sewing relations. Simulate with `--avatar` to drape it on the mannequin. |
 | `two-panel-drape.muslin` | Two 300 x 500 mm panels sewn along a centre seam. Both top edges are pinned; gravity makes the sewn sheet hang, fold, and pool on the ground. |
 | `single-panel.muslin` | One 300 x 400 mm rectangular panel pinned along its top edge. |
 | `batch.muslin-script` | A full batch: open, simulate, export OBJ, render SVG, print status. |
 | `mcp-client-config.json` | Template for an MCP client that starts `muslin mcp --load ...`. Replace the absolute paths. |
 | `quickstart.sh` | Shell script that runs the basic create, simulate, export, and render flow into `examples/out/quickstart/`. |
+
+## Open the T-shirt in the desktop app
+
+```sh
+cargo build --release --locked -p muslin-app
+./target/release/muslin-editor examples/tshirt.muslin
+```
+
+The app opens with the T-shirt on the avatar and runs the simulation in a worker thread. Headless screenshot (no display server needed):
+
+```sh
+./target/release/muslin-editor --screenshot tshirt-editor.png --width 1600 --height 1000 --mode studio
+```
+
+## Simulate and render the T-shirt from the CLI
+
+```sh
+cargo build --release --locked -p muslin-cli
+./target/release/muslin simulate examples/tshirt.muslin --avatar \
+  --steps 240 --spacing 25 --iterations 12 \
+  --save-result examples/out/tshirt.sim.json --obj examples/out/tshirt.obj
+./target/release/muslin render-3d examples/out/tshirt.sim.json \
+  --png examples/out/tshirt.png --width 1200 --height 1500 --yaw 24 --pitch 7 --distance 3.55
+```
+
+`render-3d` needs a Vulkan-capable adapter. On Linux without a GPU, install `mesa-vulkan-drivers` and `libvulkan1` (lavapipe). The command works without a display server.
 
 ## Run the batch example
 
@@ -19,7 +46,7 @@ cargo build --release --locked -p muslin-cli
 
 Outputs are written to `examples/out/` (ignored by git):
 
-- `drape.sim.json` - full simulation result, accepted by `muslin export` and `muslin render`
+- `drape.sim.json` - full simulation result, accepted by `muslin export`, `muslin render`, and `muslin render-3d`
 - `drape.summary.json` - metrics, sewing stats, output paths, and local wall-clock timings
 - `drape.obj` and `drape-export.obj` - the same cloth mesh exported directly and from the saved result
 - `drape.svg` and `drape-render.svg` - the same software SVG preview rendered directly and from the saved result
@@ -37,12 +64,29 @@ muslin render out.sim.json --svg out-render.svg --width 1200 --height 800
 
 `--steps`, `--spacing`, and the other numeric options are optional; the values above are the defaults.
 
+## Edit a pattern from the CLI
+
+```sh
+muslin new edited.muslin --template tshirt
+muslin add-piece edited.muslin --id pocket --width 120 --height 140 --x=-600 --y 0
+muslin set-point edited.muslin --piece pocket --segment right --field to --x=-580 --y 140
+muslin add-point edited.muslin --piece pocket --segment bottom --t 0.5
+muslin set-segment edited.muslin --piece pocket --segment top --kind cubic
+muslin add-internal-line edited.muslin --piece pocket --id dart1 --kind dart \
+  --x1=-540 --y1 20 --x2=-540 --y2 120
+muslin add-seam edited.muslin --piece pocket --id top2 --segment top
+muslin add-sewing edited.muslin --id pocket-sew --piece-a pocket --seam-a top2 \
+  --piece-b front --seam-b side_left --reverse-b
+```
+
+Negative numeric values use the `--flag=-value` form. See [docs/CLI.md](../docs/CLI.md) for all commands.
+
 ## Try the MCP server
 
 Start the server over stdio (do not expect a banner on stdout):
 
 ```sh
-./target/release/muslin mcp --load examples/two-panel-drape.muslin
+./target/release/muslin mcp --load examples/tshirt.muslin
 ```
 
 Point an MCP client at the absolute path of the binary and pass `["mcp", "--load", "<pattern>"]`.

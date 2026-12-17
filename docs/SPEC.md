@@ -1,18 +1,20 @@
-# Muslin v0.1.0 specification
+# Muslin v0.2.0 specification
 
-Status: **implemented foundation release**, 2026-12-17. This document describes what v0.1.0 does, not what future versions may do. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
+Status: **implemented desktop release**, 2026-12-17. Sections 1-10 describe the v0.1.0 foundation and remain accurate for the core, CLI, and MCP contracts unless amended below. Section 11 describes the v0.2.0 additions: desktop app, renderer, avatar, T-shirt template, pattern editing, and extended CLI/MCP tools. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
 
 ## 1. Scope
 
-v0.1.0 is a headless toolkit for garment-pattern data and cloth draping. It ships three crates:
+v0.1.0 shipped a headless toolkit for garment-pattern data and cloth draping. v0.2.0 adds two crates (`muslin-render` and `muslin-app`) and keeps the original three:
 
 | Crate | Type | Purpose |
 | --- | --- | --- |
 | `muslin-core` | library | Pattern model, validation, templates, cloth meshing, solver, OBJ and SVG export |
 | `muslin-mcp` | library | Model Context Protocol server over stdio, using `muslin-core` |
 | `muslin-cli` | binary `muslin` | Command line, batch runner, and MCP entry point |
+| `muslin-render` | library | wgpu 3D viewport renderer (avatar, cloth, floor, camera, PNG readback) |
+| `muslin-app` | binary `muslin-editor` | Desktop editor: egui UI, 2D pattern canvas, 3D viewport, worker simulation, timeline |
 
-The core requires no GPU, display server, network, or async runtime. `wgpu` is not a dependency in v0.1.0. There is no GUI. `muslin-core` has no dependency on the CLI or MCP crate; `muslin-mcp` depends only on `muslin-core`; the CLI depends on both.
+The core requires no GPU, display server, network, or async runtime. `muslin-core` has no dependency on the CLI, MCP, renderer, or app crates; `muslin-mcp` depends only on `muslin-core`; the CLI depends on core, MCP, and renderer; the app depends on core and renderer. `wgpu` 24 is used by `muslin-render` and `muslin-app`.
 
 ## 2. Conventions
 
@@ -245,7 +247,7 @@ Bit-identical results across different CPU architectures or standard libraries a
 - Lighting: two-sided flat shading per triangle. The normal is flipped toward the camera when needed. `intensity = 0.27 + 0.62 * max(0, n·L) + 0.16 * (0.5 + 0.5 n.y)`, with light direction `normalize(0.25, 0.85, 0.45)`, plus a white specular term `0.10 * max(0, n·H)^24` using the half vector between light and eye.
 - Palette: piece 0 muslin warm `(216, 197, 168)`, piece 1 steel `(170, 186, 196)`, piece 2 thread `(201, 164, 122)`, piece 3 sage `(157, 173, 160)`, repeating.
 - Triangles are painted back to front by centroid depth. Faint floor grid lines at 0.1 m steps are drawn first on the ground plane. Background is a dark radial gradient.
-- SVG text labels: `MUSLIN`, pattern name, `SOFTWARE PREVIEW / v<version>`, particle/triangle/time/spacing line, and `HEADLESS RENDER / NO GUI IN v0.1.0`, using `Inter, Helvetica Neue, Helvetica, Arial, sans-serif`.
+- SVG text labels: `MUSLIN`, pattern name, `SOFTWARE PREVIEW / v<version>`, particle/triangle/time/spacing line, and `HEADLESS RENDER / v<version>`, using `Inter, Helvetica Neue, Helvetica, Arial, sans-serif`.
 - Pattern name is XML-escaped. No scripts or external resources are embedded.
 
 This is a software preview of real solver output, not a PBR renderer and not a GUI screenshot.
@@ -263,10 +265,61 @@ The CLI and MCP server are defined in [CLI.md](CLI.md) and [MCP.md](MCP.md). Bot
 
 ## 10. Known limitations (v0.1.0)
 
-- No GUI, avatar, self-collision, body collision, layering, wind, pressure, or calibrated material presets.
+- No GUI, avatar, self-collision, body collision, layering, wind, pressure, or calibrated material presets. (v0.2.0 adds a GUI, avatar, and body collision; the rest still applies.)
 - Internal lines, darts, and grain lines are data-only.
 - PBD with 8 iterations can leave measurable stretch error under load (0.833% max in the measured demo); it is not a production garment-fitting solver.
 - Bending is a simple opposite-vertex distance constraint, not a dihedral-angle or bending-stiffness model.
 - Sewing matches points proportionally by arc length and does not model ease distribution, seam allowance, puckering, or stitch type.
 - OBJ has no UVs or materials; SVG is a headless preview only.
 - The MCP server reads and writes whatever local paths a client requests. Run it only with trusted local clients.
+
+
+## 11. v0.2.0 additions
+
+### 11.1 Desktop app (`muslin-app`)
+
+- Binary `muslin-editor`, built with `eframe`/`egui` 0.31.1 and `wgpu` 24. `muslin-editor [pattern.muslin]` opens a native window; `--screenshot <out.png>` runs the real UI through an offscreen `egui_wgpu` target without a display server.
+- Screenshot options: `--mode studio|3d|2d`, `--frame last|mid|first`, `--width`, `--height`, `--yaw`, `--pitch`, `--distance`, `--pattern`.
+- The app opens with the built-in T-shirt template and starts the simulation in a worker thread on startup. Simulation runs in `std::thread` with an `mpsc` channel and a cancel flag; frames are captured through `simulate_with_frames` for timeline playback.
+- 2D view: pan/zoom, grid, piece and vertex selection, point dragging, add/remove point, segment line/cubic conversion, seam toggle, internal guide/dart/grainline drawing, rectangle piece creation, sewing relation creation, undo/redo.
+- 3D view: orbit camera, avatar toggle, floor toggle, shaded cloth, timeline play/pause/frame-step/scrub.
+- UI tokens follow Meridian v1.1 (see [BRAND.md](BRAND.md)); icons are Lucide SVGs parsed and stroked in code; Inter and JetBrains Mono are bundled under the SIL OFL.
+
+### 11.2 3D viewport renderer (`muslin-render`)
+
+- Headless wgpu 24 device using `Backends::PRIMARY`; offscreen `Rgba8Unorm` target; readback to RGBA8 and PNG encoding with the `png` crate.
+- Draws a dark studio background gradient, floor grid and soft shadow, avatar mannequin meshes (ellipsoids and capsules), and cloth triangles with per-piece palette colours and PBR-ish shading.
+- Camera: orbit yaw/pitch/distance, look-at target height, vertical FOV. Defaults: yaw 24°, pitch 7°, distance 3.55 m, target y 0.96 m, FOV 30°.
+- Used by the app viewport, CLI `render-3d`, and MCP `render_viewport`. Works on software Vulkan (llvmpipe/lavapipe) without a display server.
+
+### 11.3 Avatar and collision (`muslin-core::avatar`, `sim`)
+
+- `SimConfig::avatar: bool` (default false). When true, garment pieces are wrapped around the torso ellipse (`torso_rx = 0.19 m`, `torso_rz = 0.13 m`, `y_top = 1.46 m`), arms are placed at shoulder `(±0.205, 1.39, 0)`, elbow `(±0.27, 1.11, 0)`, wrist `(±0.285, 0.86, 0)` with radii 0.045/0.038 m, and particles collide against `avatar::inflated_mannequin(0.005)` (5 mm inflation).
+- The mannequin is one fixed neutral body (head, neck, torso, arms, legs, feet). No sizes, poses, or measurement presets.
+- `simulate_with_frames(pattern, config, frame_stride, callback)` captures timeline frames; `simulate` remains the non-frame API.
+
+### 11.4 T-shirt template
+
+- `TemplateKind::Tshirt` (`--template tshirt`, MCP `template: "tshirt"`): four pieces `front`, `back` (480 x 652 mm) and `sleeve_right`, `sleeve_left` (480 x 190 mm), with ten sewing relations (side seams, shoulder seams, armholes, sleeve underarm seams).
+- Sleeve caps wrap as a loop matching the armhole: front cap `fx 0..0.5` underarm-to-top, back cap `0.5..1` top-to-underarm, blending linearly to the arm ring. Left armhole relations use `reverse_b = false`; right armhole relations use `reverse_b = true`.
+- Measured at 240 steps, 25 mm spacing, 12 iterations: 1410 particles, 2518 triangles, 115.0 g fabric, stitch gap max 0.650 mm / mean 0.031 mm, mean stretch error 0.938%, max stretch error 65.968% (local sleeve-cap short edges; see [DECISIONS.md](DECISIONS.md#d-22-stretch-metric-caveat-for-the-t-shirt)).
+
+### 11.5 Pattern editing (`muslin-core::edit`)
+
+- Operations: `set_outline_point` (start, to, c1, c2; moving the closing vertex of a closed outline also updates `outline.start`), `set_segment_kind` (line/cubic), `add_point` (split at `t` in 0.001..=0.999), `remove_point`, `add_seam`, `remove_seam`, `add_internal_line`, `remove_internal_line`, `add_sewing`, `upsert_piece`, `rename_piece`.
+- Every edit validates the whole pattern and leaves it unchanged on error.
+
+### 11.6 CLI and MCP extensions
+
+- CLI: `new --template tshirt`, `simulate --avatar`, `render-3d`, `add-piece`, `rename-piece`, `set-point`, `add-point`, `remove-point`, `set-segment`, `add-seam`, `add-internal-line`, `add-sewing`. Negative numeric values use `--flag=-value`. See [CLI.md](CLI.md).
+- MCP: 12 tools; adds `edit_piece` (actions `rename`, `set_point`, `add_point`, `remove_point`, `set_segment_kind`, `add_seam`, `remove_seam`, `add_internal_line`, `remove_internal_line`) and `render_viewport`; `create_pattern` accepts `tshirt`; `run_simulation` accepts `avatar`. See [MCP.md](MCP.md).
+- Batch keeps seven commands; `new` accepts `template=tshirt`; batch has no `avatar` or `render3d` option yet.
+
+### 11.7 Known limitations (v0.2.0)
+
+- No self-collision, layering, wind, pressure, calibrated fabric presets, body sizes/poses, tacks, or pleats.
+- Internal lines, darts, and grain lines are data-only for the solver.
+- T-shirt max stretch error is high on short sleeve-cap edges (65.968%); mean is 0.938%.
+- The windowed app was verified through its headless screenshot path on software Vulkan; live window interaction was not manually tested on a display in the cloud VM.
+- CLI lacks `remove-seam`, `remove-internal-line`, and piece deletion; batch lacks `avatar` and `render3d`.
+- No retopology, UV unwrap, FBX/glTF, or AI workflow. macOS release binaries are not signed or notarised.

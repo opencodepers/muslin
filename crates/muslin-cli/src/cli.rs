@@ -11,7 +11,7 @@ use std::path::PathBuf;
     name = "muslin",
     version,
     about = "Muslin - open-source 3D clothing design and cloth simulation",
-    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.1.0 ships the headless foundation: pattern files, a cloth solver, OBJ export, an SVG preview, batch scripts, and a built-in MCP server. There is no GUI in v0.1.0."
+    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.2.0 adds the muslin-editor desktop app, a wgpu 3D viewport renderer, avatar cloth simulation, pattern editing commands, and an extended MCP server."
 )]
 pub struct Cli {
     /// Subcommand to run.
@@ -39,6 +39,27 @@ pub enum Command {
     Export(ExportArgs),
     /// Render a software SVG preview from a saved simulation result.
     Render(RenderArgs),
+    /// Render the 3D viewport (avatar and cloth) to a PNG headlessly with wgpu.
+    #[command(name = "render-3d")]
+    Render3d(Render3dArgs),
+    /// Add a rectangular piece to a pattern file.
+    AddPiece(AddPieceArgs),
+    /// Rename a piece in a pattern file.
+    RenamePiece(RenamePieceArgs),
+    /// Move an outline point (start, segment end, or cubic control point).
+    SetPoint(SetPointArgs),
+    /// Insert a point on an outline segment at parameter t.
+    AddPoint(AddPointArgs),
+    /// Remove the vertex at the end of an outline segment.
+    RemovePoint(RemovePointArgs),
+    /// Convert an outline segment between line and cubic Bezier.
+    SetSegment(SetSegmentArgs),
+    /// Add a seam line naming one or more outline segments.
+    AddSeam(AddSeamArgs),
+    /// Add a straight internal line (guide, dart, or grain line).
+    AddInternalLine(AddInternalLineArgs),
+    /// Sew two seam lines together.
+    AddSewing(AddSewingArgs),
     /// Run a scripted batch of Muslin commands.
     Batch(BatchArgs),
     /// Start the built-in Model Context Protocol server over stdio.
@@ -52,6 +73,9 @@ pub enum TemplateArg {
     Drape,
     /// One rectangular panel pinned along its top edge.
     Panel,
+    /// Four-piece T-shirt sewn and draped on the avatar mannequin.
+    #[value(alias = "t-shirt", alias = "tee")]
+    Tshirt,
 }
 
 impl TemplateArg {
@@ -60,6 +84,7 @@ impl TemplateArg {
         match self {
             TemplateArg::Drape => "drape",
             TemplateArg::Panel => "panel",
+            TemplateArg::Tshirt => "tshirt",
         }
     }
 }
@@ -75,6 +100,7 @@ impl From<TemplateArg> for TemplateKind {
         match value {
             TemplateArg::Drape => TemplateKind::Drape,
             TemplateArg::Panel => TemplateKind::Panel,
+            TemplateArg::Tshirt => TemplateKind::Tshirt,
         }
     }
 }
@@ -131,6 +157,9 @@ pub struct SimulateArgs {
     /// Initial flat layout height above ground, in metres.
     #[arg(long)]
     pub drop_height: Option<f64>,
+    /// Wrap the garment around the avatar mannequin and collide it with the body.
+    #[arg(long)]
+    pub avatar: bool,
     /// Save the full SimulationResult JSON for later export or render.
     #[arg(long)]
     pub save_result: Option<PathBuf>,
@@ -170,6 +199,9 @@ impl SimulateArgs {
         if let Some(value) = self.drop_height {
             config.drop_height_m = value;
         }
+        if self.avatar {
+            config.avatar = true;
+        }
         config
     }
 }
@@ -198,6 +230,307 @@ pub struct RenderArgs {
     /// Output height in pixels.
     #[arg(long, default_value_t = 800)]
     pub height: u32,
+}
+
+/// Arguments for `muslin render-3d`.
+#[derive(Debug, Args)]
+pub struct Render3dArgs {
+    /// Simulation result JSON previously written by `--save-result`.
+    pub input: PathBuf,
+    /// Output PNG path.
+    #[arg(long)]
+    pub png: PathBuf,
+    /// Output width in pixels.
+    #[arg(long, default_value_t = 1400)]
+    pub width: u32,
+    /// Output height in pixels.
+    #[arg(long, default_value_t = 1400)]
+    pub height: u32,
+    /// Orbit camera yaw in degrees (0 looks at the front).
+    #[arg(long, default_value_t = 24.0)]
+    pub yaw: f32,
+    /// Orbit camera pitch in degrees.
+    #[arg(long, default_value_t = 7.0)]
+    pub pitch: f32,
+    /// Orbit camera distance in metres.
+    #[arg(long, default_value_t = 3.55)]
+    pub distance: f32,
+    /// Camera look-at height in metres.
+    #[arg(long, default_value_t = 0.96)]
+    pub target_y: f32,
+    /// Vertical field of view in degrees.
+    #[arg(long, default_value_t = 30.0)]
+    pub fov: f32,
+    /// Do not draw the avatar mannequin.
+    #[arg(long)]
+    pub no_avatar: bool,
+    /// Do not draw the studio floor and grid.
+    #[arg(long)]
+    pub no_floor: bool,
+}
+
+/// Arguments for `muslin add-piece`.
+#[derive(Debug, Args)]
+pub struct AddPieceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Unique piece identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Panel width in millimetres.
+    #[arg(long)]
+    pub width: f64,
+    /// Panel height in millimetres.
+    #[arg(long)]
+    pub height: f64,
+    /// Left edge X in pattern millimetres.
+    #[arg(long, default_value_t = 0.0)]
+    pub x: f64,
+    /// Bottom edge Y in pattern millimetres.
+    #[arg(long, default_value_t = 0.0)]
+    pub y: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rename-piece`.
+#[derive(Debug, Args)]
+pub struct RenamePieceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// New display name.
+    #[arg(long)]
+    pub name: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Point field accepted by `muslin set-point`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum PointFieldArg {
+    Start,
+    To,
+    C1,
+    C2,
+}
+
+impl From<PointFieldArg> for muslin_core::PointField {
+    fn from(value: PointFieldArg) -> Self {
+        match value {
+            PointFieldArg::Start => muslin_core::PointField::Start,
+            PointFieldArg::To => muslin_core::PointField::To,
+            PointFieldArg::C1 => muslin_core::PointField::C1,
+            PointFieldArg::C2 => muslin_core::PointField::C2,
+        }
+    }
+}
+
+/// Arguments for `muslin set-point`.
+#[derive(Debug, Args)]
+pub struct SetPointArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment identifier (omit for the start point).
+    #[arg(long)]
+    pub segment: Option<String>,
+    /// Which point to move.
+    #[arg(long, value_enum)]
+    pub field: PointFieldArg,
+    /// New X in pattern millimetres.
+    #[arg(long)]
+    pub x: f64,
+    /// New Y in pattern millimetres.
+    #[arg(long)]
+    pub y: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-point`.
+#[derive(Debug, Args)]
+pub struct AddPointArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment to split.
+    #[arg(long)]
+    pub segment: String,
+    /// Split parameter strictly between 0 and 1.
+    #[arg(long, default_value_t = 0.5)]
+    pub t: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-point`.
+#[derive(Debug, Args)]
+pub struct RemovePointArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment whose end vertex is removed.
+    #[arg(long)]
+    pub segment: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Segment kind accepted by `muslin set-segment`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SegmentKindArg {
+    Line,
+    Cubic,
+}
+
+impl From<SegmentKindArg> for muslin_core::SegmentKind {
+    fn from(value: SegmentKindArg) -> Self {
+        match value {
+            SegmentKindArg::Line => muslin_core::SegmentKind::Line,
+            SegmentKindArg::Cubic => muslin_core::SegmentKind::Cubic,
+        }
+    }
+}
+
+/// Arguments for `muslin set-segment`.
+#[derive(Debug, Args)]
+pub struct SetSegmentArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment identifier.
+    #[arg(long)]
+    pub segment: String,
+    /// Target geometry kind.
+    #[arg(long, value_enum)]
+    pub kind: SegmentKindArg,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-seam`.
+#[derive(Debug, Args)]
+pub struct AddSeamArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// New seam line identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Outline segment identifiers in order (repeat the flag for a chain).
+    #[arg(long = "segment", required = true)]
+    pub segments: Vec<String>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Internal line kind accepted by `muslin add-internal-line`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum InternalKindArg {
+    Dart,
+    Grainline,
+    Guide,
+}
+
+impl From<InternalKindArg> for muslin_core::InternalLineKind {
+    fn from(value: InternalKindArg) -> Self {
+        match value {
+            InternalKindArg::Dart => muslin_core::InternalLineKind::Dart,
+            InternalKindArg::Grainline => muslin_core::InternalLineKind::Grainline,
+            InternalKindArg::Guide => muslin_core::InternalLineKind::Guide,
+        }
+    }
+}
+
+/// Arguments for `muslin add-internal-line`.
+#[derive(Debug, Args)]
+pub struct AddInternalLineArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// New internal line identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Line kind.
+    #[arg(long, value_enum, default_value = "guide")]
+    pub kind: InternalKindArg,
+    /// Start X in pattern millimetres.
+    #[arg(long)]
+    pub x1: f64,
+    /// Start Y in pattern millimetres.
+    #[arg(long)]
+    pub y1: f64,
+    /// End X in pattern millimetres.
+    #[arg(long)]
+    pub x2: f64,
+    /// End Y in pattern millimetres.
+    #[arg(long)]
+    pub y2: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-sewing`.
+#[derive(Debug, Args)]
+pub struct AddSewingArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Unique sewing relation identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// First piece identifier.
+    #[arg(long)]
+    pub piece_a: String,
+    /// Seam line identifier on piece_a.
+    #[arg(long)]
+    pub seam_a: String,
+    /// Second piece identifier.
+    #[arg(long)]
+    pub piece_b: String,
+    /// Seam line identifier on piece_b.
+    #[arg(long)]
+    pub seam_b: String,
+    /// Reverse seam B before pairing points.
+    #[arg(long)]
+    pub reverse_b: bool,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
 }
 
 /// Arguments for `muslin batch`.

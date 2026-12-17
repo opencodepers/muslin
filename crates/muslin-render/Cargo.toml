@@ -1,0 +1,21 @@
+[package]
+name = "muslin-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "wgpu 3D viewport renderer for Muslin. Works headlessly on software Vulkan (lavapipe)."
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+muslin-core.workspace = true
+png = "0.17"
+pollster = "0.4"
+wgpu = "24"
+
+[dev-dependencies]
+env_logger = "0.11"

@@ -178,7 +178,7 @@ impl BatchState {
     ) -> Result<Vec<String>> {
         ensure_allowed(options, &["template", "name", "force"])?;
         if positional.len() != 1 {
-            bail!("usage: new <output.muslin> [template=drape|panel] [name=\"...\"] [force=true]");
+            bail!("usage: new <output.muslin> [template=drape|panel|tshirt] [name=\"...\"] [force=true]");
         }
         let output = PathBuf::from(positional[0]);
         let template = match options.get("template") {

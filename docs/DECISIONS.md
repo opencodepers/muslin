@@ -122,10 +122,84 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 
 **Consequences.** Future optimizations must add a new dated measurement on a named machine, including raw numbers and the command. The benchmark is a small demo, not a general performance claim.
 
+## D-16: Desktop app stack is eframe/egui 0.31 on wgpu 24, with a separate renderer crate
+
+**Context.** v0.2.0 needs a real native desktop app with a 2D pattern canvas, a 3D wgpu viewport, a worker-thread simulation, and timeline playback, while keeping `muslin-core` headless and the CLI/MCP usable without a display. The cloud build machine has no GPU and no display server.
+
+**Decision.** Add two crates at workspace version 0.2.0: `muslin-render` (library) and `muslin-app` (binary `muslin-editor`). `muslin-render` owns the wgpu 24 device, offscreen `Rgba8Unorm` target, camera, avatar meshes, cloth mesh, PBR-ish shader, floor grid, readback, and PNG writing. `muslin-app` uses `eframe`/`egui` 0.31.1 with the `wgpu` feature (no default features, plus `x11` and `default_fonts`), renders the 3D viewport with `ViewportRenderer` into an RGBA texture, and uploads it to egui. The app runs the core solver in a `std::thread` worker with an `mpsc` channel and a cancel flag so the UI stays responsive. The app also has a `--screenshot` path that runs the real UI code through `egui_wgpu` offscreen rendering and writes a PNG without a display server.
+
+**Consequences.** `muslin-core` still has no GPU or window dependency. The same renderer is used by the app viewport, CLI `render-3d`, and MCP `render_viewport`, so headless PNGs match the app's 3D view. `eframe` adds a large dependency tree and build time; the app binary is much larger than the CLI. `Backends::PRIMARY` is used because the OpenGL backend panicked on this VM. The windowed interaction path was not manually exercised on a display in the cloud VM; the headless screenshot path is the verified UI path.
+
+## D-17: Meridian v1.1 reconciliation
+
+**Context.** v0.1.0 used fallback brand tokens because the Meridian `DESIGN.md` was not reachable. The v0.2.0 brief supplies Meridian v1.1 and asks to reconcile `docs/BRAND.md` and the UI tokens against it.
+
+**Decision.** Adopt Meridian v1.1 dark studio tokens in `crates/muslin-app/src/theme.rs`: `BG #0B0B0C`, `SURFACE #141415`, `SURFACE_2 #1C1C1E`, `SURFACE_3 #232326`, `LINE #26262A`, `LINE_STRONG #3A3A40`, `TEXT #F4F4F5`, `MUTED #A1A1A9`, `FAINT #76767E`, `BRAND #F4F4F5`, `ON_BRAND #0B0B0C`, and functional `SUCCESS #1E9E6A`, `WARNING #C98A1B`, `DANGER #D64545`, `INFO #4F7CFF`. Use the Meridian circle-with-horizontal-gap mark drawn in code, Inter and JetBrains Mono bundled in the app (SIL OFL), and Lucide icons only, parsed from inline SVG files in `crates/muslin-app/assets/icons/` and stroked with egui. Rewrite `docs/BRAND.md` around these tokens and rules. Keep the v0.1.0 cloth-on-rail files in `assets/brand/` as legacy assets and stop using them in the README hero.
+
+**Consequences.** The app UI and docs match Meridian v1.1. The legacy `assets/brand/` files no longer match the app mark; replacing them is housekeeping, not a v0.2.0 blocker. Font files are redistributed inside the app crate under the SIL Open Font License; Lucide SVG paths are ISC-licensed.
+
+## D-18: Avatar mannequin, wrap, and collision
+
+**Context.** The 3D viewport needs a simple avatar and the T-shirt must drape on it with the existing PBD solver, which previously had only ground collision.
+
+**Decision.** Add `muslin-core::avatar` with a neutral capsule/ellipsoid mannequin (head, neck, torso, arms, legs, feet). `SimConfig` gains `avatar: bool` (default false). When enabled, the solver wraps garment pieces around the torso ellipse (`torso_rx = 0.19 m`, `torso_rz = 0.13 m`, `y_top = 1.46 m`), moves the arms inward to shoulder `(±0.205, 1.39, 0)`, elbow `(±0.27, 1.11, 0)`, wrist `(±0.285, 0.86, 0)` with radii 0.045/0.038 m, and collides particles against `avatar::inflated_mannequin(0.005)` (5 mm inflation) so the body does not poke through cloth. Simulation captures timeline frames through `simulate_with_frames`.
+
+**Consequences.** The avatar is one fixed neutral body; there are no sizes, poses, or measurement presets yet. Collision is particle-vs-primitive projection, not a full body mesh or self-collision. `avatar` defaults to false so v0.1.0 drape results and tests are unchanged.
+
+## D-19: T-shirt template and default app example
+
+**Context.** v0.2.0 requires at least one working example: a T-shirt built from pattern pieces, sewn, and draped on the avatar in the app.
+
+**Decision.** Add `TemplateKind::Tshirt` with four pieces: `front` and `back` (480 x 652 mm, with neckline, shoulder, armhole, side, and hem segments) and `sleeve_right` / `sleeve_left` (480 x 190 mm). Ten sewing relations join side seams, shoulder seams, armholes, and sleeve underarm seams. Sleeve caps are wrapped as a loop matching the armhole: front cap covers `fx 0..0.5` from underarm to top, back cap covers `0.5..1` from top to underarm, blending linearly to the arm ring. Left armhole relations use `reverse_b = false`; right armhole relations use `reverse_b = true`. The app opens with this template and auto-runs the simulation in a worker thread on startup; `examples/tshirt.muslin` is generated from the same template.
+
+**Consequences.** The T-shirt is a demo garment block, not a graded production pattern. The sleeve cap has short edges that produce a local stretch-error maximum (see D-22). The app's `uses_avatar` check enables avatar mode for patterns with sleeve pieces; the CLI/MCP require the explicit `--avatar` / `avatar: true` flag.
+
+## D-20: Headless wgpu rendering and screenshots on software Vulkan
+
+**Context.** The cloud VM has no GPU and no display server, but CI and scripts must produce real viewport renders and screenshots. Only software Vulkan (lavapipe) is available.
+
+**Decision.** `muslin-render` creates a headless wgpu device with `Backends::PRIMARY`, renders to an offscreen `Rgba8Unorm` texture, reads pixels back, and writes PNG with the `png` crate. `muslin render-3d` and MCP `render_viewport` use it. The app's `--screenshot` path uses `egui_wgpu` offscreen rendering with the same renderer and writes the full UI. On this machine, lavapipe is provided by a local sysroot (`VK_ICD_FILENAMES` / `VK_DRIVER_FILES` pointing at `lvp_icd.json`); CI installs `mesa-vulkan-drivers` and `libvulkan1` on Ubuntu.
+
+**Consequences.** Real PNG renders and app screenshots work in CI and on servers without a display. Rendering on llvmpipe is CPU-bound and slower than a GPU, but measured at a few hundred milliseconds for 1200 x 1500. If no Vulkan adapter is available, `render-3d` and `render_viewport` return a clear error; CLI/MCP tests accept that error only when it names the missing adapter, and otherwise assert the PNG. The app window itself still needs a display server and Vulkan-capable drivers.
+
+## D-21: CLI and MCP extensions for v0.2.0
+
+**Context.** The brief requires CLI/MCP coverage for creating/editing pieces, adding sewing relations, running the simulation, rendering the 3D viewport headlessly, and exporting OBJ, with docs and tests.
+
+**Decision.** CLI adds `new --template tshirt`, `simulate --avatar`, `render-3d`, and file-editing commands `add-piece`, `rename-piece`, `set-point`, `add-point`, `remove-point`, `set-segment`, `add-seam`, `add-internal-line`, `add-sewing` (each supports `--output` to avoid overwriting). Negative numeric values use the `--flag=-value` form because clap treats a leading `-` as a flag. MCP adds `edit_piece` (actions: `rename`, `set_point`, `add_point`, `remove_point`, `set_segment_kind`, `add_seam`, `remove_seam`, `add_internal_line`, `remove_internal_line`), `render_viewport`, `create_pattern` template `tshirt`, and `run_simulation` argument `avatar`. The batch runner keeps its seven commands; `new` accepts `template=tshirt`, but batch has no `render3d` or `avatar` option yet. Fix `set_outline_point` so moving the closing vertex of a closed outline also updates `outline.start`, keeping the outline valid.
+
+**Consequences.** CLI and MCP cover the new operations with integration tests. CLI lacks `remove-seam`, `remove-internal-line`, and piece deletion (MCP has the remove actions); batch lacks avatar and 3D render commands. These are documented gaps, not hidden.
+
+## D-22: Stretch metric caveat for the T-shirt
+
+**Context.** The T-shirt simulation reports a high maximum stretch error even though the garment drapes correctly.
+
+**Decision.** Report the measured values without hiding them: at 240 steps, 25 mm spacing, 12 iterations, the T-shirt has 1410 particles, 2518 triangles, 115.0 g fabric, stitch gap max 0.650 mm / mean 0.031 mm, mean stretch error 0.938%, and max stretch error 65.968%. The maximum comes from short local sleeve-cap edges where the cap loop meets the armhole; it is a local artifact of the coarse mesh and seam mapping, not a global garment stretch. Tests assert mean stretch below 3%, max below 80%, stitch gap below 3 mm, and sleeves reaching the arms.
+
+**Consequences.** Docs and UI show both mean and max stretch. Reducing the sleeve-cap maximum is future solver/meshing work (finer cap sampling or better seam correspondence), not something hidden by changing the metric.
+
+## D-23: Release archives include both binaries
+
+**Context.** v0.2.0 ships two binaries, `muslin` and `muslin-editor`, and users should get both from the release page.
+
+**Decision.** Release workflow builds `-p muslin-cli -p muslin-app` in release mode on Linux, macOS, and Windows, verifies both `--version` outputs, and packages `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and `examples/tshirt.muslin` into the same Linux/macOS `.tar.gz` and Windows `.zip` archives with per-archive `.sha256` and a combined `SHA256SUMS.txt`. Linux archives do not bundle system graphics libraries; users install Vulkan and X11/Wayland libraries from their distribution (CI uses `mesa-vulkan-drivers` and `libvulkan1` for headless rendering).
+
+**Consequences.** Archives are larger because of the GUI binary. macOS builds are not signed or notarised yet. Windows builds use the default wgpu backends; no Windows-specific installer is produced.
+
+## D-24: What was verified and what was not
+
+**Context.** The cloud VM has no display server (Xvfb failed because `xkbcomp` was missing and `/tmp/.X11-unix` was not usable), so the windowed app could not be clicked through.
+
+**Decision.** Verify the app through its real headless UI render path (`muslin-editor --screenshot`), which runs the same `MuslinApp::ui` code and `ViewportRenderer` through `egui_wgpu` offscreen on lavapipe. Generate all showcase screenshots and renders from that path and from `muslin render-3d`. State plainly in the README, docs, and release notes that live window interaction was not tested on a display in this environment. CI runs a headless render and screenshot smoke test on Ubuntu with lavapipe; macOS and Windows builds are produced by the release workflow.
+
+**Consequences.** The UI layout, icons, fonts, 2D canvas, 3D viewport, and simulation worker are exercised, but mouse/keyboard interaction in a real window (orbit drag, timeline scrub, modal dialogs, file picker) still needs manual QA on a desktop. This is listed as an open item.
+
 ## Open items for Cudic
 
-- Review the fallback brand tokens against the real Meridian `DESIGN.md` when it is available.
-- Set the GitHub repository social preview in repository settings, ideally from a 1280 x 640 render of `assets/brand/social-preview.svg`; the committed `social-preview.jpg` is a compact 480 x 240 render for the README banner.
+- Manually exercise the windowed app on a real desktop (Linux/macOS/Windows): orbit camera drag, timeline scrub/play, point dragging, modals, open/save dialogs, and keyboard shortcuts.
+- Replace the legacy v0.1.0 cloth-on-rail files in `assets/brand/` with Meridian-mark exports, or remove them if nothing links to them.
+- Set the GitHub repository social preview in repository settings if desired.
 - Decide whether macOS release binaries should be signed/notarised and whether to ship a universal build in a later release.
-- Revisit the default solver parameters and templates when real garment blocks exist and when fabric calibration data is available.
-- Confirm the FBX SDK or converter strategy before v0.6; none is bundled in v0.1.0.
+- Revisit the default solver parameters, sleeve-cap seam mapping, and templates when real garment blocks and fabric calibration data are available.
+- Add CLI `remove-seam`, `remove-internal-line`, piece deletion, and batch `avatar`/`render3d` support for full CLI/MCP/batch parity.
+- Confirm the FBX SDK or converter strategy before v0.6; none is bundled in v0.2.0.

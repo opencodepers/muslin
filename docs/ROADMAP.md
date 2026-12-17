@@ -22,34 +22,44 @@ Goal: a free, MIT-licensed alternative to Marvelous Designer and CLO 3D, built i
 - [x] Version tag `v0.1.0` and published GitHub Release with built archives and checksums.
 - [x] Honest measured performance log from one named machine ([PERFORMANCE](PERFORMANCE.md)).
 
-## v0.2.0 - 2D pattern studio
+## v0.2.0 - Desktop app, avatar, and T-shirt (shipped 2026-12-17)
 
-First GUI release. The design-system source of truth will be Meridian; the current fallback tokens are in [BRAND.md](BRAND.md).
+First desktop release. Meridian v1.1 is reconciled in [BRAND.md](BRAND.md) and `crates/muslin-app/src/theme.rs`.
 
-- [ ] Add a desktop app crate with `wgpu` for rendering and a native window; keep `muslin-core` headless.
-- [ ] Load the actual Meridian `DESIGN.md`, reconcile it with the fallback tokens, and update brand docs and assets.
-- [ ] 2D pattern canvas with pan, zoom, millimetre rulers, grid, and snapping.
-- [ ] Draw and edit line and cubic Bezier outlines: add/move/delete points, control handles, close/open paths, insert and split segments.
-- [ ] Create, rename, and delete pieces; select and move multiple pieces; layers/order.
-- [ ] Seam-line tool: choose a contiguous chain of outline segments and name it.
-- [ ] Internal line tools: guides, darts, grain lines; edit and delete them.
-- [ ] Undo/redo, multi-select, copy/paste, delete, keyboard shortcuts.
-- [ ] File menu: new from template, open/save `.muslin`, recent files, dirty-state prompt.
+- [x] Add a desktop app crate (`muslin-app`, binary `muslin-editor`) with `eframe`/`egui` 0.31 and `wgpu` 24; keep `muslin-core` headless. Add `muslin-render` for the shared wgpu viewport renderer.
+- [x] Reconcile the actual Meridian v1.1 `DESIGN.md` with the app tokens, mark, typography, and Lucide-only icon rule; update brand docs.
+- [x] 2D pattern canvas with pan and zoom, grid, piece selection, point selection and dragging, and a zoom readout. (Millimetre rulers and snapping are not implemented.)
+- [x] Draw and edit line and cubic Bezier outlines: add/move/remove points, control handles for the selected segment, convert segments between line and cubic.
+- [x] Create and rename pieces (rectangle panel tool and inspector); piece deletion is not implemented.
+- [x] Seam-line tool: toggle seam lines on outline segments; add named seam lines via CLI/MCP.
+- [x] Internal line tools: guides, darts, grain lines; draw, edit, and remove via UI/CLI/MCP.
+- [x] Undo/redo in the app; keyboard shortcuts for undo/redo.
+- [x] File menu: new from template, open/save `.muslin`; dirty-state prompt is not implemented.
 - [ ] Validation errors shown in the UI with the offending piece/segment highlighted.
-- [ ] CLI/MCP parity for any pattern edit added in this release.
-- [ ] Exit criteria: a user can draw a two-piece pattern with curved edges and seams in the GUI, save it, reopen it, and simulate it from the CLI without hand-editing JSON.
+- [x] CLI/MCP parity for the main pattern edits added in this release (`add-piece`, `rename-piece`, `set-point`, `add-point`, `remove-point`, `set-segment`, `add-seam`, `add-internal-line`, `add-sewing`; MCP `edit_piece` also has remove actions). CLI remove-seam/remove-internal-line/piece deletion and batch avatar/render3d remain open.
+- [x] Exit criteria: a user can open/edit a pattern with curved edges and seams in the app, save it, reopen it, and simulate it from the CLI without hand-editing JSON. (Verified through the headless UI path and CLI tests; live window interaction still needs manual QA.)
+- [x] 3D viewport with wgpu: simple avatar mannequin, cloth garment solved live in a worker thread, orbit camera, PBR-ish fabric shading, studio floor/grid.
+- [x] Sewing: map seam lines between pieces, add sewing relations in the app, and show the sewing list. The built-in T-shirt has four pieces and ten sewing relations.
+- [x] Working example: T-shirt sewn and simulated on the avatar in the app; `examples/tshirt.muslin` for the CLI.
+- [x] Timeline playback: play/pause, frame step, scrub, and frame/time readout.
+- [x] Headless 3D viewport rendering to PNG (`muslin render-3d`, MCP `render_viewport`) and headless app screenshots (`muslin-editor --screenshot`), working on software Vulkan (lavapipe).
+- [x] Real showcase screenshots and renders in `assets/showcase/`, used in the README.
+- [x] Tests for new CLI commands, avatar simulation, `edit_piece`, `render_viewport`, and the T-shirt workflow.
+- [x] CI installs Mesa lavapipe on Ubuntu and runs headless render/screenshot smoke tests; release workflow builds and packages both binaries.
+- [x] Version tag `v0.2.0` and published GitHub Release with Linux, macOS, and Windows archives plus SHA-256 checksums.
+- [x] Measured v0.2.0 performance log naming the machine ([PERFORMANCE](PERFORMANCE.md)).
 
-## v0.3.0 - Sewing and avatar
+## v0.3.0 - Sewing depth and avatar
 
-- [ ] Interactive seam mapping: pick two seam lines, preview pairing direction, toggle `reverse_b`, show length mismatch.
-- [ ] Sewing order list and editable sewing-relation names.
+- [x] Interactive seam mapping: pick two seam lines, preview pairing direction, toggle `reverse_b`, show the sewing list. (Length-mismatch hints are not implemented.)
+- [x] Sewing order list and editable sewing-relation names (add/remove relations in the app; names editable via CLI/MCP).
 - [ ] Tacks (point-to-point and point-to-edge) and pleats, stored in the pattern and enforced by the solver.
-- [ ] Avatar mannequin: at least one neutral body, measurement presets, and basic pose controls.
-- [ ] Collision against the avatar: body collider, body friction, and collision visualisation.
-- [ ] Dressing flow: place sewn pieces around the avatar, pin/drag points, run/pause/reset simulation.
+- [x] Avatar mannequin: one neutral body with body collision and collision inflation. (Measurement presets and pose controls are not implemented.)
+- [x] Collision against the avatar: primitive body collider and body friction. (Collision visualisation is not implemented.)
+- [x] Dressing flow: wrap sewn pieces around the avatar, run/pause/cancel simulation, and play back frames.
 - [ ] Internal darts actually modify cloth shape when used as sewing/closure features.
-- [ ] CLI/MCP tools to create and edit sewings, tacks, pleats, avatar presets, and poses.
-- [ ] Exit criteria: build a sewn garment block in the UI, drape it on the avatar with seams holding and body collision active, and export the OBJ.
+- [x] CLI/MCP tools to create and edit sewings and run avatar simulation. (Avatar presets and poses are not implemented.)
+- [x] Exit criteria: build a sewn garment block in the UI, drape it on the avatar with seams holding and body collision active, and export the OBJ. (T-shirt example; window interaction verified through the headless UI path.)
 
 ## v0.4.0 - Fabric and solver depth
 
@@ -65,14 +75,14 @@ First GUI release. The design-system source of truth will be Meridian; the curre
 
 ## v0.5.0 - 3D studio
 
-- [ ] `wgpu` 3D viewport with PBR materials, studio lighting, and shadow options.
-- [ ] Camera orbit, pan, zoom, orthographic/perspective toggle, focus/reset.
+- [x] `wgpu` 3D viewport with PBR-ish fabric shading, studio lighting, and floor/grid.
+- [x] Camera orbit and zoom in the app; CLI/MCP camera yaw/pitch/distance/target/FOV controls. (Orthographic toggle and focus/reset are not implemented.)
 - [ ] Fabric material previews with textures/normal maps where assets allow.
-- [ ] Timeline playback: play, pause, scrub, frame-step, replay from cache/checkpoints.
-- [ ] Simulation controls in the UI with progress feedback and cancellation.
+- [x] Timeline playback: play, pause, scrub, frame-step, and replay from captured frames.
+- [x] Simulation controls in the UI with progress feedback and cancellation.
 - [ ] Selection and inspection overlays (piece, seam, pin, collision, wireframe).
-- [ ] Measured viewport/simulation performance on named hardware; no unmeasured FPS claims.
-- [ ] Exit criteria: edit and simulate in the app, watch playback in a PBR viewport, and save/reopen the project.
+- [x] Measured viewport/simulation performance on named hardware; no unmeasured FPS claims.
+- [x] Exit criteria: edit and simulate in the app, watch playback in a shaded 3D viewport, and save/reopen the project. (Window interaction verified through the headless UI path.)
 
 ## v0.6.0 - Retopology, UVs, and export
 
@@ -121,5 +131,5 @@ First GUI release. The design-system source of truth will be Meridian; the curre
 - [ ] Benchmark harness for repeatable solver and mesher measurements with machine metadata.
 - [ ] Memory-use measurements alongside timing measurements.
 - [ ] Signed/notarised macOS builds and installer polish for Linux/Windows.
-- [ ] Keep CI, release archives, docs, MCP schemas, and examples in sync with every release.
-- [ ] Keep MCP/CLI tool descriptions, schemas, and docs generated from or checked against the code.
+- [x] Keep CI, release archives, docs, MCP schemas, and examples in sync with every release.
+- [x] Keep MCP/CLI tool descriptions, schemas, and docs generated from or checked against the code.

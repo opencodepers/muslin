@@ -1,0 +1,537 @@
+//! Pattern editing operations shared by the desktop editor, CLI, and MCP server.
+//!
+//! Every operation edits a clone, validates the result, and only then replaces the original
+//! pattern. A rejected edit therefore leaves the pattern exactly as it was.
+
+use crate::error::{MuslinError, Result};
+use crate::math::Vec2;
+use crate::pattern::{
+    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, SeamLine,
+    SegmentGeometry,
+};
+
+/// Which point of an outline path to move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointField {
+    /// The path's start point.
+    Start,
+    /// The segment's end point.
+    To,
+    /// The first cubic control point.
+    C1,
+    /// The second cubic control point.
+    C2,
+}
+
+/// Target geometry kind for a segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SegmentKind {
+    /// Straight line.
+    Line,
+    /// Cubic Bezier curve.
+    Cubic,
+}
+
+fn edit_error(message: impl Into<String>) -> MuslinError {
+    MuslinError::InvalidPattern(message.into())
+}
+
+fn apply_edit(pattern: &mut Pattern, edit: impl FnOnce(&mut Pattern) -> Result<()>) -> Result<()> {
+    let mut candidate = pattern.clone();
+    edit(&mut candidate)?;
+    candidate.validate()?;
+    *pattern = candidate;
+    Ok(())
+}
+
+fn piece_index(pattern: &Pattern, piece_id: &str) -> Result<usize> {
+    pattern
+        .pieces
+        .iter()
+        .position(|piece| piece.id == piece_id)
+        .ok_or_else(|| edit_error(format!("piece '{piece_id}' not found")))
+}
+
+fn unique_segment_id(path: &BezierPath, base: &str) -> String {
+    for suffix in 1..1000 {
+        let candidate = format!("{base}_{suffix}");
+        if path.segment_index(&candidate).is_none() {
+            return candidate;
+        }
+    }
+    format!("{base}_new")
+}
+
+/// Rename a piece.
+pub fn rename_piece(pattern: &mut Pattern, piece_id: &str, name: &str) -> Result<()> {
+    if name.trim().is_empty() {
+        return Err(edit_error("piece name must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        candidate.pieces[index].name = name.to_owned();
+        Ok(())
+    })
+}
+
+/// Move one point of a piece outline.
+pub fn set_outline_point(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    segment_id: Option<&str>,
+    field: PointField,
+    position: Vec2,
+) -> Result<()> {
+    if !position.is_finite() {
+        return Err(edit_error("point coordinates must be finite"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        if field == PointField::Start {
+            piece.outline.start = position;
+            return Ok(());
+        }
+        let segment_id = segment_id
+            .ok_or_else(|| edit_error("a segment id is required for non-start points"))?;
+        let segment_index = piece.outline.segment_index(segment_id).ok_or_else(|| {
+            edit_error(format!(
+                "piece '{piece_id}' has no outline segment '{segment_id}'"
+            ))
+        })?;
+        let is_last_segment = segment_index + 1 == piece.outline.segments.len();
+        let segment = &mut piece.outline.segments[segment_index];
+        match (field, &mut segment.geometry) {
+            (PointField::To, SegmentGeometry::Line { to }) => *to = position,
+            (PointField::To, SegmentGeometry::Cubic { to, .. }) => *to = position,
+            (PointField::C1, SegmentGeometry::Cubic { c1, .. }) => *c1 = position,
+            (PointField::C2, SegmentGeometry::Cubic { c2, .. }) => *c2 = position,
+            (PointField::C1 | PointField::C2, _) => {
+                return Err(edit_error(format!(
+                    "segment '{segment_id}' is a line; convert it to cubic before moving control points"
+                )))
+            }
+            (PointField::Start, _) => unreachable!("handled above"),
+        }
+        // A closed outline's last segment ends at the outline start point. Keep them in sync
+        // when the closing vertex is moved.
+        if field == PointField::To && piece.outline.closed && is_last_segment {
+            piece.outline.start = position;
+        }
+        Ok(())
+    })
+}
+
+/// Convert an outline segment between line and cubic geometry.
+pub fn set_segment_kind(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    segment_id: &str,
+    kind: SegmentKind,
+) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        let segment_index = piece.outline.segment_index(segment_id).ok_or_else(|| {
+            edit_error(format!(
+                "piece '{piece_id}' has no outline segment '{segment_id}'"
+            ))
+        })?;
+        let start = piece
+            .outline
+            .segment_start(segment_index)
+            .ok_or_else(|| edit_error("segment has no start point"))?;
+        let old_geometry = piece.outline.segments[segment_index].geometry.clone();
+        let new_geometry = match (kind, old_geometry) {
+            (SegmentKind::Line, SegmentGeometry::Line { to }) => SegmentGeometry::Line { to },
+            (SegmentKind::Line, SegmentGeometry::Cubic { to, .. }) => SegmentGeometry::Line { to },
+            (SegmentKind::Cubic, old @ SegmentGeometry::Cubic { .. }) => old,
+            (SegmentKind::Cubic, SegmentGeometry::Line { to }) => SegmentGeometry::Cubic {
+                c1: start.lerp(to, 1.0 / 3.0),
+                c2: start.lerp(to, 2.0 / 3.0),
+                to,
+            },
+        };
+        piece.outline.segments[segment_index].geometry = new_geometry;
+        Ok(())
+    })
+}
+
+/// Insert a point on an outline segment and return the new second segment's id.
+///
+/// `t` must be strictly between 0 and 1 (0.5 splits at the midpoint). A line becomes two lines;
+/// a cubic is split with de Casteljau, preserving the exact curve shape.
+pub fn add_point(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    segment_id: &str,
+    t: f64,
+) -> Result<String> {
+    if !t.is_finite() || !(0.0..=1.0).contains(&t) || t <= 1e-6 || t >= 1.0 - 1e-6 {
+        return Err(edit_error("t must be finite and strictly between 0 and 1"));
+    }
+    let mut new_id = String::new();
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        let segment_index = piece.outline.segment_index(segment_id).ok_or_else(|| {
+            edit_error(format!(
+                "piece '{piece_id}' has no outline segment '{segment_id}'"
+            ))
+        })?;
+        let start = piece
+            .outline
+            .segment_start(segment_index)
+            .ok_or_else(|| edit_error("segment has no start point"))?;
+        let old_id = piece.outline.segments[segment_index].id.clone();
+        new_id = unique_segment_id(&piece.outline, &old_id);
+        let (first, second) = match &piece.outline.segments[segment_index].geometry {
+            SegmentGeometry::Line { to } => {
+                let mid = start.lerp(*to, t);
+                (
+                    SegmentGeometry::Line { to: mid },
+                    SegmentGeometry::Line { to: *to },
+                )
+            }
+            SegmentGeometry::Cubic { c1, c2, to } => {
+                let p01 = start.lerp(*c1, t);
+                let p12 = c1.lerp(*c2, t);
+                let p23 = c2.lerp(*to, t);
+                let p012 = p01.lerp(p12, t);
+                let p123 = p12.lerp(p23, t);
+                let mid = p012.lerp(p123, t);
+                (
+                    SegmentGeometry::Cubic {
+                        c1: p01,
+                        c2: p012,
+                        to: mid,
+                    },
+                    SegmentGeometry::Cubic {
+                        c1: p123,
+                        c2: p23,
+                        to: *to,
+                    },
+                )
+            }
+        };
+        piece.outline.segments[segment_index].geometry = first;
+        piece.outline.segments.insert(
+            segment_index + 1,
+            PathSegment {
+                id: new_id.clone(),
+                geometry: second,
+            },
+        );
+        Ok(())
+    })?;
+    Ok(new_id)
+}
+
+/// Remove the vertex at the end of an outline segment.
+///
+/// The segment is removed and the previous segment is joined to the removed segment's end point.
+/// Segments used by a seam line cannot be removed; delete or shorten the seam first. At least
+/// three outline segments must remain.
+pub fn remove_point(pattern: &mut Pattern, piece_id: &str, segment_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        if piece.outline.segments.len() <= 3 {
+            return Err(edit_error(
+                "cannot remove a point: a closed outline needs at least 3 segments",
+            ));
+        }
+        if piece
+            .seam_lines
+            .iter()
+            .any(|seam| seam.segment_ids.iter().any(|id| id == segment_id))
+        {
+            return Err(edit_error(format!(
+                "segment '{segment_id}' is used by a seam line; remove or change the seam first"
+            )));
+        }
+        let segment_index = piece.outline.segment_index(segment_id).ok_or_else(|| {
+            edit_error(format!(
+                "piece '{piece_id}' has no outline segment '{segment_id}'"
+            ))
+        })?;
+        let end = piece.outline.segments[segment_index].geometry.to();
+        if segment_index == 0 {
+            piece.outline.start = end;
+            piece.outline.segments.remove(0);
+        } else {
+            let previous = segment_index - 1;
+            match &mut piece.outline.segments[previous].geometry {
+                SegmentGeometry::Line { to } => *to = end,
+                SegmentGeometry::Cubic { to, .. } => *to = end,
+            }
+            piece.outline.segments.remove(segment_index);
+        }
+        Ok(())
+    })
+}
+
+/// Add a seam line naming a chain of outline segments.
+pub fn add_seam(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    seam_id: &str,
+    name: &str,
+    segment_ids: Vec<String>,
+) -> Result<()> {
+    if seam_id.trim().is_empty() {
+        return Err(edit_error("seam id must not be empty"));
+    }
+    if segment_ids.is_empty() {
+        return Err(edit_error("seam line needs at least one segment id"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        if piece.seam_lines.iter().any(|seam| seam.id == seam_id) {
+            return Err(edit_error(format!(
+                "piece '{piece_id}' already has a seam line '{seam_id}'"
+            )));
+        }
+        piece.seam_lines.push(SeamLine {
+            id: seam_id.to_owned(),
+            name: if name.trim().is_empty() {
+                seam_id.to_owned()
+            } else {
+                name.to_owned()
+            },
+            segment_ids,
+        });
+        Ok(())
+    })
+}
+
+/// Remove a seam line. Fails when a sewing relation or pin group references it.
+pub fn remove_seam(pattern: &mut Pattern, piece_id: &str, seam_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        if candidate.sewing.iter().any(|relation| {
+            (relation.a.piece == piece_id && relation.a.seam == seam_id)
+                || (relation.b.piece == piece_id && relation.b.seam == seam_id)
+        }) {
+            return Err(edit_error(format!(
+                "seam '{seam_id}' on '{piece_id}' is used by a sewing relation; remove the sewing relation first"
+            )));
+        }
+        if candidate.pins.iter().any(|pin| {
+            pin.piece == piece_id
+                && matches!(&pin.target, crate::pattern::PinTarget::Seam { seam } if seam == seam_id)
+        }) {
+            return Err(edit_error(format!(
+                "seam '{seam_id}' on '{piece_id}' is used by a pin group; remove the pin group first"
+            )));
+        }
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        let position = piece
+            .seam_lines
+            .iter()
+            .position(|seam| seam.id == seam_id)
+            .ok_or_else(|| {
+                edit_error(format!("piece '{piece_id}' has no seam line '{seam_id}'"))
+            })?;
+        piece.seam_lines.remove(position);
+        Ok(())
+    })
+}
+
+/// Add a straight internal line (guide, dart, or grain line) to a piece.
+pub fn add_internal_line(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    name: &str,
+    kind: InternalLineKind,
+    start: Vec2,
+    end: Vec2,
+) -> Result<()> {
+    if line_id.trim().is_empty() {
+        return Err(edit_error("internal line id must not be empty"));
+    }
+    if !start.is_finite() || !end.is_finite() {
+        return Err(edit_error("internal line points must be finite"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        if piece.internal_lines.iter().any(|line| line.id == line_id) {
+            return Err(edit_error(format!(
+                "piece '{piece_id}' already has an internal line '{line_id}'"
+            )));
+        }
+        piece.internal_lines.push(InternalLine {
+            id: line_id.to_owned(),
+            name: if name.trim().is_empty() {
+                line_id.to_owned()
+            } else {
+                name.to_owned()
+            },
+            kind,
+            path: BezierPath {
+                start,
+                segments: vec![PathSegment {
+                    id: "line".to_owned(),
+                    geometry: SegmentGeometry::Line { to: end },
+                }],
+                closed: false,
+            },
+        });
+        Ok(())
+    })
+}
+
+/// Remove an internal line from a piece.
+pub fn remove_internal_line(pattern: &mut Pattern, piece_id: &str, line_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        let position = piece
+            .internal_lines
+            .iter()
+            .position(|line| line.id == line_id)
+            .ok_or_else(|| {
+                edit_error(format!(
+                    "piece '{piece_id}' has no internal line '{line_id}'"
+                ))
+            })?;
+        piece.internal_lines.remove(position);
+        Ok(())
+    })
+}
+
+/// Add a sewing relation and return it after validation.
+pub fn add_sewing(
+    pattern: &mut Pattern,
+    relation: crate::pattern::SewingRelation,
+) -> Result<crate::pattern::SewingRelation> {
+    if relation.id.trim().is_empty() {
+        return Err(edit_error("sewing relation id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate
+            .sewing
+            .iter()
+            .any(|existing| existing.id == relation.id)
+        {
+            return Err(edit_error(format!(
+                "a sewing relation with id '{}' already exists",
+                relation.id
+            )));
+        }
+        candidate.sewing.push(relation.clone());
+        Ok(())
+    })?;
+    Ok(relation)
+}
+
+/// Replace one piece with a new piece definition, keeping the same id, or append when new.
+///
+/// This is used by the editor for rectangle/polygon tools and rollback-safe whole-piece edits.
+pub fn upsert_piece(pattern: &mut Pattern, piece: PatternPiece) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        if let Some(existing) = candidate.pieces.iter_mut().find(|p| p.id == piece.id) {
+            *existing = piece.clone();
+        } else {
+            candidate.pieces.push(piece.clone());
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::templates::{create_pattern, TemplateKind};
+
+    #[test]
+    fn set_point_and_undo_by_clone_is_safe_on_error() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let before = pattern.clone();
+        set_outline_point(
+            &mut pattern,
+            "panel",
+            Some("top"),
+            PointField::To,
+            Vec2::new(-150.0, 420.0),
+        )
+        .unwrap();
+        assert_ne!(pattern, before);
+        assert_eq!(pattern.pieces[0].outline.segments[2].geometry.to().y, 420.0);
+
+        let snapshot = pattern.clone();
+        // A non-finite or self-intersecting edit must fail and leave the pattern untouched.
+        let err = set_outline_point(
+            &mut pattern,
+            "panel",
+            Some("top"),
+            PointField::To,
+            Vec2::new(f64::NAN, 0.0),
+        );
+        assert!(err.is_err());
+        assert_eq!(pattern, snapshot);
+    }
+
+    #[test]
+    fn split_line_and_cubic_adds_points_and_keeps_seam_valid() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let before_segments = pattern.pieces[0].outline.segments.len();
+        let new_id = add_point(&mut pattern, "panel", "bottom", 0.5).unwrap();
+        assert_eq!(new_id, "bottom_1");
+        assert_eq!(
+            pattern.pieces[0].outline.segments.len(),
+            before_segments + 1
+        );
+        assert!((pattern.pieces[0].outline.segments[0].geometry.to().x - 0.0).abs() < 1e-9);
+        // Split a cubic: convert top, then split it.
+        set_segment_kind(&mut pattern, "panel", "top", SegmentKind::Cubic).unwrap();
+        let curve_id = add_point(&mut pattern, "panel", "top", 0.5).unwrap();
+        assert!(pattern.pieces[0].outline.segment_index(&curve_id).is_some());
+        pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn remove_point_rejects_seam_used_segment_and_works_otherwise() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let err = remove_point(&mut pattern, "panel", "top").unwrap_err();
+        assert!(err.to_string().contains("used by a seam line"), "{err}");
+        // Add an extra point on the bottom edge, then remove it.
+        let new_id = add_point(&mut pattern, "panel", "bottom", 0.5).unwrap();
+        remove_point(&mut pattern, "panel", &new_id).unwrap();
+        assert_eq!(pattern.pieces[0].outline.segments.len(), 4);
+        pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn seam_and_internal_line_crud_validates() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        add_seam(
+            &mut pattern,
+            "panel",
+            "hem",
+            "Hem",
+            vec!["bottom".to_owned()],
+        )
+        .unwrap();
+        assert!(pattern.pieces[0].seam("hem").is_some());
+        remove_seam(&mut pattern, "panel", "hem").unwrap();
+        assert!(remove_seam(&mut pattern, "panel", "top").is_err());
+
+        add_internal_line(
+            &mut pattern,
+            "panel",
+            "dart-1",
+            "Waist dart",
+            InternalLineKind::Dart,
+            Vec2::new(0.0, 100.0),
+            Vec2::new(0.0, 220.0),
+        )
+        .unwrap();
+        assert_eq!(pattern.pieces[0].internal_lines.len(), 1);
+        remove_internal_line(&mut pattern, "panel", "dart-1").unwrap();
+        assert!(pattern.pieces[0].internal_lines.is_empty());
+    }
+}

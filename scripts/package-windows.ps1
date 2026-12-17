@@ -1,6 +1,6 @@
-# Package a built muslin binary for Windows.
-# Usage: ./scripts/package-windows.ps1 -Tag v0.1.0 -Label windows-x86_64
-# Run from the repository root after `cargo build --release --locked -p muslin-cli`.
+# Package built muslin and muslin-editor binaries for Windows.
+# Usage: ./scripts/package-windows.ps1 -Tag v0.2.0 -Label windows-x86_64
+# Run from the repository root after `cargo build --release --locked -p muslin-cli -p muslin-app`.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
     [Parameter(Mandatory = $true)][string]$Label
@@ -11,9 +11,12 @@ $ErrorActionPreference = "Stop"
 $stage = Join-Path "dist" ".stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples") | Out-Null
 Copy-Item "target/release/muslin.exe" (Join-Path $stage "muslin.exe")
+Copy-Item "target/release/muslin-editor.exe" (Join-Path $stage "muslin-editor.exe")
 Copy-Item "README.md" $stage
 Copy-Item "LICENSE" $stage
+Copy-Item "examples/tshirt.muslin" (Join-Path $stage "examples")
 
 $archiveName = "muslin-$Tag-$Label.zip"
 $archivePath = Join-Path "dist" $archiveName

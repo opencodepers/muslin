@@ -7,8 +7,10 @@
 use muslin_core::export::{write_obj, write_preview_svg, PreviewOptions};
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    simulate, Pattern, PatternSummary, Result, SeamRef, SewingRelation, SimConfig,
-    SimulationResult, TemplateKind, VERSION,
+    add_internal_line, add_point, add_seam, remove_internal_line, remove_point, remove_seam,
+    rename_piece, set_outline_point, set_segment_kind, simulate, InternalLineKind, Pattern,
+    PatternSummary, PointField, Result, SeamRef, SegmentKind, SewingRelation, SimConfig,
+    SimulationResult, TemplateKind, Vec2, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -37,10 +39,12 @@ pub const TOOL_NAMES: &[&str] = &[
     "save_pattern",
     "get_pattern",
     "add_panel",
+    "edit_piece",
     "add_sewing",
     "run_simulation",
     "export_obj",
     "render_preview",
+    "render_viewport",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -136,7 +140,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.1.0 MCP server. Create or open a pattern, edit it with add_panel and add_sewing, run a headless cloth simulation, then export OBJ or render an SVG preview. v0.1.0 has no GUI."
+                        "instructions": "Muslin v0.2.0 MCP server. Create or open a pattern (including the 'tshirt' template), edit pieces with add_panel and edit_piece, sew seams with add_sewing, run a headless cloth simulation (optionally on the avatar), then export OBJ, render an SVG preview, or render the wgpu 3D viewport to PNG with render_viewport."
                     }),
                 ))
             }
@@ -294,6 +298,27 @@ impl McpServer {
                     "pattern": summary
                 }))
             }
+            "edit_piece" => {
+                let args: EditPieceArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                require_non_empty(name, "action", &args.action)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let detail = apply_edit_piece(pattern, &args)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({
+                    "piece": args.piece,
+                    "action": args.action,
+                    "detail": detail,
+                    "pattern": summary
+                }))
+            }
             "add_sewing" => {
                 let args: AddSewingArgs = parse_tool_args(name, arguments)?;
                 require_non_empty(name, "id", &args.id)?;
@@ -357,6 +382,9 @@ impl McpServer {
                 if let Some(value) = args.drop_height_m {
                     config.drop_height_m = value;
                 }
+                if let Some(value) = args.avatar {
+                    config.avatar = value;
+                }
                 config
                     .validate()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
@@ -386,6 +414,39 @@ impl McpServer {
                     "vertices": result.positions_m.len(),
                     "triangles": result.triangles.len(),
                     "bytes": bytes,
+                    "stale": self.simulation_stale
+                }))
+            }
+            "render_viewport" => {
+                let args: RenderViewportArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let result = self.require_result()?;
+                let settings = muslin_render::RenderSettings {
+                    width: args.width.unwrap_or(1400),
+                    height: args.height.unwrap_or(1400),
+                    camera: muslin_render::Camera {
+                        yaw_deg: args.yaw_deg.unwrap_or(24.0),
+                        pitch_deg: args.pitch_deg.unwrap_or(7.0),
+                        distance_m: args.distance_m.unwrap_or(3.55),
+                        target_m: [0.0, args.target_y_m.unwrap_or(0.96), 0.0],
+                        fov_deg: args.fov_deg.unwrap_or(30.0),
+                    },
+                    show_avatar: args.show_avatar.unwrap_or(true),
+                    show_floor: args.show_floor.unwrap_or(true),
+                };
+                let renderer = muslin_render::ViewportRenderer::new()
+                    .map_err(|err| ToolFailure::Tool(format!("creating wgpu renderer: {err}")))?;
+                let adapter = renderer.adapter_description();
+                let bytes = renderer
+                    .render_result_to_png(result, None, &settings, Path::new(&args.path))
+                    .map_err(|err| ToolFailure::Tool(format!("rendering 3D viewport: {err}")))?;
+                Ok(json!({
+                    "path": args.path,
+                    "format": "png",
+                    "width": settings.width,
+                    "height": settings.height,
+                    "bytes": bytes,
+                    "adapter": adapter,
                     "stale": self.simulation_stale
                 }))
             }
@@ -517,6 +578,173 @@ struct AddPanelArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EditPieceArgs {
+    piece: String,
+    action: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    segment: Option<String>,
+    #[serde(default)]
+    field: Option<String>,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+    #[serde(default)]
+    t: Option<f64>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    seam_id: Option<String>,
+    #[serde(default)]
+    seam_name: Option<String>,
+    #[serde(default)]
+    segments: Option<Vec<String>>,
+    #[serde(default)]
+    line_id: Option<String>,
+    #[serde(default)]
+    line_name: Option<String>,
+    #[serde(default)]
+    line_kind: Option<String>,
+    #[serde(default)]
+    start_x: Option<f64>,
+    #[serde(default)]
+    start_y: Option<f64>,
+    #[serde(default)]
+    end_x: Option<f64>,
+    #[serde(default)]
+    end_y: Option<f64>,
+}
+
+fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<String> {
+    let need = |value: &Option<String>, field: &str| -> Result<String> {
+        value
+            .clone()
+            .filter(|v| !v.trim().is_empty())
+            .ok_or_else(|| {
+                muslin_core::MuslinError::InvalidPattern(format!(
+                    "action '{}' requires '{field}'",
+                    args.action
+                ))
+            })
+    };
+    let need_num = |value: Option<f64>, field: &str| -> Result<f64> {
+        value.ok_or_else(|| {
+            muslin_core::MuslinError::InvalidPattern(format!(
+                "action '{}' requires '{field}'",
+                args.action
+            ))
+        })
+    };
+    match args.action.as_str() {
+        "rename" => {
+            let name = need(&args.name, "name")?;
+            rename_piece(pattern, &args.piece, &name)?;
+            Ok(format!("renamed to '{name}'"))
+        }
+        "set_point" => {
+            let field = match need(&args.field, "field")?.as_str() {
+                "start" => PointField::Start,
+                "to" => PointField::To,
+                "c1" => PointField::C1,
+                "c2" => PointField::C2,
+                other => {
+                    return Err(muslin_core::MuslinError::InvalidPattern(format!(
+                        "unknown point field '{other}' (expected start, to, c1, or c2)"
+                    )))
+                }
+            };
+            let x = need_num(args.x, "x")?;
+            let y = need_num(args.y, "y")?;
+            set_outline_point(
+                pattern,
+                &args.piece,
+                args.segment.as_deref(),
+                field,
+                Vec2::new(x, y),
+            )?;
+            Ok(format!("moved point to ({x}, {y})"))
+        }
+        "add_point" => {
+            let segment = need(&args.segment, "segment")?;
+            let new_id = add_point(pattern, &args.piece, &segment, args.t.unwrap_or(0.5))?;
+            Ok(format!("added point as segment '{new_id}'"))
+        }
+        "remove_point" => {
+            let segment = need(&args.segment, "segment")?;
+            remove_point(pattern, &args.piece, &segment)?;
+            Ok(format!("removed vertex at end of '{segment}'"))
+        }
+        "set_segment_kind" => {
+            let segment = need(&args.segment, "segment")?;
+            let kind = match need(&args.kind, "kind")?.as_str() {
+                "line" => SegmentKind::Line,
+                "cubic" => SegmentKind::Cubic,
+                other => {
+                    return Err(muslin_core::MuslinError::InvalidPattern(format!(
+                        "unknown segment kind '{other}' (expected line or cubic)"
+                    )))
+                }
+            };
+            set_segment_kind(pattern, &args.piece, &segment, kind)?;
+            Ok(format!("set '{segment}' to {kind:?}"))
+        }
+        "add_seam" => {
+            let seam_id = need(&args.seam_id, "seam_id")?;
+            let segments = args.segments.clone().unwrap_or_default();
+            let name = args.seam_name.clone().unwrap_or_else(|| seam_id.clone());
+            add_seam(pattern, &args.piece, &seam_id, &name, segments)?;
+            Ok(format!("added seam '{seam_id}'"))
+        }
+        "remove_seam" => {
+            let seam_id = need(&args.seam_id, "seam_id")?;
+            remove_seam(pattern, &args.piece, &seam_id)?;
+            Ok(format!("removed seam '{seam_id}'"))
+        }
+        "add_internal_line" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            let kind = match args.line_kind.as_deref().unwrap_or("guide") {
+                "guide" => InternalLineKind::Guide,
+                "dart" => InternalLineKind::Dart,
+                "grainline" => InternalLineKind::Grainline,
+                other => {
+                    return Err(muslin_core::MuslinError::InvalidPattern(format!(
+                        "unknown internal line kind '{other}' (expected guide, dart, or grainline)"
+                    )))
+                }
+            };
+            let name = args.line_name.clone().unwrap_or_else(|| line_id.clone());
+            add_internal_line(
+                pattern,
+                &args.piece,
+                &line_id,
+                &name,
+                kind,
+                Vec2::new(
+                    need_num(args.start_x, "start_x")?,
+                    need_num(args.start_y, "start_y")?,
+                ),
+                Vec2::new(
+                    need_num(args.end_x, "end_x")?,
+                    need_num(args.end_y, "end_y")?,
+                ),
+            )?;
+            Ok(format!("added internal line '{line_id}'"))
+        }
+        "remove_internal_line" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            remove_internal_line(pattern, &args.piece, &line_id)?;
+            Ok(format!("removed internal line '{line_id}'"))
+        }
+        other => Err(muslin_core::MuslinError::InvalidPattern(format!(
+            "unknown edit_piece action '{other}'"
+        ))),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct AddSewingArgs {
     id: String,
     #[serde(default)]
@@ -546,6 +774,8 @@ struct RunSimulationArgs {
     bend_stiffness: Option<f64>,
     #[serde(default)]
     drop_height_m: Option<f64>,
+    #[serde(default)]
+    avatar: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -562,6 +792,30 @@ struct RenderPreviewArgs {
     width: Option<u32>,
     #[serde(default)]
     height: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RenderViewportArgs {
+    path: String,
+    #[serde(default)]
+    width: Option<u32>,
+    #[serde(default)]
+    height: Option<u32>,
+    #[serde(default)]
+    yaw_deg: Option<f32>,
+    #[serde(default)]
+    pitch_deg: Option<f32>,
+    #[serde(default)]
+    distance_m: Option<f32>,
+    #[serde(default)]
+    target_y_m: Option<f32>,
+    #[serde(default)]
+    fov_deg: Option<f32>,
+    #[serde(default)]
+    show_avatar: Option<bool>,
+    #[serde(default)]
+    show_floor: Option<bool>,
 }
 
 fn parse_tool_args<T: DeserializeOwned>(
@@ -640,9 +894,9 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "create_pattern",
-            "description": "Create a new in-memory pattern from a built-in template ('drape' with two sewn panels, or 'panel' with one pinned panel). Replaces the current pattern and clears any simulation.",
+            "description": "Create a new in-memory pattern from a built-in template ('drape' with two sewn panels, 'panel' with one pinned panel, or 'tshirt' with four sewn pieces for the avatar). Replaces the current pattern and clears any simulation.",
             "inputSchema": object_schema(json!({
-                "template": { "type": "string", "enum": ["drape", "panel"], "default": "drape", "description": "Template to create." },
+                "template": { "type": "string", "enum": ["drape", "panel", "tshirt"], "default": "drape", "description": "Template to create." },
                 "name": { "type": "string", "description": "Optional pattern name." }
             }), &[])
         }),
@@ -678,6 +932,31 @@ pub fn tool_definitions() -> Vec<Value> {
             }), &["id", "width_mm", "height_mm"])
         }),
         json!({
+            "name": "edit_piece",
+            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, or add or remove an internal line (guide, dart, grainline). Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Piece identifier." },
+                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "remove_internal_line"], "description": "Edit operation to apply." },
+                "name": { "type": "string", "description": "New piece name for rename." },
+                "segment": { "type": "string", "description": "Outline segment id for point and segment actions." },
+                "field": { "type": "string", "enum": ["start", "to", "c1", "c2"], "description": "Point to move for set_point." },
+                "x": { "type": "number", "description": "New X in millimetres for set_point." },
+                "y": { "type": "number", "description": "New Y in millimetres for set_point." },
+                "t": { "type": "number", "minimum": 0.001, "maximum": 0.999, "default": 0.5, "description": "Split parameter for add_point." },
+                "kind": { "type": "string", "enum": ["line", "cubic"], "description": "Target geometry for set_segment_kind." },
+                "seam_id": { "type": "string", "description": "Seam line id for add_seam or remove_seam." },
+                "seam_name": { "type": "string", "description": "Display name for add_seam." },
+                "segments": { "type": "array", "items": { "type": "string" }, "description": "Outline segment ids for add_seam." },
+                "line_id": { "type": "string", "description": "Internal line id for add_internal_line or remove_internal_line." },
+                "line_name": { "type": "string", "description": "Display name for add_internal_line." },
+                "line_kind": { "type": "string", "enum": ["guide", "dart", "grainline"], "default": "guide", "description": "Internal line kind." },
+                "start_x": { "type": "number", "description": "Internal line start X in millimetres." },
+                "start_y": { "type": "number", "description": "Internal line start Y in millimetres." },
+                "end_x": { "type": "number", "description": "Internal line end X in millimetres." },
+                "end_y": { "type": "number", "description": "Internal line end Y in millimetres." }
+            }), &["piece", "action"])
+        }),
+        json!({
             "name": "add_sewing",
             "description": "Sew two seam lines together. Seam A maps to seam B start-to-start unless reverse_b is true. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
@@ -700,7 +979,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
                 "friction": { "type": "number", "minimum": 0, "maximum": 1, "description": "Ground friction factor (default 0.35)." },
                 "bend_stiffness": { "type": "number", "minimum": 0, "maximum": 1, "description": "Bend projection stiffness (default 0.15)." },
-                "drop_height_m": { "type": "number", "description": "Initial flat layout height in metres (default 0.22)." }
+                "drop_height_m": { "type": "number", "description": "Initial flat layout height in metres (default 0.22)." },
+                "avatar": { "type": "boolean", "default": false, "description": "Wrap the garment around the avatar mannequin and collide it with the body." }
             }), &[])
         }),
         json!({
@@ -712,11 +992,27 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "render_preview",
-            "description": "Render the most recent simulation as a headless, shaded orthographic SVG preview. This is a software preview, not the future wgpu viewport.",
+            "description": "Render the most recent simulation as a headless, shaded orthographic SVG preview.",
             "inputSchema": object_schema(json!({
                 "path": { "type": "string", "description": "Destination .svg path." },
                 "width": { "type": "integer", "minimum": 320, "maximum": 4096, "description": "Output width in pixels (default 1200)." },
                 "height": { "type": "integer", "minimum": 240, "maximum": 4096, "description": "Output height in pixels (default 800)." }
+            }), &["path"])
+        }),
+        json!({
+            "name": "render_viewport",
+            "description": "Render the most recent simulation in the wgpu 3D viewport (avatar mannequin, shaded cloth, studio floor) to a PNG headlessly. Works without a display server and uses software Vulkan (lavapipe) when no GPU is present.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Destination .png path." },
+                "width": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Output width in pixels (default 1400)." },
+                "height": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Output height in pixels (default 1400)." },
+                "yaw_deg": { "type": "number", "default": 24, "description": "Orbit camera yaw in degrees; 0 looks at the front." },
+                "pitch_deg": { "type": "number", "default": 7, "description": "Orbit camera pitch in degrees." },
+                "distance_m": { "type": "number", "default": 3.55, "description": "Orbit camera distance in metres." },
+                "target_y_m": { "type": "number", "default": 0.96, "description": "Camera look-at height in metres." },
+                "fov_deg": { "type": "number", "default": 30, "description": "Vertical field of view in degrees." },
+                "show_avatar": { "type": "boolean", "default": true, "description": "Draw the avatar mannequin." },
+                "show_floor": { "type": "boolean", "default": true, "description": "Draw the studio floor and grid." }
             }), &["path"])
         }),
     ]

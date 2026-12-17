@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Package a built muslin binary for Linux or macOS.
+# Package built muslin and muslin-editor binaries for Linux or macOS.
 # Usage: bash scripts/package-unix.sh <tag> <label>
-# Run from the repository root after `cargo build --release --locked -p muslin-cli`.
+# Run from the repository root after `cargo build --release --locked -p muslin-cli -p muslin-app`.
 set -euo pipefail
 
 tag="${1:?usage: package-unix.sh <tag> <label>}"
@@ -9,10 +9,12 @@ label="${2:?usage: package-unix.sh <tag> <label>}"
 
 stage="dist/.stage"
 rm -rf "$stage"
-mkdir -p "$stage"
+mkdir -p "$stage/examples"
 cp target/release/muslin "$stage/muslin"
-chmod +x "$stage/muslin"
+cp target/release/muslin-editor "$stage/muslin-editor"
+chmod +x "$stage/muslin" "$stage/muslin-editor"
 cp README.md LICENSE "$stage/"
+cp examples/tshirt.muslin "$stage/examples/"
 
 suffix=""
 if [ "$label" = "macos" ]; then
@@ -20,7 +22,7 @@ if [ "$label" = "macos" ]; then
 fi
 archive="muslin-${tag}-${label}${suffix}.tar.gz"
 
-tar -czf "dist/${archive}" -C "$stage" muslin README.md LICENSE
+tar -czf "dist/${archive}" -C "$stage" muslin muslin-editor README.md LICENSE examples/tshirt.muslin
 rm -rf "$stage"
 
 if command -v sha256sum >/dev/null 2>&1; then

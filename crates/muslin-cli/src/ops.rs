@@ -202,6 +202,57 @@ pub fn render_result_file(
     })
 }
 
+/// Load a pattern file, apply an edit, validate, and save it (in place unless `output` is set).
+pub fn edit_pattern_file<F>(input: &Path, output: Option<&Path>, edit: F) -> Result<PatternSummary>
+where
+    F: FnOnce(&mut Pattern) -> muslin_core::Result<()>,
+{
+    let mut pattern =
+        Pattern::load(input).with_context(|| format!("loading pattern {}", input.display()))?;
+    edit(&mut pattern).with_context(|| format!("editing pattern {}", input.display()))?;
+    let summary = pattern.summary()?;
+    let destination = output.unwrap_or(input);
+    pattern
+        .save(destination)
+        .with_context(|| format!("writing pattern to {}", destination.display()))?;
+    Ok(summary)
+}
+
+/// Metrics from rendering a saved result with the wgpu 3D viewport.
+#[derive(Clone, Debug)]
+pub struct Render3dOutcome {
+    /// Output width in pixels.
+    pub width: u32,
+    /// Output height in pixels.
+    pub height: u32,
+    /// Number of bytes written.
+    pub bytes: u64,
+    /// Graphics adapter used for the render.
+    pub adapter: String,
+}
+
+/// Load a saved result and render the 3D viewport to a PNG headlessly.
+pub fn render_3d_result_file(
+    input: &Path,
+    png: &Path,
+    settings: &muslin_render::RenderSettings,
+) -> Result<Render3dOutcome> {
+    let result = SimulationResult::load(input)
+        .with_context(|| format!("loading simulation result {}", input.display()))?;
+    let renderer = muslin_render::ViewportRenderer::new()
+        .map_err(|err| anyhow::anyhow!("creating wgpu renderer: {err}"))?;
+    let adapter = renderer.adapter_description();
+    let bytes = renderer
+        .render_result_to_png(&result, None, settings, png)
+        .map_err(|err| anyhow::anyhow!("rendering 3D viewport: {err}"))?;
+    Ok(Render3dOutcome {
+        width: settings.width,
+        height: settings.height,
+        bytes,
+        adapter,
+    })
+}
+
 /// Human-readable lines for a pattern summary.
 pub fn pattern_lines(summary: &PatternSummary) -> Vec<String> {
     vec![

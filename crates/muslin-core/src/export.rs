@@ -54,10 +54,7 @@ pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
         let a = triangle[0] as usize;
         let b = triangle[1] as usize;
         let c = triangle[2] as usize;
-        let a_pos = positions[a];
-        let b_pos = positions[b];
-        let c_pos = positions[c];
-        let normal = (b_pos - a_pos).cross(c_pos - a_pos);
+        let normal = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
         normals[a] += normal;
         normals[b] += normal;
         normals[c] += normal;
@@ -381,10 +378,11 @@ pub fn render_preview_svg(result: &SimulationResult, options: &PreviewOptions) -
     );
     let _ = writeln!(
         svg,
-        "    <text x=\"{:.1}\" y=\"{footer_y:.1}\" fill=\"#6F7B86\" font-size=\"{:.1}\" letter-spacing=\"{:.1}\" text-anchor=\"end\">HEADLESS RENDER / NO GUI IN v0.1.0</text>",
+        "    <text x=\"{:.1}\" y=\"{footer_y:.1}\" fill=\"#6F7B86\" font-size=\"{:.1}\" letter-spacing=\"{:.1}\" text-anchor=\"end\">HEADLESS RENDER / v{}</text>",
         width - label_left,
         10.5 * ui,
-        1.3 * ui
+        1.3 * ui,
+        result.muslin_version
     );
     let _ = writeln!(svg, "  </g>");
     let _ = writeln!(svg, "</svg>");
@@ -523,7 +521,7 @@ mod tests {
         assert!(svg.contains("<polygon points=\""));
         assert!(svg.contains("MUSLIN"));
         assert!(svg.contains("A &amp; B &lt;drape&gt;"));
-        assert!(svg.contains("HEADLESS RENDER / NO GUI IN v0.1.0"));
+        assert!(svg.contains("HEADLESS RENDER / v0.2.0"));
         assert!(svg.contains("id=\"floor\""));
         assert!(!svg.contains("<script"));
         let polygon_count = svg.matches("<polygon points=").count();

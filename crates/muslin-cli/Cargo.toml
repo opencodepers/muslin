@@ -19,5 +19,6 @@ anyhow.workspace = true
 clap.workspace = true
 muslin-core.workspace = true
 muslin-mcp.workspace = true
+muslin-render.workspace = true
 serde.workspace = true
 serde_json.workspace = true

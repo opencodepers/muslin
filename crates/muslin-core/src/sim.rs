@@ -9,6 +9,7 @@
 //! The step order, constraint order, and data layout are fixed, so results are deterministic
 //! for the same input and build target.
 
+use crate::avatar::project_out_of_body;
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
 use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport};
@@ -90,6 +91,12 @@ pub struct SimConfig {
     pub stretch_stiffness: f64,
     /// Bend projection stiffness, in [0, 1].
     pub bend_stiffness: f64,
+    /// Wrap the pattern around the avatar mannequin and collide cloth with the body.
+    ///
+    /// When false (the default), the pattern is laid flat and only the ground plane collides.
+    /// The built-in `tshirt` template is designed for `avatar = true`.
+    #[serde(default)]
+    pub avatar: bool,
 }
 
 impl Default for SimConfig {
@@ -109,6 +116,7 @@ impl Default for SimConfig {
             areal_density_g_m2: default_areal_density(),
             stretch_stiffness: default_stretch_stiffness(),
             bend_stiffness: default_bend_stiffness(),
+            avatar: false,
         }
     }
 }
@@ -262,6 +270,17 @@ pub struct SimulationSummary {
     pub kinetic_energy_j: f64,
 }
 
+/// One captured snapshot of a simulation, used for timeline playback in the editor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SimulationFrame {
+    /// Step number at which this frame was captured (0 is the initial layout).
+    pub step: usize,
+    /// Simulated time in seconds at this frame.
+    pub simulated_time_s: f64,
+    /// Particle positions in metres.
+    pub positions_m: Vec<Vec3>,
+}
+
 /// Complete simulation output. This is also the file written by `--save-result`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -409,30 +428,73 @@ struct DistanceConstraint {
 
 /// Run a cloth simulation for a pattern with the given configuration.
 pub fn simulate(pattern: &Pattern, config: &SimConfig) -> Result<SimulationResult> {
+    simulate_with_frames(pattern, config, 0, |_| {})
+}
+
+/// Run a cloth simulation and call `on_frame` for timeline snapshots.
+///
+/// `frame_stride = 0` disables frame callbacks. When positive, frames are captured at step 0,
+/// every `frame_stride` steps, and at the final step. The returned result is identical to
+/// [`simulate`] with the same pattern and configuration.
+pub fn simulate_with_frames<F>(
+    pattern: &Pattern,
+    config: &SimConfig,
+    frame_stride: usize,
+    on_frame: F,
+) -> Result<SimulationResult>
+where
+    F: FnMut(&SimulationFrame),
+{
     config.validate()?;
     let topology = build_topology(pattern, &config.mesh_config())?;
-    let (result, _) = simulate_topology(&topology, config)?;
+    let (result, _) = simulate_topology(&topology, config, frame_stride, on_frame)?;
     Ok(result)
+}
+
+fn emit_frame(
+    on_frame: &mut impl FnMut(&SimulationFrame),
+    step: usize,
+    dt_s: f64,
+    positions: &[Vec3],
+) {
+    on_frame(&SimulationFrame {
+        step,
+        simulated_time_s: dt_s * step as f64,
+        positions_m: positions.to_vec(),
+    });
 }
 
 fn sim_error(message: impl Into<String>) -> MuslinError {
     MuslinError::Simulation(message.into())
 }
 
-fn simulate_topology(
+fn simulate_topology<F>(
     topology: &ClothTopology,
     config: &SimConfig,
-) -> Result<(SimulationResult, Vec<Vec3>)> {
+    frame_stride: usize,
+    mut on_frame: F,
+) -> Result<(SimulationResult, Vec<Vec3>)>
+where
+    F: FnMut(&SimulationFrame),
+{
     let n = topology.pattern_positions_mm.len();
     if n == 0 {
         return Err(sim_error("topology has no particles"));
     }
     let start_height = config.drop_height_m.max(config.ground_y_m);
-    let mut positions: Vec<Vec3> = topology
-        .pattern_positions_mm
-        .iter()
-        .map(|p| Vec3::new(p.x / 1000.0, start_height, -p.y / 1000.0))
-        .collect();
+    let mut positions: Vec<Vec3> = if config.avatar {
+        avatar_wrap_positions(topology)?
+    } else {
+        topology
+            .pattern_positions_mm
+            .iter()
+            .map(|p| Vec3::new(p.x / 1000.0, start_height, -p.y / 1000.0))
+            .collect()
+    };
+    let initial_mean_y = positions.iter().map(|p| p.y).sum::<f64>() / n as f64;
+    if frame_stride > 0 {
+        emit_frame(&mut on_frame, 0, config.dt_s, &positions);
+    }
 
     let is_pinned = {
         let mut flags = vec![false; n];
@@ -496,8 +558,16 @@ fn simulate_topology(
     let drag_factor = 1.0 / (1.0 + config.drag_per_s * dt);
     let mut previous = positions.clone();
     let mut velocities = vec![Vec3::zero(); n];
+    let body = if config.avatar {
+        // Keep the cloth mesh a few millimetres above the visible mannequin so triangle chords
+        // do not cut into curved body parts.
+        crate::avatar::inflated_mannequin(0.005)
+    } else {
+        Vec::new()
+    };
+    let mut body_contact = vec![false; n];
 
-    for _ in 0..config.steps {
+    for step in 1..=config.steps {
         for _ in 0..config.substeps {
             for i in 0..n {
                 previous[i] = positions[i];
@@ -507,6 +577,7 @@ fn simulate_topology(
                     positions[i] += velocities[i] * dt;
                 }
             }
+            body_contact.fill(false);
 
             for _ in 0..config.iterations {
                 for c in &stretch {
@@ -533,24 +604,37 @@ fn simulate_topology(
                     project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
                 }
                 clamp_ground(&mut positions, config.ground_y_m);
+                if config.avatar {
+                    for i in 0..n {
+                        if project_out_of_body(&body, &mut positions[i]) {
+                            body_contact[i] = true;
+                        }
+                    }
+                    clamp_ground(&mut positions, config.ground_y_m);
+                }
             }
 
             for i in 0..n {
                 if inv_mass[i] > 0.0 {
                     let mut velocity = (positions[i] - previous[i]) * (1.0 / dt);
+                    let keep = (1.0 - config.friction).clamp(0.0, 1.0);
                     if positions[i].y <= config.ground_y_m + 1e-5 {
-                        let keep = (1.0 - config.friction).clamp(0.0, 1.0);
                         velocity.x *= keep;
                         velocity.z *= keep;
                         if velocity.y < 0.0 {
                             velocity.y = 0.0;
                         }
+                    } else if body_contact[i] {
+                        velocity = velocity * keep;
                     }
                     velocities[i] = velocity;
                 } else {
                     velocities[i] = Vec3::zero();
                 }
             }
+        }
+        if frame_stride > 0 && (step % frame_stride == 0 || step == config.steps) {
+            emit_frame(&mut on_frame, step, config.dt_s, &positions);
         }
     }
 
@@ -562,7 +646,7 @@ fn simulate_topology(
         &velocities,
         &masses,
         &stretch,
-        start_height,
+        initial_mean_y,
     );
 
     let pieces: Vec<ResultPieceRegion> = topology
@@ -609,6 +693,127 @@ fn clamp_ground(positions: &mut [Vec3], ground_y: f64) {
     }
 }
 
+/// Initial layout used when [`SimConfig::avatar`] is true.
+///
+/// Pieces named `front` and `back` (or all non-sleeve pieces when those ids are absent) are
+/// wrapped around a vertical elliptical torso. Pieces named `sleeve_left` and `sleeve_right`
+/// are wrapped around the upper arms. The mapping is deterministic and depends only on piece
+/// ids and particle pattern coordinates.
+fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
+    let n = topology.pattern_positions_mm.len();
+    let mut out = vec![Vec3::zero(); n];
+    let is_sleeve = |id: &str| id == "sleeve_left" || id == "sleeve_right";
+
+    let mut body_bounds: Option<(f64, f64, f64, f64)> = None;
+    for piece in &topology.pieces {
+        if is_sleeve(&piece.piece_id) {
+            continue;
+        }
+        for i in piece.particle_range.clone() {
+            let p = topology.pattern_positions_mm[i];
+            body_bounds = Some(match body_bounds {
+                None => (p.x, p.x, p.y, p.y),
+                Some((x0, x1, y0, y1)) => (x0.min(p.x), x1.max(p.x), y0.min(p.y), y1.max(p.y)),
+            });
+        }
+    }
+    let (body_x0, body_x1, _body_y0, body_y1) =
+        body_bounds.ok_or_else(|| sim_error("avatar layout needs at least one body piece"))?;
+    if body_x1 - body_x0 < 1.0 || body_y1 < 1.0 {
+        return Err(sim_error(
+            "avatar layout needs a body piece larger than 1 mm",
+        ));
+    }
+
+    let y_top = 1.46;
+    let torso_rx = 0.19;
+    let torso_rz = 0.13;
+    let two_pi = std::f64::consts::PI * 2.0;
+    for piece in &topology.pieces {
+        let range = piece.particle_range.clone();
+        if is_sleeve(&piece.piece_id) {
+            let side = if piece.piece_id == "sleeve_left" {
+                -1.0
+            } else {
+                1.0
+            };
+            let mut x0 = f64::INFINITY;
+            let mut x1 = f64::NEG_INFINITY;
+            let mut y0 = f64::INFINITY;
+            let mut y1 = f64::NEG_INFINITY;
+            for i in range.clone() {
+                let p = topology.pattern_positions_mm[i];
+                x0 = x0.min(p.x);
+                x1 = x1.max(p.x);
+                y0 = y0.min(p.y);
+                y1 = y1.max(p.y);
+            }
+            if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+                return Err(sim_error(format!(
+                    "avatar layout: sleeve piece '{}' is too small",
+                    piece.piece_id
+                )));
+            }
+            let shoulder = Vec3::new(side * 0.205, 1.39, 0.0);
+            let elbow = Vec3::new(side * 0.27, 1.11, 0.0);
+            let axis = (elbow - shoulder).normalize_or_zero();
+            let side_vec = Vec3::new(side, 0.0, 0.0);
+            let u = (side_vec - axis * side_vec.dot(axis)).normalize_or_zero();
+            let mut v = axis.cross(u).normalize_or_zero();
+            if v.z < 0.0 {
+                v = -v;
+            }
+            let sleeve_length = (y1 - y0) / 1000.0;
+            for i in range {
+                let p = topology.pattern_positions_mm[i];
+                let fx = ((p.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+                let down = ((y1 - p.y) / 1000.0).clamp(0.0, sleeve_length);
+                let t = (down / sleeve_length).clamp(0.0, 1.0);
+
+                // Sleeve cap edge (down = 0): a loop around the wrapped armhole opening. The
+                // front half runs from the underarm to the shoulder top, the back half returns
+                // from the shoulder top to the underarm. Sewing pairs match this loop, so the
+                // sleeve starts almost sewn onto the body armhole.
+                let cap = if fx <= 0.5 {
+                    let s = fx / 0.5;
+                    let angle = std::f64::consts::PI * s;
+                    Vec3::new(
+                        side * (0.19 - 0.012 * s),
+                        1.198 + 0.234 * s,
+                        0.046 * angle.sin(),
+                    )
+                } else {
+                    let s = (fx - 0.5) / 0.5;
+                    let angle = std::f64::consts::PI * s;
+                    Vec3::new(
+                        side * (0.182 + 0.008 * s),
+                        1.432 - 0.234 * s,
+                        -0.052 * angle.sin(),
+                    )
+                };
+
+                // Sleeve hem end: a ring around the upper arm, slightly flared.
+                let theta = std::f64::consts::PI + two_pi * fx;
+                let radial = u * theta.cos() - v * theta.sin();
+                let along = 0.02 + down;
+                let radius = 0.058 + 0.014 * t;
+                let ring = shoulder + axis * along + radial * radius;
+
+                out[i] = cap * (1.0 - t) + ring * t;
+            }
+        } else {
+            for i in range {
+                let p = topology.pattern_positions_mm[i];
+                let fx = ((p.x - body_x0) / (body_x1 - body_x0)).clamp(0.0, 1.0);
+                let theta = two_pi * fx - std::f64::consts::FRAC_PI_2;
+                let y = y_top - (body_y1 - p.y) / 1000.0;
+                out[i] = Vec3::new(torso_rx * theta.sin(), y, torso_rz * theta.cos());
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn summarize(
     topology: &ClothTopology,
@@ -618,7 +823,7 @@ fn summarize(
     velocities: &[Vec3],
     masses: &[f64],
     stretch: &[DistanceConstraint],
-    initial_height: f64,
+    initial_mean_y: f64,
 ) -> SimulationSummary {
     let n = positions.len();
     let mut bounds_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -698,7 +903,7 @@ fn summarize(
         ground_contact_particle_count: ground_contact,
         bounds_min_m: bounds_min,
         bounds_max_m: bounds_max,
-        mean_drop_m: initial_height - mean_y,
+        mean_drop_m: initial_mean_y - mean_y,
         stretch_error_max_ratio: stretch_max,
         stretch_error_mean_ratio: stretch_mean,
         stitch_gap_max_mm: stitch_max,
@@ -901,6 +1106,55 @@ mod tests {
         let mut broken = result.clone();
         broken.pieces[0].triangle_range[1] -= 1;
         assert!(broken.validate().is_err());
+    }
+
+    #[test]
+    fn tshirt_avatar_simulates_on_mannequin() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let config = SimConfig {
+            avatar: true,
+            steps: 240,
+            iterations: 12,
+            spacing_mm: 25.0,
+            ..SimConfig::default()
+        };
+        let result = simulate(&pattern, &config).unwrap();
+        let s = &result.summary;
+        assert!(s.particle_count > 500);
+        assert!(
+            s.stitch_gap_max_mm < 3.0,
+            "stitch gap {} mm",
+            s.stitch_gap_max_mm
+        );
+        assert!(
+            s.stretch_error_mean_ratio < 0.03,
+            "mean stretch error {}",
+            s.stretch_error_mean_ratio
+        );
+        // A few very short edges where the sleeve cap folds onto the armhole can stretch
+        // locally; the mean stays near one percent. Keep a generous bound on the worst edge.
+        assert!(
+            s.stretch_error_max_ratio < 0.8,
+            "max stretch error {}",
+            s.stretch_error_max_ratio
+        );
+        assert!(s.bounds_max_m.y > 1.2, "garment fell: {:?}", s.bounds_max_m);
+        assert!(
+            s.bounds_min_m.y > 0.35,
+            "garment reached the floor: {:?}",
+            s.bounds_min_m
+        );
+        // Sleeves stay on the arms, outside the torso wrap.
+        assert!(
+            s.bounds_max_m.x > 0.30,
+            "right sleeve missing: {:?}",
+            s.bounds_max_m
+        );
+        assert!(
+            s.bounds_min_m.x < -0.28,
+            "left sleeve missing: {:?}",
+            s.bounds_min_m
+        );
     }
 
     #[test]

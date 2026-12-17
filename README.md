@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/social-preview.jpg" alt="Muslin: open-source 3D clothing design and cloth simulation" width="100%">
+  <img src="assets/showcase/editor-studio.png" alt="Muslin editor: 2D pattern studio and 3D avatar viewport with the T-shirt example" width="100%">
 </p>
 
 <h1 align="center">Muslin</h1>
@@ -10,71 +10,114 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/version-v0.1.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.1.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/version-v0.2.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.2.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v0.1.0 is a headless foundation.** There is no GUI yet. Pattern files, a real cloth solver, OBJ export, a software SVG preview, batch scripts, and an MCP server work today. The 2D pattern window, avatar mannequin, PBR viewport, retopology, and AI workflow come later. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> **v0.2.0 is the first desktop release.** `muslin-editor` is a native Rust + wgpu app with a 2D pattern studio, a 3D avatar viewport, live cloth simulation in a worker thread, seam sewing, and timeline playback. The built-in T-shirt example sews four pattern pieces and drapes them on the mannequin. The CLI and MCP server gained pattern editing, avatar simulation, headless 3D PNG rendering, and OBJ export.
 
-![Software preview of the two-panel drape](docs/assets/drape-preview.webp)
+## Showcase
 
-*Actual CLI output from `examples/two-panel-drape.muslin`: two 300 x 500 mm panels sewn along a centre seam, pinned along their top edges, simulated for 1.50 s. The WebP is a rendering of the SVG preview written by `muslin simulate ... --preview`; the CLI itself outputs SVG. It is not a GUI screenshot, because v0.1.0 has no GUI.*
+These are real images from the v0.2.0 app and renderer, not mockups:
 
-## What works in v0.1.0
+![Muslin editor studio view](assets/showcase/editor-studio.png)
 
-- **Pattern data model** (`muslin-core`): pieces with closed line/cubic Bezier outlines, named seam lines made from outline segments, internal guide/dart/grain lines, sewing relations with direction reversal, pin groups, validation, and a `.muslin` JSON file format in millimetres.
-- **Templates**: `drape` (two sewn panels) and `panel` (one pinned panel). `new` writes a ready-to-simulate pattern.
-- **Cloth meshing**: resampled Bezier outlines, interior lattice points, constrained Delaunay triangulation, triangle-edge stretch constraints, opposite-vertex bend constraints, and zero-length stitch constraints generated from sewing relations.
-- **Cloth solver**: position-based dynamics with stretch, bend, stitch constraints, gravity, drag, hard pins, ground collision, and ground friction. No GPU or system libraries are needed. Runs are deterministic for the same input and build target.
-- **CLI** (`muslin`): `new`, `open`, `simulate`, `export`, `render`, `batch`, and `mcp`. It can create a pattern, run a draping simulation headlessly, and write OBJ, SVG, result JSON, and a summary report.
-- **Built-in MCP server**: newline-delimited JSON-RPC 2.0 over stdio with 10 tools to query state, create/open/save/read patterns, add panels and sewing relations, run the simulation, export OBJ, and render an SVG preview. See [docs/MCP.md](docs/MCP.md).
-- **Docs and examples**: technical spec, CLI reference, MCP guide, roadmap, changelog, performance log, brand guide, and runnable examples.
-- **CI and release automation**: tests and lints on Linux, macOS, and Windows; tagged releases build native archives and SHA-256 checksums.
+*Studio view of `muslin-editor` with the built-in T-shirt example after simulation. This image comes from the app's own headless screenshot path (`muslin-editor --screenshot ... --mode studio`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). No display server was available in the cloud VM, so the window was not captured from a live desktop session.*
 
-## What v0.1.0 does not include
+![3D viewport of the T-shirt on the avatar](assets/showcase/editor-3d.png)
 
-- No GUI, 2D pattern editor window, or 3D viewport. `wgpu` is the plan for the renderer; no `wgpu` dependency ships in v0.1.0.
-- No avatar or mannequin, no body sizes or poses, and no collision against a body. Cloth collides with the ground plane only.
-- No self-collision, layering, wind, pressure, or calibrated fabric presets. Cloth is one layer per piece; pieces can pass through themselves when they fold.
-- No interactive seam mapping, tacks, or pleats. Sewing is stored in the file and turned into stitch constraints.
-- Internal lines (guides, darts, grain lines) are stored and validated, but they do not cut cloth or drive the solver yet.
-- No retopology, UV unwrap, FBX, or glTF export. OBJ and SVG only.
-- No AI workflow, no sketch-to-pattern conversion, and no full clothing templates yet.
-- Not yet a 60% clone of Marvelous Designer. v0.1.0 is the tested foundation for that path.
+*3D view mode of the same app: avatar mannequin, shaded cloth, orbit camera, and timeline. Real app UI rendered through the headless screenshot path.*
+
+![2D pattern view](assets/showcase/editor-2d.png)
+
+*2D pattern view: four T-shirt pieces with Bezier outlines, seam lines, grain lines, darts, selected vertex, and the sewing list.*
+
+![T-shirt on the avatar, rendered from the simulation](assets/showcase/tshirt-avatar.png)
+
+*Real wgpu render from the saved T-shirt simulation (`muslin render-3d ... --yaw 24 --pitch 7 --distance 3.55`), 1200 x 1500, on llvmpipe software Vulkan.*
+
+![T-shirt side view](assets/showcase/tshirt-side.png)
+
+*Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
+
+## What works in v0.2.0
+
+- **Desktop app** (`muslin-editor`, crate `muslin-app`): native window via `eframe`/`egui` 0.31 with wgpu 24. Dark Meridian studio UI, Lucide icons drawn from inline SVG, Inter and JetBrains Mono fonts bundled in the app.
+- **2D pattern view**: draw and edit pieces, line and cubic Bezier outlines, seam lines, darts, grain lines, and internal guide lines; select and drag points, add and remove points, convert segments, zoom and pan, undo and redo, add rectangular pieces, and add sewing relations.
+- **3D viewport**: simple avatar mannequin, cloth garment solved by the existing core solver in a worker thread so the UI stays responsive, orbit camera, PBR-ish fabric shading, studio floor and grid, and timeline playback with play/pause, frame step, and scrubbing.
+- **Sewing and avatar**: seam lines map between pieces; the built-in T-shirt template has four pieces (`front`, `back`, `sleeve_right`, `sleeve_left`) and ten sewing relations. The garment wraps around the mannequin, collides with the body, and drapes on the avatar.
+- **Working example**: the app opens with the T-shirt on the avatar and runs the simulation automatically. `examples/tshirt.muslin` is the same pattern for the CLI.
+- **Headless 3D rendering**: `muslin render-3d` and MCP `render_viewport` render the same viewport renderer to PNG without a display server. wgpu works on software Vulkan (lavapipe) as well as real GPUs.
+- **CLI extensions**: `new --template tshirt`, `simulate --avatar`, `render-3d`, and pattern editing commands (`add-piece`, `rename-piece`, `set-point`, `add-point`, `remove-point`, `set-segment`, `add-seam`, `add-internal-line`, `add-sewing`). Existing `new`, `open`, `simulate`, `export`, `render`, `batch`, and `mcp` still work.
+- **MCP extensions**: 12 tools now, adding `edit_piece` and `render_viewport`; `create_pattern` accepts `tshirt`; `run_simulation` accepts `avatar`.
+- **Core additions**: avatar mannequin and collision, T-shirt template, pattern editing API, and simulation frames for timeline playback.
+- **Docs and showcase**: updated CLI, MCP, spec, brand, decisions, roadmap, changelog, performance log, and real showcase images in `assets/showcase/`.
+
+## What v0.2.0 does not include
+
+- No self-collision, layering, wind, pressure, or calibrated fabric presets. Cloth is one layer per piece and can pass through itself when it folds.
+- No body sizes, measurement presets, or pose controls. The avatar is one neutral mannequin.
+- No tacks or pleats. Internal lines (guides, darts, grain lines) are stored, drawn, and editable, but they do not cut cloth or drive the solver yet.
+- No multi-select, copy/paste, rulers, snapping, or dirty-state prompt in the 2D editor. Undo/redo, point editing, piece creation, and sewing mapping are implemented.
+- No retopology, UV unwrap, FBX, or glTF export. OBJ and SVG/PNG only.
+- No AI workflow or sketch-to-pattern conversion.
+- The app window was not manually exercised on a real display in the cloud VM; the UI was verified through its headless screenshot path. See [docs/DECISIONS.md](docs/DECISIONS.md).
+- Not yet a 60% clone of Marvelous Designer. v0.2.0 is the tested desktop foundation for that path.
 
 ## Quick start
 
-Requirements: a stable Rust toolchain. The build was tested with `rustc 1.100.1`. You do not need a GPU, windowing libraries, or other system packages.
+Requirements: a stable Rust toolchain (tested with `rustc 1.100.1`). The core, CLI, and MCP server need no GPU or display. The editor and `render-3d` need a Vulkan-capable graphics stack; on Linux without a GPU, install Mesa's lavapipe (`mesa-vulkan-drivers`) and the Vulkan loader (`libvulkan1`). A desktop session also needs the usual X11 or Wayland libraries.
 
 ```sh
 git clone https://github.com/opencodepers/muslin.git
 cd muslin
-cargo build --release --locked -p muslin-cli
+cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin --version
+./target/release/muslin-editor --help
 ```
 
-The built binary is `target/release/muslin` (`muslin.exe` on Windows). Release archives for v0.1.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.1.0).
+Release archives for v0.2.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.2.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and `examples/tshirt.muslin`.
 
-### Create, drape, and export
+### Open the desktop app
 
 ```sh
-# 1. Create a pattern file
+./target/release/muslin-editor
+# or open a specific pattern
+./target/release/muslin-editor examples/tshirt.muslin
+```
+
+The app starts with the T-shirt example and runs the avatar simulation in a worker thread. Use the top bar to switch between Studio, 3D, and 2D views, run the simulation, undo/redo, and open/save patterns. The left rail holds the 2D tools; the right inspector lists pieces, sewing relations, and simulation metrics.
+
+Headless screenshot path (no display server needed; runs the real UI code through offscreen wgpu):
+
+```sh
+./target/release/muslin-editor --screenshot editor.png --width 1600 --height 1000 --mode studio
+# modes: studio | 3d | 2d; optional --frame last|mid|first, --yaw, --pitch, --distance, --pattern
+```
+
+### T-shirt on the avatar from the CLI
+
+```sh
+# 1. Create the T-shirt pattern
+./target/release/muslin new tshirt.muslin --template tshirt
+
+# 2. Simulate on the avatar and save the result + OBJ
+./target/release/muslin simulate tshirt.muslin --avatar --steps 240 --spacing 25 \
+  --iterations 12 --save-result tshirt.sim.json --obj tshirt.obj
+
+# 3. Render the 3D viewport headlessly to PNG (no display server)
+./target/release/muslin render-3d tshirt.sim.json --png tshirt.png \
+  --width 1200 --height 1500 --yaw 24 --pitch 7 --distance 3.55
+```
+
+### Create, drape, and export (v0.1 workflow still works)
+
+```sh
 ./target/release/muslin new drape.muslin --name "My first drape"
-
-# 2. Inspect it
 ./target/release/muslin open drape.muslin
-
-# 3. Run a short headless drape and write every output
 ./target/release/muslin simulate drape.muslin --steps 180 --spacing 25 \
-  --save-result drape.sim.json \
-  --summary drape.summary.json \
-  --obj drape.obj \
-  --preview drape.svg
-
-# 4. Export from the saved result (reproduces the same OBJ)
+  --save-result drape.sim.json --summary drape.summary.json --obj drape.obj --preview drape.svg
 ./target/release/muslin export drape.sim.json --obj drape-export.obj
-
-# 5. Render a software SVG preview from the saved result
 ./target/release/muslin render drape.sim.json --svg drape-render.svg --width 1200 --height 800
 ```
 
@@ -82,18 +125,6 @@ Run the committed example batch from the repository root:
 
 ```sh
 ./target/release/muslin batch examples/batch.muslin-script
-# Outputs: examples/out/drape.sim.json, drape.summary.json, drape.obj, drape.svg, ...
-```
-
-For a shot of the default command output:
-
-```text
-Simulated 'Two-panel muslin drape': 546 particles, 960 triangles, 45.0 g fabric
-Time: 180 steps x 2 substeps x 8 iterations = 1.50 s simulated
-Constraints: 1504 stretch, 1372 bend, 21 stitch | pinned particles: 26
-Ground contact: 260 particles | mean drop: 16.7 cm | Y range: 0.000..0.220 m
-Stretch error: max 0.833% / mean 0.100% | stitch gap: max 0.000 mm / mean 0.000 mm
-Final max speed: 0.054 m/s | kinetic energy: 0.0000 J
 ```
 
 Full command and batch reference: [docs/CLI.md](docs/CLI.md).
@@ -113,39 +144,40 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools: `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `add_sewing`, `run_simulation`, `export_obj`, `render_preview`.
+Tools (12): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `render_preview`, `render_viewport`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
 ## Measured on this machine
 
-These are local numbers from one small demo, not a benchmark or a cross-machine claim. Measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1, release build with thin LTO and one codegen unit.
+These are local numbers from small demos, not a benchmark or a cross-machine claim. Measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1. The v0.2.0 graphics numbers use **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed; the v0.2.0 timings below are from the **dev profile** (`debug = 0`, unoptimized).
 
-Workload: `examples/two-panel-drape.muslin`, 180 steps, 25 mm spacing, 1.50 s simulated, writing JSON result + OBJ + SVG + summary. Five sequential runs, timings from the CLI's own `std::time::Instant`:
-
-| Measurement | Result |
+| Measurement (v0.2.0, dev profile) | Result |
 | --- | --- |
-| Solver time, 5 runs | median **125.3 ms**; range 124.7–130.0 ms |
-| Whole command (solver + result JSON + OBJ + SVG), 5 runs | median **127.1 ms**; range 126.6–131.8 ms |
-| Mesh and constraints | 546 particles, 960 triangles, 1504 stretch + 1372 bend + 21 stitch constraints |
-| Final quality | max stretch error 0.833%, mean 0.100%; max stitch gap 0.000 mm; 260 ground-contact particles |
-| Determinism | all five result JSON files were byte-identical (SHA-256 prefix `9fa65e664e4606b5`) |
+| T-shirt avatar simulation, 240 steps, 25 mm spacing, 12 iterations, 3 runs | 6376 / 6654 / 6828 ms |
+| `render-3d` 1200 x 1500 PNG on llvmpipe, 3 runs | 354 / 368 / 316 ms |
+| `muslin-editor --screenshot` 1600 x 1000 studio (includes synchronous 240-step simulation), 3 runs | 6856 / 6958 / 7557 ms |
+| T-shirt result | 1410 particles, 2518 triangles, 115.0 g; stitch gap max 0.650 mm / mean 0.031 mm; stretch mean 0.938% / max 65.968% |
+| Determinism | all three T-shirt result JSON files byte-identical (SHA-256 `a0e67a4f9ea3fe043640577fd9396d44a08ed82e5d3d8c69eb2fc0b7baaa2891`) |
 
-The timings exclude writing the summary file itself. No CPU pinning was used. This was measured in the cloud VM, not on desktop hardware, and it says nothing about larger garments, memory use, or GUI performance. Full raw runs and commands: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+The v0.1.0 release-build drape numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md): median solver time 125.3 ms on the same VM. Full raw runs and commands: [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## How it fits together
 
 ```text
-crates/muslin-core   pattern model, validation, templates, meshing, solver, OBJ + SVG export
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 10 tools, protocol tests
-crates/muslin-cli    muslin binary: new, open, simulate, export, render, batch, mcp
+crates/muslin-core   pattern model, validation, templates (drape, panel, tshirt), avatar, meshing, solver, OBJ + SVG export
+crates/muslin-render wgpu 3D viewport renderer (avatar, cloth, floor, camera, PNG readback)
+crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas, 3D viewport, worker simulation, timeline
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 12 tools, protocol tests
+crates/muslin-cli    muslin binary: new, open, simulate, export, render, render-3d, pattern edits, batch, mcp
 docs/                SPEC, CLI, MCP, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
-examples/            ready-to-run pattern files, batch script, MCP config, quickstart
-assets/brand/        Meridian brand mark, wordmark, social preview
+examples/            ready-to-run pattern files (including tshirt.muslin), batch script, MCP config, quickstart
+assets/showcase/     real app screenshots and wgpu viewport renders
+assets/brand/        legacy v0.1 brand assets (see docs/BRAND.md)
 scripts/             release packaging helpers
 ```
 
-Dependencies are deliberately small: `serde`/`serde_json` for files, `spade` for constrained Delaunay triangulation, `thiserror` in core, `clap` and `anyhow` in the CLI. There is no async runtime and no graphics stack yet.
+Dependencies are deliberately small: `serde`/`serde_json` for files, `spade` for constrained Delaunay triangulation, `thiserror` in core, `clap` and `anyhow` in the CLI, `wgpu` 24 + `png` + `pollster` in the renderer, and `eframe`/`egui` 0.31 in the app. There is no async runtime.
 
 ### Pattern file at a glance
 
@@ -188,15 +220,15 @@ Dependencies are deliberately small: `serde`/`serde_json` for files, `spade` for
 }
 ```
 
-The snippet is abridged. The full schema, validation rules, mesh algorithm, and solver equations are in [docs/SPEC.md](docs/SPEC.md).
+The snippet is abridged. The full schema, validation rules, mesh algorithm, solver equations, and v0.2.0 additions are in [docs/SPEC.md](docs/SPEC.md).
 
 ## Roadmap
 
 - **Done, v0.1.0**: foundation, core solver, CLI, MCP server, docs, CI, release pipeline.
-- **Next, v0.2**: wgpu application shell and 2D pattern editor (draw/edit Bezier outlines, internal lines, darts).
-- **v0.3**: sewing UI, tacks, pleats, avatar mannequin with sizes and poses, body collision.
+- **Done, v0.2.0**: desktop app (`muslin-editor`), 2D pattern editor, 3D wgpu viewport, avatar mannequin and body collision, T-shirt example, sewing UI, timeline playback, headless 3D PNG rendering, CLI/MCP extensions, real showcase images.
+- **Next, v0.3**: tacks, pleats, body sizes and poses, darts as cloth features, interactive seam-length mismatch hints.
 - **v0.4**: self-collision, layering, fabric presets, wind/pressure, solver hardening.
-- **v0.5**: wgpu PBR viewport, lighting, camera, timeline playback.
+- **v0.5**: deeper 3D studio: material previews, selection overlays, orthographic toggle, more timeline controls.
 - **v0.6**: retopology, UVs, FBX/glTF export and import.
 - **v0.7+**: AI sketch/text-to-pattern workflow and MCP/CLI coverage for every feature, toward the 60% core-loop target and beyond.
 
@@ -204,7 +236,7 @@ Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Decisions, brand, and status
 
-Cudic was offline during this first piece, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian design file referenced in the brief was not present on the build machine; the fallback dark studio palette, logo mark, and usage rules are in [docs/BRAND.md](docs/BRAND.md).
+Cudic was offline during v0.1.0 and v0.2.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system (`DESIGN.md`) was available for v0.2.0; the app tokens, mark, typography, and Lucide-only icon rule are reconciled with it in [docs/BRAND.md](docs/BRAND.md).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

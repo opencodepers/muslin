@@ -1,100 +1,96 @@
 # Muslin brand guide (Meridian)
 
-Muslin is a plain-woven cotton cloth used for toiles and pattern tests. The name fits a tool that lets designers test ideas in cloth before cutting the final fabric. The brand is a dark working studio with warm cloth and a single thread-gold accent. It is calm, precise, and honest about what is finished.
+Muslin is a plain-woven cotton cloth used for toiles and pattern tests. The name fits a tool that lets designers test ideas in cloth before cutting the final fabric. The brand follows Meridian v1.1: a calm, precise, dark studio with charcoal and white carrying the interface and colour reserved for meaning.
 
-**Source note.** The brief points to the Meridian design system at `/mnt/archil/buffy/work/meridian/DESIGN.md`. That file was not available on the build machine. This document records the fallback Meridian tokens and rules for v0.1.0. Reconcile them with the canonical Meridian file before GUI work begins, and update the assets if the tokens change. Context is in [DECISIONS.md](DECISIONS.md#d-13-brand-fallback-because-the-meridian-design-file-was-not-reachable).
-
-![Muslin mark](../assets/brand/muslin-mark.svg)
+**Source note.** v0.2.0 reconciles the v0.1.0 fallback with the canonical Meridian v1.1 `DESIGN.md` supplied for this release. The tokens below are the ones implemented in `crates/muslin-app/src/theme.rs` and used by the editor. The v0.1.0 cloth-on-rail assets in `assets/brand/` predate this reconciliation and are kept as legacy files; new UI uses the Meridian mark drawn in code. Context is in [DECISIONS.md](DECISIONS.md#d-17-meridian-v11-reconciliation).
 
 ## Name and voice
 
 - **Name:** Muslin (capital M in prose; `muslin` in commands and code).
 - **Tagline:** "Open-source 3D clothing design and cloth simulation."
 - **Short description:** "Free, open-source (MIT) 3D clothing design and cloth simulation studio: pattern drafting, sewing, draping, and export. Built in Rust with wgpu. CLI and MCP server included."
-- **Voice:** direct, technical, restrained. Short sentences. Active voice. Say what exists and say what does not. No hype, no fake promises, no "revolutionary".
-- **No emoji and no glyph icons** in the product, docs, README, or assets. Use Lucide icons in the future UI.
-- Performance and physics claims must name the machine and the measurement. "Feels fast" is not a claim; "125 ms on this VM" is.
+- **Voice:** calm, precise, capable. Direct, technical, restrained. Short sentences. Active voice. Say what exists and say what does not. No hype, no banned filler words, no emoji.
+- **No emoji and no glyph icons** in the product, docs, README, or assets. The app uses Lucide icons only, parsed from inline SVG path data in `crates/muslin-app/assets/icons/` and stroked with the egui painter. No icon fonts and no Unicode glyph icons.
+- Performance and physics claims must name the machine and the measurement. "Feels fast" is not a claim; "6376 ms on this VM" is.
 
 ## Logo mark
 
-The mark is a cloth swag hanging from a small brass rail: a warm muslin outer drape and a thread-gold inner fold. It is a simple, geometric studio tool mark, not a literal garment.
+The Meridian mark is a solid circle divided by one horizontal gap: a meridian, reading as a sunrise or threshold.
 
-- **Files:** `assets/brand/muslin-mark.svg` (vector mark), `assets/brand/muslin-wordmark.svg` (mark + wordmark), `assets/brand/social-preview.svg` (1280 x 640 source social card) and `assets/brand/social-preview.jpg` (480 x 240 compact render for the README banner; render the SVG at 1280 x 640 for the GitHub social preview setting).
-- **Clear space:** keep at least 25% of the tile width free on every side. Do not crop the rounded tile.
-- **Minimum size:** 24 px for the tile mark; below that, use the tile mark alone, never the full wordmark.
-- **Backgrounds:** use the tile on dark or neutral surfaces. On dark studio surfaces the tile blends in with its own border. Do not place the transparent SVG mark on busy photos.
-- **Do not:** rotate, stretch, recolour outside the tokens, add glows/shadows, outline the curves, or put the mark inside another shape.
-- **Wordmark:** Inter SemiBold, tight negative tracking, lowercase. The wordmark SVG includes its own dark tile background; do not place it on white without the tile.
+- **In the app:** drawn by `theme::draw_mark` as a filled circle with a horizontal gap in the surface colour. One colour only (white on dark).
+- **Rules:** gap is 4/56 of the diameter, centred on the horizontal axis; clear space is half the mark's diameter on every side; minimum symbol size 16 px; wordmark is Inter SemiBold, tight negative tracking, capital M.
+- **Do not:** tint, outline, gradient, rotate, stretch, add shadows, or place on busy imagery without a solid overlay.
+- **Legacy assets:** `assets/brand/muslin-mark.svg`, `muslin-wordmark.svg`, `social-preview.svg`, and `social-preview.jpg` are the v0.1.0 fallback cloth-on-rail mark. They are not used by the v0.2.0 app or README hero. Replace them with Meridian-mark exports in a later housekeeping pass if the old files are still linked anywhere.
 
-## Palette
+## Palette (Meridian v1.1 dark studio)
+
+Implemented in `crates/muslin-app/src/theme.rs`:
 
 | Token | Hex | Use |
 | --- | --- | --- |
-| Ink | `#0E1013` | App background, dark tiles, primary text background |
-| Surface | `#161B21` | Panels, cards, inputs |
-| Raised | `#1D242B` | Hover/raised rows, menus |
-| Line | `#2A333D` | Hairline borders, dividers, floor grid hints |
-| Text | `#ECE7DF` | Primary text on dark surfaces (warm off-white) |
-| Muted | `#9AA3AD` | Secondary text, metadata, captions |
-| Accent (thread gold) | `#D6A35C` | Primary actions, active selection, stitch highlights, brand eyebrow text |
-| Accent soft | `#E9C48F` | Hover on accent, subtle highlights |
-| Muslin | `#D8C3A5` | Cloth panels, warm fabric preview, illustration |
-| Steel | `#AABAC4` | Secondary cloth piece, cool neutral illustrations |
-| Success | `#7FB58A` | Successful runs, saved state |
-| Warning | `#D9B45B` | Stale simulation, mismatch warnings |
-| Danger | `#D97A6C` | Errors, destructive actions |
+| `BG` | `#0B0B0C` | App background, canvas surround, dark tiles |
+| `SURFACE` | `#141415` | Panels, cards, top bar |
+| `SURFACE_2` | `#1C1C1E` | Inputs, inset cards, hover rows |
+| `SURFACE_3` | `#232326` | Active and hover fills for controls |
+| `LINE` | `#26262A` | Hairline borders, dividers, grid hints |
+| `LINE_STRONG` | `#3A3A40` | Strong borders, selected outlines |
+| `TEXT` | `#F4F4F5` | Primary text on dark surfaces |
+| `MUTED` | `#A1A1A9` | Secondary text, metadata, captions |
+| `FAINT` | `#76767E` | Hint text, resting borders, disabled |
+| `BRAND` | `#F4F4F5` | Primary button fill, brand mark, active selection |
+| `ON_BRAND` | `#0B0B0C` | Text and icons on primary buttons |
+| `SUCCESS` | `#1E9E6A` | Successful runs, saved state |
+| `WARNING` | `#C98A1B` | Stale simulation, mismatch warnings |
+| `DANGER` | `#D64545` | Errors, destructive actions |
+| `INFO` | `#4F7CFF` | In progress, informational, Bezier handles |
 
 Rules:
 
-- Dark studio only in v0.1.0 assets. Future light mode, if requested, is a separate reviewed palette.
-- The accent is restrained. Use it for the primary action, selection, focus ring, stitch/thread motifs, and small labels. Do not paint large surfaces in accent gold.
-- Cloth colors are quiet and warm/cool: muslin and steel first, thread gold and sage as alternates for extra pieces in previews.
-- Text contrast: use Text on Ink/Surface; never put Muted text below 12 px in the future UI. Check contrast before shipping UI components.
-- Do not use pure black `#000000` or pure white `#FFFFFF` for large surfaces.
+- Dark studio only in v0.2.0. Future light mode, if requested, is a separate reviewed palette using the Meridian light roles.
+- Charcoal and white carry the brand. Functional colours appear only on badges, alerts, validation, and data visualisation; never on primary buttons, logos, or decoration.
+- Never rely on colour alone for status: pair it with a word or icon. The app shows `READY`, `RUNNING`, `SIMULATED`, and `STALE` labels next to status colours.
+- Do not use pure black `#000000` or pure white `#FFFFFF` for large surfaces. `#FFFFFF` is only the primary-button hover fill.
+- Text contrast: body text at least 4.5:1, large text and UI at least 3:1. Do not put muted text below 12 px in the UI.
 
 ## Typography
 
-- **UI, headings, body:** Inter (SIL Open Font License), with fallback to Helvetica Neue, Helvetica, Arial, sans-serif. Use tabular numerals for measurements. Headings 500-600 weight; body 400.
-- **Code, data, MCP payloads:** JetBrains Mono (SIL Open Font License), fallback ui-monospace, SFMono-Regular, Menlo, Consolas, monospace.
-- Font files are not redistributed in this repository. SVG assets reference `Inter` and the fallback stack. The WebP/JPEG preview assets were rendered with Inter on the build machine; see `docs/assets/drape-preview.webp` (600 px wide), a conversion of real CLI SVG preview output.
-- Hierarchy: large pattern titles 20-24 px in previews, section labels 11-13 px uppercase with wide tracking, body 13-15 px in a future UI. Do not use all caps for long sentences.
+- **UI, headings, body:** Inter (SIL Open Font License), bundled in `crates/muslin-app/assets/fonts/Inter.ttf` and installed at runtime. Headings 500-600 weight; body 400.
+- **Code, data, MCP payloads:** JetBrains Mono (SIL Open Font License), bundled in `crates/muslin-app/assets/fonts/JetBrainsMono.ttf`.
+- **Hierarchy in the app:** top-bar title 15 px, section labels 10.5 px uppercase with wide tracking, body 13 px, small 11 px, monospace 12 px. Metrics use right-aligned numbers with units.
+- **Preview assets:** the software SVG preview references `Inter, Helvetica Neue, Helvetica, Arial, sans-serif`; the app bundles the real fonts so screenshots render with Inter and JetBrains Mono.
 
-## Layout and components (rules for the future GUI)
+## Layout and components
 
-- Grid: 4 px base; spacing steps 4, 8, 12, 16, 24, 32, 48. Panels use 8 px or 12 px radii; the main canvas stays square-edged and quiet.
-- Borders: 1 px Line color. Elevation comes from value steps (Ink -> Surface -> Raised), not heavy shadows or glassmorphism.
-- Canvas-first: the 2D and 3D work areas are the largest surfaces. Chrome is compact, dark, and low contrast.
-- Icons: Lucide only. 16 px or 20 px, 1.5-2 px stroke. No emoji, no Unicode glyph icons, no icon fonts. Every icon-only button needs a tooltip and an accessible label.
-- Primary buttons: Accent fill with Ink text. Secondary: Surface/Raised with Line border and Text. Destructive: Danger text/border, never a large Danger fill unless confirming.
-- Simulation state: running uses Accent, success uses Success, stale results use Warning, failures use Danger. Show the word next to the color, not color alone.
-- Motion: 120-200 ms ease-out for panel and hover transitions; no looping decorative animation. Respect reduced-motion settings.
-- Empty states: one Lucide icon, one sentence, one primary action. No cartoons, no emoji.
-- Tables and metrics: right-aligned numbers, tabular figures, units always shown.
+- **Grid:** 4 px base; spacing steps 4, 8, 12, 16, 24, 32, 48. Radii: 8 px for buttons, inputs, and cards; 12 px for windows; 10 px for pills; 2 px for small handles.
+- **Borders:** 1 px `LINE` or `LINE_STRONG`. Elevation comes from value steps (`BG` -> `SURFACE` -> `SURFACE_2` -> `SURFACE_3`), not heavy shadows or glassmorphism.
+- **Canvas-first:** the 2D pattern canvas and 3D viewport are the largest surfaces. Chrome is compact, dark, and low contrast: 52 px top bar, 56 px left tool rail, 300 px right inspector, 52 px timeline, 28 px status bar.
+- **Icons:** Lucide only, 16-20 px, 1.5-1.8 px stroke. Every icon-only button has a tooltip. No emoji, no Unicode glyph icons, no icon fonts.
+- **Primary buttons:** `BRAND` fill with `ON_BRAND` text; hover `#FFFFFF`. Secondary: `SURFACE_2` with `LINE` border and `TEXT`. Disabled: `FAINT` text on `SURFACE_2`.
+- **Simulation state:** running uses `INFO`, success uses `SUCCESS`, stale results use `WARNING`, failures use `DANGER`. Show the word next to the colour, not colour alone.
+- **Motion:** short, functional transitions only; no looping decorative animation. Timeline playback advances frames at 12 fps.
+- **Empty states:** one Lucide icon, one sentence, one primary action. No cartoons, no emoji.
+- **Tables and metrics:** right-aligned numbers, units always shown.
 
-## Preview style
+## Preview and showcase style
 
-The headless SVG preview uses the same palette:
-
-- Background: radial gradient from `#1C252E` through `#11171D` to `#080A0D`.
-- Floor grid: `#25303A` at 55% opacity, 0.1 m steps.
-- Cloth: muslin `(216, 197, 168)` first piece, steel `(170, 186, 196)` second, thread `(201, 164, 122)` third, sage `(157, 173, 160)` fourth.
-- Labels: `MUSLIN` in Accent with wide tracking, pattern title in Text, metadata in Muted, footer line `HEADLESS RENDER / NO GUI IN v0.1.0`.
-- Headless previews are rendered from real simulation output. They are labelled as software previews and never presented as GUI screenshots.
+- **Showcase screenshots** in `assets/showcase/` come from the real app UI through `muslin-editor --screenshot` (egui-wgpu offscreen on llvmpipe) or from the real wgpu viewport renderer via `muslin render-3d`. They are not mockups. Captions state that the window was rendered headlessly because the cloud VM has no display server.
+- **Software SVG preview** (`muslin render` / `simulate --preview`) keeps the v0.1.0 palette and labels: `MUSLIN`, pattern title, `SOFTWARE PREVIEW / v<version>`, particle/triangle/time/spacing line, and `HEADLESS RENDER / v<version>`. It is labelled as a software preview and never presented as a GUI screenshot.
+- **3D viewport renderer** uses the Meridian dark studio background, subtle floor grid, warm muslin and cool steel cloth palette, and soft PBR-ish shading.
 
 ## UI copy examples
 
 - Empty state, no pattern: "No pattern open. Create a drape or open a `.muslin` file." Primary button: "New pattern".
-- Stale simulation: "Pattern changed. Re-run the simulation to refresh results." Action: "Run simulation".
+- Stale simulation: "Pattern changed. Re-run the simulation to refresh results." Action: "Simulate on avatar".
 - Missing capability: "Self-collision is not available yet. It is planned for v0.4." Do not hide unbuilt features behind fake buttons.
 - MCP error text: short, actionable, e.g. "No simulation result is available. Call run_simulation first."
 
 ## Checklist for new assets or UI
 
-- [ ] Uses only palette tokens (or a documented extension agreed with the brand owner).
+- [ ] Uses only Meridian tokens (or a documented extension agreed with the brand owner).
 - [ ] No emoji or glyph icons; Lucide only in UI.
 - [ ] Text is real copy, no lorem ipsum, no invented claims.
-- [ ] Dark surfaces use Ink/Surface/Raised value steps; no pure black.
-- [ ] Accent used sparingly.
+- [ ] Dark surfaces use Meridian value steps; no pure black.
+- [ ] Functional colours used only for status and data.
 - [ ] Mark clear space and minimum size rules respected.
-- [ ] Any preview is real output and labelled as software preview until the GUI exists.
-- [ ] Screens can be read with keyboard focus and sufficient contrast in the future GUI.
+- [ ] Any screenshot or render is real output and labelled with how it was produced.
+- [ ] Screens can be read with keyboard focus and sufficient contrast.

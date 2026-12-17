@@ -1,0 +1,26 @@
+[package]
+name = "muslin-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Muslin desktop editor: 2D pattern studio, 3D avatar viewport, sewing, and timeline."
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "muslin-editor"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31.1", default-features = false, features = ["wgpu", "x11", "default_fonts"] }
+egui = "0.31.1"
+egui-wgpu = "0.31.1"
+muslin-core.workspace = true
+muslin-render.workspace = true
+png = "0.17"
+pollster = "0.4"
+serde_json.workspace = true
+wgpu = "24"

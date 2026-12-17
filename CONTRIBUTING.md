@@ -1,6 +1,6 @@
 # Contributing to Muslin
 
-Muslin is an open-source (MIT) project for 3D clothing design and cloth simulation. This repository is the v0.1.0 foundation; the GUI, avatar, and advanced solver features are still on the roadmap. Contributions toward the roadmap and fixes to the foundation are welcome.
+Muslin is an open-source (MIT) project for 3D clothing design and cloth simulation. v0.2.0 ships the desktop editor, avatar mannequin, T-shirt example, headless 3D renderer, CLI, and MCP server. Contributions toward the roadmap and fixes to the foundation are welcome.
 
 ## Ground rules
 
@@ -13,7 +13,7 @@ Muslin is an open-source (MIT) project for 3D clothing design and cloth simulati
 
 ## Development setup
 
-You need a stable Rust toolchain. The v0.1.0 release was built and tested with `rustc 1.100.1`. No system libraries are needed for the core, CLI, or MCP server.
+You need a stable Rust toolchain. The v0.2.0 release was built and tested with `rustc 1.100.1`. The core, CLI, and MCP server need no system libraries. Building the app and renderer needs the usual graphics development/runtime libraries for your platform; on Debian/Ubuntu install `libvulkan1 mesa-vulkan-drivers` for headless rendering (lavapipe) and the X11/Wayland libraries for a desktop window.
 
 ```sh
 cargo fmt --all -- --check
@@ -23,9 +23,11 @@ cargo test --workspace --locked
 
 The test suite covers:
 
-- `muslin-core`: Bezier flattening, pattern validation and round trips, template geometry, meshing area and seam invariants, solver behavior (gravity, ground contact, stretch, bend, determinism), OBJ and SVG export.
-- `muslin-mcp`: protocol negotiation, tool schemas, a full pattern-edit-simulate-export-render flow, error paths, and stdio streaming.
-- `muslin-cli`: `new`/`open`, the full simulate/export/render pipeline, batch scripts, deterministic result files, and an end-to-end MCP subprocess session.
+- `muslin-core`: Bezier flattening, pattern validation and round trips, template geometry (drape, panel, tshirt), avatar wrap/collision, meshing area and seam invariants, solver behavior (gravity, ground contact, stretch, bend, determinism, avatar T-shirt), pattern editing, OBJ and SVG export.
+- `muslin-render`: offscreen wgpu rendering and PNG readback (skips only when no graphics adapter is available).
+- `muslin-mcp`: protocol negotiation, tool schemas, a full pattern-edit-simulate-export-render flow, `edit_piece` actions and errors, T-shirt avatar simulation, `render_viewport`, error paths, and stdio streaming.
+- `muslin-cli`: `new`/`open`, the full simulate/export/render pipeline, batch scripts, deterministic result files, T-shirt editing/avatar/render-3d workflow, and an end-to-end MCP subprocess session.
+- `muslin-app`: compiles with the workspace; UI verification is through the headless `--screenshot` path.
 
 If you touch the solver or mesher, keep the existing determinism test passing and add a focused test for the new behavior. If you change file formats or tool schemas, update the docs in the same pull request.
 

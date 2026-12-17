@@ -50,14 +50,29 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.1.0");
+    assert_eq!(version.trim(), "muslin 0.2.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
-        "new", "open", "simulate", "export", "render", "batch", "mcp",
+        "new",
+        "open",
+        "simulate",
+        "export",
+        "render",
+        "render-3d",
+        "add-piece",
+        "set-point",
+        "add-point",
+        "remove-point",
+        "set-segment",
+        "add-seam",
+        "add-internal-line",
+        "add-sewing",
+        "batch",
+        "mcp",
     ] {
         assert!(help.contains(needle), "help is missing {needle}:\n{help}");
     }
-    assert!(help.contains("no GUI in v0.1.0") || help.contains("There is no GUI in v0.1.0"));
+    assert!(help.contains("muslin-editor"));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -157,7 +172,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.1.0");
+    assert_eq!(summary["muslin_version"], "0.2.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -169,7 +184,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.1.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.2.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -184,7 +199,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.1.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.2.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -385,11 +400,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.1.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.2.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        10
+        12
     );
 
     let pattern_result = &responses[2]["result"];
@@ -439,5 +454,236 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     assert!(out.stdout.is_empty());
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("missing.muslin"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn tshirt_edit_avatar_simulation_render3d_and_export_workflow() {
+    let dir = temp_dir("tshirt");
+    let created = run_ok(&dir, &["new", "tshirt.muslin", "--template", "tshirt"]);
+    assert!(created.contains("template 'tshirt'"), "{created}");
+    assert!(created.contains("Pieces: 4"), "{created}");
+    assert!(created.contains("sewing: 10"), "{created}");
+
+    run_ok(
+        &dir,
+        &[
+            "add-piece",
+            "tshirt.muslin",
+            "--id",
+            "pocket",
+            "--name",
+            "Pocket",
+            "--width",
+            "120",
+            "--height",
+            "140",
+            "--x=-600",
+            "--y",
+            "0",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-point",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--segment",
+            "right",
+            "--field",
+            "to",
+            "--x=-580",
+            "--y",
+            "140",
+        ],
+    );
+    let added_point = run_ok(
+        &dir,
+        &[
+            "add-point",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--segment",
+            "bottom",
+            "--t",
+            "0.5",
+        ],
+    );
+    assert!(added_point.contains("bottom_1"), "{added_point}");
+    run_ok(
+        &dir,
+        &[
+            "rename-piece",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--name",
+            "Chest pocket",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-internal-line",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--id",
+            "d1",
+            "--kind",
+            "dart",
+            "--x1=-540",
+            "--y1",
+            "20",
+            "--x2=-540",
+            "--y2",
+            "120",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-seam",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--id",
+            "top2",
+            "--segment",
+            "top",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-sewing",
+            "tshirt.muslin",
+            "--id",
+            "pocket-sew",
+            "--piece-a",
+            "pocket",
+            "--seam-a",
+            "top2",
+            "--piece-b",
+            "front",
+            "--seam-b",
+            "side_left",
+            "--reverse-b",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-segment",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--segment",
+            "top",
+            "--kind",
+            "cubic",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "remove-point",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--segment",
+            "bottom_1",
+        ],
+    );
+    let pattern = Pattern::load(&dir.join("tshirt.muslin")).unwrap();
+    assert_eq!(pattern.pieces.len(), 5);
+    assert_eq!(pattern.sewing.len(), 11);
+    let pocket = pattern.pieces.iter().find(|p| p.id == "pocket").unwrap();
+    assert_eq!(pocket.name, "Chest pocket");
+    assert!(pocket.seam_lines.iter().any(|s| s.id == "top2"));
+    assert!(pocket.internal_lines.iter().any(|l| l.id == "d1"));
+
+    run_ok(&dir, &["new", "clean.muslin", "--template", "tshirt"]);
+    let sim_out = run_ok(
+        &dir,
+        &[
+            "simulate",
+            "clean.muslin",
+            "--avatar",
+            "--steps",
+            "60",
+            "--spacing",
+            "30",
+            "--substeps",
+            "2",
+            "--iterations",
+            "10",
+            "--save-result",
+            "tshirt.sim.json",
+            "--obj",
+            "tshirt.obj",
+        ],
+    );
+    assert!(
+        sim_out.contains("Simulated 'T-shirt on avatar'"),
+        "{sim_out}"
+    );
+    let result = SimulationResult::load(&dir.join("tshirt.sim.json")).unwrap();
+    assert!(result.config.avatar);
+    assert!(result.summary.particle_count > 100);
+    assert!(
+        result.summary.bounds_max_m.y > 1.2,
+        "{:?}",
+        result.summary.bounds_max_m
+    );
+    assert!(
+        result.summary.stitch_gap_max_mm < 5.0,
+        "{}",
+        result.summary.stitch_gap_max_mm
+    );
+
+    let export_out = run_ok(
+        &dir,
+        &["export", "tshirt.sim.json", "--obj", "exported.obj"],
+    );
+    assert!(export_out.contains("Exported OBJ"), "{export_out}");
+    assert_eq!(
+        fs::read_to_string(dir.join("tshirt.obj")).unwrap(),
+        fs::read_to_string(dir.join("exported.obj")).unwrap()
+    );
+
+    let output = run_in(
+        &dir,
+        &[
+            "render-3d",
+            "tshirt.sim.json",
+            "--png",
+            "tshirt.png",
+            "--width",
+            "320",
+            "--height",
+            "400",
+            "--yaw",
+            "20",
+            "--pitch",
+            "6",
+        ],
+    );
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("Rendered PNG: tshirt.png"), "{stdout}");
+        let png = fs::read(dir.join("tshirt.png")).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() > 5000);
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("no graphics adapter") || stderr.contains("creating wgpu renderer"),
+            "render-3d failed unexpectedly: {stderr}"
+        );
+    }
     let _ = fs::remove_dir_all(&dir);
 }
