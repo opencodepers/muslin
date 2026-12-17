@@ -1,0 +1,42 @@
+name: Bootstrap import
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Import release tree from staged payload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -sS -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/opencodepers/muslin/releases?per_page=100" -o /tmp/rels.json
+          URL=$(python3 - <<'PY'
+          import json
+          rels = json.load(open('/tmp/rels.json'))
+          for r in rels:
+              if r.get('tag_name') == 'v0.3.0-bootstrap':
+                  for a in r.get('assets', []):
+                      if a.get('name') == 'muslin-src.tar.gz':
+                          print(a['url'])
+                          raise SystemExit
+          raise SystemExit('payload asset not found')
+          PY
+          )
+          curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" "$URL" -o /tmp/payload.tar.gz
+          tar -xzf /tmp/payload.tar.gz -C .
+          git rm -f .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Release v0.3.0: cloth solver depth, exports, and editor controls"
+          git push origin HEAD:main
