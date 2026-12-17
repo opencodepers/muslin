@@ -18,6 +18,12 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux graphics libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libx11-6 libxcursor1 \
+            libxrandr2 libxi6 libx11-xcb1 libgl1 libwayland-client0
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
@@ -34,6 +40,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Install Linux graphics libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libx11-6 libxcursor1 \
+            libxrandr2 libxi6 libx11-xcb1 libgl1 libwayland-client0
       - name: Run workspace tests
         run: cargo test --workspace --locked
       - name: CLI smoke test (Unix)
@@ -48,3 +61,13 @@ jobs:
         run: |
           cargo run --quiet --locked -p muslin-cli -- new "$env:RUNNER_TEMP\muslin-smoke.muslin" --force --name "CI smoke"
           cargo run --quiet --locked -p muslin-cli -- open "$env:RUNNER_TEMP\muslin-smoke.muslin"
+      - name: Headless 3D render and editor screenshot smoke test (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo run --quiet --locked -p muslin-cli -- new "${RUNNER_TEMP}/muslin-tshirt.muslin" --template tshirt --force
+          cargo run --quiet --locked -p muslin-cli -- simulate "${RUNNER_TEMP}/muslin-tshirt.muslin" --avatar --steps 40 --spacing 40 --substeps 1 --iterations 6 --save-result "${RUNNER_TEMP}/muslin-tshirt.sim.json"
+          cargo run --quiet --locked -p muslin-cli -- render-3d "${RUNNER_TEMP}/muslin-tshirt.sim.json" --png "${RUNNER_TEMP}/muslin-tshirt.png" --width 320 --height 400
+          test -s "${RUNNER_TEMP}/muslin-tshirt.png"
+          cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor.png" --width 800 --height 600 --mode studio
+          test -s "${RUNNER_TEMP}/muslin-editor.png"

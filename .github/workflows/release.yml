@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to attach assets to (for example v0.1.0)"
+        description: "Existing release tag to attach assets to (for example v0.2.0)"
         required: true
 
 permissions:
@@ -32,15 +32,24 @@ jobs:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build release binary
-        run: cargo build --release --locked -p muslin-cli
-      - name: Verify binary version
+      - name: Install Linux graphics libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libx11-6 libxcursor1 \
+            libxrandr2 libxi6 libx11-xcb1 libgl1 libwayland-client0
+      - name: Build release binaries
+        run: cargo build --release --locked -p muslin-cli -p muslin-app
+      - name: Verify binary versions
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
             ./target/release/muslin.exe --version
+            ./target/release/muslin-editor.exe --version
           else
             ./target/release/muslin --version
+            ./target/release/muslin-editor --version
           fi
       - name: Package (Unix)
         if: runner.os != 'Windows'
