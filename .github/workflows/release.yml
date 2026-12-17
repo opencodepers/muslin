@@ -94,27 +94,25 @@ jobs:
   checksums:
     name: Combined SHA-256 checksums
     needs: build
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: muslin-*
-          path: collected
-          merge-multiple: true
       - name: Build and attach combined checksum file
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
         run: |
+          mkdir -p collected
           cd collected
+          gh release download "$TAG" --pattern 'muslin-*.tar.gz' --pattern 'muslin-*.zip' --clobber -R "$GITHUB_REPOSITORY"
           ls -1
           shopt -s nullglob
-          files=(*.sha256)
+          files=(*.tar.gz *.zip)
           if [ ${#files[@]} -eq 0 ]; then
-            echo "No checksum files were collected"
+            echo "No release archives were found"
             exit 1
           fi
-          cat "${files[@]}" | sort -k2 > "muslin-${TAG}-SHA256SUMS.txt"
+          sha256sum "${files[@]}" | sort -k2 > "muslin-${TAG}-SHA256SUMS.txt"
           cat "muslin-${TAG}-SHA256SUMS.txt"
           gh release upload "$TAG" "muslin-${TAG}-SHA256SUMS.txt" --clobber -R "$GITHUB_REPOSITORY"
