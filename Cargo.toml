@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/muslin-core",
+    "crates/muslin-mcp",
+    "crates/muslin-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Cudic (opencodepers)"]
+repository = "https://github.com/opencodepers/muslin"
+
+[workspace.dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+muslin-core = { path = "crates/muslin-core", version = "0.1.0" }
+muslin-mcp = { path = "crates/muslin-mcp", version = "0.1.0" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+spade = "2.15"
+thiserror = "2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

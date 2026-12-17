@@ -1,0 +1,17 @@
+[package]
+name = "muslin-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Pattern model, cloth meshing, and particle-based cloth simulation kernel for Muslin."
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+spade.workspace = true
+thiserror.workspace = true
