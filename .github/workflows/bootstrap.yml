@@ -16,7 +16,7 @@ jobs:
           fetch-depth: 0
       - name: Replace working tree from payload
         run: |
-          curl -L --fail --retry 5 -o /tmp/payload.tar.gz "https://tmpfiles.org/dl/wdAfGYIhYYnL/muslin-v05-sync.tar.gz"
+          curl -L --fail --retry 5 -o /tmp/payload.tar.gz "https://tmpfiles.org/dl/1797542750.f7abf9862ba49e0b/wdAfGYIhYYnL/muslin-v05-sync.tar.gz"
           echo "da9b2889e233f9884dfd1e7bc9cf851a2c07ffb8691bd450dc1049498952c224  /tmp/payload.tar.gz" | sha256sum -c -
           rm -f .github/workflows/bootstrap.yml
           tar -xzf /tmp/payload.tar.gz -C .
