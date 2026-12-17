@@ -83,9 +83,9 @@ Files in `assets/brand/`:
 - `muslin-mark.svg`: 256 x 256 mark on a rounded tile.
 - `muslin-wordmark.svg`: 720 x 200 tile with the mark and lowercase "muslin" wordmark and descriptor `OPEN-SOURCE CLOTH STUDIO`.
 - `social-preview.svg`: 1280 x 640 source artwork for the GitHub social preview.
-- `social-preview.jpg`: 1280 x 640 optimized render of the social preview for upload and README banner use.
+- `social-preview.jpg`: 480 x 240 optimized render of the social preview for README banner use and as a compact preview image. For the GitHub social preview setting, upload a 1280 x 640 render of `social-preview.svg` (the SVG is the source of truth; GitHub's recommended size is 1280 x 640).
 
-Preview image: `docs/assets/drape-preview.webp` (1000 px wide). Rendered from the actual SVG preview output of the example drape. The source SVG is regenerated with `muslin simulate ... --preview`.
+Preview image: `docs/assets/drape-preview.webp` (600 px wide). Rendered from the actual SVG preview output of the example drape. The full-resolution source SVG is regenerated with `muslin simulate ... --preview`.
 
 Logo usage:
 
