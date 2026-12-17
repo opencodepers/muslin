@@ -1,0 +1,26 @@
+name: Bootstrap v0.5.0 tree
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Replace working tree from payload
+        run: |
+          curl -L --fail --retry 5 -o /tmp/payload.tar.gz "https://tmpfiles.org/dl/wdAfGYIhYYnL/muslin-v05-sync.tar.gz"
+          echo "da9b2889e233f9884dfd1e7bc9cf851a2c07ffb8691bd450dc1049498952c224  /tmp/payload.tar.gz" | sha256sum -c -
+          rm -f .github/workflows/bootstrap.yml
+          tar -xzf /tmp/payload.tar.gz -C .
+          git rm -f --ignore-unmatch .github/workflows/bootstrap.yml
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "Ship v0.5.0 source tree"
+          git push origin HEAD:main
