@@ -10,10 +10,11 @@ use muslin_core::export::write_obj;
 use muslin_core::geom2d::{distance_point_to_segment, point_in_polygon, polygon_centroid};
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_point, add_seam, add_sewing, remove_point, remove_seam,
-    set_outline_point, simulate_with_frames, BezierPath, InternalLineKind, PathSegment, Pattern,
-    PointField, SeamRef, SegmentGeometry, SewingRelation, SimConfig, SimulationFrame,
-    SimulationResult, TemplateKind, Vec2 as PVec2, Vec3,
+    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_pleat,
+    remove_point, remove_seam, remove_tack, set_outline_point, set_piece_layer,
+    simulate_with_frames, AvatarSpec, BezierPath, BodyPose, BodySize, FabricKind, InternalLineKind,
+    PathSegment, Pattern, Pleat, PointField, SeamRef, SegmentGeometry, SewingRelation, SimConfig,
+    SimulationFrame, SimulationResult, Tack, TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{Camera, ClothFrame, RenderSettings, ViewportRenderer};
 use std::path::PathBuf;
@@ -101,6 +102,8 @@ enum ModalKind {
     New,
     AddSewing,
     ExportObj,
+    AddTack,
+    AddPleat,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -170,6 +173,106 @@ struct SewingForm {
     reverse_b: bool,
 }
 
+/// Physics and avatar controls edited in the inspector and by headless screenshot flags.
+#[derive(Clone)]
+pub struct AppSimSettings {
+    /// Fabric preset.
+    pub fabric: FabricKind,
+    /// Constant wind speed in metres per second.
+    pub wind_speed_m_s: f64,
+    /// Peak gust speed in metres per second.
+    pub wind_gust_m_s: f64,
+    /// Wind azimuth in degrees: 0 blows toward +Z, 90 toward +X.
+    pub wind_direction_deg: f32,
+    /// Pressure in pascals along cloth normals.
+    pub pressure_pa: f64,
+    /// When true, pressure applies only to the selected piece.
+    pub pressure_selected_only: bool,
+    /// Explicit pressure piece ids (used by headless flags; empty means all pieces).
+    pub pressure_piece_ids: Vec<String>,
+    /// Avatar body size preset.
+    pub body_size: BodySize,
+    /// Avatar pose preset.
+    pub body_pose: BodyPose,
+    /// Spatial-hash self-collision toggle.
+    pub self_collision: bool,
+    /// Extra separation per layer difference in millimetres.
+    pub layer_gap_mm: f64,
+}
+
+impl Default for AppSimSettings {
+    fn default() -> Self {
+        Self {
+            fabric: FabricKind::CottonPoplin,
+            wind_speed_m_s: 0.0,
+            wind_gust_m_s: 0.0,
+            wind_direction_deg: 0.0,
+            pressure_pa: 0.0,
+            pressure_selected_only: false,
+            pressure_piece_ids: Vec::new(),
+            body_size: BodySize::Medium,
+            body_pose: BodyPose::APose,
+            self_collision: true,
+            layer_gap_mm: 2.0,
+        }
+    }
+}
+
+/// Optional physics overrides for the headless screenshot path.
+#[derive(Clone, Default)]
+pub struct HeadlessSettings {
+    /// Override fabric preset.
+    pub fabric: Option<FabricKind>,
+    /// Override wind speed.
+    pub wind_speed: Option<f64>,
+    /// Override wind gust speed.
+    pub wind_gust: Option<f64>,
+    /// Override wind azimuth in degrees.
+    pub wind_direction_deg: Option<f32>,
+    /// Override pressure in pascals.
+    pub pressure_pa: Option<f64>,
+    /// Override pressure piece ids.
+    pub pressure_pieces: Option<Vec<String>>,
+    /// Override avatar body size.
+    pub body_size: Option<BodySize>,
+    /// Override avatar pose.
+    pub body_pose: Option<BodyPose>,
+    /// Override self-collision toggle.
+    pub self_collision: Option<bool>,
+    /// Override layer gap in millimetres.
+    pub layer_gap_mm: Option<f64>,
+    /// Override the number of headless simulation steps (default 30).
+    pub steps: Option<usize>,
+}
+
+#[derive(Clone)]
+struct TackForm {
+    id: String,
+    piece: String,
+    ax: String,
+    ay: String,
+    target_piece: String,
+    mode_line: bool,
+    tx: String,
+    ty: String,
+    lx1: String,
+    ly1: String,
+    lx2: String,
+    ly2: String,
+}
+
+#[derive(Clone)]
+struct PleatForm {
+    id: String,
+    piece: String,
+    sx: String,
+    sy: String,
+    ex: String,
+    ey: String,
+    width: String,
+    depth: String,
+}
+
 pub struct MuslinApp {
     pattern: Pattern,
     pattern_path: Option<PathBuf>,
@@ -183,6 +286,9 @@ pub struct MuslinApp {
     camera: Camera,
     show_avatar: bool,
     show_floor: bool,
+    settings: AppSimSettings,
+    tack_form: TackForm,
+    pleat_form: PleatForm,
     frames: Vec<SimulationFrame>,
     current_frame: usize,
     result: Option<SimulationResult>,
@@ -224,6 +330,30 @@ impl MuslinApp {
             },
             None => (create_pattern(TemplateKind::Tshirt, None), None),
         };
+        let tack_form = TackForm {
+            id: String::new(),
+            piece: String::new(),
+            ax: String::new(),
+            ay: String::new(),
+            target_piece: String::new(),
+            mode_line: false,
+            tx: String::new(),
+            ty: String::new(),
+            lx1: String::new(),
+            ly1: String::new(),
+            lx2: String::new(),
+            ly2: String::new(),
+        };
+        let pleat_form = PleatForm {
+            id: String::new(),
+            piece: String::new(),
+            sx: String::new(),
+            sy: String::new(),
+            ex: String::new(),
+            ey: String::new(),
+            width: "50".to_owned(),
+            depth: "15".to_owned(),
+        };
         let mut app = Self {
             history: vec![pattern.clone()],
             history_index: 0,
@@ -237,6 +367,9 @@ impl MuslinApp {
             camera: Camera::default(),
             show_avatar: true,
             show_floor: true,
+            settings: AppSimSettings::default(),
+            tack_form,
+            pleat_form,
             frames: Vec::new(),
             current_frame: 0,
             result: None,
@@ -302,10 +435,46 @@ impl MuslinApp {
         height: u32,
         mode: ViewMode,
         frame_select: FrameSelect,
+        headless: &HeadlessSettings,
     ) -> Result<(), String> {
         self.headless = true;
         self.mode = mode;
-        let config = Self::sim_config_for(&self.pattern);
+        if let Some(fabric) = headless.fabric {
+            self.settings.fabric = fabric;
+        }
+        if let Some(value) = headless.wind_speed {
+            self.settings.wind_speed_m_s = value;
+        }
+        if let Some(value) = headless.wind_gust {
+            self.settings.wind_gust_m_s = value;
+        }
+        if let Some(value) = headless.wind_direction_deg {
+            self.settings.wind_direction_deg = value;
+        }
+        if let Some(value) = headless.pressure_pa {
+            self.settings.pressure_pa = value;
+            self.settings.pressure_selected_only = false;
+        }
+        if let Some(pieces) = &headless.pressure_pieces {
+            self.settings.pressure_piece_ids = pieces.clone();
+            self.settings.pressure_selected_only = false;
+        }
+        if let Some(value) = headless.body_size {
+            self.settings.body_size = value;
+        }
+        if let Some(value) = headless.body_pose {
+            self.settings.body_pose = value;
+        }
+        if let Some(value) = headless.self_collision {
+            self.settings.self_collision = value;
+        }
+        if let Some(value) = headless.layer_gap_mm {
+            self.settings.layer_gap_mm = value;
+        }
+        let mut config = self.sim_config_for(&self.pattern);
+        if let Some(steps) = headless.steps {
+            config.steps = steps.max(1);
+        }
         let mut frames = Vec::new();
         let result = simulate_with_frames(&self.pattern, &config, 30, |frame| {
             frames.push(frame.clone());
@@ -352,7 +521,8 @@ impl MuslinApp {
             None
         };
         self.status_message = format!(
-            "T-shirt sewn and simulated on the avatar in {:.2} s simulated time.",
+            "Simulated '{}' in {:.2} s simulated time.",
+            self.pattern.name,
             self.result
                 .as_ref()
                 .map(|r| r.summary.simulated_time_s)
@@ -394,14 +564,16 @@ impl MuslinApp {
         renderer: &ViewportRenderer,
         px: [u32; 2],
     ) -> Result<Vec<u8>, String> {
+        let result = self.result.as_ref();
         let settings = RenderSettings {
             width: px[0],
             height: px[1],
             camera: self.camera,
             show_avatar: self.show_avatar,
             show_floor: self.show_floor,
+            body_size: result.map(|r| r.config.body_size).unwrap_or_default(),
+            body_pose: result.map(|r| r.config.body_pose).unwrap_or_default(),
         };
-        let result = self.result.as_ref();
         let positions: Option<&[Vec3]> = if self.frames.is_empty() {
             result.map(|r| r.positions_m.as_slice())
         } else {
@@ -422,23 +594,61 @@ impl MuslinApp {
     }
 
     fn uses_avatar(pattern: &Pattern) -> bool {
-        pattern.pieces.iter().any(|piece| piece.id == "front")
+        let has_sleeves = pattern
+            .pieces
+            .iter()
+            .any(|piece| piece.id.starts_with("sleeve"));
+        let has_tshirt = pattern.pieces.iter().any(|piece| piece.id == "front")
             && pattern.pieces.iter().any(|piece| piece.id == "back")
+            && has_sleeves;
+        let has_layered = pattern
+            .pieces
+            .iter()
+            .any(|piece| piece.id.ends_with("_front"))
             && pattern
                 .pieces
                 .iter()
-                .any(|piece| piece.id.starts_with("sleeve"))
+                .any(|piece| piece.id.ends_with("_back"));
+        has_tshirt || has_layered
     }
 
-    fn sim_config_for(pattern: &Pattern) -> SimConfig {
+    fn sim_config_for(&self, pattern: &Pattern) -> SimConfig {
         let avatar = Self::uses_avatar(pattern);
-        SimConfig {
+        let mut config = SimConfig {
             avatar,
             steps: if avatar { 240 } else { 180 },
             spacing_mm: 25.0,
             iterations: if avatar { 12 } else { 8 },
+            body_size: self.settings.body_size,
+            body_pose: self.settings.body_pose,
+            self_collision: self.settings.self_collision,
+            layer_gap_mm: self.settings.layer_gap_mm,
             ..SimConfig::default()
+        };
+        config.apply_fabric(self.settings.fabric);
+        config.wind_speed_m_s = self.settings.wind_speed_m_s;
+        config.wind_gust_m_s = self.settings.wind_gust_m_s;
+        let wind_angle = (self.settings.wind_direction_deg.to_radians()) as f64;
+        config.wind_direction = Vec3::new(wind_angle.sin(), 0.0, wind_angle.cos());
+        config.pressure_pa = self.settings.pressure_pa;
+        if self.settings.pressure_selected_only {
+            if let Some(index) = self.selected_piece {
+                if let Some(piece) = pattern.pieces.get(index) {
+                    config.pressure_pieces = vec![piece.id.clone()];
+                }
+            }
+        } else if !self.settings.pressure_piece_ids.is_empty() {
+            config.pressure_pieces = self.settings.pressure_piece_ids.clone();
         }
+        config
+    }
+
+    fn mark_config_changed(&mut self, message: String) {
+        if self.result.is_some() {
+            self.sim_stale = true;
+        }
+        self.viewport_dirty = true;
+        self.status_message = message;
     }
 
     fn start_simulation(&mut self) {
@@ -448,7 +658,7 @@ impl MuslinApp {
         self.sim_generation = self.sim_generation.wrapping_add(1);
         let generation = self.sim_generation;
         let pattern = self.pattern.clone();
-        let config = Self::sim_config_for(&pattern);
+        let config = self.sim_config_for(&pattern);
         self.frames.clear();
         self.result = None;
         self.current_frame = 0;
@@ -826,6 +1036,224 @@ impl MuslinApp {
         }
     }
 
+    fn parse_mm(value: &str, field: &str) -> Result<f64, String> {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{field} must be a number"))
+    }
+
+    fn add_tack_from_form(&mut self) {
+        let form = self.tack_form.clone();
+        let parsed = (|| -> Result<Tack, String> {
+            if form.id.trim().is_empty() {
+                return Err("tack id must not be empty".to_owned());
+            }
+            if form.piece.trim().is_empty() || form.target_piece.trim().is_empty() {
+                return Err("piece and target piece are required".to_owned());
+            }
+            let at = PVec2::new(
+                Self::parse_mm(&form.ax, "point X")?,
+                Self::parse_mm(&form.ay, "point Y")?,
+            );
+            let target = if form.mode_line {
+                TackTarget::Line {
+                    piece: form.target_piece.trim().to_owned(),
+                    start: PVec2::new(
+                        Self::parse_mm(&form.lx1, "line start X")?,
+                        Self::parse_mm(&form.ly1, "line start Y")?,
+                    ),
+                    end: PVec2::new(
+                        Self::parse_mm(&form.lx2, "line end X")?,
+                        Self::parse_mm(&form.ly2, "line end Y")?,
+                    ),
+                }
+            } else {
+                TackTarget::Point {
+                    piece: form.target_piece.trim().to_owned(),
+                    at: PVec2::new(
+                        Self::parse_mm(&form.tx, "target X")?,
+                        Self::parse_mm(&form.ty, "target Y")?,
+                    ),
+                }
+            };
+            Ok(Tack {
+                id: form.id.trim().to_owned(),
+                name: form.id.trim().to_owned(),
+                piece_a: form.piece.trim().to_owned(),
+                at_a: at,
+                target,
+            })
+        })();
+        let tack = match parsed {
+            Ok(tack) => tack,
+            Err(err) => {
+                self.status_message = format!("Could not add tack: {err}");
+                return;
+            }
+        };
+        if let Err(err) = add_tack(&mut self.pattern, tack) {
+            self.status_message = format!("Could not add tack: {err}");
+            return;
+        }
+        self.modal = None;
+        self.on_pattern_edited("Added tack");
+    }
+
+    fn add_pleat_from_form(&mut self) {
+        let form = self.pleat_form.clone();
+        let parsed = (|| -> Result<Pleat, String> {
+            if form.id.trim().is_empty() {
+                return Err("pleat id must not be empty".to_owned());
+            }
+            if form.piece.trim().is_empty() {
+                return Err("piece is required".to_owned());
+            }
+            Ok(Pleat {
+                id: form.id.trim().to_owned(),
+                name: form.id.trim().to_owned(),
+                piece: form.piece.trim().to_owned(),
+                start: PVec2::new(
+                    Self::parse_mm(&form.sx, "start X")?,
+                    Self::parse_mm(&form.sy, "start Y")?,
+                ),
+                end: PVec2::new(
+                    Self::parse_mm(&form.ex, "end X")?,
+                    Self::parse_mm(&form.ey, "end Y")?,
+                ),
+                width_mm: Self::parse_mm(&form.width, "width")?,
+                depth_mm: Self::parse_mm(&form.depth, "depth")?,
+            })
+        })();
+        let pleat = match parsed {
+            Ok(pleat) => pleat,
+            Err(err) => {
+                self.status_message = format!("Could not add pleat: {err}");
+                return;
+            }
+        };
+        if let Err(err) = add_pleat(&mut self.pattern, pleat) {
+            self.status_message = format!("Could not add pleat: {err}");
+            return;
+        }
+        self.modal = None;
+        self.on_pattern_edited("Added pleat");
+    }
+
+    fn open_add_tack_modal(&mut self) {
+        let selected = self
+            .selected_piece
+            .and_then(|index| self.pattern.pieces.get(index));
+        let piece = selected.map(|p| p.id.clone()).unwrap_or_default();
+        let target_piece = self
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| p.id != piece)
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| piece.clone());
+        let (ax, ay, mut tx, mut ty) = selected
+            .map(|p| {
+                let center = polygon_centroid(&sample_path(&p.outline, 8));
+                (
+                    format!("{:.1}", center.x),
+                    format!("{:.1}", center.y),
+                    format!("{:.1}", center.x),
+                    format!("{:.1}", center.y),
+                )
+            })
+            .unwrap_or_else(|| (String::new(), String::new(), String::new(), String::new()));
+        let mut index = self.pattern.tacks.len() + 1;
+        let id = loop {
+            let candidate = format!("tack-{index}");
+            if !self.pattern.tacks.iter().any(|t| t.id == candidate) {
+                break candidate;
+            }
+            index += 1;
+        };
+        let mut mode_line = false;
+        let mut lx1 = String::new();
+        let mut ly1 = String::new();
+        let mut lx2 = String::new();
+        let mut ly2 = String::new();
+        if let Some(target) = self.pattern.pieces.iter().find(|p| p.id == target_piece) {
+            let center = polygon_centroid(&sample_path(&target.outline, 8));
+            tx = format!("{:.1}", center.x);
+            ty = format!("{:.1}", center.y);
+            let half = 80.0;
+            lx1 = format!("{:.1}", center.x - half);
+            ly1 = format!("{:.1}", center.y);
+            lx2 = format!("{:.1}", center.x + half);
+            ly2 = format!("{:.1}", center.y);
+            mode_line = !self.pattern.pleats.is_empty();
+        }
+        self.tack_form = TackForm {
+            id,
+            piece,
+            ax,
+            ay,
+            target_piece,
+            mode_line,
+            tx,
+            ty,
+            lx1,
+            ly1,
+            lx2,
+            ly2,
+        };
+        self.modal = Some(ModalKind::AddTack);
+    }
+
+    fn open_add_pleat_modal(&mut self) {
+        let selected = self
+            .selected_piece
+            .and_then(|index| self.pattern.pieces.get(index));
+        let piece = selected.map(|p| p.id.clone()).unwrap_or_default();
+        let mut sx = String::new();
+        let mut sy = String::new();
+        let mut ex = String::new();
+        let mut ey = String::new();
+        if let Some(piece) = selected {
+            let pts = sample_path(&piece.outline, 8);
+            let mut x0 = f64::INFINITY;
+            let mut x1 = f64::NEG_INFINITY;
+            let mut y0 = f64::INFINITY;
+            let mut y1 = f64::NEG_INFINITY;
+            for p in &pts {
+                x0 = x0.min(p.x);
+                x1 = x1.max(p.x);
+                y0 = y0.min(p.y);
+                y1 = y1.max(p.y);
+            }
+            let cx = (x0 + x1) * 0.5;
+            sx = format!("{cx:.1}");
+            ex = format!("{cx:.1}");
+            sy = format!("{:.1}", y0 + (y1 - y0) * 0.2);
+            ey = format!("{:.1}", y0 + (y1 - y0) * 0.8);
+        }
+        let mut index = self.pattern.pleats.len() + 1;
+        let id = loop {
+            let candidate = format!("pleat-{index}");
+            if !self.pattern.pleats.iter().any(|p| p.id == candidate) {
+                break candidate;
+            }
+            index += 1;
+        };
+        self.pleat_form = PleatForm {
+            id,
+            piece,
+            sx,
+            sy,
+            ex,
+            ey,
+            width: "50".to_owned(),
+            depth: "15".to_owned(),
+        };
+        self.modal = Some(ModalKind::AddPleat);
+    }
+
     fn draw_modal(&mut self, ctx: &egui::Context) {
         let Some(kind) = self.modal else {
             return;
@@ -839,6 +1267,8 @@ impl MuslinApp {
             New(TemplateKind),
             AddSewing,
             ExportObj,
+            AddTack,
+            AddPleat,
         }
         let mut action = Action::None;
         let title = match kind {
@@ -847,6 +1277,8 @@ impl MuslinApp {
             ModalKind::New => "New pattern",
             ModalKind::AddSewing => "Sew two seams",
             ModalKind::ExportObj => "Export OBJ",
+            ModalKind::AddTack => "Add tack",
+            ModalKind::AddPleat => "Add pleat",
         };
         egui::Window::new(title)
             .collapsible(false)
@@ -861,6 +1293,12 @@ impl MuslinApp {
                         ui.add_space(8.0);
                         if action_button(ui, "layers", "T-shirt on avatar", true, true).clicked() {
                             action = Action::New(TemplateKind::Tshirt);
+                        }
+                        ui.add_space(4.0);
+                        if action_button(ui, "layers", "Layered outfit on avatar", false, true)
+                            .clicked()
+                        {
+                            action = Action::New(TemplateKind::Layered);
                         }
                         ui.add_space(4.0);
                         if action_button(ui, "spline", "Two-panel drape", false, true).clicked() {
@@ -897,6 +1335,95 @@ impl MuslinApp {
                                     ModalKind::Save => Action::Save,
                                     _ => Action::ExportObj,
                                 };
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::Close;
+                            }
+                        });
+                    }
+                    ModalKind::AddTack => {
+                        ui.label(
+                            RichText::new(
+                                "Pin a point on one piece to a point or line on another.",
+                            )
+                            .color(MUTED),
+                        );
+                        ui.add_space(6.0);
+                        let fields = [
+                            ("Tack id", &mut self.tack_form.id),
+                            ("Piece", &mut self.tack_form.piece),
+                            ("Point X (mm)", &mut self.tack_form.ax),
+                            ("Point Y (mm)", &mut self.tack_form.ay),
+                            ("Target piece", &mut self.tack_form.target_piece),
+                        ];
+                        for (label, value) in fields {
+                            ui.label(RichText::new(label).size(11.5).color(FAINT));
+                            ui.add(
+                                egui::TextEdit::singleline(value)
+                                    .desired_width(f32::INFINITY)
+                                    .font(FontId::new(12.0, FontFamily::Monospace)),
+                            );
+                        }
+                        ui.checkbox(&mut self.tack_form.mode_line, "Target is a line");
+                        let target_fields: Vec<(&str, &mut String)> = if self.tack_form.mode_line {
+                            vec![
+                                ("Line start X", &mut self.tack_form.lx1),
+                                ("Line start Y", &mut self.tack_form.ly1),
+                                ("Line end X", &mut self.tack_form.lx2),
+                                ("Line end Y", &mut self.tack_form.ly2),
+                            ]
+                        } else {
+                            vec![
+                                ("Target X", &mut self.tack_form.tx),
+                                ("Target Y", &mut self.tack_form.ty),
+                            ]
+                        };
+                        for (label, value) in target_fields {
+                            ui.label(RichText::new(label).size(11.5).color(FAINT));
+                            ui.add(
+                                egui::TextEdit::singleline(value)
+                                    .desired_width(f32::INFINITY)
+                                    .font(FontId::new(12.0, FontFamily::Monospace)),
+                            );
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "check", "Add tack", true, true).clicked() {
+                                action = Action::AddTack;
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::Close;
+                            }
+                        });
+                    }
+                    ModalKind::AddPleat => {
+                        ui.label(
+                            RichText::new("Fold cloth along a line across part of a piece.")
+                                .color(MUTED),
+                        );
+                        ui.add_space(6.0);
+                        let fields = [
+                            ("Pleat id", &mut self.pleat_form.id),
+                            ("Piece", &mut self.pleat_form.piece),
+                            ("Line start X (mm)", &mut self.pleat_form.sx),
+                            ("Line start Y (mm)", &mut self.pleat_form.sy),
+                            ("Line end X (mm)", &mut self.pleat_form.ex),
+                            ("Line end Y (mm)", &mut self.pleat_form.ey),
+                            ("Width (mm)", &mut self.pleat_form.width),
+                            ("Depth (mm)", &mut self.pleat_form.depth),
+                        ];
+                        for (label, value) in fields {
+                            ui.label(RichText::new(label).size(11.5).color(FAINT));
+                            ui.add(
+                                egui::TextEdit::singleline(value)
+                                    .desired_width(f32::INFINITY)
+                                    .font(FontId::new(12.0, FontFamily::Monospace)),
+                            );
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "check", "Add pleat", true, true).clicked() {
+                                action = Action::AddPleat;
                             }
                             if action_button(ui, "x", "Cancel", false, true).clicked() {
                                 action = Action::Close;
@@ -961,6 +1488,8 @@ impl MuslinApp {
                 let path = self.modal_path.clone();
                 self.export_obj_path(&path);
             }
+            Action::AddTack => self.add_tack_from_form(),
+            Action::AddPleat => self.add_pleat_from_form(),
         }
     }
 
@@ -982,7 +1511,7 @@ impl MuslinApp {
                         draw_mark(ui.painter(), mark_rect.center(), 10.5);
                         ui.add_space(2.0);
                         ui.label(RichText::new("Muslin").size(15.0).strong().color(TEXT));
-                        pill(ui, "v0.2.0", MUTED);
+                        pill(ui, "v0.3.0", MUTED);
                         ui.add_space(12.0);
                         ui.separator();
                         ui.add_space(12.0);
@@ -1204,11 +1733,17 @@ impl MuslinApp {
                         FontId::new(12.5, FontFamily::Proportional),
                         if *selected { TEXT } else { MUTED },
                     );
+                    let layer = self
+                        .pattern
+                        .pieces
+                        .get(index)
+                        .map(|piece| piece.layer)
+                        .unwrap_or(0);
                     painter.text(
                         Pos2::new(rect.right() - 8.0, rect.center().y),
                         Align2::RIGHT_CENTER,
-                        id,
-                        FontId::new(10.5, FontFamily::Monospace),
+                        format!("{id} · L{layer}"),
+                        FontId::new(9.5, FontFamily::Monospace),
                         FAINT,
                     );
                     if response.clicked() {
@@ -1359,6 +1894,361 @@ impl MuslinApp {
                 );
             }
         }
+
+        ui.add_space(10.0);
+        section_label(ui, "Physics");
+        egui::Frame::new()
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0_f32, LINE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "layers",
+                        FAINT,
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("Fabric").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.fabric;
+                        egui::ComboBox::from_id_salt("fabric-select")
+                            .selected_text(self.settings.fabric.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for kind in FabricKind::ALL {
+                                    ui.selectable_value(
+                                        &mut self.settings.fabric,
+                                        kind,
+                                        kind.label(),
+                                    );
+                                }
+                            });
+                        if before != self.settings.fabric {
+                            let params = self.settings.fabric.params();
+                            self.mark_config_changed(format!(
+                                "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
+                                self.settings.fabric.label(),
+                                params.density_g_m2,
+                                params.thickness_mm
+                            ));
+                        }
+                    });
+                });
+                let params = self.settings.fabric.params();
+                ui.label(
+                    RichText::new(format!(
+                        "{:.0} g/m² · {:.2} mm · stretch {:.2} · bend {:.2} · shear {:.2}",
+                        params.density_g_m2,
+                        params.thickness_mm,
+                        params.stretch_stiffness,
+                        params.bend_stiffness,
+                        params.shear_stiffness
+                    ))
+                    .size(9.5)
+                    .color(FAINT),
+                );
+                ui.add_space(2.0);
+                let mut changed = false;
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut self.settings.wind_speed_m_s, 0.0..=20.0)
+                            .text("Wind m/s")
+                            .fixed_decimals(1),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut self.settings.wind_gust_m_s, 0.0..=20.0)
+                            .text("Gust m/s")
+                            .fixed_decimals(1),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut self.settings.wind_direction_deg, 0.0..=360.0)
+                            .text("Wind dir °")
+                            .fixed_decimals(0),
+                    )
+                    .changed();
+                changed |= ui
+                    .add(
+                        egui::Slider::new(&mut self.settings.pressure_pa, -150.0..=150.0)
+                            .text("Pressure Pa")
+                            .fixed_decimals(0),
+                    )
+                    .changed();
+                changed |= ui
+                    .checkbox(
+                        &mut self.settings.pressure_selected_only,
+                        "Pressure on selected piece only",
+                    )
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut self.settings.self_collision, "Self-collision")
+                    .changed();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Layer gap").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let response = ui.add(
+                            egui::DragValue::new(&mut self.settings.layer_gap_mm)
+                                .range(0.0..=20.0)
+                                .speed(0.1)
+                                .suffix(" mm"),
+                        );
+                        changed |= response.changed();
+                    });
+                });
+                if changed {
+                    self.mark_config_changed(
+                        "Physics settings changed. Re-run to apply.".to_owned(),
+                    );
+                }
+            });
+
+        ui.add_space(10.0);
+        section_label(ui, "Layers, tacks & pleats");
+        egui::Frame::new()
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0_f32, LINE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                let selected_piece = self
+                    .selected_piece
+                    .and_then(|index| self.pattern.pieces.get(index))
+                    .map(|piece| (piece.id.clone(), piece.name.clone(), piece.layer));
+                if let Some((id, name, layer)) = selected_piece {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{name} layer"))
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let mut value = layer;
+                            let response =
+                                ui.add(egui::DragValue::new(&mut value).range(-10..=10).speed(0.1));
+                            if response.changed() && value != layer {
+                                match set_piece_layer(&mut self.pattern, &id, value) {
+                                    Ok(()) => {
+                                        self.on_pattern_edited(&format!(
+                                            "Set {id} layer to {value}"
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        self.status_message = format!("Could not set layer: {err}");
+                                    }
+                                }
+                            }
+                        });
+                    });
+                } else {
+                    ui.label(
+                        RichText::new("Select a piece to edit its layer.")
+                            .size(11.0)
+                            .color(FAINT),
+                    );
+                }
+                let mut remove_tack_id: Option<String> = None;
+                let tacks: Vec<(String, String, String)> = self
+                    .pattern
+                    .tacks
+                    .iter()
+                    .map(|tack| {
+                        let target = match &tack.target {
+                            TackTarget::Point { piece, .. } => format!("{piece} point"),
+                            TackTarget::Line { piece, .. } => format!("{piece} line"),
+                        };
+                        (tack.id.clone(), tack.name.clone(), target)
+                    })
+                    .collect();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} tacks", tacks.len()))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if action_button(ui, "plus", "Add", false, !self.pattern.pieces.is_empty())
+                            .clicked()
+                        {
+                            self.open_add_tack_modal();
+                        }
+                    });
+                });
+                if !tacks.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("tacks-scroll")
+                        .max_height(84.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (id, name, target) in &tacks {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{name} · {target}"))
+                                            .size(10.5)
+                                            .color(MUTED),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if icon_button(ui, "trash-2", "Remove tack", false, true)
+                                            .clicked()
+                                        {
+                                            remove_tack_id = Some(id.clone());
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                }
+                if let Some(id) = remove_tack_id {
+                    match remove_tack(&mut self.pattern, &id) {
+                        Ok(()) => self.on_pattern_edited(&format!("Removed tack '{id}'")),
+                        Err(err) => {
+                            self.status_message = format!("Could not remove tack: {err}");
+                        }
+                    }
+                }
+                let mut remove_pleat_id: Option<String> = None;
+                let pleats: Vec<(String, String, f64, f64)> = self
+                    .pattern
+                    .pleats
+                    .iter()
+                    .map(|pleat| {
+                        (
+                            pleat.id.clone(),
+                            pleat.piece.clone(),
+                            pleat.width_mm,
+                            pleat.depth_mm,
+                        )
+                    })
+                    .collect();
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} pleats", pleats.len()))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if action_button(ui, "plus", "Add", false, !self.pattern.pieces.is_empty())
+                            .clicked()
+                        {
+                            self.open_add_pleat_modal();
+                        }
+                    });
+                });
+                if !pleats.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("pleats-scroll")
+                        .max_height(84.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (id, piece, width, depth) in &pleats {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{piece} · {width:.0} × {depth:.0} mm"
+                                        ))
+                                        .size(10.5)
+                                        .color(MUTED),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if icon_button(ui, "trash-2", "Remove pleat", false, true)
+                                            .clicked()
+                                        {
+                                            remove_pleat_id = Some(id.clone());
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                }
+                if let Some(id) = remove_pleat_id {
+                    match remove_pleat(&mut self.pattern, &id) {
+                        Ok(()) => self.on_pattern_edited(&format!("Removed pleat '{id}'")),
+                        Err(err) => {
+                            self.status_message = format!("Could not remove pleat: {err}");
+                        }
+                    }
+                }
+            });
+
+        ui.add_space(10.0);
+        section_label(ui, "Avatar");
+        egui::Frame::new()
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(1.0_f32, LINE))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 5.0;
+                let mut changed = false;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Size").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.body_size;
+                        egui::ComboBox::from_id_salt("body-size-select")
+                            .selected_text(self.settings.body_size.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for size in [BodySize::Small, BodySize::Medium, BodySize::Large] {
+                                    ui.selectable_value(
+                                        &mut self.settings.body_size,
+                                        size,
+                                        size.label(),
+                                    );
+                                }
+                            });
+                        changed |= before != self.settings.body_size;
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pose").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.body_pose;
+                        egui::ComboBox::from_id_salt("body-pose-select")
+                            .selected_text(self.settings.body_pose.label())
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                for pose in [
+                                    BodyPose::APose,
+                                    BodyPose::TPose,
+                                    BodyPose::ArmsDown,
+                                    BodyPose::Sitting,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.settings.body_pose,
+                                        pose,
+                                        pose.label(),
+                                    );
+                                }
+                            });
+                        changed |= before != self.settings.body_pose;
+                    });
+                });
+                let spec = AvatarSpec::resolve(self.settings.body_size, self.settings.body_pose);
+                ui.label(
+                    RichText::new(format!(
+                        "{:.0} cm · chest {:.0} · waist {:.0} · hip {:.0} cm",
+                        spec.measurements.height_cm,
+                        spec.measurements.chest_cm,
+                        spec.measurements.waist_cm,
+                        spec.measurements.hip_cm
+                    ))
+                    .size(10.5)
+                    .color(FAINT),
+                );
+                if changed {
+                    self.mark_config_changed(
+                        "Avatar size or pose changed. Re-run to apply.".to_owned(),
+                    );
+                }
+            });
 
         ui.add_space(10.0);
         section_label(ui, "Simulation");

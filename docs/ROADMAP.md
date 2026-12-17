@@ -49,29 +49,48 @@ First desktop release. Meridian v1.1 is reconciled in [BRAND.md](BRAND.md) and `
 - [x] Version tag `v0.2.0` and published GitHub Release with Linux, macOS, and Windows archives plus SHA-256 checksums.
 - [x] Measured v0.2.0 performance log naming the machine ([PERFORMANCE](PERFORMANCE.md)).
 
-## v0.3.0 - Sewing depth and avatar
+## v0.3.0 - Cloth solver depth, exports, and editor controls (shipped 2026-12-17)
 
-- [x] Interactive seam mapping: pick two seam lines, preview pairing direction, toggle `reverse_b`, show the sewing list. (Length-mismatch hints are not implemented.)
-- [x] Sewing order list and editable sewing-relation names (add/remove relations in the app; names editable via CLI/MCP).
-- [ ] Tacks (point-to-point and point-to-edge) and pleats, stored in the pattern and enforced by the solver.
-- [x] Avatar mannequin: one neutral body with body collision and collision inflation. (Measurement presets and pose controls are not implemented.)
-- [x] Collision against the avatar: primitive body collider and body friction. (Collision visualisation is not implemented.)
-- [x] Dressing flow: wrap sewn pieces around the avatar, run/pause/cancel simulation, and play back frames.
-- [ ] Internal darts actually modify cloth shape when used as sewing/closure features.
-- [x] CLI/MCP tools to create and edit sewings and run avatar simulation. (Avatar presets and poses are not implemented.)
-- [x] Exit criteria: build a sewn garment block in the UI, drape it on the avatar with seams holding and body collision active, and export the OBJ. (T-shirt example; window interaction verified through the headless UI path.)
+Merged the planned sewing/avatar and fabric/solver work into one release: layered physics, real exports, CLI/MCP parity, and headless-verified UI controls.
 
-## v0.4.0 - Fabric and solver depth
+- [x] Spatial-hash self-collision with layer-priority separation and tangential cloth-to-cloth friction.
+- [x] Layer order on pieces; collar (3) above jacket (2) above pleated skirt (1) above shirt (0) in the layered template.
+- [x] Separate stretch, shear, bend, and crease behavior; shear edges from grainline; pleat/dart/guide fold constraints; internal lines and darts drive the solver.
+- [x] Eight fabric presets with `docs/FABRIC.md` marking every value as reference or tuned by eye; no lab-measured claims.
+- [x] Wind (constant and sinusoidal gust with 3D direction) and pressure (inflate/deflate with piece selection).
+- [x] Tacks (point-to-point and point-to-line between pieces) and pleats (fold line, width, depth), stored in the pattern and enforced by the solver.
+- [x] Avatar S/M/L size presets with height/chest/waist/hip readout and A-pose, T-pose, arms down, sitting poses.
+- [x] glTF 2.0 and GLB with UVs, per-piece colors, and baked morph-target animation; OBJ per frame; JSON animation cache `muslin-animation-cache` v1.
+- [x] Retopology (triangle pairing into quads where possible, leftover triangles) and shelf-packed per-piece UV layout; limits documented.
+- [x] CLI: `remove-piece`, `remove-seam`, `remove-internal-line`, `set-layer`, `add-tack`, `remove-tack`, `add-pleat`, `remove-pleat`, all simulate physics/export flags, all export formats.
+- [x] Batch: `avatar`, all solver options, export outputs, `render3d`, and `export ... format=...`.
+- [x] MCP: 13 tools with `export_mesh`; extended `run_simulation` and `edit_piece`; `layered` template.
+- [x] Editor: fabric, wind/gust/azimuth, pressure, layer gap, layers, tacks, pleats, body size/pose and measurements, layered template button, add tack/pleat modals; headless flags for physics.
+- [x] Layered showcase scene (`examples/layered.muslin`) rendered through the real renderer into `assets/showcase/`; T-shirt scene kept working and re-rendered.
+- [x] New unit, CLI, and MCP tests for every new solver feature and export format; existing suite kept green.
+- [x] Version tag `v0.3.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, `.sha256` files, combined checksums, and notes listing sizes/hashes.
+- [x] Measured v0.3.0 release-profile performance log with machine named ([PERFORMANCE](PERFORMANCE.md)).
+- [ ] Interactive seam mapping with length-mismatch hints (the UI still lacks length-mismatch hints).
+- [ ] Collision visualisation overlays.
 
-- [ ] Self-collision and piece-to-piece collision so cloth does not pass through itself or layer through itself.
-- [ ] Layering controls and layer order.
-- [ ] Separate stretch, shear, and bend behavior with fabric anisotropy.
-- [ ] Fabric presets for silk, denim, leather, and knit, with measured parameter notes; no numbers without measurements.
-- [ ] Friction between cloth layers and between cloth and body, with tuning controls.
-- [ ] Wind, pressure, gravity controls, and timeline controls for those forces.
-- [ ] Solver hardening: stability tests, regression scenes, and a benchmark log on named hardware.
+## v0.4.0 - Solver hardening and editor depth (next)
+
+The cloth-physics and preset items originally planned here shipped in v0.3.0; the remaining work is hardening and interactive depth.
+
+- [x] Self-collision and piece-to-piece separation (shipped in v0.3.0).
+- [x] Layering controls and layer order (shipped in v0.3.0).
+- [x] Separate stretch, shear, bend, and crease behavior; grain-based shear edges (shipped in v0.3.0).
+- [x] Fabric presets for cotton poplin, denim, silk, knit jersey, wool, leather, organza, neoprene, with honest tuned/reference notes (shipped in v0.3.0).
+- [x] Friction between cloth layers, cloth and body, and cloth and ground (shipped in v0.3.0; velocity damping, not calibrated Coulomb).
+- [x] Wind, pressure, and gravity controls (wind/pressure shipped in v0.3.0; UI wind is azimuth-only).
+- [ ] Interactive seam-length mismatch hints in the 2D editor.
+- [ ] Custom avatar measurements and pose blending; per-piece fabric overrides.
+- [ ] UI export for glTF/GLB, retopo OBJ, frame sequences, and animation cache.
+- [ ] Drag-editing tacks and pleats in the 2D view.
+- [ ] Pressure-volume or implicit pressure integration for high pressure on light fabric.
+- [ ] Solver hardening: regression scene pack, continuous-collision or tunnelling tests, and benchmark log on named hardware.
 - [ ] Optional XPBD or improved integration evaluated against the current PBD solver, with raw comparisons.
-- [ ] Exit criteria: a side-by-side regression scene pack passes determinism/stability checks, and fabric presets produce clearly different behavior.
+- [ ] Exit criteria: a side-by-side regression scene pack passes determinism/stability checks across fabric presets.
 
 ## v0.5.0 - 3D studio
 
@@ -84,13 +103,14 @@ First desktop release. Meridian v1.1 is reconciled in [BRAND.md](BRAND.md) and `
 - [x] Measured viewport/simulation performance on named hardware; no unmeasured FPS claims.
 - [x] Exit criteria: edit and simulate in the app, watch playback in a shaded 3D viewport, and save/reopen the project. (Window interaction verified through the headless UI path.)
 
-## v0.6.0 - Retopology, UVs, and export
+## v0.6.0 - Retopology, UVs, and export (partly shipped in v0.3.0)
 
-- [ ] Quad-friendly retopology or remeshing for simulation output while keeping seam structure.
-- [ ] UV unwrap and UV layout; seam/edge-aware where practical.
-- [ ] Export OBJ with UVs/normals/groups; add FBX and glTF export.
-- [ ] Import support where feasible (at least OBJ) and format documentation.
-- [ ] CLI/MCP export tools for the new formats and UV/retopo options.
+- [x] Quad-friendly retopology for simulation output: deterministic triangle pairing into quads, leftover triangles kept (shipped in v0.3.0; pairing-only, no decimation/smoothing).
+- [x] UV layout and export of OBJ with UVs/normals/groups: shelf-packed per-piece UV atlas from pattern positions (shipped in v0.3.0; not seam-aware unwrap).
+- [x] glTF 2.0, GLB, OBJ per frame, JSON animation cache, and CLI/MCP export tools (shipped in v0.3.0).
+- [ ] Seam-aware UV unwrap, distortion minimisation, remeshing, or decimation.
+- [ ] FBX export and import support (at least OBJ); material/texture support in glTF.
+- [ ] Load exported assets in at least one third-party DCC/game engine and document the result.
 - [ ] Exit criteria: produce a game/DCC-usable mesh with UVs from a draped pattern and load it in a third-party tool.
 
 ## v0.7.0 - AI workflow

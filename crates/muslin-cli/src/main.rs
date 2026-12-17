@@ -4,7 +4,7 @@ mod batch;
 mod cli;
 mod ops;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use cli::{Cli, Command};
 use muslin_core::Pattern;
 use muslin_mcp::McpServer;
@@ -64,7 +64,13 @@ fn run() -> Result<()> {
                 save_result: args.save_result.clone(),
                 summary: args.summary.clone(),
                 obj: args.obj.clone(),
+                obj_retopo: args.obj_retopo.clone(),
+                gltf: args.gltf.clone(),
+                glb: args.glb.clone(),
+                obj_frames: args.obj_frames.clone(),
+                animation_cache: args.animation_cache.clone(),
                 preview: args.preview.clone(),
+                frame_stride: args.frames,
             };
             let (_result, report) = ops::simulate_pattern(&pattern, &config, &outputs)?;
             for line in ops::simulation_lines(&report) {
@@ -72,15 +78,40 @@ fn run() -> Result<()> {
             }
         }
         Command::Export(args) => {
-            let outcome = ops::export_result_file(&args.input, &args.obj)?;
-            writeln!(
-                stdout,
-                "Exported OBJ: {} ({} vertices, {} triangles, {} bytes)",
-                args.obj.display(),
-                outcome.vertices,
-                outcome.triangles,
-                outcome.bytes
-            )?;
+            let request = ops::ExportRequest {
+                obj: args.obj.clone(),
+                obj_retopo: args.obj_retopo.clone(),
+                gltf: args.gltf.clone(),
+                glb: args.glb.clone(),
+                obj_frames_dir: args.obj_frames_dir.clone(),
+                frame_prefix: args.frame_prefix.clone(),
+                animation_cache: args.animation_cache.clone(),
+                gltf_options: muslin_core::GltfOptions {
+                    include_uvs: !args.no_uvs,
+                    include_animation: !args.no_animation,
+                    include_colors: !args.no_colors,
+                },
+            };
+            let outcome = ops::export_result_file_with(&args.input, &request)?;
+            if outcome.written.len() == 1 && outcome.written[0].0 == "OBJ" {
+                writeln!(
+                    stdout,
+                    "Exported OBJ: {} ({} vertices, {} triangles, {} bytes)",
+                    outcome.written[0].1, outcome.vertices, outcome.triangles, outcome.bytes
+                )?;
+            } else {
+                writeln!(
+                    stdout,
+                    "Exported {} outputs ({} vertices, {} triangles, {} bytes)",
+                    outcome.written.len(),
+                    outcome.vertices,
+                    outcome.triangles,
+                    outcome.bytes
+                )?;
+                for (label, path, bytes) in &outcome.written {
+                    writeln!(stdout, "  {label}: {path} ({bytes} bytes)")?;
+                }
+            }
         }
         Command::Render(args) => {
             let outcome = ops::render_result_file(&args.input, &args.svg, args.width, args.height)?;
@@ -106,6 +137,7 @@ fn run() -> Result<()> {
                 },
                 show_avatar: !args.no_avatar,
                 show_floor: !args.no_floor,
+                ..muslin_render::RenderSettings::default()
             };
             let outcome = ops::render_3d_result_file(&args.input, &args.png, &settings)?;
             writeln!(
@@ -258,6 +290,118 @@ fn run() -> Result<()> {
                 "Added sewing '{}': {}.{} -> {}.{}",
                 args.id, args.piece_a, args.seam_a, args.piece_b, args.seam_b
             )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemovePiece(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_piece(pattern, &args.piece)
+            })?;
+            writeln!(stdout, "Removed piece '{}'", args.piece)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemoveSeam(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_seam(pattern, &args.piece, &args.seam)
+            })?;
+            writeln!(
+                stdout,
+                "Removed seam '{}' from piece '{}'",
+                args.seam, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemoveInternalLine(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_internal_line(pattern, &args.piece, &args.line)
+            })?;
+            writeln!(
+                stdout,
+                "Removed internal line '{}' from piece '{}'",
+                args.line, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetLayer(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_piece_layer(pattern, &args.piece, args.layer)
+            })?;
+            writeln!(stdout, "Set piece '{}' to layer {}", args.piece, args.layer)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::AddTack(args) => {
+            let target = if let Some((x, y)) = args.target_point {
+                muslin_core::TackTarget::Point {
+                    piece: args.target_piece.clone(),
+                    at: muslin_core::Vec2::new(x, y),
+                }
+            } else if let (Some((x1, y1)), Some((x2, y2))) = (args.line_start, args.line_end) {
+                muslin_core::TackTarget::Line {
+                    piece: args.target_piece.clone(),
+                    start: muslin_core::Vec2::new(x1, y1),
+                    end: muslin_core::Vec2::new(x2, y2),
+                }
+            } else {
+                bail!(
+                    "add-tack needs --target-point x,y or both --line-start x,y and --line-end x,y"
+                );
+            };
+            let tack = muslin_core::Tack {
+                id: args.id.clone(),
+                name: args.name.clone().unwrap_or_else(|| args.id.clone()),
+                piece_a: args.piece.clone(),
+                at_a: muslin_core::Vec2::new(args.at.0, args.at.1),
+                target,
+            };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::add_tack(pattern, tack.clone()).map(|_| ())
+            })?;
+            writeln!(stdout, "Added tack '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemoveTack(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_tack(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Removed tack '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::AddPleat(args) => {
+            let pleat = muslin_core::Pleat {
+                id: args.id.clone(),
+                name: args.name.clone().unwrap_or_else(|| args.id.clone()),
+                piece: args.piece.clone(),
+                start: muslin_core::Vec2::new(args.start.0, args.start.1),
+                end: muslin_core::Vec2::new(args.end.0, args.end.1),
+                width_mm: args.width,
+                depth_mm: args.depth,
+            };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::add_pleat(pattern, pleat.clone()).map(|_| ())
+            })?;
+            writeln!(stdout, "Added pleat '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemovePleat(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_pleat(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Removed pleat '{}'", args.id)?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
             }

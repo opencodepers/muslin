@@ -5,7 +5,7 @@
 
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
-use crate::sim::SimulationResult;
+use crate::sim::{SimulationFrame, SimulationResult};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
@@ -45,8 +45,20 @@ impl PreviewOptions {
 /// Positions are in metres, Y is up, vertex normals are area-weighted and smooth, and faces are
 /// grouped by piece in counter-clockwise order.
 pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
+    export_obj_positions_string(result, &result.positions_m, None)
+}
+
+fn export_obj_positions_string(
+    result: &SimulationResult,
+    positions: &[Vec3],
+    frame_note: Option<&str>,
+) -> Result<String> {
     result.validate()?;
-    let positions = &result.positions_m;
+    if positions.len() != result.positions_m.len() {
+        return Err(MuslinError::Export(
+            "OBJ export position count does not match the result".to_owned(),
+        ));
+    }
     let vertex_count = positions.len();
 
     let mut normals = vec![Vec3::zero(); vertex_count];
@@ -71,6 +83,9 @@ pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
     let mut out = String::new();
     let _ = writeln!(out, "# Muslin {} cloth mesh", result.muslin_version);
     let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    if let Some(note) = frame_note {
+        let _ = writeln!(out, "# frame: {note}");
+    }
     let _ = writeln!(out, "# units: metres, Y up");
     let _ = writeln!(out, "# vertices: {vertex_count}");
     let _ = writeln!(out, "# triangles: {}", result.triangles.len());
@@ -91,6 +106,118 @@ pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
         }
     }
     Ok(out)
+}
+
+/// Build an OBJ string for one captured animation frame. `frame_index` indexes
+/// [`SimulationResult::frames`]; use [`export_obj_string`] for the final pose.
+pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) -> Result<String> {
+    result.validate()?;
+    let frame = result.frames.get(frame_index).ok_or_else(|| {
+        MuslinError::Export(format!(
+            "frame index {frame_index} is out of range: result has {} captured frames",
+            result.frames.len()
+        ))
+    })?;
+    let note = format!(
+        "{} time {:.4} s step {}",
+        frame_index, frame.simulated_time_s, frame.step
+    );
+    export_obj_positions_string(result, &frame.positions_m, Some(&note))
+}
+
+/// Write one OBJ file per captured frame into `directory`, named `{prefix}_0000.obj` onward.
+/// Returns the written paths and byte sizes. Fails when the result has no captured frames.
+pub fn write_obj_frames(
+    result: &SimulationResult,
+    directory: &Path,
+    prefix: &str,
+) -> Result<Vec<(std::path::PathBuf, usize)>> {
+    result.validate()?;
+    if result.frames.is_empty() {
+        return Err(MuslinError::Export(
+            "result has no captured frames; simulate with a positive frame stride first".to_owned(),
+        ));
+    }
+    fs::create_dir_all(directory)?;
+    let mut written = Vec::with_capacity(result.frames.len());
+    for index in 0..result.frames.len() {
+        let obj = export_obj_frame_string(result, index)?;
+        let path = directory.join(format!("{prefix}_{index:04}.obj"));
+        let bytes = write_text(&path, &obj)?;
+        written.push((path, bytes));
+    }
+    Ok(written)
+}
+
+/// Documented JSON animation cache containing mesh topology and every captured frame.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnimationCache {
+    /// Format marker: always `muslin-animation-cache`.
+    pub format: String,
+    /// Cache format version, currently 1.
+    pub version: u32,
+    /// Muslin version that wrote the cache.
+    pub muslin_version: String,
+    /// Pattern name.
+    pub pattern_name: String,
+    /// Frame rate implied by the simulation step, in frames per second.
+    pub fps: f64,
+    /// Simulation delta time in seconds.
+    pub dt_s: f64,
+    /// Coordinate units: always `metres`.
+    pub units: String,
+    /// Up axis: always `Y`.
+    pub up_axis: String,
+    /// Number of particles (vertices).
+    pub particle_count: usize,
+    /// Triangle vertex indices.
+    pub triangles: Vec<[u32; 3]>,
+    /// Piece vertex and triangle ranges.
+    pub pieces: Vec<crate::sim::ResultPieceRegion>,
+    /// Captured frames with positions in metres.
+    pub frames: Vec<SimulationFrame>,
+}
+
+/// Build the JSON animation cache for a result that has captured frames.
+pub fn export_animation_cache(result: &SimulationResult) -> Result<AnimationCache> {
+    result.validate()?;
+    if result.frames.is_empty() {
+        return Err(MuslinError::Export(
+            "result has no captured frames; simulate with a positive frame stride first".to_owned(),
+        ));
+    }
+    Ok(AnimationCache {
+        format: "muslin-animation-cache".to_owned(),
+        version: 1,
+        muslin_version: result.muslin_version.clone(),
+        pattern_name: result.pattern_name.clone(),
+        fps: if result.config.dt_s > 0.0 {
+            1.0 / result.config.dt_s
+        } else {
+            0.0
+        },
+        dt_s: result.config.dt_s,
+        units: "metres".to_owned(),
+        up_axis: "Y".to_owned(),
+        particle_count: result.positions_m.len(),
+        triangles: result.triangles.clone(),
+        pieces: result.pieces.clone(),
+        frames: result.frames.clone(),
+    })
+}
+
+/// Build the JSON text of the animation cache.
+pub fn export_animation_cache_json(result: &SimulationResult) -> Result<String> {
+    let cache = export_animation_cache(result)?;
+    serde_json::to_string_pretty(&cache)
+        .map_err(|err| MuslinError::Export(format!("cannot serialise animation cache: {err}")))
+}
+
+/// Write a JSON animation cache file and return the number of bytes written.
+pub fn write_animation_cache(result: &SimulationResult, path: &Path) -> Result<usize> {
+    let text = export_animation_cache_json(result)?;
+    write_text(path, &text)
 }
 
 /// Write an OBJ file and return the number of bytes written.
@@ -521,7 +648,7 @@ mod tests {
         assert!(svg.contains("<polygon points=\""));
         assert!(svg.contains("MUSLIN"));
         assert!(svg.contains("A &amp; B &lt;drape&gt;"));
-        assert!(svg.contains("HEADLESS RENDER / v0.2.0"));
+        assert!(svg.contains(&format!("HEADLESS RENDER / v{}", result.muslin_version)));
         assert!(svg.contains("id=\"floor\""));
         assert!(!svg.contains("<script"));
         let polygon_count = svg.matches("<polygon points=").count();
@@ -554,5 +681,46 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&svg_path).unwrap().len(), svg_bytes);
         assert!(obj_bytes > 1000 && svg_bytes > 1000);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn frame_obj_and_animation_cache_export_work() {
+        use crate::sim::simulate_with_frames;
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let config = SimConfig {
+            steps: 6,
+            spacing_mm: 50.0,
+            ..SimConfig::default()
+        };
+        let result = simulate_with_frames(&pattern, &config, 2, |_| {}).unwrap();
+        assert_eq!(result.frames.len(), 4);
+        let frame0 = export_obj_frame_string(&result, 0).unwrap();
+        let frame_last = export_obj_frame_string(&result, result.frames.len() - 1).unwrap();
+        assert!(frame0.contains("# frame: 0 "));
+        assert!(frame0 != frame_last);
+        assert!(export_obj_frame_string(&result, 99).is_err());
+
+        let cache_json = export_animation_cache_json(&result).unwrap();
+        let cache: AnimationCache = serde_json::from_str(&cache_json).unwrap();
+        assert_eq!(cache.format, "muslin-animation-cache");
+        assert_eq!(cache.version, 1);
+        assert_eq!(cache.units, "metres");
+        assert_eq!(cache.up_axis, "Y");
+        assert_eq!(cache.particle_count, result.positions_m.len());
+        assert_eq!(cache.frames.len(), result.frames.len());
+        assert_eq!(cache.triangles.len(), result.triangles.len());
+        assert_eq!(cache.fps, 1.0 / config.dt_s);
+
+        let dir = std::env::temp_dir().join(format!("muslin-core-frames-{}", std::process::id()));
+        let written = write_obj_frames(&result, &dir, "cloth").unwrap();
+        assert_eq!(written.len(), result.frames.len());
+        assert!(dir.join("cloth_0000.obj").exists());
+        let cache_path = dir.join("cache.json");
+        let bytes = write_animation_cache(&result, &cache_path).unwrap();
+        assert_eq!(fs::read_to_string(&cache_path).unwrap().len(), bytes);
+        let _ = fs::remove_dir_all(&dir);
+
+        let plain = small_drape();
+        assert!(export_animation_cache_json(&plain).is_err());
     }
 }

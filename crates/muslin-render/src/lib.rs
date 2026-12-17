@@ -5,7 +5,7 @@
 //! pixels back, and writes a PNG. On machines with no GPU it uses software Vulkan (lavapipe).
 
 use bytemuck::{Pod, Zeroable};
-use muslin_core::avatar::{mannequin, BodyPrimitive};
+use muslin_core::avatar::{mannequin_for, BodyPose, BodyPrimitive, BodySize};
 use muslin_core::{ResultPieceRegion, SimulationResult, Vec3};
 use std::borrow::Cow;
 use std::path::Path;
@@ -74,6 +74,10 @@ pub struct RenderSettings {
     pub show_avatar: bool,
     /// Draw the studio floor and grid.
     pub show_floor: bool,
+    /// Avatar body size preset used when drawing the mannequin.
+    pub body_size: BodySize,
+    /// Avatar pose preset used when drawing the mannequin.
+    pub body_pose: BodyPose,
 }
 
 impl Default for RenderSettings {
@@ -84,6 +88,8 @@ impl Default for RenderSettings {
             camera: Camera::default(),
             show_avatar: true,
             show_floor: true,
+            body_size: BodySize::Medium,
+            body_pose: BodyPose::APose,
         }
     }
 }
@@ -335,7 +341,12 @@ impl ViewportRenderer {
         let height = settings.height;
         let camera = settings.camera.sanitized();
 
-        let (vertices, indices) = build_scene_vertices(cloth, settings.show_avatar);
+        let (vertices, indices) = build_scene_vertices(
+            cloth,
+            settings.show_avatar,
+            settings.body_size,
+            settings.body_pose,
+        );
         let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("muslin-scene-vertices"),
             size: (vertices.len() * std::mem::size_of::<MeshVertex>()) as u64,
@@ -557,7 +568,10 @@ impl ViewportRenderer {
             triangles: &result.triangles,
             pieces: &result.pieces,
         };
-        self.render_rgba(Some(&frame), settings)
+        let mut effective = *settings;
+        effective.body_size = result.config.body_size;
+        effective.body_pose = result.config.body_pose;
+        self.render_rgba(Some(&frame), &effective)
     }
 
     /// Render a simulation result to a PNG file.
@@ -645,12 +659,14 @@ struct FloorVertex {
 fn build_scene_vertices(
     cloth: Option<&ClothFrame<'_>>,
     show_avatar: bool,
+    body_size: BodySize,
+    body_pose: BodyPose,
 ) -> (Vec<MeshVertex>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     if show_avatar {
         let color = srgb_to_linear([0.72, 0.70, 0.67]);
-        for part in mannequin() {
+        for part in mannequin_for(body_size, body_pose) {
             let (mut part_vertices, mut part_indices) = match part {
                 BodyPrimitive::Ellipsoid { center, radii } => ellipsoid_mesh(
                     [center.x as f32, center.y as f32, center.z as f32],
@@ -1184,6 +1200,7 @@ mod tests {
             camera: Camera::default(),
             show_avatar: true,
             show_floor: true,
+            ..RenderSettings::default()
         };
         let rgba = renderer
             .render_result_rgba(&result, None, &settings)

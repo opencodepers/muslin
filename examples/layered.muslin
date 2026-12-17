@@ -1,0 +1,1412 @@
+{
+  "schema_version": 1,
+  "name": "Layered outfit",
+  "units": "mm",
+  "pieces": [
+    {
+      "id": "shirt_front",
+      "name": "Shirt front",
+      "layer": 0,
+      "outline": {
+        "start": [
+          -480.0,
+          0.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              0.0,
+              390.0
+            ]
+          },
+          {
+            "id": "armhole_right",
+            "kind": "cubic",
+            "c1": [
+              0.0,
+              480.0
+            ],
+            "c2": [
+              -10.0,
+              565.0
+            ],
+            "to": [
+              -55.0,
+              618.0
+            ]
+          },
+          {
+            "id": "shoulder_right",
+            "kind": "line",
+            "to": [
+              -160.0,
+              652.0
+            ]
+          },
+          {
+            "id": "neck",
+            "kind": "cubic",
+            "c1": [
+              -195.0,
+              542.75
+            ],
+            "c2": [
+              -285.0,
+              542.75
+            ],
+            "to": [
+              -320.0,
+              652.0
+            ]
+          },
+          {
+            "id": "shoulder_left",
+            "kind": "line",
+            "to": [
+              -425.0,
+              618.0
+            ]
+          },
+          {
+            "id": "armhole_left",
+            "kind": "cubic",
+            "c1": [
+              -470.0,
+              565.0
+            ],
+            "c2": [
+              -480.0,
+              480.0
+            ],
+            "to": [
+              -480.0,
+              390.0
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              -480.0,
+              0.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "armhole_right",
+          "name": "Right armhole",
+          "segment_ids": [
+            "armhole_right"
+          ]
+        },
+        {
+          "id": "armhole_left",
+          "name": "Left armhole",
+          "segment_ids": [
+            "armhole_left"
+          ]
+        },
+        {
+          "id": "shoulder_right",
+          "name": "Right shoulder",
+          "segment_ids": [
+            "shoulder_right"
+          ]
+        },
+        {
+          "id": "shoulder_left",
+          "name": "Left shoulder",
+          "segment_ids": [
+            "shoulder_left"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              -240.0,
+              60.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  -240.0,
+                  300.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        },
+        {
+          "id": "waist-dart",
+          "name": "Waist dart",
+          "kind": "dart",
+          "path": {
+            "start": [
+              -240.0,
+              335.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  -240.0,
+                  470.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "shirt_back",
+      "name": "Shirt back",
+      "layer": 0,
+      "outline": {
+        "start": [
+          0.0,
+          0.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              480.0,
+              0.0
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              480.0,
+              390.0
+            ]
+          },
+          {
+            "id": "armhole_right",
+            "kind": "cubic",
+            "c1": [
+              480.0,
+              480.0
+            ],
+            "c2": [
+              470.0,
+              565.0
+            ],
+            "to": [
+              425.0,
+              618.0
+            ]
+          },
+          {
+            "id": "shoulder_right",
+            "kind": "line",
+            "to": [
+              320.0,
+              652.0
+            ]
+          },
+          {
+            "id": "neck",
+            "kind": "cubic",
+            "c1": [
+              285.0,
+              596.8
+            ],
+            "c2": [
+              195.0,
+              596.8
+            ],
+            "to": [
+              160.0,
+              652.0
+            ]
+          },
+          {
+            "id": "shoulder_left",
+            "kind": "line",
+            "to": [
+              55.0,
+              618.0
+            ]
+          },
+          {
+            "id": "armhole_left",
+            "kind": "cubic",
+            "c1": [
+              10.0,
+              565.0
+            ],
+            "c2": [
+              0.0,
+              480.0
+            ],
+            "to": [
+              0.0,
+              390.0
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              0.0,
+              0.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "armhole_right",
+          "name": "Right armhole",
+          "segment_ids": [
+            "armhole_right"
+          ]
+        },
+        {
+          "id": "armhole_left",
+          "name": "Left armhole",
+          "segment_ids": [
+            "armhole_left"
+          ]
+        },
+        {
+          "id": "shoulder_right",
+          "name": "Right shoulder",
+          "segment_ids": [
+            "shoulder_right"
+          ]
+        },
+        {
+          "id": "shoulder_left",
+          "name": "Left shoulder",
+          "segment_ids": [
+            "shoulder_left"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              240.0,
+              60.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  240.0,
+                  300.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        },
+        {
+          "id": "waist-dart",
+          "name": "Waist dart",
+          "kind": "dart",
+          "path": {
+            "start": [
+              240.0,
+              335.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  240.0,
+                  470.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "skirt_front",
+      "name": "Skirt front",
+      "layer": 1,
+      "outline": {
+        "start": [
+          -480.0,
+          -150.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              0.0,
+              -150.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              0.0,
+              460.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              -480.0,
+              460.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              -480.0,
+              -150.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    },
+    {
+      "id": "skirt_back",
+      "name": "Skirt back",
+      "layer": 1,
+      "outline": {
+        "start": [
+          0.0,
+          -150.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              480.0,
+              -150.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              480.0,
+              460.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              0.0,
+              460.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              0.0,
+              -150.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    },
+    {
+      "id": "jacket_front",
+      "name": "Jacket front",
+      "layer": 2,
+      "outline": {
+        "start": [
+          -480.0,
+          143.44
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              0.0,
+              143.44
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              0.0,
+              447.64
+            ]
+          },
+          {
+            "id": "armhole_right",
+            "kind": "cubic",
+            "c1": [
+              0.0,
+              517.84
+            ],
+            "c2": [
+              -10.0,
+              584.14
+            ],
+            "to": [
+              -55.0,
+              625.48
+            ]
+          },
+          {
+            "id": "shoulder_right",
+            "kind": "line",
+            "to": [
+              -160.0,
+              652.0
+            ]
+          },
+          {
+            "id": "neck",
+            "kind": "cubic",
+            "c1": [
+              -195.0,
+              566.785
+            ],
+            "c2": [
+              -285.0,
+              566.785
+            ],
+            "to": [
+              -320.0,
+              652.0
+            ]
+          },
+          {
+            "id": "shoulder_left",
+            "kind": "line",
+            "to": [
+              -425.0,
+              625.48
+            ]
+          },
+          {
+            "id": "armhole_left",
+            "kind": "cubic",
+            "c1": [
+              -470.0,
+              584.14
+            ],
+            "c2": [
+              -480.0,
+              517.84
+            ],
+            "to": [
+              -480.0,
+              447.64
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              -480.0,
+              143.44
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "armhole_right",
+          "name": "Right armhole",
+          "segment_ids": [
+            "armhole_right"
+          ]
+        },
+        {
+          "id": "armhole_left",
+          "name": "Left armhole",
+          "segment_ids": [
+            "armhole_left"
+          ]
+        },
+        {
+          "id": "shoulder_right",
+          "name": "Right shoulder",
+          "segment_ids": [
+            "shoulder_right"
+          ]
+        },
+        {
+          "id": "shoulder_left",
+          "name": "Left shoulder",
+          "segment_ids": [
+            "shoulder_left"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              -240.0,
+              190.24
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  -240.0,
+                  377.44
+                ]
+              }
+            ],
+            "closed": false
+          }
+        },
+        {
+          "id": "waist-dart",
+          "name": "Waist dart",
+          "kind": "dart",
+          "path": {
+            "start": [
+              -240.0,
+              404.74
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  -240.0,
+                  510.03999999999996
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "jacket_back",
+      "name": "Jacket back",
+      "layer": 2,
+      "outline": {
+        "start": [
+          0.0,
+          143.44
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              480.0,
+              143.44
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              480.0,
+              447.64
+            ]
+          },
+          {
+            "id": "armhole_right",
+            "kind": "cubic",
+            "c1": [
+              480.0,
+              517.84
+            ],
+            "c2": [
+              470.0,
+              584.14
+            ],
+            "to": [
+              425.0,
+              625.48
+            ]
+          },
+          {
+            "id": "shoulder_right",
+            "kind": "line",
+            "to": [
+              320.0,
+              652.0
+            ]
+          },
+          {
+            "id": "neck",
+            "kind": "cubic",
+            "c1": [
+              285.0,
+              608.944
+            ],
+            "c2": [
+              195.0,
+              608.944
+            ],
+            "to": [
+              160.0,
+              652.0
+            ]
+          },
+          {
+            "id": "shoulder_left",
+            "kind": "line",
+            "to": [
+              55.0,
+              625.48
+            ]
+          },
+          {
+            "id": "armhole_left",
+            "kind": "cubic",
+            "c1": [
+              10.0,
+              584.14
+            ],
+            "c2": [
+              0.0,
+              517.84
+            ],
+            "to": [
+              0.0,
+              447.64
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              0.0,
+              143.44
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "armhole_right",
+          "name": "Right armhole",
+          "segment_ids": [
+            "armhole_right"
+          ]
+        },
+        {
+          "id": "armhole_left",
+          "name": "Left armhole",
+          "segment_ids": [
+            "armhole_left"
+          ]
+        },
+        {
+          "id": "shoulder_right",
+          "name": "Right shoulder",
+          "segment_ids": [
+            "shoulder_right"
+          ]
+        },
+        {
+          "id": "shoulder_left",
+          "name": "Left shoulder",
+          "segment_ids": [
+            "shoulder_left"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              240.0,
+              190.24
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  240.0,
+                  377.44
+                ]
+              }
+            ],
+            "closed": false
+          }
+        },
+        {
+          "id": "waist-dart",
+          "name": "Waist dart",
+          "kind": "dart",
+          "path": {
+            "start": [
+              240.0,
+              404.74
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  240.0,
+                  510.03999999999996
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "collar_front",
+      "name": "Collar front",
+      "layer": 3,
+      "outline": {
+        "start": [
+          -480.0,
+          600.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              0.0,
+              600.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              0.0,
+              650.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              -480.0,
+              650.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              -480.0,
+              600.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    },
+    {
+      "id": "collar_back",
+      "name": "Collar back",
+      "layer": 3,
+      "outline": {
+        "start": [
+          0.0,
+          600.0
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "line",
+            "to": [
+              480.0,
+              600.0
+            ]
+          },
+          {
+            "id": "right",
+            "kind": "line",
+            "to": [
+              480.0,
+              650.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "line",
+            "to": [
+              0.0,
+              650.0
+            ]
+          },
+          {
+            "id": "left",
+            "kind": "line",
+            "to": [
+              0.0,
+              600.0
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "bottom",
+          "name": "Bottom edge",
+          "segment_ids": [
+            "bottom"
+          ]
+        },
+        {
+          "id": "right",
+          "name": "Right side",
+          "segment_ids": [
+            "right"
+          ]
+        },
+        {
+          "id": "top",
+          "name": "Top edge",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "left",
+          "name": "Left side",
+          "segment_ids": [
+            "left"
+          ]
+        }
+      ],
+      "internal_lines": []
+    }
+  ],
+  "sewing": [
+    {
+      "id": "shirt-left",
+      "name": "shirt left side seam",
+      "a": {
+        "piece": "shirt_front",
+        "seam": "side_left"
+      },
+      "b": {
+        "piece": "shirt_back",
+        "seam": "side_right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "shirt-right",
+      "name": "shirt right side seam",
+      "a": {
+        "piece": "shirt_front",
+        "seam": "side_right"
+      },
+      "b": {
+        "piece": "shirt_back",
+        "seam": "side_left"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "shirt-shoulder-left",
+      "name": "shirt left shoulder seam",
+      "a": {
+        "piece": "shirt_front",
+        "seam": "shoulder_left"
+      },
+      "b": {
+        "piece": "shirt_back",
+        "seam": "shoulder_right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "shirt-shoulder-right",
+      "name": "shirt right shoulder seam",
+      "a": {
+        "piece": "shirt_front",
+        "seam": "shoulder_right"
+      },
+      "b": {
+        "piece": "shirt_back",
+        "seam": "shoulder_left"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "skirt-left",
+      "name": "skirt left side seam",
+      "a": {
+        "piece": "skirt_front",
+        "seam": "left"
+      },
+      "b": {
+        "piece": "skirt_back",
+        "seam": "right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "skirt-right",
+      "name": "skirt right side seam",
+      "a": {
+        "piece": "skirt_front",
+        "seam": "right"
+      },
+      "b": {
+        "piece": "skirt_back",
+        "seam": "left"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "jacket-left",
+      "name": "jacket left side seam",
+      "a": {
+        "piece": "jacket_front",
+        "seam": "side_left"
+      },
+      "b": {
+        "piece": "jacket_back",
+        "seam": "side_right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "jacket-right",
+      "name": "jacket right side seam",
+      "a": {
+        "piece": "jacket_front",
+        "seam": "side_right"
+      },
+      "b": {
+        "piece": "jacket_back",
+        "seam": "side_left"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "jacket-shoulder-left",
+      "name": "jacket left shoulder seam",
+      "a": {
+        "piece": "jacket_front",
+        "seam": "shoulder_left"
+      },
+      "b": {
+        "piece": "jacket_back",
+        "seam": "shoulder_right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "jacket-shoulder-right",
+      "name": "jacket right shoulder seam",
+      "a": {
+        "piece": "jacket_front",
+        "seam": "shoulder_right"
+      },
+      "b": {
+        "piece": "jacket_back",
+        "seam": "shoulder_left"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "collar-left",
+      "name": "collar left side seam",
+      "a": {
+        "piece": "collar_front",
+        "seam": "left"
+      },
+      "b": {
+        "piece": "collar_back",
+        "seam": "right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "collar-right",
+      "name": "collar right side seam",
+      "a": {
+        "piece": "collar_front",
+        "seam": "right"
+      },
+      "b": {
+        "piece": "collar_back",
+        "seam": "left"
+      },
+      "reverse_b": true
+    }
+  ],
+  "pins": [],
+  "tacks": [
+    {
+      "id": "tack-skirt-front-waist",
+      "name": "Skirt front waist tack",
+      "piece_a": "skirt_front",
+      "at_a": [
+        -240.0,
+        450.0
+      ],
+      "target": {
+        "kind": "line",
+        "piece": "shirt_front",
+        "start": [
+          -420.0,
+          430.0
+        ],
+        "end": [
+          -60.0,
+          430.0
+        ]
+      }
+    },
+    {
+      "id": "tack-skirt-back-waist",
+      "name": "Skirt back waist tack",
+      "piece_a": "skirt_back",
+      "at_a": [
+        240.0,
+        450.0
+      ],
+      "target": {
+        "kind": "line",
+        "piece": "shirt_back",
+        "start": [
+          60.0,
+          430.0
+        ],
+        "end": [
+          420.0,
+          430.0
+        ]
+      }
+    },
+    {
+      "id": "tack-collar-front",
+      "name": "Collar front tack",
+      "piece_a": "collar_front",
+      "at_a": [
+        -240.0,
+        610.0
+      ],
+      "target": {
+        "kind": "point",
+        "piece": "shirt_front",
+        "at": [
+          -240.0,
+          610.0
+        ]
+      }
+    },
+    {
+      "id": "tack-collar-back",
+      "name": "Collar back tack",
+      "piece_a": "collar_back",
+      "at_a": [
+        240.0,
+        610.0
+      ],
+      "target": {
+        "kind": "point",
+        "piece": "shirt_back",
+        "at": [
+          240.0,
+          610.0
+        ]
+      }
+    }
+  ],
+  "pleats": [
+    {
+      "id": "skirt-front-pleat-1",
+      "name": "Skirt front pleat 1",
+      "piece": "skirt_front",
+      "start": [
+        -390.0,
+        -120.0
+      ],
+      "end": [
+        -390.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    },
+    {
+      "id": "skirt-front-pleat-2",
+      "name": "Skirt front pleat 2",
+      "piece": "skirt_front",
+      "start": [
+        -240.0,
+        -120.0
+      ],
+      "end": [
+        -240.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    },
+    {
+      "id": "skirt-front-pleat-3",
+      "name": "Skirt front pleat 3",
+      "piece": "skirt_front",
+      "start": [
+        -90.0,
+        -120.0
+      ],
+      "end": [
+        -90.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    },
+    {
+      "id": "skirt-back-pleat-1",
+      "name": "Skirt back pleat 1",
+      "piece": "skirt_back",
+      "start": [
+        90.0,
+        -120.0
+      ],
+      "end": [
+        90.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    },
+    {
+      "id": "skirt-back-pleat-2",
+      "name": "Skirt back pleat 2",
+      "piece": "skirt_back",
+      "start": [
+        240.0,
+        -120.0
+      ],
+      "end": [
+        240.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    },
+    {
+      "id": "skirt-back-pleat-3",
+      "name": "Skirt back pleat 3",
+      "piece": "skirt_back",
+      "start": [
+        390.0,
+        -120.0
+      ],
+      "end": [
+        390.0,
+        430.0
+      ],
+      "width_mm": 64.0,
+      "depth_mm": 28.0
+    }
+  ]
+}

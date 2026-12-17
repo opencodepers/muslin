@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.2.0");
+    assert_eq!(version.trim(), "muslin 0.3.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -63,10 +63,16 @@ fn version_and_help_list_the_headless_tools() {
         "set-point",
         "add-point",
         "remove-point",
+        "remove-piece",
         "set-segment",
         "add-seam",
+        "remove-seam",
         "add-internal-line",
+        "remove-internal-line",
         "add-sewing",
+        "set-layer",
+        "add-tack",
+        "add-pleat",
         "batch",
         "mcp",
     ] {
@@ -172,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.2.0");
+    assert_eq!(summary["muslin_version"], "0.3.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -184,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.2.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.3.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -199,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.2.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.3.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -400,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.2.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.3.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        12
+        13
     );
 
     let pattern_result = &responses[2]["result"];
@@ -685,5 +691,288 @@ fn tshirt_edit_avatar_simulation_render3d_and_export_workflow() {
             "render-3d failed unexpectedly: {stderr}"
         );
     }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v03_solver_exports_edits_and_batch_upgrades_work() {
+    let dir = temp_dir("v03");
+    let created = run_ok(&dir, &["new", "layered.muslin", "--template", "layered"]);
+    assert!(created.contains("template 'layered'"), "{created}");
+    assert!(created.contains("Pieces: 8"), "{created}");
+    assert!(created.contains("tacks: 4"), "{created}");
+    assert!(created.contains("pleats: 6"), "{created}");
+    let open_json = run_ok(&dir, &["open", "layered.muslin", "--json"]);
+    let summary: Value = serde_json::from_str(&open_json).unwrap();
+    assert_eq!(summary["piece_count"], 8);
+    assert_eq!(summary["tack_count"], 4);
+    assert_eq!(summary["pleat_count"], 6);
+
+    let sim_out = run_ok(
+        &dir,
+        &[
+            "simulate",
+            "layered.muslin",
+            "--avatar",
+            "--steps",
+            "20",
+            "--spacing",
+            "60",
+            "--iterations",
+            "6",
+            "--fabric",
+            "silk",
+            "--wind-speed",
+            "5",
+            "--wind-direction",
+            "1,0,0",
+            "--wind-gust",
+            "2",
+            "--pressure",
+            "20",
+            "--pressure-pieces",
+            "jacket_front,jacket_back",
+            "--body-size",
+            "m",
+            "--body-pose",
+            "a-pose",
+            "--frames",
+            "10",
+            "--save-result",
+            "out/layered.sim.json",
+            "--summary",
+            "out/layered.summary.json",
+            "--obj",
+            "out/layered.obj",
+            "--obj-retopo",
+            "out/layered.retopo.obj",
+            "--gltf",
+            "out/layered.gltf",
+            "--glb",
+            "out/layered.glb",
+            "--obj-frames",
+            "out/frames",
+            "--animation-cache",
+            "out/cache.json",
+            "--preview",
+            "out/layered.svg",
+        ],
+    );
+    assert!(sim_out.contains("Physics: fabric Silk"), "{sim_out}");
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("out/layered.summary.json")).unwrap())
+            .unwrap();
+    assert_eq!(report["simulation"]["tack_constraint_count"], 4);
+    assert!(
+        report["simulation"]["fold_constraint_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert_eq!(report["simulation"]["pressure_pa"], 20.0);
+    assert_eq!(report["simulation"]["wind_speed_m_s"], 5.0);
+    assert_eq!(report["outputs"]["gltf"], "out/layered.gltf");
+    assert_eq!(report["outputs"]["obj_frames"], "out/frames");
+
+    let result = SimulationResult::load(&dir.join("out/layered.sim.json")).unwrap();
+    assert!(!result.frames.is_empty());
+    assert_eq!(result.config.fabric, muslin_core::FabricKind::Silk);
+    assert_eq!(result.config.pressure_pieces.len(), 2);
+    let glb = fs::read(dir.join("out/layered.glb")).unwrap();
+    assert_eq!(&glb[..4], b"glTF");
+    let gltf: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("out/layered.gltf")).unwrap()).unwrap();
+    assert!(gltf["animations"].is_array());
+    let cache: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("out/cache.json")).unwrap()).unwrap();
+    assert_eq!(cache["format"], "muslin-animation-cache");
+    assert_eq!(
+        cache["frames"].as_array().unwrap().len(),
+        result.frames.len()
+    );
+    assert!(dir.join("out/frames/cloth_0000.obj").is_file());
+    let retopo = fs::read_to_string(dir.join("out/layered.retopo.obj")).unwrap();
+    assert!(retopo.contains("vt "));
+    assert!(retopo
+        .lines()
+        .any(|line| line.starts_with("f ") && line.split_whitespace().count() == 5));
+
+    // Export all additional formats from the saved result.
+    let export_out = run_ok(
+        &dir,
+        &[
+            "export",
+            "out/layered.sim.json",
+            "--gltf",
+            "out/exported.gltf",
+            "--obj-retopo",
+            "out/exported.retopo.obj",
+            "--obj-frames-dir",
+            "out/exported_frames",
+            "--frame-prefix",
+            "piece",
+            "--animation-cache",
+            "out/exported.cache.json",
+        ],
+    );
+    assert!(export_out.contains("Exported 4 outputs"), "{export_out}");
+    assert!(dir.join("out/exported.gltf").is_file());
+    assert!(dir.join("out/exported_frames/piece_0000.obj").is_file());
+    let err = run_err(&dir, &["export", "out/layered.sim.json"]);
+    assert!(err.contains("export needs at least one output"), "{err}");
+
+    // Pattern editing gaps from v0.2.0 are covered.
+    let removed_piece = run_ok(
+        &dir,
+        &["remove-piece", "layered.muslin", "--piece", "collar_back"],
+    );
+    assert!(
+        removed_piece.contains("Removed piece 'collar_back'"),
+        "{removed_piece}"
+    );
+    let open_json = run_ok(&dir, &["open", "layered.muslin", "--json"]);
+    let summary: Value = serde_json::from_str(&open_json).unwrap();
+    assert_eq!(summary["piece_count"], 7);
+    assert_eq!(summary["tack_count"], 3);
+    assert_eq!(summary["sewing_count"], 10);
+    let removed_line = run_ok(
+        &dir,
+        &[
+            "remove-internal-line",
+            "layered.muslin",
+            "--piece",
+            "shirt_front",
+            "--line",
+            "waist-dart",
+        ],
+    );
+    assert!(
+        removed_line.contains("Removed internal line"),
+        "{removed_line}"
+    );
+    let layered_piece = run_ok(
+        &dir,
+        &[
+            "set-layer",
+            "layered.muslin",
+            "--piece",
+            "shirt_front",
+            "--layer",
+            "2",
+        ],
+    );
+    assert!(layered_piece.contains("layer 2"), "{layered_piece}");
+    let removed_pleat = run_ok(
+        &dir,
+        &[
+            "remove-pleat",
+            "layered.muslin",
+            "--id",
+            "skirt-front-pleat-1",
+        ],
+    );
+    assert!(removed_pleat.contains("Removed pleat"), "{removed_pleat}");
+    let added_pleat = run_ok(
+        &dir,
+        &[
+            "add-pleat",
+            "layered.muslin",
+            "--id",
+            "extra-pleat",
+            "--piece",
+            "skirt_front",
+            "--start=-240,160",
+            "--end=-240,360",
+            "--width",
+            "50",
+            "--depth",
+            "12",
+        ],
+    );
+    assert!(
+        added_pleat.contains("Added pleat 'extra-pleat'"),
+        "{added_pleat}"
+    );
+    let added_tack = run_ok(
+        &dir,
+        &[
+            "add-tack",
+            "layered.muslin",
+            "--id",
+            "extra-tack",
+            "--piece",
+            "skirt_front",
+            "--at=-240,300",
+            "--target-piece",
+            "shirt_front",
+            "--target-point=-240,300",
+        ],
+    );
+    assert!(
+        added_tack.contains("Added tack 'extra-tack'"),
+        "{added_tack}"
+    );
+    let removed_tack = run_ok(
+        &dir,
+        &["remove-tack", "layered.muslin", "--id", "extra-tack"],
+    );
+    assert!(removed_tack.contains("Removed tack"), "{removed_tack}");
+
+    run_ok(&dir, &["new", "panel.muslin", "--template", "panel"]);
+    run_ok(
+        &dir,
+        &[
+            "add-seam",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "edge-a",
+            "--segment",
+            "left",
+        ],
+    );
+    let removed_seam = run_ok(
+        &dir,
+        &[
+            "remove-seam",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--seam",
+            "edge-a",
+        ],
+    );
+    assert!(
+        removed_seam.contains("Removed seam 'edge-a'"),
+        "{removed_seam}"
+    );
+
+    // Batch supports avatar, layered physics, glTF export, and recognizes render3d.
+    let script = dir.join("v03.batch");
+    fs::write(
+        &script,
+        "new out/b_layered.muslin template=layered\nsimulate avatar=true steps=12 spacing=60 iterations=4 fabric=silk wind_speed=4 wind_direction=1,0,0 pressure=15 pressure_pieces=jacket_front,jacket_back body_size=s body_pose=t_pose frames=6 save_result=out/b.sim.json gltf=out/b.gltf\nstatus\nexport out/b.sim.json out/b.glb format=glb\n",
+    )
+    .unwrap();
+    let batch_out = run_ok(&dir, &["batch", "v03.batch"]);
+    assert!(batch_out.contains("Exported out/b.glb"), "{batch_out}");
+    assert!(
+        batch_out.contains("last simulation in this batch: 12 steps"),
+        "{batch_out}"
+    );
+    assert_eq!(&fs::read(dir.join("out/b.glb")).unwrap()[..4], b"glTF");
+    let b_report = SimulationResult::load(&dir.join("out/b.sim.json")).unwrap();
+    assert_eq!(b_report.config.body_size, muslin_core::BodySize::Small);
+    assert_eq!(b_report.config.body_pose, muslin_core::BodyPose::TPose);
+
+    let bad_batch = dir.join("bad_render3d.batch");
+    fs::write(
+        &bad_batch,
+        "render3d missing.sim.json out/bad.png width=256 height=256\n",
+    )
+    .unwrap();
+    let err = run_err(&dir, &["batch", "bad_render3d.batch"]);
+    assert!(err.contains("loading simulation result"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }

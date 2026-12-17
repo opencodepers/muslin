@@ -1,12 +1,14 @@
 //! Batch script runner.
 //!
 //! One command per line, whitespace separated, with quoted values and `#` comments.
-//! Commands: `new`, `open`, `save`, `simulate`, `export`, `render`, `status`.
+//! Commands: `new`, `open`, `save`, `simulate`, `export`, `render`, `render3d`, `status`.
 
-use crate::ops::{self, SimOutputs};
+use crate::ops::{self, ExportRequest, SimOutputs};
 use anyhow::{anyhow, bail, Context, Result};
 use muslin_core::templates::create_pattern;
-use muslin_core::{Pattern, SimConfig, SimulationResult, TemplateKind};
+use muslin_core::{
+    BodyPose, BodySize, FabricKind, GltfOptions, Pattern, SimConfig, SimulationResult, TemplateKind,
+};
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs;
@@ -166,6 +168,7 @@ impl BatchState {
             "simulate" => self.simulate(&positional, &options),
             "export" => self.export(&positional, &options),
             "render" => self.render(&positional, &options),
+            "render3d" => self.render3d(&positional, &options),
             "status" => self.status(&positional, &options),
             other => bail!("unknown command '{other}'"),
         }
@@ -178,7 +181,7 @@ impl BatchState {
     ) -> Result<Vec<String>> {
         ensure_allowed(options, &["template", "name", "force"])?;
         if positional.len() != 1 {
-            bail!("usage: new <output.muslin> [template=drape|panel|tshirt] [name=\"...\"] [force=true]");
+            bail!("usage: new <output.muslin> [template=drape|panel|tshirt|layered] [name=\"...\"] [force=true]");
         }
         let output = PathBuf::from(positional[0]);
         let template = match options.get("template") {
@@ -279,9 +282,30 @@ impl BatchState {
                 "friction",
                 "bend_stiffness",
                 "drop_height",
+                "avatar",
+                "fabric",
+                "thickness",
+                "shear_stiffness",
+                "self_collision",
+                "self_collision_margin",
+                "layer_gap",
+                "wind_speed",
+                "wind_direction",
+                "wind_gust",
+                "wind_gust_hz",
+                "pressure",
+                "pressure_pieces",
+                "body_size",
+                "body_pose",
+                "frames",
                 "save_result",
                 "summary",
                 "obj",
+                "obj_retopo",
+                "gltf",
+                "glb",
+                "obj_frames",
+                "animation_cache",
                 "preview",
             ],
         )?;
@@ -311,12 +335,88 @@ impl BatchState {
         if let Some(value) = options.get("drop_height") {
             config.drop_height_m = parse_value("drop_height", value)?;
         }
+        if let Some(value) = options.get("avatar") {
+            config.avatar = parse_bool("avatar", value)?;
+        }
+        if let Some(value) = options.get("fabric") {
+            config.apply_fabric(
+                value
+                    .parse::<FabricKind>()
+                    .map_err(|err| anyhow!(err.to_string()))?,
+            );
+        }
+        if let Some(value) = options.get("thickness") {
+            config.thickness_mm = parse_value("thickness", value)?;
+        }
+        if let Some(value) = options.get("shear_stiffness") {
+            config.shear_stiffness = parse_value("shear_stiffness", value)?;
+        }
+        if let Some(value) = options.get("self_collision") {
+            config.self_collision = parse_bool("self_collision", value)?;
+        }
+        if let Some(value) = options.get("self_collision_margin") {
+            config.self_collision_margin_mm = parse_value("self_collision_margin", value)?;
+        }
+        if let Some(value) = options.get("layer_gap") {
+            config.layer_gap_mm = parse_value("layer_gap", value)?;
+        }
+        if let Some(value) = options.get("wind_speed") {
+            config.wind_speed_m_s = parse_value("wind_speed", value)?;
+        }
+        if let Some(value) = options.get("wind_direction") {
+            let parts: Vec<&str> = value.split(',').collect();
+            if parts.len() != 3 {
+                bail!("invalid value '{value}' for 'wind_direction' (expected x,y,z)");
+            }
+            config.wind_direction = muslin_core::Vec3::new(
+                parse_value("wind_direction.x", parts[0])?,
+                parse_value("wind_direction.y", parts[1])?,
+                parse_value("wind_direction.z", parts[2])?,
+            );
+        }
+        if let Some(value) = options.get("wind_gust") {
+            config.wind_gust_m_s = parse_value("wind_gust", value)?;
+        }
+        if let Some(value) = options.get("wind_gust_hz") {
+            config.wind_gust_hz = parse_value("wind_gust_hz", value)?;
+        }
+        if let Some(value) = options.get("pressure") {
+            config.pressure_pa = parse_value("pressure", value)?;
+        }
+        if let Some(value) = options.get("pressure_pieces") {
+            config.pressure_pieces = value
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        if let Some(value) = options.get("body_size") {
+            config.body_size = value
+                .parse::<BodySize>()
+                .map_err(|err| anyhow!(err.to_string()))?;
+        }
+        if let Some(value) = options.get("body_pose") {
+            config.body_pose = value
+                .parse::<BodyPose>()
+                .map_err(|err| anyhow!(err.to_string()))?;
+        }
+        let frame_stride = match options.get("frames") {
+            Some(value) => parse_value("frames", value)?,
+            None => 0,
+        };
         config.validate()?;
         let outputs = SimOutputs {
             save_result: take_path(options, "save_result")?,
             summary: take_path(options, "summary")?,
             obj: take_path(options, "obj")?,
+            obj_retopo: take_path(options, "obj_retopo")?,
+            gltf: take_path(options, "gltf")?,
+            glb: take_path(options, "glb")?,
+            obj_frames: take_path(options, "obj_frames")?,
+            animation_cache: take_path(options, "animation_cache")?,
             preview: take_path(options, "preview")?,
+            frame_stride,
         };
         let (result, report) = ops::simulate_pattern(pattern, &config, &outputs)?;
         let lines = ops::simulation_lines(&report);
@@ -329,19 +429,135 @@ impl BatchState {
         positional: &[&str],
         options: &BTreeMap<String, String>,
     ) -> Result<Vec<String>> {
-        ensure_allowed(options, &[])?;
+        ensure_allowed(options, &["format", "animation", "uvs", "colors"])?;
         if positional.len() != 2 {
-            bail!("usage: export <result.sim.json> <output.obj>");
+            bail!("usage: export <result.sim.json> <output> [format=obj|retopo|gltf|glb] [animation=true] [uvs=true] [colors=true]");
         }
         let input = PathBuf::from(positional[0]);
-        let obj = PathBuf::from(positional[1]);
-        let outcome = ops::export_result_file(&input, &obj)?;
+        let output = PathBuf::from(positional[1]);
+        let format = options
+            .get("format")
+            .map(String::as_str)
+            .unwrap_or("obj")
+            .to_ascii_lowercase();
+        let animation = match options.get("animation") {
+            Some(value) => parse_bool("animation", value)?,
+            None => true,
+        };
+        let uvs = match options.get("uvs") {
+            Some(value) => parse_bool("uvs", value)?,
+            None => true,
+        };
+        let colors = match options.get("colors") {
+            Some(value) => parse_bool("colors", value)?,
+            None => true,
+        };
+        let gltf_options = GltfOptions {
+            include_uvs: uvs,
+            include_animation: animation,
+            include_colors: colors,
+        };
+        let mut request = ExportRequest {
+            obj: None,
+            obj_retopo: None,
+            gltf: None,
+            glb: None,
+            obj_frames_dir: None,
+            frame_prefix: "cloth".to_owned(),
+            animation_cache: None,
+            gltf_options,
+        };
+        match format.as_str() {
+            "obj" => request.obj = Some(output.clone()),
+            "retopo" => request.obj_retopo = Some(output.clone()),
+            "gltf" => request.gltf = Some(output.clone()),
+            "glb" => request.glb = Some(output.clone()),
+            other => bail!("unknown export format '{other}' (expected obj, retopo, gltf, or glb)"),
+        }
+        let outcome = ops::export_result_file_with(&input, &request)?;
         Ok(vec![format!(
             "Exported {} ({} vertices, {} triangles, {} bytes)",
-            obj.display(),
+            output.display(),
             outcome.vertices,
             outcome.triangles,
             outcome.bytes
+        )])
+    }
+
+    fn render3d(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(
+            options,
+            &[
+                "width", "height", "yaw", "pitch", "distance", "target_y", "fov", "avatar", "floor",
+            ],
+        )?;
+        if positional.len() != 2 {
+            bail!("usage: render3d <result.sim.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true]");
+        }
+        let input = PathBuf::from(positional[0]);
+        let png = PathBuf::from(positional[1]);
+        let width = match options.get("width") {
+            Some(value) => parse_value("width", value)?,
+            None => 1400,
+        };
+        let height = match options.get("height") {
+            Some(value) => parse_value("height", value)?,
+            None => 1400,
+        };
+        let yaw = match options.get("yaw") {
+            Some(value) => parse_value("yaw", value)?,
+            None => 24.0,
+        };
+        let pitch = match options.get("pitch") {
+            Some(value) => parse_value("pitch", value)?,
+            None => 7.0,
+        };
+        let distance = match options.get("distance") {
+            Some(value) => parse_value("distance", value)?,
+            None => 3.55,
+        };
+        let target_y = match options.get("target_y") {
+            Some(value) => parse_value("target_y", value)?,
+            None => 0.96,
+        };
+        let fov = match options.get("fov") {
+            Some(value) => parse_value("fov", value)?,
+            None => 30.0,
+        };
+        let show_avatar = match options.get("avatar") {
+            Some(value) => parse_bool("avatar", value)?,
+            None => true,
+        };
+        let show_floor = match options.get("floor") {
+            Some(value) => parse_bool("floor", value)?,
+            None => true,
+        };
+        let settings = muslin_render::RenderSettings {
+            width,
+            height,
+            camera: muslin_render::Camera {
+                yaw_deg: yaw,
+                pitch_deg: pitch,
+                distance_m: distance,
+                target_m: [0.0, target_y, 0.0],
+                fov_deg: fov,
+            },
+            show_avatar,
+            show_floor,
+            ..muslin_render::RenderSettings::default()
+        };
+        let outcome = ops::render_3d_result_file(&input, &png, &settings)?;
+        Ok(vec![format!(
+            "Rendered {} ({} x {}, {} bytes, adapter: {})",
+            png.display(),
+            outcome.width,
+            outcome.height,
+            outcome.bytes,
+            outcome.adapter
         )])
     }
 

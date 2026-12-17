@@ -194,6 +194,78 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 
 **Consequences.** The UI layout, icons, fonts, 2D canvas, 3D viewport, and simulation worker are exercised, but mouse/keyboard interaction in a real window (orbit drag, timeline scrub, modal dialogs, file picker) still needs manual QA on a desktop. This is listed as an open item.
 
+## D-25: Fabric presets are tuned starting points, not measured material data
+
+**Context.** v0.3.0 asks for eight fabric presets with "measured-style" values: cotton poplin, denim, silk, knit jersey, wool, leather, organza, neoprene. No textile lab, swatch test rig, or fabric supplier data was available in the cloud VM, and the solver is PBD, not a calibrated constitutive model. Claiming measured properties would be dishonest.
+
+**Decision.** Ship eight presets in `muslin-core::fabric` with plausible commercial reference density and thickness values and stiffness, friction, and drag tuned by eye against the repository scenes. Document every value in `docs/FABRIC.md` and mark each group as typical commercial reference (unmeasured) or tuned by eye. Unit tests assert ordering (silk lighter and more flexible than leather, organza lighter than silk, jersey lower stretch stiffness than silk, leather higher friction than silk) and that presets change simulation behavior.
+
+**Consequences.** The presets behave distinctly and give sensible starting points, but they are not certified fabric data. Replacing them with measured swatches requires lab data and a calibration effort in a later release. No speed or accuracy claim is made beyond observed qualitative differences.
+
+## D-26: Spatial-hash self-collision with layer-priority projection and tangential cloth friction
+
+**Context.** Cloth must stop passing through itself and outer pieces must sit above inner pieces. A full continuous collision detection or tetrahedral body is too heavy for the PBD solver and this release window. Layers also need a clear order on the avatar.
+
+**Decision.** Use a deterministic spatial hash with a 27-cell neighbourhood lookup, FNV-1a hasher, and cell size `margin + thickness + layer_gap * min(max_layer - min_layer, 8)`. Exclude 1-ring neighbours, 1-ring pairs around stitch pairs, stitch pairs, tack pairs, and pieces joined by sewing. Separate pairs to `margin + thickness + layer_gap * min(|layer_i - layer_j|, 8)`; equal layers split by inverse mass, and different layers move the higher layer 15% and lower layer 85% (outer stays on top). Record contact normals and apply tangential velocity damping by the fabric friction factor after the velocity update, because pure normal projection lets an outer layer slide down an inner layer under gravity. Avatar wrap offsets each layer outward by the same spacing unit.
+
+**Consequences.** Self-collision is usable on large meshes and deterministic on this machine, and the layered outfit holds together. It is a particle-separation method, not continuous triangle-triangle collision: fast, thin cloth can still tunnel without enough substeps, and same-layer folds use symmetric separation. Cloth friction is a damping approximation, not a calibrated Coulomb model.
+
+## D-27: Wind and pressure are explicit body forces with documented stability limits
+
+**Context.** Wind (constant and gust with direction) and pressure (inflate/deflate) need to work headlessly and stay deterministic without new dependencies.
+
+**Decision.** Use quadratic aerodynamic drag `0.5 * 1.225 * Cd * A * |v_rel| * v_rel / mass` with `Cd = 1.2` default, and a sinusoidal gust `gust * (0.5 - 0.5 cos(2π f t))` when `wind_gust_hz > 0`. Pressure applies `pressure_pa * particle_area / mass` along area-weighted vertex normals, oriented away from the torso axis in avatar layouts and +Y in flat layouts; negative pressure reverses the direction. Vertices are recomputed each substep while pressure is active, and pressure can target selected piece ids.
+
+**Consequences.** At the showcased 25 Pa on cotton poplin the jacket inflates and stays stable. Large pressure on very light, low-stretch presets (for example 120 Pa on silk) can blow up with explicit integration and a small substep count; this is documented in SPEC/README rather than hidden. A pressure-volume constraint or implicit pressure solve is future work.
+
+## D-28: Animation export uses web-friendly glTF/GLB morph targets and a documented JSON cache, not Alembic
+
+**Context.** The requirement asks for glTF 2.0 and GLB with baked animation frames, OBJ per frame, and an animated point cache (Alembic `.abc` or a simple documented JSON/binary cache), choosing what is reliable headless and recording why.
+
+**Decision.** Implement glTF 2.0 and GLB with a dependency-free writer using existing `serde_json` plus base64 for `.gltf` embedded buffers. The mesh is a triangle primitive with positions, normals, shelf UVs, per-piece `COLOR_0`, and one morph target per captured frame; animation is a STEP-interpolated weight sequence. Do not add Alembic: `.abc` requires HDF5/Ogawa libraries and packaging complexity on three OSes, and a simple JSON cache is deterministic, inspectable, and trivial to consume headlessly. Ship the `muslin-animation-cache` v1 JSON format (metres, Y up, triangles, pieces, fps, frames) and OBJ frame sequences. `export_mesh` and CLI `export` expose all formats. Animation is baked as morph targets because it needs no skeleton or skinning rig in the viewer and requires no additional dependencies.
+
+**Consequences.** glTF/GLB output is portable and testable without a third-party validator here; files are larger than a skinned mesh because each frame stores a full delta target (the 7-frame layered showcase GLB is about 250 KB for 1644 vertices). There are no materials or textures in the glTF and no Alembic export. Frame capture requires `--frames N` (or `frame_stride` in MCP); static exports still work without frames.
+
+## D-29: Retopology is deterministic triangle pairing plus a shelf UV atlas, with documented limits
+
+**Context.** Simulated cloth is a triangle mesh from constrained Delaunay. The release asks for clean quads where possible and a UV layout from a simple, real algorithm, with limits documented.
+
+**Decision.** `retopo.rs` pairs adjacent triangles across interior edges inside each piece using sorted edge keys and a deterministic greedy pass, producing consistently wound quads; unpaired triangles remain triangles. Vertex positions are untouched (no decimation, remeshing, or smoothing). Normals are recomputed area-weighted for the result. UVs are a per-piece axis-aligned shelf packing of the result's `pattern_positions_mm` into a square atlas, normalised to [0, 1]. Output is OBJ with `vt`, `vn`, quad faces, leftover triangle faces, and a header comment reporting coverage.
+
+**Consequences.** On Muslin's structured grids most triangles pair into quads, giving clean DCC-friendly faces and a usable UV layout with one island per pattern piece. It is not a seam-aware unwrap, does not minimise distortion, cannot remove duplicate seam vertices across pieces, and does not reduce triangle count. UVs overlap nothing by construction but have large empty space from bounding-box packing.
+
+## D-30: Layered template uses a body block for tops and normalised layers in the showcase
+
+**Context.** The first layered draft used rectangular body wraps. In testing, outer rectangles slid down the torso or crossed through inner ones, and the showcase looked broken. Real garments hang from shoulders.
+
+**Decision.** Build `shirt_front/back` and `jacket_front/back` from the existing sleeveless T-shirt body block (shoulders, armholes, neckline); shorten the jacket toward the shoulder line by 0.78 so the shirt shows as an inner layer. Keep the skirt and collar as rectangles wrapped around the torso ellipse; pleats on the skirt become radial flutes during the avatar wrap. Add cloth-to-cloth friction and layer radial offsets so the jacket rests on the shirt. The template has 12 sewing relations, 4 tacks, 6 pleats, and layers 0/1/2/3. The showcase uses cotton poplin, 4 m/s wind with a 2 m/s gust, 25 Pa pressure on the jacket pieces, 90 steps, 35 mm spacing, 2 substeps, and 8 iterations, rendered at 1200 x 1500.
+
+**Consequences.** The outfit hangs on the mannequin, layers sit cleanly, the skirt reaches the knee, and the jacket inflates in wind. The collar reads as a band around the neck and the garment is still blocky compared with a tailored garment; the layered template is a physics demo, not a production sewing block. Tacks pin the skirt and collar to the shirt.
+
+## D-31: Avatar S/M/L presets and four poses are demo scale presets, not graded tailoring blocks
+
+**Context.** v0.3.0 needs body size presets with height and measurement readout, plus A-pose, T-pose, arms down, and sitting poses that cloth drapes on.
+
+**Decision.** `AvatarSpec::resolve(size, pose)` uses scale factors 0.94/1.00/1.06 with readouts S 167 cm (88/72/94 cm chest/waist/hip), M 178 cm (98/82/100), L 189 cm (108/92/108). Poses change shoulder/elbow/wrist joint positions for T-pose and arms-down; sitting lowers the torso and arms by 0.30 m and moves knees/thighs forward with feet at 0.40 m. The same resolved spec drives the mannequin primitives, inflated collider, torso wrap, and sleeve wrap. The app shows the readout in the avatar section; CLI/MCP accept `body-size` and `body-pose`.
+
+**Consequences.** Garments visibly drape differently across sizes and poses, and sitting works with the existing primitive collider. The measurements are plausible labels, not anthropometric standards; there are no custom measurements, pose blending, or garment resizing to fit a size.
+
+## D-32: App exposes the new physics with focused controls and states its export limits honestly
+
+**Context.** The editor must expose fabrics, wind, pressure, layers, tacks, pleats, and body poses while keeping the Meridian look and smooth playback, but the release window is limited and the cloud VM has no display server.
+
+**Decision.** Add a compact Physics inspector (fabric dropdown with preset values, wind speed, gust speed, azimuth wind direction, pressure, pressure-on-selected-piece toggle, layer gap), a Layers/tacks/pleats section with layer number control and add/remove actions via modal forms, avatar size and pose selects with measurement readout, and a layered template button. Keep the existing Export modal limited to triangle OBJ. Expose the same settings as headless screenshot flags (`--fabric`, `--wind-speed`, `--wind-gust`, `--wind-direction`, `--pressure`, `--pressure-pieces`, `--body-size`, `--body-pose`, `--no-self-collision`, `--layer-gap`, `--steps`). Document in the README exactly what the UI cannot do (glTF/GLB/retopo/frame/cache export, vector wind, gust frequency, per-piece fabric, arbitrary pressure piece lists, custom measurements, drag editing of tacks/pleats). Verify the UI only through the headless screenshot path and regressions in Rust tests; do not claim live window testing.
+
+**Consequences.** Users can drive the new physics in the app and render showcase settings headlessly. Export parity in the UI and richer editing controls remain open. The headless screenshot simulation is synchronous and defaults to the app config (240 steps with an avatar, 180 otherwise) unless `--steps` is passed.
+
+## D-33: v0.3.0 release assets include platform archives, a source archive, per-file checksums, and combined checksums
+
+**Context.** The release must ship Linux x86_64, macOS arm64, and Windows x86_64 archives plus source and `.sha256` files, with notes listing assets with sizes and hashes. The v0.2.0 release workflow already attaches per-archive `.sha256` files and a combined `muslin-<tag>-SHA256SUMS.txt`.
+
+**Decision.** Build and upload platform archives and their `.sha256` files through the existing release workflow. Also attach a source tarball (`muslin-v0.3.0-source.tar.gz`) generated from the tagged tree and its `.sha256` file, plus the combined checksum file. Release notes in `docs/releases/v0.3.0.md` and on GitHub list every asset with size and SHA-256. After publishing, download each asset and verify its hash.
+
+**Consequences.** The release has three platform archives, one explicit source archive (in addition to GitHub's auto-generated source links), per-file checksum files, and a combined checksum list. macOS binaries are still unsigned and not notarised.
+
 ## Open items for Cudic
 
 - Manually exercise the windowed app on a real desktop (Linux/macOS/Windows): orbit camera drag, timeline scrub/play, point dragging, modals, open/save dialogs, and keyboard shortcuts.
@@ -201,5 +273,7 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 - Set the GitHub repository social preview in repository settings if desired.
 - Decide whether macOS release binaries should be signed/notarised and whether to ship a universal build in a later release.
 - Revisit the default solver parameters, sleeve-cap seam mapping, and templates when real garment blocks and fabric calibration data are available.
-- Add CLI `remove-seam`, `remove-internal-line`, piece deletion, and batch `avatar`/`render3d` support for full CLI/MCP/batch parity.
-- Confirm the FBX SDK or converter strategy before v0.6; none is bundled in v0.2.0.
+- Manually exercise the v0.3.0 inspector controls and the new tack/pleat modals in a real window.
+- Replace the tuned fabric presets with measured swatch data when a lab or supplier data is available, and document the calibration method.
+- Consider a pressure-volume or implicit pressure step if high pressure on light fabrics becomes a common workflow.
+- Confirm the FBX SDK or converter strategy before a later release; none is bundled in v0.3.0.

@@ -4,7 +4,52 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-Nothing yet. See [ROADMAP.md](ROADMAP.md) for planned releases.
+See [ROADMAP.md](ROADMAP.md) for planned work after v0.3.0.
+
+## [0.3.0] - 2026-12-17
+
+Solver-depth and export release: layered cloth physics, fabric presets, wind/pressure, tacks/pleats, avatar presets, real glTF/GLB/retopo/animation exports, editor physics controls, and a new layered showcase.
+
+### Added
+
+- Spatial-hash cloth self-collision with deterministic 27-cell lookup, FNV-1a hasher, 1-ring/seam/stitch/tack/joined-piece exclusions, layer-priority separation, and tangential cloth-to-cloth friction.
+- Per-piece `layer` order (default 0); target separation `margin + thickness + layer_gap * min(|layer diff|, 8)`.
+- Eight fabric presets (`cotton-poplin`, `denim`, `silk`, `knit-jersey`, `wool`, `leather`, `organza`, `neoprene`) with `docs/FABRIC.md` documenting every value and marking reference vs tuned-by-eye status.
+- Shear constraints on bias edges from grainline orientation; crease/fold constraints from darts, guides, and pleats; internal lines and darts now drive the solver.
+- Wind with 3D direction and sinusoidal gusts (`wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `wind_drag_coefficient`) and pressure (`pressure_pa`, `pressure_pieces`) with torso-axis orientation on the avatar.
+- Tacks (point-to-point and point-to-line between pieces) and pleats (start/end line, width, depth) in the pattern schema, validation, editing API, solver, CLI, MCP, and editor.
+- Avatar body size presets S/M/L with height and chest/waist/hip readout, and poses A-pose, T-pose, arms down, sitting; mannequin, collider, wrap, and renderer share the resolved spec.
+- Simulation frames and `pattern_positions_mm` stored in results (`--frames`, MCP `frame_stride`).
+- glTF 2.0 and GLB export with positions, normals, per-piece vertex colors, UVs, baked morph-target animation with STEP weights, and embedded/GLB buffers (dependency-free writer).
+- Retopology pass: deterministic triangle pairing into quads plus leftover triangles, smooth normals, and a shelf-packed per-piece UV atlas; `--obj-retopo`.
+- OBJ per frame (`--obj-frames DIR`) and documented JSON animation cache `muslin-animation-cache` v1 (`--animation-cache`).
+- `layered` template: 8 pieces, layers 0..3 (shirt, pleated skirt, shortened jacket, collar), 12 sewing relations, 6 pleats, 4 tacks; `examples/layered.muslin`.
+- CLI commands `remove-piece`, `remove-seam`, `remove-internal-line`, `set-layer`, `add-tack`, `remove-tack`, `add-pleat`, `remove-pleat`; `simulate` flags for all physics and export options; `export` supports every output format with `--no-animation`, `--no-uvs`, `--no-colors`.
+- Batch supports `avatar`, all solver options, export output options, `render3d`, and `export ... format=obj|retopo|gltf|glb`.
+- MCP now exposes 13 tools with new `export_mesh`; `run_simulation` accepts fabric, self-collision, layer gap, wind, pressure, body size/pose, and `frame_stride`; `edit_piece` supports `set_layer`, `remove_piece`, `add_tack`, `remove_tack`, `add_pleat`, `remove_pleat`; `create_pattern` accepts `layered`.
+- Editor: layered template button, fabric/wind/gust/azimuth/pressure/layer-gap physics inspector, body size/pose presets with measurement readout, piece layer display/control, layers/tacks/pleats section with add and remove, Add tack and Add pleat modals; v0.3.0 version pill.
+- Headless screenshot flags `--fabric`, `--wind-speed`, `--wind-gust`, `--wind-direction`, `--pressure`, `--pressure-pieces`, `--body-size`, `--body-pose`, `--no-self-collision`, `--layer-gap`, `--steps`.
+- Showcase images regenerated with v0.3.0 plus new `layered-studio.png` and `layered-outfit.png`.
+- Unit tests for fabric presets, self-collision/layers, pressure, wind/gust, tacks, pleats/darts/internal lines, avatar sizes/poses, frames, retopology, glTF/GLB, animation cache, OBJ frames, and edit operations; CLI/MCP integration tests for v0.3.0 workflows.
+- Docs: `docs/FABRIC.md`, `docs/releases/v0.3.0.md`, updated SPEC, CLI, MCP, PERFORMANCE, DECISIONS (D-25..D-33), ROADMAP, README.
+
+### Changed
+
+- Workspace version is 0.3.0. Result schema remains `1` with defaulted new fields; pattern schema remains `1` with defaulted `layer`, `tacks`, and `pleats`.
+- `render-3d` and `render_viewport` use the avatar size and pose stored in the saved result config.
+- Layered template top layers now use the sleeveless T-shirt body block so they hang from the mannequin shoulders; the jacket is shortened toward the shoulder line.
+- `muslin --help` mentions `muslin-editor` and its physics/screenshot options.
+- v0.2.0 dev-profile performance numbers are kept for history; v0.3.0 measurements use the release profile and are not presented as a speedup.
+
+### Known limitations
+
+- Windowed app interaction still was not manually tested on a display in the cloud VM; UI verification used the headless screenshot path and tests.
+- App exports only triangle OBJ; glTF/GLB/retopo/frames/cache are CLI/MCP only. App wind is azimuth-only, one fabric per simulation, pressure all-or-selected-piece, S/M/L and four poses only, tacks/pleats entered by coordinates.
+- Fabric presets are tuned starting points; density and thickness are typical commercial reference values, not lab-measured.
+- Pressure high values on very light/low-stretch fabric can destabilise the explicit step (documented).
+- Retopology pairs triangles only; no decimation, smoothing, or seam-aware UV unwrap. glTF has no materials/textures and no Alembic export.
+- Max stretch error is a local short-edge artifact on seams/caps; check the mean.
+- macOS release binaries are not signed or notarised.
 
 ## [0.2.0] - 2026-12-17
 
@@ -83,6 +128,7 @@ First public release: a headless foundation. There is no GUI in this version.
 - Solver is PBD with distance constraints, not a validated engineering cloth model.
 - Cross-platform determinism is tested behaviorally, not as bit-identical floating-point output across CPU architectures.
 
-[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/opencodepers/muslin/releases/tag/v0.3.0
 [0.2.0]: https://github.com/opencodepers/muslin/releases/tag/v0.2.0
 [0.1.0]: https://github.com/opencodepers/muslin/releases/tag/v0.1.0

@@ -1,10 +1,11 @@
 # Muslin examples
 
-These files work with the v0.2.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
+These files work with the v0.3.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
 
 | File | What it is |
 | --- | --- |
 | `tshirt.muslin` | Four-piece T-shirt (front, back, two sleeves) with ten sewing relations. Simulate with `--avatar` to drape it on the mannequin. |
+| `layered.muslin` | Layered outfit for the avatar: shirt (layer 0), pleated skirt (layer 1), shortened jacket (layer 2), collar (layer 3); 8 pieces, 12 sewing relations, 6 pleats, 4 tacks. Used by the v0.3.0 showcase with wind and jacket pressure. |
 | `two-panel-drape.muslin` | Two 300 x 500 mm panels sewn along a centre seam. Both top edges are pinned; gravity makes the sewn sheet hang, fold, and pool on the ground. |
 | `single-panel.muslin` | One 300 x 400 mm rectangular panel pinned along its top edge. |
 | `batch.muslin-script` | A full batch: open, simulate, export OBJ, render SVG, print status. |
@@ -22,6 +23,21 @@ The app opens with the T-shirt on the avatar and runs the simulation in a worker
 
 ```sh
 ./target/release/muslin-editor --screenshot tshirt-editor.png --width 1600 --height 1000 --mode studio
+```
+
+## Simulate the layered showcase from the CLI
+
+```sh
+./target/release/muslin simulate examples/layered.muslin --avatar \
+  --steps 90 --spacing 35 --substeps 2 --iterations 8 \
+  --fabric cotton-poplin --wind-speed 4 --wind-direction 1,0,0.2 \
+  --pressure 25 --pressure-pieces jacket_front,jacket_back \
+  --body-size m --body-pose a-pose --frames 15 \
+  --save-result examples/out/layered.sim.json --gltf examples/out/layered.gltf \
+  --glb examples/out/layered.glb --obj-retopo examples/out/layered.retopo.obj \
+  --obj-frames examples/out/frames --animation-cache examples/out/layered.cache.json
+./target/release/muslin render-3d examples/out/layered.sim.json \
+  --png examples/out/layered.png --width 1200 --height 1500 --yaw 26 --pitch 8
 ```
 
 ## Simulate and render the T-shirt from the CLI

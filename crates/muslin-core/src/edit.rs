@@ -6,8 +6,8 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, SeamLine,
-    SegmentGeometry,
+    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, Pleat,
+    SeamLine, SegmentGeometry, Tack, TackTarget,
 };
 
 /// Which point of an outline path to move.
@@ -442,6 +442,119 @@ pub fn upsert_piece(pattern: &mut Pattern, piece: PatternPiece) -> Result<()> {
     })
 }
 
+/// Remove a piece and every sewing relation, pin, tack, and pleat that references it.
+///
+/// Fails when the piece is unknown or when it is the last piece in the pattern.
+pub fn remove_piece(pattern: &mut Pattern, piece_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        if candidate.pieces.len() <= 1 {
+            return Err(edit_error(
+                "cannot remove the last piece: a pattern needs at least one piece",
+            ));
+        }
+        candidate.pieces.remove(index);
+        candidate
+            .sewing
+            .retain(|relation| relation.a.piece != piece_id && relation.b.piece != piece_id);
+        candidate.pins.retain(|pin| pin.piece != piece_id);
+        candidate.pleats.retain(|pleat| pleat.piece != piece_id);
+        candidate.tacks.retain(|tack| {
+            if tack.piece_a == piece_id {
+                return false;
+            }
+            match &tack.target {
+                TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => {
+                    piece != piece_id
+                }
+            }
+        });
+        Ok(())
+    })
+}
+
+/// Set the collision layer order of a piece. Higher numbers sit outside lower numbers.
+pub fn set_piece_layer(pattern: &mut Pattern, piece_id: &str, layer: i32) -> Result<()> {
+    if !(-1000..=1000).contains(&layer) {
+        return Err(edit_error("layer must be between -1000 and 1000"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        candidate.pieces[index].layer = layer;
+        Ok(())
+    })
+}
+
+/// Add a tack that pins a point on one piece to a point or line on another.
+pub fn add_tack(pattern: &mut Pattern, tack: Tack) -> Result<Tack> {
+    if tack.id.trim().is_empty() {
+        return Err(edit_error("tack id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate
+            .tacks
+            .iter()
+            .any(|existing| existing.id == tack.id)
+        {
+            return Err(edit_error(format!(
+                "a tack with id '{}' already exists",
+                tack.id
+            )));
+        }
+        candidate.tacks.push(tack.clone());
+        Ok(())
+    })?;
+    Ok(tack)
+}
+
+/// Remove a tack by identifier.
+pub fn remove_tack(pattern: &mut Pattern, tack_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .tacks
+            .iter()
+            .position(|tack| tack.id == tack_id)
+            .ok_or_else(|| edit_error(format!("tack '{tack_id}' not found")))?;
+        candidate.tacks.remove(position);
+        Ok(())
+    })
+}
+
+/// Add a pleat fold line to a piece.
+pub fn add_pleat(pattern: &mut Pattern, pleat: Pleat) -> Result<Pleat> {
+    if pleat.id.trim().is_empty() {
+        return Err(edit_error("pleat id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate
+            .pleats
+            .iter()
+            .any(|existing| existing.id == pleat.id)
+        {
+            return Err(edit_error(format!(
+                "a pleat with id '{}' already exists",
+                pleat.id
+            )));
+        }
+        candidate.pleats.push(pleat.clone());
+        Ok(())
+    })?;
+    Ok(pleat)
+}
+
+/// Remove a pleat by identifier.
+pub fn remove_pleat(pattern: &mut Pattern, pleat_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .pleats
+            .iter()
+            .position(|pleat| pleat.id == pleat_id)
+            .ok_or_else(|| edit_error(format!("pleat '{pleat_id}' not found")))?;
+        candidate.pleats.remove(position);
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,5 +646,77 @@ mod tests {
         assert_eq!(pattern.pieces[0].internal_lines.len(), 1);
         remove_internal_line(&mut pattern, "panel", "dart-1").unwrap();
         assert!(pattern.pieces[0].internal_lines.is_empty());
+    }
+
+    #[test]
+    fn remove_piece_cleans_references_and_protects_last_piece() {
+        let mut pattern = create_pattern(TemplateKind::Layered, None);
+        remove_piece(&mut pattern, "collar_front").unwrap();
+        assert!(pattern.piece("collar_front").is_none());
+        assert!(pattern
+            .sewing
+            .iter()
+            .all(|rel| rel.a.piece != "collar_front" && rel.b.piece != "collar_front"));
+        assert!(pattern
+            .tacks
+            .iter()
+            .all(|tack| tack.piece_a != "collar_front"
+                && !matches!(&tack.target,
+                    TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. }
+                    if piece == "collar_front")));
+        pattern.validate().unwrap();
+
+        let mut single = create_pattern(TemplateKind::Panel, None);
+        assert!(remove_piece(&mut single, "panel").is_err());
+        assert_eq!(single.pieces.len(), 1);
+    }
+
+    #[test]
+    fn layer_tack_and_pleat_edits_validate() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        set_piece_layer(&mut pattern, "panel", 2).unwrap();
+        assert_eq!(pattern.pieces[0].layer, 2);
+        let tack = Tack {
+            id: "tack-1".to_owned(),
+            name: "Pin to self".to_owned(),
+            piece_a: "panel".to_owned(),
+            at_a: Vec2::new(0.0, 0.0),
+            target: TackTarget::Point {
+                piece: "panel".to_owned(),
+                at: Vec2::new(0.0, 0.0),
+            },
+        };
+        add_tack(&mut pattern, tack).unwrap();
+        assert_eq!(pattern.tacks.len(), 1);
+        assert!(add_tack(
+            &mut pattern,
+            Tack {
+                id: "tack-1".to_owned(),
+                name: "duplicate".to_owned(),
+                piece_a: "panel".to_owned(),
+                at_a: Vec2::new(0.0, 0.0),
+                target: TackTarget::Point {
+                    piece: "panel".to_owned(),
+                    at: Vec2::new(0.0, 0.0)
+                }
+            }
+        )
+        .is_err());
+        remove_tack(&mut pattern, "tack-1").unwrap();
+        assert!(pattern.tacks.is_empty());
+        let pleat = Pleat {
+            id: "pleat-1".to_owned(),
+            name: "Pleat".to_owned(),
+            piece: "panel".to_owned(),
+            start: Vec2::new(0.0, 100.0),
+            end: Vec2::new(0.0, 300.0),
+            width_mm: 30.0,
+            depth_mm: 10.0,
+        };
+        add_pleat(&mut pattern, pleat).unwrap();
+        assert_eq!(pattern.pleats.len(), 1);
+        remove_pleat(&mut pattern, "pleat-1").unwrap();
+        assert!(pattern.pleats.is_empty());
+        pattern.validate().unwrap();
     }
 }

@@ -1,4 +1,4 @@
-# Muslin CLI reference (v0.2.0)
+# Muslin CLI reference (v0.3.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -10,7 +10,7 @@ muslin --help
 muslin <command> --help
 ```
 
-Negative numeric values must use the `--flag=-value` form (for example `--x=-600` or `--yaw=-65`), because clap treats a leading `-` as a flag.
+Negative numeric values must use the `--flag=-value` form (for example `--x=-600` or `--yaw=-65`), because clap treats a leading `-` as a flag. Values with spaces use normal shell quoting.
 
 ## Commands
 
@@ -19,18 +19,26 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `new` | Create a pattern file from a built-in template |
 | `open` | Load, validate, and summarise a pattern file |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
-| `export` | Write an OBJ mesh from a saved simulation result |
+| `export` | Write OBJ, retopologised OBJ, glTF, GLB, OBJ frames, or an animation cache from a saved result |
 | `render` | Write an SVG preview from a saved simulation result |
 | `render-3d` | Render the 3D viewport (avatar and cloth) to a PNG headlessly with wgpu |
 | `add-piece` | Add a rectangular piece to a pattern file |
 | `rename-piece` | Rename a piece in a pattern file |
+| `remove-piece` | Delete a piece and every sewing, pin, tack, and pleat that uses it |
 | `set-point` | Move an outline point (start, segment end, or cubic control point) |
 | `add-point` | Insert a point on an outline segment at parameter `t` |
 | `remove-point` | Remove the vertex at the end of an outline segment |
 | `set-segment` | Convert an outline segment between line and cubic Bezier |
 | `add-seam` | Add a seam line naming one or more outline segments |
+| `remove-seam` | Remove a seam line |
 | `add-internal-line` | Add a straight internal line (guide, dart, or grain line) |
+| `remove-internal-line` | Remove an internal line |
 | `add-sewing` | Sew two seam lines together |
+| `set-layer` | Set a piece's layer order (higher sits outside lower) |
+| `add-tack` | Pin a point on one piece to a point or line on another |
+| `remove-tack` | Remove a tack |
+| `add-pleat` | Add a pleat fold line with width and depth |
+| `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
 | `mcp` | Serve Model Context Protocol over stdio |
 
@@ -42,29 +50,34 @@ The desktop app is a separate binary in the `muslin-app` crate. It opens with th
 muslin-editor [pattern.muslin]
 muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first]
               [--width 1600] [--height 1000] [--yaw DEG --pitch DEG --distance M]
-              [--pattern FILE]
+              [--pattern FILE] [--fabric NAME] [--wind-speed M/S] [--wind-gust M/S]
+              [--wind-direction DEG] [--pressure PA] [--pressure-pieces a,b]
+              [--body-size s|m|l] [--body-pose a-pose|t-pose|arms-down|sitting]
+              [--no-self-collision] [--layer-gap MM] [--steps N]
 ```
 
-- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack.
+- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes fabrics, wind, gust, wind azimuth, pressure (all pieces or selected piece only), layer gap, body size, body pose, piece layers, tacks, and pleats.
 - **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--pattern` loads a specific pattern file.
-- The screenshot path runs the simulation synchronously before rendering the UI. On software Vulkan (llvmpipe) this takes several seconds for the T-shirt; see [PERFORMANCE.md](PERFORMANCE.md).
+- **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
+- The screenshot path runs the simulation synchronously before rendering the UI. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; see [PERFORMANCE.md](PERFORMANCE.md).
+- **Not in the UI:** only triangle OBJ is exported from the app modal; glTF, GLB, retopo, frame exports, and the animation cache are CLI/MCP only. Wind has no vertical component or numeric vector; gust frequency is fixed at the default; one fabric applies to all pieces; pressure supports all or selected piece only; avatar measurements are presets only.
 
 ## `muslin new`
 
 ```text
-muslin new <OUTPUT> [--template drape|panel|tshirt] [--name NAME] [--force]
+muslin new <OUTPUT> [--template drape|panel|tshirt|layered] [--name NAME] [--force]
 ```
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--template` | `drape` | `drape`: two 300 x 500 mm panels sewn along a centre seam, pinned along both top edges. `panel`: one 300 x 400 mm panel pinned along its top edge. `tshirt`: four pieces (front, back, two sleeves) with ten sewing relations for the avatar. |
+| `--template` | `drape` | `drape`: two 300 x 500 mm panels sewn along a centre seam, pinned along both top edges. `panel`: one 300 x 400 mm panel pinned along its top edge. `tshirt`: four pieces (front, back, two sleeves) with ten sewing relations for the avatar. `layered`: eight pieces in four layers (shirt 0, pleated skirt 1, shortened jacket 2, collar 3), 12 sewing relations, 6 pleats, and 4 tacks (2 point tacks, 2 line tacks), designed for avatar simulation. |
 | `--name` | template name | Pattern display name. |
 | `--force` | off | Overwrite an existing output file. Without it, an existing file is an error. |
 
 The file is validated before writing. Example:
 
 ```sh
-muslin new examples/out/tshirt.muslin --template tshirt --name "T-shirt on avatar"
+muslin new examples/out/layered.muslin --template layered --name "Layered outfit"
 ```
 
 ## `muslin open`
@@ -73,7 +86,7 @@ muslin new examples/out/tshirt.muslin --template tshirt --name "T-shirt on avata
 muslin open <INPUT> [--json]
 ```
 
-Loads and validates a `.muslin` file and prints a summary: name, units, piece/seam/internal/sewing/pin counts, and total flattened area. `--json` prints the `PatternSummary` object as pretty JSON. This command does not open a GUI.
+Loads and validates a `.muslin` file and prints a summary: name, units, piece/seam/internal/sewing/pin/tack/pleat counts, and total flattened area. `--json` prints the `PatternSummary` object as pretty JSON. This command does not open a GUI.
 
 ## `muslin simulate`
 
@@ -81,59 +94,102 @@ Loads and validates a `.muslin` file and prints a summary: name, units, piece/se
 muslin simulate <INPUT> [OPTIONS]
 ```
 
-Runs the solver on the pattern and prints a summary. All outputs are optional. Flags not given use the defaults in [SPEC.md](SPEC.md#61-configuration-defaults).
+Runs the solver on the pattern and prints a summary. All outputs are optional. Flags not given use the defaults in [SPEC.md](SPEC.md#61-configuration-defaults). Fabric values are in [FABRIC.md](FABRIC.md).
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--steps N` | 180 | Number of time steps. |
+| `--steps N` | 180 (T-shirt/layered examples use explicit values) | Number of time steps. |
 | `--spacing MM` | 25 | Mesh target spacing in millimetres, 2..=200. |
-| `--substeps N` | 2 | Solver substeps per time step. |
-| `--iterations N` | 8 | Constraint iterations per substep. |
-| `--friction X` | 0.35 | Ground friction factor, 0..=1. |
-| `--bend-stiffness X` | 0.15 | Bend projection stiffness, 0..=1. |
+| `--substeps N` | 2 | Solver substeps per time step, 1..=64. |
+| `--iterations N` | 8 | Constraint iterations per substep, 1..=256. |
+| `--friction X` | 0.35 (overridden by fabric preset) | Ground, body, and cloth-to-cloth friction factor, 0..=1. |
+| `--bend-stiffness X` | 0.15 (overridden by fabric preset) | Bend projection stiffness, 0..=1. |
 | `--drop-height M` | 0.22 | Initial flat layout height above ground, in metres. |
-| `--avatar` | off | Wrap the garment around the avatar mannequin and collide it with the body. Use with the `tshirt` template. |
-| `--save-result PATH` | none | Write the full `SimulationResult` JSON. |
+| `--avatar` | off | Wrap the garment around the avatar mannequin and collide it with the body. |
+| `--fabric NAME` | `cotton-poplin` | Preset: `cotton-poplin`, `denim`, `silk`, `knit-jersey`, `wool`, `leather`, `organza`, `neoprene`. Sets density, thickness, stretch, bend, shear, friction, and drag. |
+| `--thickness MM` | preset | Cloth thickness in millimetres, overrides the preset. |
+| `--shear-stiffness X` | preset | Shear projection stiffness on bias edges, overrides the preset. |
+| `--no-self-collision` | self-collision on | Disable spatial-hash cloth self-collision. |
+| `--self-collision-margin MM` | 4.0 | Base self-collision separation margin. |
+| `--layer-gap MM` | 2.0 | Extra separation per layer difference; target is `margin + thickness + layer_gap * layer_difference` (layer difference capped at 8). |
+| `--wind-speed M/S` | 0 | Constant wind speed. |
+| `--wind-direction X,Y,Z` | `0,0,1` | Wind direction vector, normalised by the solver. Use `--wind-direction=-1,0,0` for negative X. |
+| `--wind-gust M/S` | 0 | Peak gust speed added to constant wind. |
+| `--wind-gust-hz HZ` | 0.8 | Gust frequency; if 0 the gust is constant. |
+| `--pressure PA` | 0 | Pressure in pascals along cloth normals; positive inflates, negative deflates. On the avatar it pushes away from the torso axis; in flat layouts along +Y for positive pressure. |
+| `--pressure-pieces a,b` | all pieces | Comma-separated piece identifiers affected by pressure. |
+| `--body-size s\|m\|l` | `m` | Avatar body size preset. |
+| `--body-pose a-pose\|t-pose\|arms-down\|sitting` | `a-pose` | Avatar pose preset. |
+| `--frames N` | 0 | Capture a frame every N steps (0 disables frame capture; 1 captures every step). Frame 0 is the initial state and the final step is always captured when N > 0. |
+| `--save-result PATH` | none | Write the full `SimulationResult` JSON, including captured frames and pattern positions. |
 | `--summary PATH` | none | Write the `SummaryReport` JSON: metrics, sewing stats, output paths, and timings. |
-| `--obj PATH` | none | Write the final mesh as Wavefront OBJ. |
+| `--obj PATH` | none | Write the final mesh as triangle Wavefront OBJ. |
+| `--obj-retopo PATH` | none | Write the retopologised quad OBJ with UV layout. |
+| `--gltf PATH` | none | Write glTF 2.0 with an embedded base64 buffer. Requires `--frames` for baked animation; still valid without frames (static mesh). |
+| `--glb PATH` | none | Write binary glTF (`.glb`). Requires `--frames` for baked animation; still valid without frames (static mesh). |
+| `--obj-frames DIR` | none | Write one OBJ per captured frame into this directory (`cloth_0000.obj`, ...). Needs `--frames`. |
+| `--animation-cache PATH` | none | Write the documented JSON animation cache. Needs `--frames`. |
 | `--preview PATH` | none | Write the 1200 x 800 software SVG preview. |
 
-`--save-result` is what `muslin export`, `muslin render`, and `muslin render-3d` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly.
+`--save-result` is what `muslin export`, `muslin render`, and `muslin render-3d` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly. glTF/GLB output includes morph targets and a STEP weight animation when frames were captured; `--no-animation`, `--no-uvs`, and `--no-colors` are available on `export`.
 
-The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts, ground contact count, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, measured local time, and output paths. The JSON summary report has this shape:
+The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts (stretch, shear, bend, fold, stitch, tack), ground contact, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, physics line (fabric, self-collision, body size/pose, wind, pressure), measured local time, and output paths.
+
+The JSON summary report has this shape (fields abridged):
 
 ```json
 {
-  "muslin_version": "0.2.0",
-  "simulation": { "pattern_name": "...", "particle_count": 1410, "...": "..." },
-  "sewing": [
-    {
-      "id": "side-left",
-      "length_a_mm": 652.0,
-      "length_b_mm": 652.0,
-      "stitch_constraints": 26,
-      "...": "..."
-    }
-  ],
-  "outputs": {
-    "result": "out/tshirt.sim.json",
-    "summary": "out/tshirt.summary.json",
-    "obj": "out/tshirt.obj",
-    "preview": "out/tshirt.svg"
+  "muslin_version": "0.3.0",
+  "simulation": {
+    "pattern_name": "Layered outfit",
+    "particle_count": 1644,
+    "triangle_count": 2830,
+    "fabric": "cotton_poplin",
+    "tack_constraint_count": 4,
+    "fold_constraint_count": 112,
+    "shear_constraint_count": 1631,
+    "pressure_pa": 25.0,
+    "wind_speed_m_s": 4.0,
+    "body_size": "medium",
+    "body_pose": "a_pose",
+    "result": "..."
   },
-  "timings_ms": { "simulation": 6365.5, "total": 6372.8 }
+  "sewing": [{ "id": "shirt-left", "length_a_mm": 652.0, "stitch_constraints": 26 }],
+  "outputs": {
+    "result": "out/layered.sim.json",
+    "summary": "out/layered.summary.json",
+    "obj_retopo": "out/layered.retopo.obj",
+    "gltf": "out/layered.gltf",
+    "glb": "out/layered.glb",
+    "obj_frames": "out/frames",
+    "animation_cache": "out/layered.cache.json"
+  },
+  "timings_ms": { "simulation": 565.7, "total": 585.6 }
 }
 ```
 
-`timings_ms.simulation` is the time inside the solver. `timings_ms.total` covers the solver, JSON result, OBJ, and SVG writes, up to the moment before the summary file itself is written. These are local wall-clock measurements from `std::time::Instant`; they are not a cross-machine benchmark.
+`timings_ms.simulation` is the time inside the solver. `timings_ms.total` covers the solver, JSON result, and mesh/SVG writes, up to the moment before the summary file itself is written. These are local wall-clock measurements from `std::time::Instant`; they are not a cross-machine benchmark.
 
 ## `muslin export`
 
 ```text
-muslin export <RESULT.json> --obj <OUTPUT.obj>
+muslin export <RESULT.json> [--obj PATH] [--obj-retopo PATH] [--gltf PATH] [--glb PATH]
+              [--obj-frames-dir DIR] [--frame-prefix cloth] [--animation-cache PATH]
+              [--no-animation] [--no-uvs] [--no-colors]
 ```
 
-Loads a result saved by `simulate --save-result`, validates it, and writes Wavefront OBJ (metres, Y up, smooth normals, one `g` group per piece). Exporting from a saved result gives byte-identical output to `simulate --obj` for the same result.
+Loads a result saved by `simulate --save-result`, validates it, and writes one or more outputs. At least one output flag is required. Exporting from a saved result gives byte-identical output to the matching `simulate` output for the same result.
+
+| Option | Description |
+| --- | --- |
+| `--obj PATH` | Triangle Wavefront OBJ (metres, Y up, smooth normals, one `g` group per piece). |
+| `--obj-retopo PATH` | Retopologised quad OBJ with UVs (shelf-packed per-piece atlas from pattern positions; leftover triangles kept). |
+| `--gltf PATH` | glTF 2.0 `.gltf` with embedded binary buffer, normals, per-piece colors, UVs, and baked morph-target animation when result frames exist. |
+| `--glb PATH` | Binary `.glb` version of the same glTF asset. |
+| `--obj-frames-dir DIR` | One OBJ per captured frame, named `<prefix>_0000.obj`, `<prefix>_0001.obj`, ... Needs a result saved with frames. |
+| `--frame-prefix PREFIX` | Prefix for per-frame OBJ names (default `cloth`). |
+| `--animation-cache PATH` | JSON animation cache (`muslin-animation-cache` v1). Needs frames. |
+| `--no-animation`, `--no-uvs`, `--no-colors` | Omit those parts from glTF/GLB output. |
 
 ## `muslin render`
 
@@ -149,7 +205,7 @@ Renders the software SVG preview from a saved result. Width must be 320..=4096 a
 muslin render-3d <RESULT.json> --png <OUTPUT.png> [OPTIONS]
 ```
 
-Renders the 3D viewport (avatar mannequin, shaded cloth, studio floor and grid) from a saved result with wgpu, headlessly. No display server is needed. It uses the same `ViewportRenderer` as the app's 3D view and MCP `render_viewport`.
+Renders the 3D viewport (avatar mannequin, shaded cloth, studio floor and grid) from a saved result with wgpu, headlessly. No display server is needed. It uses the same `ViewportRenderer` as the app's 3D view and MCP `render_viewport`, and takes the avatar size and pose from the saved result's config.
 
 | Option | Default | Description |
 | --- | --- | --- |
@@ -167,11 +223,13 @@ Renders the 3D viewport (avatar mannequin, shaded cloth, studio floor and grid) 
 The command prints the adapter name and PNG size. It needs a Vulkan-capable adapter; on machines without a GPU, Mesa lavapipe (`mesa-vulkan-drivers` plus `libvulkan1` on Debian/Ubuntu) works. If no adapter is available, the command exits with a clear error.
 
 ```sh
-muslin simulate tshirt.muslin --avatar --steps 240 --spacing 25 --iterations 12 \
-  --save-result tshirt.sim.json
-muslin render-3d tshirt.sim.json --png tshirt.png --width 1200 --height 1500 \
-  --yaw 24 --pitch 7 --distance 3.55
-muslin render-3d tshirt.sim.json --png tshirt-side.png --yaw=-65
+muslin simulate examples/layered.muslin --avatar --steps 90 --spacing 35 --substeps 2 \
+  --iterations 8 --fabric cotton-poplin --wind-speed 4 --wind-direction 1,0,0.2 \
+  --pressure 25 --pressure-pieces jacket_front,jacket_back --frames 15 \
+  --save-result layered.sim.json --glb layered.glb --obj-retopo layered.retopo.obj \
+  --obj-frames frames --animation-cache layered.cache.json
+muslin render-3d layered.sim.json --png layered.png --width 1200 --height 1500 \
+  --yaw 26 --pitch 8
 ```
 
 ## Pattern editing commands
@@ -182,13 +240,21 @@ These commands load a `.muslin` file, apply one validated edit, and write the pa
 | --- | --- | --- |
 | `add-piece` | `--id ID --width MM --height MM` | Adds a rectangle with seam lines `bottom`, `right`, `top`, `left`. Optional `--name`, `--x`, `--y`. |
 | `rename-piece` | `--piece ID --name NAME` | Changes the display name. |
+| `remove-piece` | `--piece ID` | Deletes the piece and removes sewing relations, pins, tacks, and pleats that reference it. |
 | `set-point` | `--piece ID --field start\|to\|c1\|c2 --x X --y Y` | `--segment ID` is required for `to`, `c1`, and `c2`; omit it for `start`. Moving the closing vertex of a closed outline also updates the outline start. |
 | `add-point` | `--piece ID --segment ID [--t 0.5]` | Splits a segment at `t` in 0.001..=0.999 and prints the new segment id (for example `bottom_1`). |
 | `remove-point` | `--piece ID --segment ID` | Removes the vertex at the end of the segment and merges it with the next segment. |
 | `set-segment` | `--piece ID --segment ID --kind line\|cubic` | Converts geometry; line to cubic creates handles at one-third and two-thirds. |
 | `add-seam` | `--piece ID --id ID --segment ID...` | Repeat `--segment` for a contiguous chain. Optional `--name`. |
+| `remove-seam` | `--piece ID --seam ID` | Removes a seam line that is not referenced by a sewing relation or pin; otherwise explains what still uses it. |
 | `add-internal-line` | `--piece ID --id ID --x1 X --y1 Y --x2 X --y2 Y` | Straight line. Optional `--name`, `--kind guide\|dart\|grainline` (default `guide`). |
+| `remove-internal-line` | `--piece ID --line ID` | Removes the internal line. |
 | `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`. |
+| `set-layer` | `--piece ID --layer N` | Layer order; higher numbers sit outside lower numbers (range -1000..=1000). |
+| `add-tack` | `--id ID --piece ID --at X,Y --target-piece ID` plus `--target-point X,Y` **or** `--line-start X,Y --line-end X,Y` | Pins a point on one piece to a point or line segment on another. Optional `--name`. |
+| `remove-tack` | `--id ID` | Removes the tack. |
+| `add-pleat` | `--id ID --piece ID --start X,Y --end X,Y --width MM --depth MM` | Adds a pleat along the line from `start` to `end`. Optional `--name`. |
+| `remove-pleat` | `--id ID` | Removes the pleat. |
 
 Example:
 
@@ -196,17 +262,22 @@ Example:
 muslin new tshirt.muslin --template tshirt
 muslin add-piece tshirt.muslin --id pocket --name "Chest pocket" \
   --width 120 --height 140 --x=-600 --y 0
-muslin set-point tshirt.muslin --piece pocket --segment right --field to --x=-580 --y 140
-muslin add-point tshirt.muslin --piece pocket --segment bottom --t 0.5
-muslin set-segment tshirt.muslin --piece pocket --segment top --kind cubic
-muslin add-internal-line tshirt.muslin --piece pocket --id dart1 --kind dart \
-  --x1=-540 --y1 20 --x2=-540 --y2 120
-muslin add-seam tshirt.muslin --piece pocket --id top2 --segment top
-muslin add-sewing tshirt.muslin --id pocket-sew --piece-a pocket --seam-a top2 \
-  --piece-b front --seam-b side_left --reverse-b
+muslin set-layer tshirt.muslin --piece pocket --layer 1
+muslin add-tack tshirt.muslin --id pocket-tack --piece pocket --at=-540,120 \
+  --target-piece front --target-point=-540,120
+muslin remove-seam tshirt.muslin --piece pocket --seam top2
 ```
 
-CLI gaps: there are no CLI commands yet for `remove-seam`, `remove-internal-line`, or piece deletion; the MCP `edit_piece` tool supports the remove actions.
+On the layered example:
+
+```sh
+muslin remove-pleat layered.muslin --id skirt-front-pleat-1
+muslin add-pleat layered.muslin --id extra-pleat --piece skirt_front \
+  --start=-240,160 --end=-240,360 --width 50 --depth 12
+muslin add-tack layered.muslin --id extra-tack --piece skirt_front \
+  --at=-240,300 --target-piece shirt_front --target-point=-240,300
+muslin remove-internal-line layered.muslin --piece shirt_front --line waist-dart
+```
 
 ## `muslin mcp`
 
@@ -230,29 +301,36 @@ The runner stops at the first failing line. The error includes the line number a
 
 | Command | Syntax | Notes |
 | --- | --- | --- |
-| `new` | `new <output> [template=drape\|panel\|tshirt] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
+| `new` | `new <output> [template=drape\|panel\|tshirt\|layered] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
 | `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
 | `save` | `save <output.muslin>` | Saves the current pattern. |
-| `simulate` | `simulate [steps=N] [spacing=MM] [substeps=N] [iterations=N] [friction=X] [bend_stiffness=X] [drop_height=M] [save_result=PATH] [summary=PATH] [obj=PATH] [preview=PATH]` | Options only, no positional arguments. Requires a current pattern. No `avatar` option yet. |
-| `export` | `export <result.json> <output.obj>` | Two positional paths. |
-| `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Two positional paths. |
+| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
+| `export` | `export <result.json> <output> [format=obj\|retopo\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false]` | Exports from a saved result. `format` defaults to `obj`. |
+| `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
+| `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true]` | wgpu 3D viewport render. Needs a Vulkan-capable adapter. |
 | `status` | `status` | Prints the current pattern and last batch simulation (if any). |
 
-Unknown commands, unknown options, and positional arguments in the wrong place are errors. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive). Batch has no `render3d` command and no `avatar` option yet; use the CLI directly for those.
+Unknown commands, unknown options, and positional arguments in the wrong place are errors. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive).
 
-Example (`examples/batch.muslin-script`, run from the repository root):
+Example:
 
 ```text
-open examples/two-panel-drape.muslin
-simulate steps=180 spacing=25 save_result=examples/out/drape.sim.json summary=examples/out/drape.summary.json obj=examples/out/drape.obj preview=examples/out/drape.svg
-export examples/out/drape.sim.json examples/out/drape-export.obj
-render examples/out/drape.sim.json examples/out/drape-render.svg width=1200 height=800
+new out/layered.muslin template=layered
+simulate avatar=true steps=90 spacing=35 substeps=2 iterations=8 fabric=cotton-poplin \
+  wind_speed=4 wind_direction=1,0,0.2 pressure=25 pressure_pieces=jacket_front,jacket_back \
+  frames=15 save_result=out/layered.sim.json gltf=out/layered.gltf glb=out/layered.glb \
+  obj_retopo=out/layered.retopo.obj obj_frames=out/frames animation_cache=out/layered.cache.json
+export out/layered.sim.json out/layered-export.glb format=glb
+render3d out/layered.sim.json out/layered.png width=1200 height=1500 yaw=26 pitch=8
 status
 ```
 
+(Batch lines are single lines; the backslash above is only for readability in this document and is not a batch syntax feature.)
+
 ## Interpreting solver output
 
-- `Stretch error: max X%` is the largest relative change in any stretch-constraint edge compared with its rest length. With the defaults, the measured drape gives 0.833% max and 0.100% mean. The T-shirt on the avatar gives 0.938% mean and 65.968% max; the maximum is a local artifact on short sleeve-cap edges (see [DECISIONS.md](DECISIONS.md#d-22-stretch-metric-caveat-for-the-t-shirt)).
-- `stitch gap` is the distance between paired seam particles. Stitched seams are held together by zero-rest constraints; the measured drape reports 0.000 mm and the T-shirt reports 0.650 mm max / 0.031 mm mean.
-- `Ground contact` counts particles within 0.1 mm of the ground plane. The T-shirt on the avatar reports 0 because it hangs on the mannequin.
+- `Stretch error: max X%` is the largest relative change in any stretch-constraint edge compared with its rest length. Max values are often local short-edge artifacts near seams or shoulder caps; check the mean too. Measured v0.3.0 values are in [PERFORMANCE.md](PERFORMANCE.md).
+- `stitch gap` is the distance between paired seam particles. Stitched seams are held together by zero-rest constraints.
+- `Ground contact` counts particles within 0.1 mm of the ground plane.
+- `Physics: fabric ...` reports the active preset, self-collision toggle, body size and pose, wind speed, and pressure.
 - The solver is PBD, not a validated fabric engineering model. Treat the output as a deterministic geometric drape, not certified cloth physics.

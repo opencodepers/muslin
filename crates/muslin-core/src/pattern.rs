@@ -39,6 +39,12 @@ pub struct Pattern {
     /// Pin groups that hold cloth particles in place during simulation.
     #[serde(default)]
     pub pins: Vec<PinGroup>,
+    /// Tacks that pin a point on one piece to a point or line on another piece.
+    #[serde(default)]
+    pub tacks: Vec<Tack>,
+    /// Pleat fold lines that shape the cloth along a line.
+    #[serde(default)]
+    pub pleats: Vec<Pleat>,
 }
 
 /// A single pattern piece with a closed Bezier outline.
@@ -49,6 +55,9 @@ pub struct PatternPiece {
     pub id: String,
     /// Display name.
     pub name: String,
+    /// Layer order used by cloth collision. Higher numbers sit outside lower numbers.
+    #[serde(default)]
+    pub layer: i32,
     /// Closed outline, made of line and cubic Bezier segments.
     pub outline: BezierPath,
     /// Named chains of outline segments used as sewing edges.
@@ -218,6 +227,64 @@ pub enum PinTarget {
     },
 }
 
+/// A tack that pins a point on one piece to a point or line on another piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tack {
+    /// Identifier, unique in the pattern.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece that owns the moving point.
+    pub piece_a: String,
+    /// Point on piece A in pattern millimetres.
+    pub at_a: Vec2,
+    /// Where the point is pinned.
+    pub target: TackTarget,
+}
+
+/// Target of a [`Tack`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TackTarget {
+    /// Pin to the nearest particle to a point on another piece.
+    Point {
+        /// Target piece identifier.
+        piece: String,
+        /// Target point in that piece's pattern millimetres.
+        at: Vec2,
+    },
+    /// Pin to a line on another piece (the nearest point on the line's 3D image).
+    Line {
+        /// Target piece identifier.
+        piece: String,
+        /// First line endpoint in pattern millimetres.
+        start: Vec2,
+        /// Second line endpoint in pattern millimetres.
+        end: Vec2,
+    },
+}
+
+/// A pleat line that folds cloth along a segment of a piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pleat {
+    /// Identifier, unique in the pattern.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece identifier.
+    pub piece: String,
+    /// Start of the fold line in pattern millimetres.
+    pub start: Vec2,
+    /// End of the fold line in pattern millimetres.
+    pub end: Vec2,
+    /// Full width of the folded band in millimetres (one side of the line).
+    pub width_mm: f64,
+    /// Fold depth in millimetres.
+    pub depth_mm: f64,
+}
+
 /// Counts and area for a validated pattern.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -236,6 +303,10 @@ pub struct PatternSummary {
     pub sewing_count: usize,
     /// Number of pin groups.
     pub pin_count: usize,
+    /// Number of tacks.
+    pub tack_count: usize,
+    /// Number of pleats.
+    pub pleat_count: usize,
     /// Total pattern area in square metres, computed from flattened outlines.
     pub total_area_m2: f64,
 }
@@ -391,6 +462,8 @@ impl Pattern {
             internal_line_count: self.pieces.iter().map(|p| p.internal_lines.len()).sum(),
             sewing_count: self.sewing.len(),
             pin_count: self.pins.len(),
+            tack_count: self.tacks.len(),
+            pleat_count: self.pleats.len(),
             total_area_m2: area_mm2 / 1_000_000.0,
         })
     }
@@ -496,6 +569,114 @@ impl Pattern {
                         )));
                     }
                 }
+            }
+        }
+
+        let mut tack_ids = BTreeSet::new();
+        for tack in &self.tacks {
+            if tack.id.trim().is_empty() {
+                return Err(MuslinError::InvalidPattern(
+                    "tack id must not be empty".to_owned(),
+                ));
+            }
+            if !tack_ids.insert(tack.id.as_str()) {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "duplicate tack id '{}'",
+                    tack.id
+                )));
+            }
+            if self.piece(&tack.piece_a).is_none() {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "tack '{}' references unknown piece '{}'",
+                    tack.id, tack.piece_a
+                )));
+            }
+            if !tack.at_a.is_finite() {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "tack '{}' has a non-finite point on piece '{}'",
+                    tack.id, tack.piece_a
+                )));
+            }
+            match &tack.target {
+                TackTarget::Point { piece, at } => {
+                    if self.piece(piece).is_none() {
+                        return Err(MuslinError::InvalidPattern(format!(
+                            "tack '{}' references unknown target piece '{}'",
+                            tack.id, piece
+                        )));
+                    }
+                    if !at.is_finite() {
+                        return Err(MuslinError::InvalidPattern(format!(
+                            "tack '{}' has a non-finite target point",
+                            tack.id
+                        )));
+                    }
+                }
+                TackTarget::Line { piece, start, end } => {
+                    if self.piece(piece).is_none() {
+                        return Err(MuslinError::InvalidPattern(format!(
+                            "tack '{}' references unknown target piece '{}'",
+                            tack.id, piece
+                        )));
+                    }
+                    if !start.is_finite() || !end.is_finite() {
+                        return Err(MuslinError::InvalidPattern(format!(
+                            "tack '{}' has a non-finite target line",
+                            tack.id
+                        )));
+                    }
+                    if start.distance(*end) <= 1e-6 {
+                        return Err(MuslinError::InvalidPattern(format!(
+                            "tack '{}' target line has zero length",
+                            tack.id
+                        )));
+                    }
+                }
+            }
+        }
+
+        let mut pleat_ids = BTreeSet::new();
+        for pleat in &self.pleats {
+            if pleat.id.trim().is_empty() {
+                return Err(MuslinError::InvalidPattern(
+                    "pleat id must not be empty".to_owned(),
+                ));
+            }
+            if !pleat_ids.insert(pleat.id.as_str()) {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "duplicate pleat id '{}'",
+                    pleat.id
+                )));
+            }
+            if self.piece(&pleat.piece).is_none() {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "pleat '{}' references unknown piece '{}'",
+                    pleat.id, pleat.piece
+                )));
+            }
+            if !pleat.start.is_finite() || !pleat.end.is_finite() {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "pleat '{}' has a non-finite line",
+                    pleat.id
+                )));
+            }
+            if pleat.start.distance(pleat.end) <= 1e-6 {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "pleat '{}' has a zero-length line",
+                    pleat.id
+                )));
+            }
+            if !pleat.width_mm.is_finite() || pleat.width_mm <= 0.0 || pleat.width_mm > 500.0 {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "pleat '{}' width_mm must be finite and in (0, 500]",
+                    pleat.id
+                )));
+            }
+            if !pleat.depth_mm.is_finite() || pleat.depth_mm <= 0.0 || pleat.depth_mm > 200.0 {
+                return Err(MuslinError::InvalidPattern(format!(
+                    "pleat '{}' depth_mm must be finite and in (0, 200]",
+                    pleat.id
+                )));
             }
         }
         Ok(())

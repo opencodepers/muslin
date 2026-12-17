@@ -1,6 +1,6 @@
-# Muslin v0.2.0 specification
+# Muslin v0.3.0 specification
 
-Status: **implemented desktop release**, 2026-12-17. Sections 1-10 describe the v0.1.0 foundation and remain accurate for the core, CLI, and MCP contracts unless amended below. Section 11 describes the v0.2.0 additions: desktop app, renderer, avatar, T-shirt template, pattern editing, and extended CLI/MCP tools. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
+Status: **implemented solver-depth and export release**, 2026-12-17. Sections 1-10 describe the v0.1.0 foundation, section 11 describes the v0.2.0 additions, and section 12 describes the v0.3.0 additions and amends earlier defaults where noted. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
 
 ## 1. Scope
 
@@ -323,3 +323,110 @@ The CLI and MCP server are defined in [CLI.md](CLI.md) and [MCP.md](MCP.md). Bot
 - The windowed app was verified through its headless screenshot path on software Vulkan; live window interaction was not manually tested on a display in the cloud VM.
 - CLI lacks `remove-seam`, `remove-internal-line`, and piece deletion; batch lacks `avatar` and `render3d`.
 - No retopology, UV unwrap, FBX/glTF, or AI workflow. macOS release binaries are not signed or notarised.
+
+
+## 12. v0.3.0 additions
+
+### 12.1 Pattern schema additions
+
+All new fields are optional in JSON with defaults, so pattern files from v0.1.0 and v0.2.0 still load unchanged.
+
+- `PatternPiece.layer: i32` (default `0`, range -1000..=1000). Higher layers sit outside lower layers.
+- `Pattern.tacks: Vec<Tack>` (default empty):
+  - `Tack { id, name, piece_a, at_a: Vec2, target: TackTarget }`
+  - `TackTarget` is `{ "kind": "point", "piece": ID, "at": [x, y] }` or `{ "kind": "line", "piece": ID, "start": [x, y], "end": [x, y] }`.
+  - Validation rejects duplicate tackle ids, unknown pieces, non-finite points, and zero-length target lines.
+- `Pattern.pleats: Vec<Pleat>` (default empty):
+  - `Pleat { id, name, piece, start: Vec2, end: Vec2, width_mm, depth_mm }`.
+  - Validation rejects duplicate ids, unknown pieces, non-finite points, overlapping start/end, non-positive width, or negative depth.
+- `PatternSummary` adds `tack_count` and `pleat_count`.
+
+### 12.2 Layered template
+
+`TemplateKind::Layered` (`--template layered`, MCP `template: "layered"`) creates eight pieces in four layers:
+
+| Piece | Layer | Shape |
+| --- | ---: | --- |
+| `shirt_front`, `shirt_back` | 0 | Sleeveless T-shirt body block with shoulders, armholes, neckline, grainline, waist dart |
+| `skirt_front`, `skirt_back` | 1 | Rectangles below the waist with three pleats each (width 64 mm, depth 28 mm) |
+| `jacket_front`, `jacket_back` | 2 | The same body block shortened toward the shoulder line (factor 0.78 around y = 652 mm) |
+| `collar_front`, `collar_back` | 3 | Narrow rectangles at the neckline |
+
+It has 12 sewing relations (shirt and jacket side + shoulder seams; skirt and collar side seams), 4 tacks (skirt front/back waist point-to-line tacks onto the shirt, collar front/back point-to-point tacks onto the shirt), and 6 pleats. No pins. Tests assert the counts, layer order, and tack target distance.
+
+### 12.3 Fabric presets and configuration defaults
+
+`FabricKind` values: `cotton_poplin` (default), `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`. Each preset supplies density, thickness, stretch stiffness, bend stiffness, shear stiffness, friction, and linear drag. The values and their measured/tuned status are documented in [FABRIC.md](FABRIC.md); density and thickness are typical commercial reference values, and stiffness/friction/drag are tuned by eye, not lab-measured.
+
+`SimConfig` adds:
+
+| Field | Default | Validation / meaning |
+| --- | --- | --- |
+| `fabric` | `cotton_poplin` | Preset that supplied material defaults |
+| `thickness_mm` | 0.25 | 0.01..=20 mm; overrides preset |
+| `shear_stiffness` | 0.35 | 0..=1; overrides preset |
+| `self_collision` | true | Spatial-hash cloth self-collision toggle |
+| `self_collision_margin_mm` | 4.0 | 0..=50 mm base separation |
+| `layer_gap_mm` | 2.0 | 0..=50 mm extra separation per layer difference |
+| `wind_speed_m_s` | 0 | 0..=100 m/s constant wind |
+| `wind_direction` | `[0, 0, 1]` | Finite vector; normalised by solver; must be non-zero when wind is enabled |
+| `wind_gust_m_s` | 0 | 0..=100 m/s peak gust |
+| `wind_gust_hz` | 0.8 | 0..=20 Hz; 0 means constant gust |
+| `wind_drag_coefficient` | 1.2 | 0..=5 |
+| `pressure_pa` | 0 | -200000..=200000 Pa |
+| `pressure_pieces` | `[]` | Empty means all pieces; unknown ids are rejected |
+| `body_size` | `medium` | `small` / `medium` / `large` |
+| `body_pose` | `a_pose` | `a_pose` / `t_pose` / `arms_down` / `sitting` |
+
+The legacy `friction`, `bend_stiffness`, `areal_density_g_m2`, `stretch_stiffness`, and `drag_per_s` fields still exist; `apply_fabric` sets them to the preset values, and later CLI/MCP overrides win.
+
+### 12.4 Solver additions
+
+1. **Shear constraints.** Edges classified as bias-oriented relative to the piece grainline (default pattern X) are collected as `shear_edges` and projected with `shear_stiffness` after stretch. Grainline internal lines set the grain direction per piece.
+2. **Crease/fold constraints.** Internal darts become folds with depth `clamp(0.25..1.2 * spacing, length * 0.12)`, guides become zero-depth crease lines, and pleats become folds with the user's width and depth. Particles on the positive side of the fold line receive in-plane pattern offsets and out-of-plane lifts; crease pairs on opposite sides are projected with `crease_stiffness = clamp(0.30 + 0.70 * bend_stiffness, 0, 1)`. On the avatar, pleat/dart lifts become radial flutes during the initial wrap.
+3. **Self-collision.** A spatial hash with cell size `margin + thickness + layer_gap * min(max_layer - min_layer, 8)` and a deterministic FNV-1a hasher visits the 27 neighbouring cells. Candidate pairs exclude 1-ring neighbours, 1-ring pairs around stitch pairs, stitch pairs, tack pairs, and pieces joined by a sewing relation. The separation target is `margin + thickness + layer_gap * min(|layer_i - layer_j|, 8)`. Equal layers split correction by inverse mass; different layers move the inner particle 85% and the outer particle 15% of the correction (a pinned particle takes the whole correction). Fallback separation for coincident particles is ±Y by layer order. The hash iteration order is deterministic.
+4. **Cloth-to-cloth friction.** Whenever a self-collision correction is applied, the contact normal is recorded. After the velocity update for that substep, relative tangential velocity at each contact is reduced by the `friction` factor, distributed by inverse-mass weights. This tangential damping is what lets an outer layer rest on an inner layer; friction is a velocity damping factor, not a calibrated Coulomb model.
+5. **Wind and gust.** For each particle with wind speed > 0, `v_rel = wind_velocity - v`; acceleration is `0.5 * 1.225 * wind_drag_coefficient * particle_area * |v_rel| * v_rel / mass`. The gust waveform is `gust * (0.5 - 0.5 * cos(2π f t))` when `wind_gust_hz > 0`, and constant `gust` when it is 0. Wind velocity is `wind_direction_normalised * (wind_speed + gust)`.
+6. **Pressure.** Vertex normals are area-weighted triangle normals, oriented outward from the torso axis in avatar layouts and +Y in flat layouts. Acceleration for particles on pressure-selected pieces is `pressure_pa * particle_area / mass` along the normal; negative pressure reverses it (deflates). Normals are recomputed each substep while pressure is active.
+7. **Tacks.** Point targets project the owning particle to the target particle with zero rest distance. Line targets project the owning particle to the closest point on the target particle pair's segment. Tack pairs are excluded from self-collision against the target.
+8. **Avatar sizes and poses.** `AvatarSpec::resolve(size, pose)` supplies scale and measurements:
+   - S: scale 0.94, 167 cm height, 88/72/94 cm chest/waist/hip.
+   - M: scale 1.00, 178 cm, 98/82/100 cm.
+   - L: scale 1.06, 189 cm, 108/92/108 cm.
+   - Poses: A-pose, T-pose (arms horizontal), arms down, sitting (body lowered 0.30 m with bent legs and feet forward). Torso wrap uses the resolved torso ellipse and top height; sleeve wrap follows the arm joints for the pose. Collision uses `inflated_mannequin_for(size, pose, 0.005)`. The renderer uses `mannequin_for(size, pose)`, so the visible avatar and collider match. These are demo presets, not graded tailoring blocks.
+9. **Layered avatar wrap.** Each piece gets radial offset `(layer - min_layer) * (margin + thickness + layer_gap)` plus its pleat/dart radial lift. This starts outer layers outside inner layers.
+
+### 12.5 Result additions
+
+`SimulationResult` keeps `schema_version: 1` and adds defaulted fields:
+
+- `pattern_positions_mm: Vec<Vec2>`: pattern-space position for every particle (used by retopo UVs and export).
+- `frames: Vec<SimulationFrame>`: captured frames `{ step, simulated_time_s, positions_m }`. Frame 0 is the initial state; when `frame_stride > 0`, frames are captured at multiples of the stride and at the final step. `simulate_with_frames` exposes the same frames through a callback.
+- `SimulationSummary` adds `fabric`, `body_size`, `body_pose`, `self_collision`, `self_collision_margin_mm`, `layer_gap_mm`, `thickness_mm`, `shear_stiffness`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and `frames_captured`.
+
+### 12.6 Export formats (`muslin-core::gltf`, `retopo`, `export`)
+
+- **Triangle OBJ:** unchanged format from v0.1.0: metres, Y up, smooth area-weighted normals, one `g` group per piece.
+- **OBJ per frame:** `write_obj_frames(result, dir, prefix)` writes `<prefix>_0000.obj`, ... using the same triangle OBJ layout with each frame's positions. Needs frames; errors if none were captured.
+- **Animation cache (`muslin-animation-cache` v1):** JSON object with `format: "muslin-animation-cache"`, `version: 1`, `muslin_version`, `pattern_name`, `fps` (1/dt_s, i.e. 120 for default dt), `dt_s`, `units: "metres"`, `up_axis: "Y"`, `particle_count`, `triangles`, `pieces`, and `frames` (each `{ step, simulated_time_s, positions_m }` with positions as `[x, y, z]` triples in metres). It is a documented simple JSON cache chosen over Alembic because it is deterministic, human-inspectable, dependency-free, and headless-safe; see DECISIONS.md D-28.
+- **glTF 2.0 / GLB:** `GltfOptions { include_uvs, include_animation, include_colors }`, all true by default. The mesh primitive is triangle `TRIANGLES` with `POSITION`, `NORMAL`, `TEXCOORD_0` (shelf-packed retopo UVs when pattern positions exist), `COLOR_0` (per-piece vertex color), and one `TARGETS` morph target per captured frame storing position deltas when animation is included. Shared morph weights use a STEP-interpolated animation. `.gltf` embeds the binary buffer as a base64 data URI; `.glb` writes a standard 12-byte header, JSON chunk, and BIN chunk. No textures, materials, or skinning are written.
+- **Retopology OBJ:** `retopologize(result)` pairs adjacent triangles across interior edges inside each piece deterministically (choosing the next unused neighbour by sorted edge key), producing quads oriented consistently; triangles that cannot be paired stay triangles. Vertices and positions are unchanged (no decimation or smoothing). Normals are recomputed smooth area-weighted. UVs are a per-piece axis-aligned shelf packing of pattern-space positions into a square atlas in millimetres, normalized to [0, 1]. Output has `vt` and `vn` entries and faces with 3 or 4 vertex/texture/normal indices; the header records quad/triangle coverage. Limits: it does not unwrap seams, minimize distortion, decimate, smooth, or change seam structure; irregular boundaries and unmatched triangles remain triangles.
+- **CLI and MCP:** `simulate` has output flags for `--obj-retopo`, `--gltf`, `--glb`, `--obj-frames`, `--animation-cache`; `export` accepts the same formats with options; MCP adds `export_mesh` with formats `obj`, `retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`.
+
+### 12.7 CLI, batch, MCP, and app additions
+
+- CLI commands added: `remove-piece`, `remove-seam`, `remove-internal-line`, `set-layer`, `add-tack`, `remove-tack`, `add-pleat`, `remove-pleat`; `simulate` gains all solver and export flags; `new --template layered`.
+- Batch adds `avatar` and all solver options, export output options, `render3d`, and `export ... format=obj|retopo|gltf|glb`.
+- MCP has 13 tools; `run_simulation` gains all solver options and `frame_stride`; `edit_piece` gains `set_layer`, `remove_piece`/`delete_piece`, `add_tack`, `remove_tack`, `add_pleat`, `remove_pleat`; `create_pattern` accepts `layered`; `render_viewport` uses avatar size/pose from the result config.
+- App: new focused `AppSimSettings` for fabric, wind speed/gust/azimuth, pressure and pressure-selected-only, layer gap, body size/pose, self-collision; inspector sections for physics, layers/tacks/pleats, avatar presets with measurement readout; modals for adding tacks and pleats; layered template button; v0.3.0 version pill. `HeadlessSettings` and screenshot flags expose the same overrides plus `--steps`.
+- App UI limitations are listed in the README: triangle OBJ export only; azimuth-only wind; one fabric per simulation; pressure all-or-selected-piece; S/M/L and four pose presets only; coordinate-entry tacks/pleats; no live window interaction test in the cloud VM.
+
+### 12.8 Known limitations (v0.3.0)
+
+- The UI was verified through the headless screenshot path on llvmpipe; live window interaction still needs manual QA on a display.
+- No custom avatar measurements, pose blending, per-piece fabric overrides, numeric vector wind UI, vertical wind control in the UI, or UI export for glTF/GLB/retopo/frames/cache.
+- Fabric values are tuned starting points; density and thickness are typical reference values, not lab-measured. No fabric test validation has been done.
+- Retopology is pairing-only with shelf-packed UVs; no decimation, smoothing, seam-aware unwrap, or UV packing controls.
+- Pressure above tens of pascals on very light, low-stretch presets can destabilise the explicit pressure step; start with moderate values (10–40 Pa) on the layered showcase and tune with substeps/iterations. This is a solver-stability limit, not a calibrated pressure range.
+- Max stretch error remains a local short-edge artifact on seams and caps; check the mean too.
+- No FBX, import support, materials/textures in glTF, or AI workflow. macOS release binaries are not signed or notarised.

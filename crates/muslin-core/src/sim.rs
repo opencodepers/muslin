@@ -9,13 +9,15 @@
 //! The step order, constraint order, and data layout are fixed, so results are deterministic
 //! for the same input and build target.
 
-use crate::avatar::project_out_of_body;
+use crate::avatar::{inflated_mannequin_for, project_out_of_body, AvatarSpec, BodyPose, BodySize};
 use crate::error::{MuslinError, Result};
-use crate::math::Vec3;
-use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport};
+use crate::fabric::FabricKind;
+use crate::math::{Vec2, Vec3};
+use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport, TackTargetPair};
 use crate::pattern::Pattern;
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 
@@ -58,6 +60,33 @@ fn default_stretch_stiffness() -> f64 {
 fn default_gravity() -> f64 {
     9.81
 }
+fn default_fabric() -> FabricKind {
+    FabricKind::CottonPoplin
+}
+fn default_body_size() -> BodySize {
+    BodySize::Medium
+}
+fn default_body_pose() -> BodyPose {
+    BodyPose::APose
+}
+fn default_wind_direction() -> Vec3 {
+    Vec3::new(0.0, 0.0, 1.0)
+}
+fn default_self_collision() -> bool {
+    true
+}
+fn default_self_collision_margin_mm() -> f64 {
+    4.0
+}
+fn default_layer_gap_mm() -> f64 {
+    2.0
+}
+fn default_wind_drag_coefficient() -> f64 {
+    1.2
+}
+fn default_wind_gust_hz() -> f64 {
+    0.8
+}
 
 /// Configuration for one simulation run. All fields are public and serialisable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,6 +126,55 @@ pub struct SimConfig {
     /// The built-in `tshirt` template is designed for `avatar = true`.
     #[serde(default)]
     pub avatar: bool,
+    /// Fabric preset that supplied the default material values.
+    #[serde(default = "default_fabric")]
+    pub fabric: FabricKind,
+    /// Cloth thickness in millimetres.
+    #[serde(default = "default_thickness")]
+    pub thickness_mm: f64,
+    /// Extra shear projection stiffness on bias edges, in [0, 1].
+    #[serde(default)]
+    pub shear_stiffness: f64,
+    /// Enable particle cloth self-collision with a spatial hash.
+    #[serde(default = "default_self_collision")]
+    pub self_collision: bool,
+    /// Minimum separation margin for cloth self-collision in millimetres.
+    #[serde(default = "default_self_collision_margin_mm")]
+    pub self_collision_margin_mm: f64,
+    /// Extra separation per layer difference in millimetres.
+    #[serde(default = "default_layer_gap_mm")]
+    pub layer_gap_mm: f64,
+    /// Constant wind speed in metres per second.
+    #[serde(default)]
+    pub wind_speed_m_s: f64,
+    /// Wind direction vector (normalised by the solver).
+    #[serde(default = "default_wind_direction")]
+    pub wind_direction: Vec3,
+    /// Peak gust speed added to constant wind, in metres per second.
+    #[serde(default)]
+    pub wind_gust_m_s: f64,
+    /// Gust frequency in hertz.
+    #[serde(default = "default_wind_gust_hz")]
+    pub wind_gust_hz: f64,
+    /// Aerodynamic drag coefficient used for wind force.
+    #[serde(default = "default_wind_drag_coefficient")]
+    pub wind_drag_coefficient: f64,
+    /// Pressure in pascals applied along cloth normals. Positive inflates, negative deflates.
+    #[serde(default)]
+    pub pressure_pa: f64,
+    /// Pieces affected by pressure. Empty means all pieces.
+    #[serde(default)]
+    pub pressure_pieces: Vec<String>,
+    /// Avatar body size preset.
+    #[serde(default = "default_body_size")]
+    pub body_size: BodySize,
+    /// Avatar pose preset.
+    #[serde(default = "default_body_pose")]
+    pub body_pose: BodyPose,
+}
+
+fn default_thickness() -> f64 {
+    0.25
 }
 
 impl Default for SimConfig {
@@ -117,6 +195,21 @@ impl Default for SimConfig {
             stretch_stiffness: default_stretch_stiffness(),
             bend_stiffness: default_bend_stiffness(),
             avatar: false,
+            fabric: default_fabric(),
+            thickness_mm: default_thickness(),
+            shear_stiffness: 0.35,
+            self_collision: default_self_collision(),
+            self_collision_margin_mm: default_self_collision_margin_mm(),
+            layer_gap_mm: default_layer_gap_mm(),
+            wind_speed_m_s: 0.0,
+            wind_direction: default_wind_direction(),
+            wind_gust_m_s: 0.0,
+            wind_gust_hz: default_wind_gust_hz(),
+            wind_drag_coefficient: default_wind_drag_coefficient(),
+            pressure_pa: 0.0,
+            pressure_pieces: Vec::new(),
+            body_size: default_body_size(),
+            body_pose: default_body_pose(),
         }
     }
 }
@@ -128,6 +221,26 @@ impl SimConfig {
             spacing_mm: self.spacing_mm,
             flatten_tolerance_mm: self.flatten_tolerance_mm,
         }
+    }
+
+    /// Apply a fabric preset to the material fields. Other fields stay unchanged.
+    pub fn apply_fabric(&mut self, kind: FabricKind) {
+        let params = kind.params();
+        self.fabric = kind;
+        self.areal_density_g_m2 = params.density_g_m2;
+        self.thickness_mm = params.thickness_mm;
+        self.stretch_stiffness = params.stretch_stiffness;
+        self.bend_stiffness = params.bend_stiffness;
+        self.shear_stiffness = params.shear_stiffness;
+        self.friction = params.friction;
+        self.drag_per_s = params.drag_per_s;
+    }
+
+    /// Create a default configuration with a fabric preset applied.
+    pub fn with_fabric(kind: FabricKind) -> Self {
+        let mut config = Self::default();
+        config.apply_fabric(kind);
+        config
     }
 
     /// Validate all solver parameters.
@@ -194,6 +307,66 @@ impl SimConfig {
         if !self.bend_stiffness.is_finite() || !(0.0..=1.0).contains(&self.bend_stiffness) {
             return Err(MuslinError::Simulation(
                 "bend_stiffness must be finite and in [0, 1]".to_owned(),
+            ));
+        }
+        if !self.thickness_mm.is_finite() || !(0.01..=20.0).contains(&self.thickness_mm) {
+            return Err(MuslinError::Simulation(
+                "thickness_mm must be finite and in [0.01, 20]".to_owned(),
+            ));
+        }
+        if !self.shear_stiffness.is_finite() || !(0.0..=1.0).contains(&self.shear_stiffness) {
+            return Err(MuslinError::Simulation(
+                "shear_stiffness must be finite and in [0, 1]".to_owned(),
+            ));
+        }
+        if !self.self_collision_margin_mm.is_finite()
+            || !(0.0..=50.0).contains(&self.self_collision_margin_mm)
+        {
+            return Err(MuslinError::Simulation(
+                "self_collision_margin_mm must be finite and in [0, 50]".to_owned(),
+            ));
+        }
+        if !self.layer_gap_mm.is_finite() || !(0.0..=50.0).contains(&self.layer_gap_mm) {
+            return Err(MuslinError::Simulation(
+                "layer_gap_mm must be finite and in [0, 50]".to_owned(),
+            ));
+        }
+        if !self.wind_speed_m_s.is_finite()
+            || !(0.0..=100.0).contains(&self.wind_speed_m_s)
+            || !self.wind_gust_m_s.is_finite()
+            || !(0.0..=100.0).contains(&self.wind_gust_m_s)
+        {
+            return Err(MuslinError::Simulation(
+                "wind_speed_m_s and wind_gust_m_s must be finite and in [0, 100]".to_owned(),
+            ));
+        }
+        if !self.wind_gust_hz.is_finite() || !(0.0..=20.0).contains(&self.wind_gust_hz) {
+            return Err(MuslinError::Simulation(
+                "wind_gust_hz must be finite and in [0, 20]".to_owned(),
+            ));
+        }
+        if !self.wind_direction.is_finite() {
+            return Err(MuslinError::Simulation(
+                "wind_direction must be finite".to_owned(),
+            ));
+        }
+        if (self.wind_speed_m_s > 0.0 || self.wind_gust_m_s > 0.0)
+            && self.wind_direction.length_sq() <= 1e-18
+        {
+            return Err(MuslinError::Simulation(
+                "wind_direction must not be zero when wind is enabled".to_owned(),
+            ));
+        }
+        if !self.wind_drag_coefficient.is_finite()
+            || !(0.0..=5.0).contains(&self.wind_drag_coefficient)
+        {
+            return Err(MuslinError::Simulation(
+                "wind_drag_coefficient must be finite and in [0, 5]".to_owned(),
+            ));
+        }
+        if !self.pressure_pa.is_finite() || !(-200_000.0..=200_000.0).contains(&self.pressure_pa) {
+            return Err(MuslinError::Simulation(
+                "pressure_pa must be finite and in [-200000, 200000]".to_owned(),
             ));
         }
         Ok(())
@@ -268,10 +441,38 @@ pub struct SimulationSummary {
     pub max_speed_m_s: f64,
     /// Final kinetic energy in joules.
     pub kinetic_energy_j: f64,
+    /// Number of extra shear constraints on bias edges.
+    #[serde(default)]
+    pub shear_constraint_count: usize,
+    /// Number of crease and fold constraints from pleats, darts, and guide lines.
+    #[serde(default)]
+    pub fold_constraint_count: usize,
+    /// Number of resolved tack constraints.
+    #[serde(default)]
+    pub tack_constraint_count: usize,
+    /// Fabric preset that produced the material values.
+    #[serde(default)]
+    pub fabric: FabricKind,
+    /// Whether self-collision was enabled.
+    #[serde(default)]
+    pub self_collision: bool,
+    /// Avatar size preset.
+    #[serde(default)]
+    pub body_size: BodySize,
+    /// Avatar pose preset.
+    #[serde(default)]
+    pub body_pose: BodyPose,
+    /// Pressure applied along cloth normals, in pascals.
+    #[serde(default)]
+    pub pressure_pa: f64,
+    /// Wind speed used (constant component), in metres per second.
+    #[serde(default)]
+    pub wind_speed_m_s: f64,
 }
 
 /// One captured snapshot of a simulation, used for timeline playback in the editor.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SimulationFrame {
     /// Step number at which this frame was captured (0 is the initial layout).
     pub step: usize,
@@ -303,6 +504,12 @@ pub struct SimulationResult {
     pub positions_m: Vec<Vec3>,
     /// Triangle vertex indices, grouped by piece.
     pub triangles: Vec<[u32; 3]>,
+    /// Pattern-space position of each particle in millimetres, used for UV layout.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pattern_positions_mm: Vec<Vec2>,
+    /// Captured animation frames. Empty for `simulate`; populated by `simulate_with_frames`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<SimulationFrame>,
 }
 
 impl SimulationResult {
@@ -382,6 +589,31 @@ impl SimulationResult {
                 "result summary pattern_name does not match pattern_name".to_owned(),
             ));
         }
+        if !self.pattern_positions_mm.is_empty() && self.pattern_positions_mm.len() != vertex_count
+        {
+            return Err(MuslinError::Simulation(
+                "result pattern_positions_mm length does not match positions_m".to_owned(),
+            ));
+        }
+        if self.pattern_positions_mm.iter().any(|p| !p.is_finite()) {
+            return Err(MuslinError::Simulation(
+                "result contains a non-finite pattern position".to_owned(),
+            ));
+        }
+        for frame in &self.frames {
+            if frame.positions_m.len() != vertex_count {
+                return Err(MuslinError::Simulation(
+                    "result frame position count does not match positions_m".to_owned(),
+                ));
+            }
+            if frame.positions_m.iter().any(|p| !p.is_finite())
+                || !frame.simulated_time_s.is_finite()
+            {
+                return Err(MuslinError::Simulation(
+                    "result frame contains a non-finite value".to_owned(),
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -434,8 +666,9 @@ pub fn simulate(pattern: &Pattern, config: &SimConfig) -> Result<SimulationResul
 /// Run a cloth simulation and call `on_frame` for timeline snapshots.
 ///
 /// `frame_stride = 0` disables frame callbacks. When positive, frames are captured at step 0,
-/// every `frame_stride` steps, and at the final step. The returned result is identical to
-/// [`simulate`] with the same pattern and configuration.
+/// every `frame_stride` steps, and at the final step. Captured frames are also stored in
+/// [`SimulationResult::frames`]. The final positions are identical to [`simulate`] with the
+/// same pattern and configuration.
 pub fn simulate_with_frames<F>(
     pattern: &Pattern,
     config: &SimConfig,
@@ -453,19 +686,61 @@ where
 
 fn emit_frame(
     on_frame: &mut impl FnMut(&SimulationFrame),
+    captured: &mut Vec<SimulationFrame>,
+    frame_stride: usize,
     step: usize,
     dt_s: f64,
     positions: &[Vec3],
 ) {
-    on_frame(&SimulationFrame {
+    if frame_stride == 0 {
+        return;
+    }
+    let frame = SimulationFrame {
         step,
         simulated_time_s: dt_s * step as f64,
         positions_m: positions.to_vec(),
-    });
+    };
+    captured.push(frame.clone());
+    on_frame(&frame);
 }
 
 fn sim_error(message: impl Into<String>) -> MuslinError {
     MuslinError::Simulation(message.into())
+}
+
+fn build_distance_constraints(edges: &[[usize; 2]], positions: &[Vec3]) -> Vec<DistanceConstraint> {
+    edges
+        .iter()
+        .map(|[a, b]| DistanceConstraint {
+            a: *a,
+            b: *b,
+            rest: positions[*a].distance(positions[*b]),
+        })
+        .collect()
+}
+
+fn flat_positions(
+    topology: &ClothTopology,
+    start_height: f64,
+    layer_spacing: f64,
+    min_layer: i32,
+) -> Vec<Vec3> {
+    topology
+        .pattern_positions_mm
+        .iter()
+        .enumerate()
+        .map(|(index, p)| {
+            let offset = topology.pleat_offsets_mm[index];
+            let lift = topology.pleat_lifts_mm[index] / 1000.0;
+            let layer_offset =
+                (topology.layer_of_particle[index] - min_layer) as f64 * layer_spacing;
+            Vec3::new(
+                (p.x + offset.x) / 1000.0,
+                start_height + lift + layer_offset,
+                -(p.y + offset.y) / 1000.0,
+            )
+        })
+        .collect()
 }
 
 fn simulate_topology<F>(
@@ -482,19 +757,29 @@ where
         return Err(sim_error("topology has no particles"));
     }
     let start_height = config.drop_height_m.max(config.ground_y_m);
-    let mut positions: Vec<Vec3> = if config.avatar {
-        avatar_wrap_positions(topology)?
+    let layer_spacing =
+        (config.self_collision_margin_mm + config.thickness_mm + config.layer_gap_mm) / 1000.0;
+    let min_layer = topology
+        .layer_of_particle
+        .iter()
+        .copied()
+        .min()
+        .unwrap_or(0);
+    let mut positions = if config.avatar {
+        avatar_wrap_positions(topology, config, layer_spacing, min_layer)?
     } else {
-        topology
-            .pattern_positions_mm
-            .iter()
-            .map(|p| Vec3::new(p.x / 1000.0, start_height, -p.y / 1000.0))
-            .collect()
+        flat_positions(topology, start_height, layer_spacing, min_layer)
     };
     let initial_mean_y = positions.iter().map(|p| p.y).sum::<f64>() / n as f64;
-    if frame_stride > 0 {
-        emit_frame(&mut on_frame, 0, config.dt_s, &positions);
-    }
+    let mut captured_frames = Vec::new();
+    emit_frame(
+        &mut on_frame,
+        &mut captured_frames,
+        frame_stride,
+        0,
+        config.dt_s,
+        &positions,
+    );
 
     let is_pinned = {
         let mut flags = vec![false; n];
@@ -510,6 +795,8 @@ where
     };
 
     let mut masses = vec![0.0; n];
+    let mut particle_area = vec![0.0; n];
+    let mut pressure_particle = vec![false; n];
     let density_kg_m2 = config.areal_density_g_m2 / 1000.0;
     for piece in &topology.pieces {
         let count = piece.particle_range.len();
@@ -520,30 +807,23 @@ where
             )));
         }
         let mass = (piece.area_m2 * density_kg_m2) / count as f64;
-        for m in &mut masses[piece.particle_range.clone()] {
-            *m = mass;
+        let area = piece.area_m2 / count as f64;
+        let pressure =
+            config.pressure_pieces.is_empty() || config.pressure_pieces.contains(&piece.piece_id);
+        for i in piece.particle_range.clone() {
+            masses[i] = mass;
+            particle_area[i] = area;
+            pressure_particle[i] = pressure;
         }
     }
     let inv_mass: Vec<f64> = (0..n)
         .map(|i| if is_pinned[i] { 0.0 } else { 1.0 / masses[i] })
         .collect();
 
-    let mut stretch = Vec::with_capacity(topology.stretch_edges.len());
-    for [a, b] in &topology.stretch_edges {
-        stretch.push(DistanceConstraint {
-            a: *a,
-            b: *b,
-            rest: positions[*a].distance(positions[*b]),
-        });
-    }
-    let mut bend = Vec::with_capacity(topology.bend_edges.len());
-    for [a, b] in &topology.bend_edges {
-        bend.push(DistanceConstraint {
-            a: *a,
-            b: *b,
-            rest: positions[*a].distance(positions[*b]),
-        });
-    }
+    let stretch = build_distance_constraints(&topology.stretch_edges, &positions);
+    let shear = build_distance_constraints(&topology.shear_edges, &positions);
+    let bend = build_distance_constraints(&topology.bend_edges, &positions);
+    let crease = build_distance_constraints(&topology.crease_edges, &positions);
     let stitches: Vec<DistanceConstraint> = topology
         .stitch_pairs
         .iter()
@@ -553,29 +833,141 @@ where
             rest: 0.0,
         })
         .collect();
+    let tacks = &topology.tack_pairs;
 
     let dt = config.dt_s / config.substeps as f64;
     let drag_factor = 1.0 / (1.0 + config.drag_per_s * dt);
     let mut previous = positions.clone();
     let mut velocities = vec![Vec3::zero(); n];
+    let mut body_contact = vec![false; n];
     let body = if config.avatar {
         // Keep the cloth mesh a few millimetres above the visible mannequin so triangle chords
         // do not cut into curved body parts.
-        crate::avatar::inflated_mannequin(0.005)
+        inflated_mannequin_for(config.body_size, config.body_pose, 0.005)
     } else {
         Vec::new()
     };
-    let mut body_contact = vec![false; n];
+
+    // Neighbour lists for self-collision exclusion (1-ring from triangles).
+    let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); n];
+    if config.self_collision {
+        for triangle in &topology.triangles {
+            for (a, b) in [
+                (triangle[0], triangle[1]),
+                (triangle[1], triangle[2]),
+                (triangle[2], triangle[0]),
+            ] {
+                neighbours[a].push(b);
+                neighbours[b].push(a);
+            }
+        }
+        for list in &mut neighbours {
+            list.sort_unstable();
+            list.dedup();
+        }
+    }
+    let mut constrained_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for [a, b] in &topology.stitch_pairs {
+        let pair = if a < b { (*a, *b) } else { (*b, *a) };
+        constrained_pairs.insert(pair);
+        // Also exclude 1-ring neighbours on both sides of a stitch so seam edges can be
+        // projected together without self-collision pushing the seam open.
+        if config.self_collision {
+            let mut side_a = neighbours[*a].clone();
+            side_a.push(*a);
+            let mut side_b = neighbours[*b].clone();
+            side_b.push(*b);
+            for &na in &side_a {
+                for &nb in &side_b {
+                    let pair = if na < nb { (na, nb) } else { (nb, na) };
+                    constrained_pairs.insert(pair);
+                }
+            }
+        }
+    }
+    for tack in &topology.tack_pairs {
+        let mut add = |b: usize| {
+            let pair = if tack.a < b { (tack.a, b) } else { (b, tack.a) };
+            constrained_pairs.insert(pair);
+        };
+        match tack.target {
+            TackTargetPair::Point(b) => add(b),
+            TackTargetPair::Line(b0, b1) => {
+                add(b0);
+                add(b1);
+            }
+        }
+    }
+    // Pieces joined by a sewing relation are excluded from self-collision with each other:
+    // they are meant to meet at seams, and the stitch projection owns their relative position.
+    let mut joined_pieces: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for report in &topology.sewing_reports {
+        if let (Some(a), Some(b)) = (
+            topology
+                .pieces
+                .iter()
+                .position(|p| p.piece_id == report.piece_a),
+            topology
+                .pieces
+                .iter()
+                .position(|p| p.piece_id == report.piece_b),
+        ) {
+            joined_pieces.insert(if a < b { (a, b) } else { (b, a) });
+        }
+    }
+    let wind_direction = config.wind_direction.normalize_or_zero();
+    let pressure_active = config.pressure_pa.abs() > 0.0;
+    let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
+    let crease_stiffness = (0.30 + 0.70 * config.bend_stiffness).clamp(0.0, 1.0);
 
     for step in 1..=config.steps {
-        for _ in 0..config.substeps {
+        for substep in 0..config.substeps {
+            let substep_time =
+                (step as f64 - 1.0 + substep as f64 / config.substeps as f64) * config.dt_s;
+            let gust = if config.wind_gust_hz > 0.0 {
+                config.wind_gust_m_s
+                    * (0.5
+                        - 0.5
+                            * (2.0 * std::f64::consts::PI * config.wind_gust_hz * substep_time)
+                                .cos())
+            } else {
+                config.wind_gust_m_s
+            };
+            let wind_speed = config.wind_speed_m_s + gust;
+            let wind_velocity = wind_direction * wind_speed;
+            let normals = if pressure_active {
+                vertex_normals(topology, &positions, config.avatar)
+            } else {
+                Vec::new()
+            };
             for i in 0..n {
                 previous[i] = positions[i];
-                if inv_mass[i] > 0.0 {
-                    velocities[i].y -= config.gravity_m_s2 * dt;
-                    velocities[i] = velocities[i] * drag_factor;
-                    positions[i] += velocities[i] * dt;
+                if inv_mass[i] <= 0.0 {
+                    continue;
                 }
+                velocities[i].y -= config.gravity_m_s2 * dt;
+                if wind_speed > 0.0 && wind_direction.length_sq() > 0.5 {
+                    let relative = wind_velocity - velocities[i];
+                    let relative_len = relative.length();
+                    if relative_len > 1e-9 {
+                        let coefficient = 0.5
+                            * 1.225
+                            * config.wind_drag_coefficient
+                            * particle_area[i]
+                            * relative_len
+                            / masses[i];
+                        velocities[i] += relative * (coefficient * dt);
+                    }
+                }
+                if pressure_active && pressure_particle[i] {
+                    let normal = normals[i];
+                    if normal.length_sq() > 0.25 {
+                        let coefficient = config.pressure_pa * particle_area[i] / masses[i];
+                        velocities[i] += normal * (coefficient * dt);
+                    }
+                }
+                velocities[i] = velocities[i] * drag_factor;
+                positions[i] += velocities[i] * dt;
             }
             body_contact.fill(false);
 
@@ -590,6 +982,18 @@ where
                         config.stretch_stiffness,
                     );
                 }
+                if config.shear_stiffness > 0.0 {
+                    for c in &shear {
+                        project_distance(
+                            &mut positions,
+                            &inv_mass,
+                            c.a,
+                            c.b,
+                            c.rest,
+                            config.shear_stiffness,
+                        );
+                    }
+                }
                 for c in &bend {
                     project_distance(
                         &mut positions,
@@ -600,9 +1004,46 @@ where
                         config.bend_stiffness,
                     );
                 }
+                for c in &crease {
+                    project_distance(
+                        &mut positions,
+                        &inv_mass,
+                        c.a,
+                        c.b,
+                        c.rest,
+                        crease_stiffness,
+                    );
+                }
                 for c in &stitches {
                     project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
                 }
+                project_tacks(&mut positions, &inv_mass, tacks);
+                clamp_ground(&mut positions, config.ground_y_m);
+                if config.avatar {
+                    for i in 0..n {
+                        if project_out_of_body(&body, &mut positions[i]) {
+                            body_contact[i] = true;
+                        }
+                    }
+                    clamp_ground(&mut positions, config.ground_y_m);
+                }
+            }
+
+            self_contacts.clear();
+            if config.self_collision {
+                project_self_collision(
+                    &mut positions,
+                    &inv_mass,
+                    topology,
+                    &neighbours,
+                    &constrained_pairs,
+                    &joined_pieces,
+                    &topology.layer_of_particle,
+                    config.self_collision_margin_mm / 1000.0,
+                    config.thickness_mm / 1000.0,
+                    config.layer_gap_mm / 1000.0,
+                    &mut self_contacts,
+                );
                 clamp_ground(&mut positions, config.ground_y_m);
                 if config.avatar {
                     for i in 0..n {
@@ -632,9 +1073,36 @@ where
                     velocities[i] = Vec3::zero();
                 }
             }
+            // Coulomb-style velocity damping along cloth-cloth contact tangents. Normal
+            // separation in `project_self_collision` stops pass-through; this tangential damping
+            // is what lets an outer layer rest on an inner layer instead of sliding down it.
+            let cloth_friction = config.friction.clamp(0.0, 1.0);
+            if cloth_friction > 0.0 {
+                for &(i, j, normal) in &self_contacts {
+                    let wi = inv_mass[i];
+                    let wj = inv_mass[j];
+                    let total = wi + wj;
+                    if total <= 0.0 {
+                        continue;
+                    }
+                    let relative = velocities[j] - velocities[i];
+                    let vn = relative.dot(normal);
+                    let tangent = relative - normal * vn;
+                    let impulse = tangent * cloth_friction;
+                    velocities[i] += impulse * (wi / total);
+                    velocities[j] -= impulse * (wj / total);
+                }
+            }
         }
         if frame_stride > 0 && (step % frame_stride == 0 || step == config.steps) {
-            emit_frame(&mut on_frame, step, config.dt_s, &positions);
+            emit_frame(
+                &mut on_frame,
+                &mut captured_frames,
+                frame_stride,
+                step,
+                config.dt_s,
+                &positions,
+            );
         }
     }
 
@@ -642,10 +1110,11 @@ where
         topology,
         config,
         &positions,
-        &previous,
         &velocities,
         &masses,
         &stretch,
+        &shear,
+        &crease,
         initial_mean_y,
     );
 
@@ -680,6 +1149,8 @@ where
         summary,
         positions_m: positions.clone(),
         triangles,
+        pattern_positions_mm: topology.pattern_positions_mm.clone(),
+        frames: captured_frames,
     };
     result.validate()?;
     Ok((result, positions))
@@ -693,16 +1164,235 @@ fn clamp_ground(positions: &mut [Vec3], ground_y: f64) {
     }
 }
 
+fn vertex_normals(topology: &ClothTopology, positions: &[Vec3], avatar: bool) -> Vec<Vec3> {
+    let mut normals = vec![Vec3::zero(); positions.len()];
+    for triangle in &topology.triangles {
+        let [a, b, c] = *triangle;
+        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
+            continue;
+        }
+        let normal = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    for normal in &mut normals {
+        *normal = normal.normalize_or_zero();
+    }
+    if avatar {
+        // On the avatar, positive pressure must push away from the torso axis.
+        for (normal, position) in normals.iter_mut().zip(positions) {
+            let radial = Vec3::new(position.x, 0.0, position.z);
+            if normal.dot(radial) < 0.0 {
+                *normal = -*normal;
+            }
+        }
+    } else {
+        // Flat layouts: positive pressure pushes toward +Y (up), negative toward -Y.
+        for piece in &topology.pieces {
+            let range = piece.particle_range.clone();
+            let average_y: f64 = normals[range.clone()].iter().map(|n| n.y).sum();
+            if average_y < 0.0 {
+                for normal in &mut normals[range] {
+                    *normal = -*normal;
+                }
+            }
+        }
+    }
+    normals
+}
+
+fn project_tacks(positions: &mut [Vec3], inv_mass: &[f64], tacks: &[crate::mesh::TackPair]) {
+    for tack in tacks {
+        let a = tack.a;
+        if a >= positions.len() || inv_mass[a] <= 0.0 {
+            continue;
+        }
+        match tack.target {
+            TackTargetPair::Point(b) => {
+                if b >= positions.len() {
+                    continue;
+                }
+                project_distance(positions, inv_mass, a, b, 0.0, 1.0);
+            }
+            TackTargetPair::Line(b0, b1) => {
+                if b0 >= positions.len() || b1 >= positions.len() {
+                    continue;
+                }
+                let closest = closest_point_on_segment(positions[a], positions[b0], positions[b1]);
+                positions[a] += closest - positions[a];
+            }
+        }
+    }
+}
+
+fn closest_point_on_segment(point: Vec3, a: Vec3, b: Vec3) -> Vec3 {
+    let ab = b - a;
+    let denom = ab.length_sq();
+    if denom <= 1e-15 {
+        return a;
+    }
+    let t = ((point - a).dot(ab) / denom).clamp(0.0, 1.0);
+    a + ab * t
+}
+
+/// A small deterministic hasher for integer grid keys (FNV-1a).
+#[derive(Default)]
+struct GridHasher(u64);
+impl std::hash::Hasher for GridHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let mut hash = if self.0 == 0 {
+            0xcbf29ce484222325
+        } else {
+            self.0
+        };
+        for &byte in bytes {
+            hash ^= byte as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        self.0 = hash;
+    }
+}
+type GridMap<V> = HashMap<(i32, i32, i32), V, std::hash::BuildHasherDefault<GridHasher>>;
+
+fn grid_cell(p: Vec3, cell_size: f64) -> (i32, i32, i32) {
+    (
+        (p.x / cell_size).floor() as i32,
+        (p.y / cell_size).floor() as i32,
+        (p.z / cell_size).floor() as i32,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_self_collision(
+    positions: &mut [Vec3],
+    inv_mass: &[f64],
+    topology: &ClothTopology,
+    neighbours: &[Vec<usize>],
+    constrained_pairs: &BTreeSet<(usize, usize)>,
+    joined_pieces: &BTreeSet<(usize, usize)>,
+    layers: &[i32],
+    margin_m: f64,
+    thickness_m: f64,
+    layer_gap_m: f64,
+    contacts: &mut Vec<(usize, usize, Vec3)>,
+) {
+    let n = positions.len();
+    if n < 2 {
+        return;
+    }
+    let (min_layer, max_layer) = layers
+        .iter()
+        .fold((i32::MAX, i32::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
+    let max_diff = ((max_layer - min_layer) as f64).min(8.0);
+    let mut cell_size = margin_m + thickness_m + layer_gap_m * max_diff;
+    if cell_size <= 1e-9 {
+        cell_size = 1e-3;
+    }
+    let mut grid: GridMap<Vec<u32>> = GridMap::default();
+    for (index, position) in positions.iter().enumerate() {
+        grid.entry(grid_cell(*position, cell_size))
+            .or_default()
+            .push(index as u32);
+    }
+    let piece_of = &topology.piece_of_particle;
+    for i in 0..n {
+        let movable_i = inv_mass[i] > 0.0;
+        let (cx, cy, cz) = grid_cell(positions[i], cell_size);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) else {
+                        continue;
+                    };
+                    for &j_u32 in bucket {
+                        let j = j_u32 as usize;
+                        if j <= i || j >= n {
+                            continue;
+                        }
+                        if !movable_i && inv_mass[j] <= 0.0 {
+                            continue;
+                        }
+                        if piece_of[i] == piece_of[j] && neighbours[i].binary_search(&j).is_ok() {
+                            continue;
+                        }
+                        if piece_of[i] != piece_of[j] {
+                            let (pa, pb) = if piece_of[i] < piece_of[j] {
+                                (piece_of[i], piece_of[j])
+                            } else {
+                                (piece_of[j], piece_of[i])
+                            };
+                            if joined_pieces.contains(&(pa, pb)) {
+                                continue;
+                            }
+                        }
+                        let pair = if i < j { (i, j) } else { (j, i) };
+                        if constrained_pairs.contains(&pair) {
+                            continue;
+                        }
+                        let layer_diff = (layers[i] - layers[j]).abs().min(8);
+                        let target = margin_m + thickness_m + layer_gap_m * layer_diff as f64;
+                        let delta = positions[i] - positions[j];
+                        let dist = delta.length();
+                        if dist >= target {
+                            continue;
+                        }
+                        let direction = if dist > 1e-12 {
+                            delta * (1.0 / dist)
+                        } else if layers[i] > layers[j] {
+                            Vec3::new(0.0, 1.0, 0.0)
+                        } else if layers[i] < layers[j] {
+                            Vec3::new(0.0, -1.0, 0.0)
+                        } else {
+                            Vec3::new(0.0, 1.0, 0.0)
+                        };
+                        let overlap = target - dist;
+                        let (fi, fj) = if layers[i] == layers[j] {
+                            let total = inv_mass[i] + inv_mass[j];
+                            if total <= 0.0 {
+                                continue;
+                            }
+                            (inv_mass[i] / total, inv_mass[j] / total)
+                        } else if inv_mass[i] <= 0.0 {
+                            (0.0, 1.0)
+                        } else if inv_mass[j] <= 0.0 {
+                            (1.0, 0.0)
+                        } else if layers[i] > layers[j] {
+                            // The outer (higher) layer moves less so it stays on top.
+                            (0.15, 0.85)
+                        } else {
+                            (0.85, 0.15)
+                        };
+                        positions[i] += direction * (overlap * fi);
+                        positions[j] -= direction * (overlap * fj);
+                        contacts.push((i, j, direction));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Initial layout used when [`SimConfig::avatar`] is true.
 ///
-/// Pieces named `front` and `back` (or all non-sleeve pieces when those ids are absent) are
-/// wrapped around a vertical elliptical torso. Pieces named `sleeve_left` and `sleeve_right`
-/// are wrapped around the upper arms. The mapping is deterministic and depends only on piece
-/// ids and particle pattern coordinates.
-fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
+/// Body pieces are wrapped around the torso ellipse from the avatar preset; sleeves wrap around
+/// the upper arms of the chosen pose. Pleat offsets in pattern X become radial flutes around the
+/// torso, and each layer is offset outward so outer layers start above inner layers. Pleat and
+/// dart lifts become radial flutes and darts so folds start open on the body, too.
+fn avatar_wrap_positions(
+    topology: &ClothTopology,
+    config: &SimConfig,
+    layer_spacing: f64,
+    min_layer: i32,
+) -> Result<Vec<Vec3>> {
     let n = topology.pattern_positions_mm.len();
     let mut out = vec![Vec3::zero(); n];
     let is_sleeve = |id: &str| id == "sleeve_left" || id == "sleeve_right";
+    let spec = AvatarSpec::resolve(config.body_size, config.body_pose);
+    let scale = spec.scale;
 
     let mut body_bounds: Option<(f64, f64, f64, f64)> = None;
     for piece in &topology.pieces {
@@ -725,12 +1415,14 @@ fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
         ));
     }
 
-    let y_top = 1.46;
-    let torso_rx = 0.19;
-    let torso_rz = 0.13;
+    let torso_rx = spec.torso_rx;
+    let torso_rz = spec.torso_rz;
+    let y_top = spec.y_top;
     let two_pi = std::f64::consts::PI * 2.0;
     for piece in &topology.pieces {
         let range = piece.particle_range.clone();
+        let radial_offset =
+            (topology.layer_of_particle[range.start] - min_layer) as f64 * layer_spacing;
         if is_sleeve(&piece.piece_id) {
             let side = if piece.piece_id == "sleeve_left" {
                 -1.0
@@ -754,11 +1446,16 @@ fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
                     piece.piece_id
                 )));
             }
-            let shoulder = Vec3::new(side * 0.205, 1.39, 0.0);
-            let elbow = Vec3::new(side * 0.27, 1.11, 0.0);
+            let shoulder = Vec3::new(side * spec.shoulder.x, spec.shoulder.y, 0.0);
+            let elbow = Vec3::new(side * spec.elbow.x, spec.elbow.y, 0.0);
             let axis = (elbow - shoulder).normalize_or_zero();
             let side_vec = Vec3::new(side, 0.0, 0.0);
-            let u = (side_vec - axis * side_vec.dot(axis)).normalize_or_zero();
+            let mut u = side_vec - axis * side_vec.dot(axis);
+            if u.length_sq() < 1e-6 {
+                let up = Vec3::up();
+                u = up - axis * up.dot(axis);
+            }
+            let u = u.normalize_or_zero();
             let mut v = axis.cross(u).normalize_or_zero();
             if v.z < 0.0 {
                 v = -v;
@@ -770,33 +1467,31 @@ fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
                 let down = ((y1 - p.y) / 1000.0).clamp(0.0, sleeve_length);
                 let t = (down / sleeve_length).clamp(0.0, 1.0);
 
-                // Sleeve cap edge (down = 0): a loop around the wrapped armhole opening. The
-                // front half runs from the underarm to the shoulder top, the back half returns
-                // from the shoulder top to the underarm. Sewing pairs match this loop, so the
-                // sleeve starts almost sewn onto the body armhole.
+                // Sleeve cap edge: a loop around the wrapped armhole opening. The front half runs
+                // from the underarm to the shoulder top, the back half returns to the underarm.
                 let cap = if fx <= 0.5 {
                     let s = fx / 0.5;
                     let angle = std::f64::consts::PI * s;
                     Vec3::new(
-                        side * (0.19 - 0.012 * s),
-                        1.198 + 0.234 * s,
-                        0.046 * angle.sin(),
+                        side * (0.19 - 0.012 * s) * scale,
+                        shoulder.y + (-0.192 + 0.234 * s) * scale,
+                        0.046 * scale * angle.sin(),
                     )
                 } else {
                     let s = (fx - 0.5) / 0.5;
                     let angle = std::f64::consts::PI * s;
                     Vec3::new(
-                        side * (0.182 + 0.008 * s),
-                        1.432 - 0.234 * s,
-                        -0.052 * angle.sin(),
+                        side * (0.182 + 0.008 * s) * scale,
+                        shoulder.y + (0.042 - 0.234 * s) * scale,
+                        -0.052 * scale * angle.sin(),
                     )
                 };
 
                 // Sleeve hem end: a ring around the upper arm, slightly flared.
                 let theta = std::f64::consts::PI + two_pi * fx;
                 let radial = u * theta.cos() - v * theta.sin();
-                let along = 0.02 + down;
-                let radius = 0.058 + 0.014 * t;
+                let along = 0.02 * scale + down;
+                let radius = (0.058 + 0.014 * t) * scale + radial_offset;
                 let ring = shoulder + axis * along + radial * radius;
 
                 out[i] = cap * (1.0 - t) + ring * t;
@@ -804,10 +1499,15 @@ fn avatar_wrap_positions(topology: &ClothTopology) -> Result<Vec<Vec3>> {
         } else {
             for i in range {
                 let p = topology.pattern_positions_mm[i];
-                let fx = ((p.x - body_x0) / (body_x1 - body_x0)).clamp(0.0, 1.0);
+                let offset = topology.pleat_offsets_mm[i];
+                let fold_lift = topology.pleat_lifts_mm[i] / 1000.0;
+                let fx = ((p.x + offset.x - body_x0) / (body_x1 - body_x0)).clamp(0.0, 1.0);
                 let theta = two_pi * fx - std::f64::consts::FRAC_PI_2;
-                let y = y_top - (body_y1 - p.y) / 1000.0;
-                out[i] = Vec3::new(torso_rx * theta.sin(), y, torso_rz * theta.cos());
+                let y = y_top - (body_y1 - (p.y + offset.y)) / 1000.0;
+                let base = Vec3::new(torso_rx * theta.sin(), y, torso_rz * theta.cos());
+                let outward = Vec3::new(theta.sin() / torso_rx, 0.0, theta.cos() / torso_rz)
+                    .normalize_or_zero();
+                out[i] = base + outward * (radial_offset + fold_lift);
             }
         }
     }
@@ -819,10 +1519,11 @@ fn summarize(
     topology: &ClothTopology,
     config: &SimConfig,
     positions: &[Vec3],
-    _previous: &[Vec3],
     velocities: &[Vec3],
     masses: &[f64],
     stretch: &[DistanceConstraint],
+    shear: &[DistanceConstraint],
+    crease: &[DistanceConstraint],
     initial_mean_y: f64,
 ) -> SimulationSummary {
     let n = positions.len();
@@ -910,6 +1611,15 @@ fn summarize(
         stitch_gap_mean_mm: stitch_mean,
         max_speed_m_s: max_speed,
         kinetic_energy_j: kinetic_energy,
+        shear_constraint_count: shear.len(),
+        fold_constraint_count: crease.len(),
+        tack_constraint_count: topology.tack_pairs.len(),
+        fabric: config.fabric,
+        self_collision: config.self_collision,
+        body_size: config.body_size,
+        body_pose: config.body_pose,
+        pressure_pa: config.pressure_pa,
+        wind_speed_m_s: config.wind_speed_m_s,
     }
 }
 
@@ -1187,5 +1897,456 @@ mod tests {
             max_difference > 1e-4,
             "bend stiffness had no measurable effect ({max_difference} m)"
         );
+    }
+
+    fn nearest_particle(result: &SimulationResult, piece_id: &str, pattern_point: Vec2) -> usize {
+        let piece = result
+            .pieces
+            .iter()
+            .find(|p| p.id == piece_id)
+            .unwrap_or_else(|| panic!("missing piece {piece_id}"));
+        let mut best = piece.particle_range[0];
+        let mut best_dist = f64::INFINITY;
+        for (i, point) in result
+            .pattern_positions_mm
+            .iter()
+            .enumerate()
+            .take(piece.particle_range[1])
+            .skip(piece.particle_range[0])
+        {
+            let d = point.distance(pattern_point);
+            if d < best_dist {
+                best_dist = d;
+                best = i;
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn fabric_presets_parameterize_material_and_affect_simulation() {
+        for kind in crate::fabric::FabricKind::ALL {
+            let config = SimConfig::with_fabric(kind);
+            config.validate().unwrap();
+            assert_eq!(config.fabric, kind);
+            let params = kind.params();
+            assert_eq!(config.areal_density_g_m2, params.density_g_m2);
+            assert_eq!(config.stretch_stiffness, params.stretch_stiffness);
+            assert_eq!(config.bend_stiffness, params.bend_stiffness);
+            assert_eq!(config.shear_stiffness, params.shear_stiffness);
+            assert_eq!(config.friction, params.friction);
+            assert_eq!(config.thickness_mm, params.thickness_mm);
+        }
+        assert!(
+            crate::fabric::FabricKind::Silk.params().density_g_m2
+                < crate::fabric::FabricKind::Denim.params().density_g_m2
+        );
+        assert!(
+            crate::fabric::FabricKind::Denim.params().bend_stiffness
+                > crate::fabric::FabricKind::Silk.params().bend_stiffness
+        );
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let base = SimConfig {
+            steps: 40,
+            spacing_mm: 60.0,
+            ..SimConfig::default()
+        };
+        let mut silk_config = base.clone();
+        silk_config.apply_fabric(crate::fabric::FabricKind::Silk);
+        let silk = simulate(&pattern, &silk_config).unwrap();
+        let mut denim_config = base;
+        denim_config.apply_fabric(crate::fabric::FabricKind::Denim);
+        let denim = simulate(&pattern, &denim_config).unwrap();
+        assert_eq!(silk.summary.fabric, crate::fabric::FabricKind::Silk);
+        assert_eq!(denim.summary.fabric, crate::fabric::FabricKind::Denim);
+        let max_difference = silk
+            .positions_m
+            .iter()
+            .zip(&denim.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(max_difference > 1e-4, "fabric presets had no effect");
+    }
+
+    #[test]
+    fn wind_and_gust_push_cloth_in_the_wind_direction() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let base = SimConfig {
+            steps: 80,
+            spacing_mm: 60.0,
+            ..SimConfig::default()
+        };
+        let calm = simulate(&pattern, &base).unwrap();
+        let windy = simulate(
+            &pattern,
+            &SimConfig {
+                wind_speed_m_s: 8.0,
+                wind_direction: Vec3::new(1.0, 0.0, 0.0),
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let mean_x = |r: &SimulationResult| {
+            r.positions_m.iter().map(|p| p.x).sum::<f64>() / r.positions_m.len() as f64
+        };
+        assert!(
+            mean_x(&windy) > mean_x(&calm) + 0.05,
+            "wind did not move cloth in +X: calm {} windy {}",
+            mean_x(&calm),
+            mean_x(&windy)
+        );
+        let gusty = simulate(
+            &pattern,
+            &SimConfig {
+                wind_speed_m_s: 4.0,
+                wind_direction: Vec3::new(1.0, 0.0, 0.0),
+                wind_gust_m_s: 12.0,
+                wind_gust_hz: 1.5,
+                ..base
+            },
+        )
+        .unwrap();
+        let diff = windy
+            .positions_m
+            .iter()
+            .zip(&gusty.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(diff > 1e-3, "gust had no effect ({diff} m)");
+        assert_eq!(gusty.summary.wind_speed_m_s, 4.0);
+    }
+
+    #[test]
+    fn pressure_inflates_and_deflates_cloth_along_normals() {
+        let pattern = create_pattern(TemplateKind::Drape, None);
+        let base = SimConfig {
+            steps: 40,
+            spacing_mm: 50.0,
+            gravity_m_s2: 0.0,
+            ..SimConfig::default()
+        };
+        let neutral = simulate(&pattern, &base).unwrap();
+        let front_range = {
+            let piece = neutral.pieces.iter().find(|p| p.id == "front").unwrap();
+            piece.particle_range[0]..piece.particle_range[1]
+        };
+        let mean_y = |r: &SimulationResult, range: std::ops::Range<usize>| {
+            r.positions_m[range.clone()]
+                .iter()
+                .map(|p| p.y)
+                .sum::<f64>()
+                / range.len() as f64
+        };
+        let inflate = simulate(
+            &pattern,
+            &SimConfig {
+                pressure_pa: 30.0,
+                pressure_pieces: vec!["front".to_owned()],
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let deflate = simulate(
+            &pattern,
+            &SimConfig {
+                pressure_pa: -30.0,
+                pressure_pieces: vec!["front".to_owned()],
+                ..base
+            },
+        )
+        .unwrap();
+        let neutral_y = mean_y(&neutral, front_range.clone());
+        let inflate_y = mean_y(&inflate, front_range.clone());
+        let deflate_y = mean_y(&deflate, front_range.clone());
+        assert!(
+            inflate_y > neutral_y + 0.002,
+            "positive pressure did not inflate: neutral {neutral_y:.4} inflate {inflate_y:.4}"
+        );
+        assert!(
+            deflate_y < neutral_y - 0.002,
+            "negative pressure did not deflate: neutral {neutral_y:.4} deflate {deflate_y:.4}"
+        );
+        assert_eq!(inflate.summary.pressure_pa, 30.0);
+    }
+
+    #[test]
+    fn layers_and_self_collision_keep_pieces_separated() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        pattern.pins.clear();
+        let mut upper = pattern.pieces[0].clone();
+        upper.id = "upper".to_owned();
+        upper.name = "Upper".to_owned();
+        upper.layer = 1;
+        pattern.pieces.push(upper);
+        let config = SimConfig {
+            steps: 60,
+            spacing_mm: 50.0,
+            iterations: 10,
+            ..SimConfig::default()
+        };
+        let with = simulate(&pattern, &config).unwrap();
+        let without = simulate(
+            &pattern,
+            &SimConfig {
+                self_collision: false,
+                ..config.clone()
+            },
+        )
+        .unwrap();
+        let lower_range = 0..with.pieces[0].particle_range[1];
+        let upper_range = with.pieces[1].particle_range[0]..with.pieces[1].particle_range[1];
+        let min_gap = |r: &SimulationResult| {
+            let mut gap = f64::INFINITY;
+            for i in lower_range.clone() {
+                let p = r.positions_m[i];
+                for j in upper_range.clone() {
+                    let q = r.positions_m[j];
+                    if (p.x - q.x).abs() < 1e-6 && (p.z - q.z).abs() < 1e-6 {
+                        gap = gap.min(q.y - p.y);
+                    }
+                }
+            }
+            gap
+        };
+        let gap_with = min_gap(&with);
+        let gap_without = min_gap(&without);
+        assert!(
+            gap_with > 0.002,
+            "layers overlapped with self-collision: gap {gap_with}"
+        );
+        assert!(
+            gap_without.abs() < 0.001,
+            "layers did not overlap without self-collision: gap {gap_without}"
+        );
+        let mean_layer_y = |r: &SimulationResult, range: std::ops::Range<usize>| {
+            r.positions_m[range].iter().map(|p| p.y).sum::<f64>()
+        };
+        assert!(mean_layer_y(&with, lower_range) < mean_layer_y(&with, upper_range));
+        assert!(with.summary.self_collision);
+    }
+
+    #[test]
+    fn pleats_darts_and_internal_lines_drive_the_solver() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let base = SimConfig {
+            steps: 30,
+            spacing_mm: 50.0,
+            ..SimConfig::default()
+        };
+        let plain = simulate(&pattern, &base).unwrap();
+        assert_eq!(plain.summary.fold_constraint_count, 0);
+        assert!(plain.summary.shear_constraint_count > 0);
+
+        let mut pleated = pattern.clone();
+        crate::edit::add_pleat(
+            &mut pleated,
+            crate::pattern::Pleat {
+                id: "pleat-1".to_owned(),
+                name: "Test pleat".to_owned(),
+                piece: "panel".to_owned(),
+                start: Vec2::new(0.0, 80.0),
+                end: Vec2::new(0.0, 320.0),
+                width_mm: 80.0,
+                depth_mm: 20.0,
+            },
+        )
+        .unwrap();
+        let pleat_result = simulate(&pleated, &base).unwrap();
+        assert!(pleat_result.summary.fold_constraint_count > 0);
+        let max_difference = plain
+            .positions_m
+            .iter()
+            .zip(&pleat_result.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_difference > 1e-3,
+            "pleat had no effect ({max_difference} m)"
+        );
+
+        let mut dart = pattern.clone();
+        crate::edit::add_internal_line(
+            &mut dart,
+            "panel",
+            "dart-1",
+            "Dart",
+            crate::pattern::InternalLineKind::Dart,
+            Vec2::new(0.0, 80.0),
+            Vec2::new(0.0, 320.0),
+        )
+        .unwrap();
+        let dart_result = simulate(&dart, &base).unwrap();
+        assert!(dart_result.summary.fold_constraint_count > 0);
+        let max_difference = plain
+            .positions_m
+            .iter()
+            .zip(&dart_result.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_difference > 1e-4,
+            "dart had no effect ({max_difference} m)"
+        );
+
+        let mut line = pattern.clone();
+        crate::edit::add_internal_line(
+            &mut line,
+            "panel",
+            "guide-1",
+            "Guide",
+            crate::pattern::InternalLineKind::Guide,
+            Vec2::new(-100.0, 60.0),
+            Vec2::new(100.0, 340.0),
+        )
+        .unwrap();
+        let line_result = simulate(&line, &base).unwrap();
+        assert!(line_result.summary.fold_constraint_count > 0);
+    }
+
+    #[test]
+    fn tacks_pin_layered_pieces_and_layered_outfit_simulates() {
+        let pattern = create_pattern(TemplateKind::Layered, None);
+        let config = SimConfig {
+            avatar: true,
+            steps: 30,
+            iterations: 8,
+            spacing_mm: 60.0,
+            ..SimConfig::default()
+        };
+        let result = simulate(&pattern, &config).unwrap();
+        let summary = &result.summary;
+        assert_eq!(result.pieces.len(), 8);
+        assert!(summary.particle_count > 400);
+        assert_eq!(summary.tack_constraint_count, 4);
+        assert!(summary.fold_constraint_count > 0);
+        assert_eq!(pattern.pleats.len(), 6);
+        assert_eq!(summary.body_size, crate::avatar::BodySize::Medium);
+        result.validate().unwrap();
+        // The skirt front waist tack must sit on the shirt front waist target line.
+        let a = nearest_particle(&result, "skirt_front", Vec2::new(-240.0, 450.0));
+        let target_start = nearest_particle(&result, "shirt_front", Vec2::new(-420.0, 430.0));
+        let target_end = nearest_particle(&result, "shirt_front", Vec2::new(-60.0, 430.0));
+        let point = result.positions_m[a];
+        let s = result.positions_m[target_start];
+        let e = result.positions_m[target_end];
+        let ab = e - s;
+        let t = ((point - s).dot(ab) / ab.length_sq().max(1e-12)).clamp(0.0, 1.0);
+        let distance = point.distance(s + ab * t);
+        assert!(
+            distance < 0.005,
+            "tack point is {:.1} mm from its target line",
+            distance * 1000.0
+        );
+    }
+
+    #[test]
+    fn avatar_sizes_and_poses_change_wrap_and_work_with_the_solver() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let base = SimConfig {
+            avatar: true,
+            steps: 40,
+            iterations: 8,
+            spacing_mm: 60.0,
+            ..SimConfig::default()
+        };
+        let a_pose = simulate(&pattern, &base).unwrap();
+        assert_eq!(a_pose.summary.body_pose, crate::avatar::BodyPose::APose);
+        for pose in [
+            crate::avatar::BodyPose::TPose,
+            crate::avatar::BodyPose::ArmsDown,
+            crate::avatar::BodyPose::Sitting,
+        ] {
+            let posed = simulate(
+                &pattern,
+                &SimConfig {
+                    body_pose: pose,
+                    ..base.clone()
+                },
+            )
+            .unwrap();
+            assert_eq!(posed.summary.body_pose, pose);
+            assert!(posed.summary.bounds_min_m.y.is_finite());
+            assert!(posed.positions_m.iter().all(|p| p.is_finite()));
+        }
+        let t_pose = simulate(
+            &pattern,
+            &SimConfig {
+                body_pose: crate::avatar::BodyPose::TPose,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let width = |r: &SimulationResult| r.summary.bounds_max_m.x - r.summary.bounds_min_m.x;
+        assert!(
+            width(&t_pose) > width(&a_pose) * 0.9,
+            "T-pose sleeves did not extend: A {:.3} T {:.3}",
+            width(&a_pose),
+            width(&t_pose)
+        );
+        for size in [
+            crate::avatar::BodySize::Small,
+            crate::avatar::BodySize::Large,
+        ] {
+            let sized = simulate(
+                &pattern,
+                &SimConfig {
+                    body_size: size,
+                    ..base.clone()
+                },
+            )
+            .unwrap();
+            assert_eq!(sized.summary.body_size, size);
+            assert!(sized.positions_m.iter().all(|p| p.is_finite()));
+            let body_width = sized.summary.bounds_max_m.x - sized.summary.bounds_min_m.x;
+            assert!(body_width > 0.3);
+        }
+    }
+
+    #[test]
+    fn frames_and_pattern_positions_are_recorded_without_changing_final_pose() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let config = fast_drape_config(20);
+        let plain = simulate(&pattern, &config).unwrap();
+        let framed = simulate_with_frames(&pattern, &config, 5, |_| {}).unwrap();
+        assert_eq!(plain.positions_m, framed.positions_m);
+        assert!(plain.frames.is_empty());
+        assert!(!framed.frames.is_empty());
+        assert_eq!(framed.frames.first().unwrap().step, 0);
+        assert_eq!(framed.frames.last().unwrap().step, 20);
+        assert_eq!(framed.pattern_positions_mm.len(), framed.positions_m.len());
+        assert_eq!(
+            framed.frames.last().unwrap().positions_m,
+            framed.positions_m
+        );
+    }
+
+    #[test]
+    fn new_config_fields_are_validated() {
+        let base = SimConfig::default();
+        assert!(SimConfig {
+            thickness_mm: 0.0,
+            ..base.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(SimConfig {
+            pressure_pa: f64::NAN,
+            ..base.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(SimConfig {
+            wind_speed_m_s: -1.0,
+            ..base.clone()
+        }
+        .validate()
+        .is_err());
+        assert!(SimConfig {
+            wind_speed_m_s: 5.0,
+            wind_direction: Vec3::zero(),
+            ..base
+        }
+        .validate()
+        .is_err());
     }
 }

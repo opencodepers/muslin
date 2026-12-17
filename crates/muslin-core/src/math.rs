@@ -62,6 +62,16 @@ impl Vec2 {
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
     }
+
+    /// Unit vector in the same direction, or zero when the length is negligible.
+    pub fn normalize_or_zero(self) -> Self {
+        let length = self.length();
+        if length > 1e-12 {
+            self * (1.0 / length)
+        } else {
+            Self::zero()
+        }
+    }
 }
 
 impl Add for Vec2 {

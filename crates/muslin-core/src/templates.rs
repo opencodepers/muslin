@@ -4,12 +4,13 @@ use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
     BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, PinGroup,
-    PinTarget, SeamLine, SeamRef, SegmentGeometry, SewingRelation, SCHEMA_VERSION, UNITS_MM,
+    PinTarget, Pleat, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack, TackTarget,
+    SCHEMA_VERSION, UNITS_MM,
 };
 use std::fmt;
 use std::str::FromStr;
 
-/// Built-in templates available in v0.2.0.
+/// Built-in templates available in v0.3.0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TemplateKind {
     /// Two rectangular panels sewn along a centre seam, with both top edges pinned. The sewn
@@ -21,6 +22,9 @@ pub enum TemplateKind {
     /// join the side seams, shoulder seams, armholes, and sleeve underarm seams. Use it with
     /// avatar placement and body collision (`SimConfig::avatar = true`).
     Tshirt,
+    /// A layered outfit demo: shirt, pleated skirt, pressurised jacket, and collar in four
+    /// layer orders, with side seams, tacks, pleats, and a dart. Built for avatar placement.
+    Layered,
 }
 
 impl TemplateKind {
@@ -30,6 +34,7 @@ impl TemplateKind {
             Self::Drape => "drape",
             Self::Panel => "panel",
             Self::Tshirt => "tshirt",
+            Self::Layered => "layered",
         }
     }
 }
@@ -48,8 +53,9 @@ impl FromStr for TemplateKind {
             "drape" => Ok(Self::Drape),
             "panel" => Ok(Self::Panel),
             "tshirt" | "t-shirt" | "tee" => Ok(Self::Tshirt),
+            "layered" | "layered-outfit" => Ok(Self::Layered),
             other => Err(MuslinError::InvalidPattern(format!(
-                "unknown template '{other}' (expected 'drape', 'panel' or 'tshirt')"
+                "unknown template '{other}' (expected 'drape', 'panel', 'tshirt' or 'layered')"
             ))),
         }
     }
@@ -89,6 +95,7 @@ pub fn rectangle_piece(id: &str, name: &str, x0: f64, y0: f64, x1: f64, y1: f64)
     PatternPiece {
         id: id.to_owned(),
         name: name.to_owned(),
+        layer: 0,
         outline,
         seam_lines: vec![
             seam("bottom", "Bottom edge"),
@@ -144,6 +151,8 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                         },
                     },
                 ],
+                tacks: Vec::new(),
+                pleats: Vec::new(),
             }
         }
         TemplateKind::Panel => {
@@ -161,9 +170,12 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                         seam: "top".to_owned(),
                     },
                 }],
+                tacks: Vec::new(),
+                pleats: Vec::new(),
             }
         }
         TemplateKind::Tshirt => tshirt_pattern(name),
+        TemplateKind::Layered => layered_pattern(name),
     }
 }
 
@@ -301,6 +313,7 @@ fn tshirt_body(id: &str, name: &str, x0: f64, neck_depth: f64) -> PatternPiece {
     PatternPiece {
         id: id.to_owned(),
         name: name.to_owned(),
+        layer: 0,
         outline,
         seam_lines: vec![
             seam_line("side_right", "Right side seam", &["side_right"]),
@@ -354,6 +367,7 @@ fn tshirt_sleeve(id: &str, name: &str, x0: f64, y0: f64) -> PatternPiece {
     PatternPiece {
         id: id.to_owned(),
         name: name.to_owned(),
+        layer: 0,
         outline,
         seam_lines: vec![
             seam_line("underarm_left", "Underarm seam (left)", &["left"]),
@@ -484,6 +498,207 @@ fn tshirt_pattern(name: Option<&str>) -> Pattern {
         // No pins: the T-shirt holds itself on the mannequin through body collision and fabric
         // friction, the same way a real garment rests on shoulders and torso.
         pins: Vec::new(),
+        tacks: Vec::new(),
+        pleats: Vec::new(),
+    }
+}
+
+fn layered_piece(id: &str, name: &str, x0: f64, layer: i32, y0: f64, y1: f64) -> PatternPiece {
+    let mut piece = rectangle_piece(id, name, x0, y0, x0 + 480.0, y1);
+    piece.layer = layer;
+    piece
+}
+
+fn layered_sewing(id: &str, front: &str, back: &str) -> Vec<SewingRelation> {
+    vec![
+        tee_sewing(
+            &format!("{id}-left"),
+            &format!("{id} left side seam"),
+            front,
+            "left",
+            back,
+            "right",
+            true,
+        ),
+        tee_sewing(
+            &format!("{id}-right"),
+            &format!("{id} right side seam"),
+            front,
+            "right",
+            back,
+            "left",
+            true,
+        ),
+    ]
+}
+
+fn scale_piece_y(piece: &mut PatternPiece, anchor_y: f64, factor: f64) {
+    let scale = |point: Vec2| Vec2::new(point.x, anchor_y + (point.y - anchor_y) * factor);
+    let scale_path = |path: &mut BezierPath| {
+        path.start = scale(path.start);
+        for segment in &mut path.segments {
+            segment.geometry = match &segment.geometry {
+                SegmentGeometry::Line { to } => SegmentGeometry::Line { to: scale(*to) },
+                SegmentGeometry::Cubic { c1, c2, to } => SegmentGeometry::Cubic {
+                    c1: scale(*c1),
+                    c2: scale(*c2),
+                    to: scale(*to),
+                },
+            };
+        }
+    };
+    scale_path(&mut piece.outline);
+    for line in &mut piece.internal_lines {
+        scale_path(&mut line.path);
+    }
+}
+
+fn layered_top_sewing(id: &str, front: &str, back: &str) -> Vec<SewingRelation> {
+    vec![
+        tee_sewing(
+            &format!("{id}-left"),
+            &format!("{id} left side seam"),
+            front,
+            "side_left",
+            back,
+            "side_right",
+            true,
+        ),
+        tee_sewing(
+            &format!("{id}-right"),
+            &format!("{id} right side seam"),
+            front,
+            "side_right",
+            back,
+            "side_left",
+            true,
+        ),
+        tee_sewing(
+            &format!("{id}-shoulder-left"),
+            &format!("{id} left shoulder seam"),
+            front,
+            "shoulder_left",
+            back,
+            "shoulder_right",
+            true,
+        ),
+        tee_sewing(
+            &format!("{id}-shoulder-right"),
+            &format!("{id} right shoulder seam"),
+            front,
+            "shoulder_right",
+            back,
+            "shoulder_left",
+            true,
+        ),
+    ]
+}
+
+fn layered_pattern(name: Option<&str>) -> Pattern {
+    // The two top layers use the same sleeveless body block as the T-shirt (shoulders and
+    // armholes), so they hang from the mannequin's shoulders. The jacket block is shortened
+    // toward the shoulder line so the shirt shows below its hem.
+    let mut shirt_front = tshirt_body("shirt_front", "Shirt front", -480.0, 95.0);
+    shirt_front.layer = 0;
+    let mut shirt_back = tshirt_body("shirt_back", "Shirt back", 0.0, 48.0);
+    shirt_back.layer = 0;
+    let mut jacket_front = tshirt_body("jacket_front", "Jacket front", -480.0, 95.0);
+    jacket_front.layer = 2;
+    scale_piece_y(&mut jacket_front, 652.0, 0.78);
+    let mut jacket_back = tshirt_body("jacket_back", "Jacket back", 0.0, 48.0);
+    jacket_back.layer = 2;
+    scale_piece_y(&mut jacket_back, 652.0, 0.78);
+    let skirt_front = layered_piece("skirt_front", "Skirt front", -480.0, 1, -150.0, 460.0);
+    let skirt_back = layered_piece("skirt_back", "Skirt back", 0.0, 1, -150.0, 460.0);
+
+    let collar_front = layered_piece("collar_front", "Collar front", -480.0, 3, 600.0, 650.0);
+    let collar_back = layered_piece("collar_back", "Collar back", 0.0, 3, 600.0, 650.0);
+
+    let mut sewing = Vec::new();
+    sewing.extend(layered_top_sewing("shirt", "shirt_front", "shirt_back"));
+    sewing.extend(layered_sewing("skirt", "skirt_front", "skirt_back"));
+    sewing.extend(layered_top_sewing("jacket", "jacket_front", "jacket_back"));
+    sewing.extend(layered_sewing("collar", "collar_front", "collar_back"));
+
+    let mut pleats = Vec::new();
+    for (side, piece) in [("front", "skirt_front"), ("back", "skirt_back")] {
+        let x0 = if side == "front" { -480.0 } else { 0.0 };
+        for (index, offset) in [90.0, 240.0, 390.0].into_iter().enumerate() {
+            pleats.push(Pleat {
+                id: format!("skirt-{side}-pleat-{}", index + 1),
+                name: format!("Skirt {side} pleat {}", index + 1),
+                piece: piece.to_owned(),
+                start: Vec2::new(x0 + offset, -120.0),
+                end: Vec2::new(x0 + offset, 430.0),
+                width_mm: 64.0,
+                depth_mm: 28.0,
+            });
+        }
+    }
+
+    let tacks = vec![
+        Tack {
+            id: "tack-skirt-front-waist".to_owned(),
+            name: "Skirt front waist tack".to_owned(),
+            piece_a: "skirt_front".to_owned(),
+            at_a: Vec2::new(-240.0, 450.0),
+            target: TackTarget::Line {
+                piece: "shirt_front".to_owned(),
+                start: Vec2::new(-420.0, 430.0),
+                end: Vec2::new(-60.0, 430.0),
+            },
+        },
+        Tack {
+            id: "tack-skirt-back-waist".to_owned(),
+            name: "Skirt back waist tack".to_owned(),
+            piece_a: "skirt_back".to_owned(),
+            at_a: Vec2::new(240.0, 450.0),
+            target: TackTarget::Line {
+                piece: "shirt_back".to_owned(),
+                start: Vec2::new(60.0, 430.0),
+                end: Vec2::new(420.0, 430.0),
+            },
+        },
+        Tack {
+            id: "tack-collar-front".to_owned(),
+            name: "Collar front tack".to_owned(),
+            piece_a: "collar_front".to_owned(),
+            at_a: Vec2::new(-240.0, 610.0),
+            target: TackTarget::Point {
+                piece: "shirt_front".to_owned(),
+                at: Vec2::new(-240.0, 610.0),
+            },
+        },
+        Tack {
+            id: "tack-collar-back".to_owned(),
+            name: "Collar back tack".to_owned(),
+            piece_a: "collar_back".to_owned(),
+            at_a: Vec2::new(240.0, 610.0),
+            target: TackTarget::Point {
+                piece: "shirt_back".to_owned(),
+                at: Vec2::new(240.0, 610.0),
+            },
+        },
+    ];
+
+    Pattern {
+        schema_version: SCHEMA_VERSION,
+        name: name.unwrap_or("Layered outfit").to_owned(),
+        units: UNITS_MM.to_owned(),
+        pieces: vec![
+            shirt_front,
+            shirt_back,
+            skirt_front,
+            skirt_back,
+            jacket_front,
+            jacket_back,
+            collar_front,
+            collar_back,
+        ],
+        sewing,
+        pins: Vec::new(),
+        tacks,
+        pleats,
     }
 }
 
@@ -614,9 +829,26 @@ mod tests {
         assert_eq!(summary.sewing_count, 10);
         assert_eq!(summary.pin_count, 0);
         assert!(summary.internal_line_count >= 6);
+        assert_eq!(summary.tack_count, 0);
+        assert_eq!(summary.pleat_count, 0);
         assert!("tshirt".parse::<TemplateKind>().unwrap() == TemplateKind::Tshirt);
         assert_eq!(pattern.pieces[0].id, "front");
         assert_eq!(pattern.pieces[1].id, "back");
+    }
+
+    #[test]
+    fn layered_template_has_layers_pleats_tacks_and_seams() {
+        let pattern = create_pattern(TemplateKind::Layered, None);
+        pattern.validate().unwrap();
+        let summary = pattern.summary().unwrap();
+        assert_eq!(summary.piece_count, 8);
+        assert_eq!(summary.sewing_count, 12);
+        assert_eq!(summary.pleat_count, 6);
+        assert_eq!(summary.tack_count, 4);
+        assert_eq!(summary.pin_count, 0);
+        let layers: Vec<i32> = pattern.pieces.iter().map(|p| p.layer).collect();
+        assert_eq!(layers, vec![0, 0, 1, 1, 2, 2, 3, 3]);
+        assert!("layered".parse::<TemplateKind>().unwrap() == TemplateKind::Layered);
     }
 
     #[test]

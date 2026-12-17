@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.2.0");
+    assert_eq!(result["serverInfo"]["version"], "0.3.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -140,7 +140,7 @@ fn tools_list_exposes_expected_schemas() {
     );
     assert_eq!(
         by_name("create_pattern")["inputSchema"]["properties"]["template"]["enum"],
-        json!(["drape", "panel", "tshirt"])
+        json!(["drape", "panel", "tshirt", "layered"])
     );
 }
 
@@ -652,5 +652,122 @@ fn edit_piece_tshirt_avatar_and_render_viewport_flow() {
     assert_eq!(state["simulation"]["stale"], true);
     let pattern = ok_tool(&mut server, 16, "get_pattern", json!({}));
     assert_eq!(pattern["pattern"]["pieces"][0]["name"], "Front panel");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v03_layered_physics_edits_and_exports_work() {
+    let dir = temp_dir("v03-mcp");
+    let mut server = McpServer::new();
+    let created = ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "layered", "name": "MCP layered" }),
+    );
+    assert_eq!(created["pattern"]["piece_count"], 8);
+    assert_eq!(created["pattern"]["pleat_count"], 6);
+    assert_eq!(created["pattern"]["tack_count"], 4);
+
+    let simulated = ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true, "steps": 16, "spacing_mm": 65.0, "iterations": 5,
+            "fabric": "wool", "self_collision": true, "layer_gap_mm": 3.0,
+            "wind_speed_m_s": 4.0, "wind_direction": [1.0, 0.0, 0.0],
+            "wind_gust_m_s": 1.0, "pressure_pa": 12.0,
+            "pressure_pieces": ["jacket_front", "jacket_back"],
+            "body_size": "l", "body_pose": "arms_down", "frame_stride": 8
+        }),
+    );
+    assert_eq!(simulated["stale"], false, "{simulated}");
+    assert_eq!(simulated["summary"]["fabric"], "wool");
+    assert_eq!(simulated["summary"]["body_size"], "large");
+    assert_eq!(simulated["summary"]["body_pose"], "arms_down");
+    assert_eq!(simulated["summary"]["pressure_pa"], 12.0);
+    assert!(simulated["frames_captured"].as_u64().unwrap() >= 2);
+
+    let gltf_path = dir.join("cloth.gltf");
+    let glb_path = dir.join("cloth.glb");
+    let retopo_path = dir.join("cloth.retopo.obj");
+    let cache_path = dir.join("cache.json");
+    let frames_dir = dir.join("frames");
+    for (id, format, path) in [
+        (3, "gltf", &gltf_path),
+        (4, "glb", &glb_path),
+        (5, "retopo", &retopo_path),
+        (6, "animation_cache", &cache_path),
+        (7, "obj_frames", &frames_dir),
+    ] {
+        let exported = ok_tool(
+            &mut server,
+            id,
+            "export_mesh",
+            json!({ "path": path.to_string_lossy(), "format": format }),
+        );
+        assert!(
+            exported["bytes"].as_u64().unwrap() > 100,
+            "{format}: {exported}"
+        );
+    }
+    assert_eq!(&fs::read(&glb_path).unwrap()[..4], b"glTF");
+    let gltf: Value = serde_json::from_str(&fs::read_to_string(&gltf_path).unwrap()).unwrap();
+    assert!(gltf["meshes"][0]["primitives"][0]["targets"].is_array());
+    assert!(fs::read_to_string(&retopo_path).unwrap().contains("vt "));
+    assert_eq!(
+        serde_json::from_str::<Value>(&fs::read_to_string(&cache_path).unwrap()).unwrap()["format"],
+        "muslin-animation-cache"
+    );
+    assert!(fs::read_dir(&frames_dir).unwrap().next().is_some());
+
+    let layered_edit = ok_tool(
+        &mut server,
+        8,
+        "edit_piece",
+        json!({ "piece": "collar_front", "action": "set_layer", "layer": 5 }),
+    );
+    assert_eq!(layered_edit["detail"], "set layer to 5");
+    let tack = ok_tool(
+        &mut server,
+        9,
+        "edit_piece",
+        json!({
+            "piece": "skirt_front", "action": "add_tack", "tack_id": "mcp-tack",
+            "point_x": -240.0, "point_y": 300.0, "target_piece": "shirt_front",
+            "target_x": -240.0, "target_y": 300.0
+        }),
+    );
+    assert_eq!(tack["detail"], "added tack 'mcp-tack'");
+    let pleat = ok_tool(
+        &mut server,
+        10,
+        "edit_piece",
+        json!({
+            "piece": "skirt_front", "action": "add_pleat", "pleat_id": "mcp-pleat",
+            "start_x": -240.0, "start_y": 120.0, "end_x": -240.0, "end_y": 360.0,
+            "width_mm": 40.0, "depth_mm": 12.0
+        }),
+    );
+    assert_eq!(pleat["detail"], "added pleat 'mcp-pleat'");
+    let removed = ok_tool(
+        &mut server,
+        11,
+        "edit_piece",
+        json!({ "piece": "collar_back", "action": "remove_piece" }),
+    );
+    assert!(removed["detail"]
+        .as_str()
+        .unwrap()
+        .contains("removed piece"));
+    assert_eq!(removed["pattern"]["piece_count"], 7);
+    let bad = tool_error(
+        &mut server,
+        12,
+        "export_mesh",
+        json!({ "path": dir.join("x.txt").to_string_lossy(), "format": "step" }),
+    );
+    assert!(bad.contains("unknown format"), "{bad}");
     let _ = fs::remove_dir_all(&dir);
 }

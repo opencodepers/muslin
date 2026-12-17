@@ -11,7 +11,8 @@ use std::path::PathBuf;
     name = "muslin",
     version,
     about = "Muslin - open-source 3D clothing design and cloth simulation",
-    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.2.0 adds the muslin-editor desktop app, a wgpu 3D viewport renderer, avatar cloth simulation, pattern editing commands, and an extended MCP server."
+    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.3.0 adds layered cloth physics with self-collision, fabric presets, wind, pressure, tacks, pleats, avatar sizes and poses, glTF/GLB export with baked animation, OBJ frame sequences, retopology, and an animation cache.",
+    after_help = "The Muslin editor (muslin-editor) exposes the same fabrics, wind, pressure, layers, tacks, pleats, and avatar presets, and renders headless screenshots with --screenshot."
 )]
 pub struct Cli {
     /// Subcommand to run.
@@ -27,6 +28,7 @@ impl Cli {
 }
 
 /// Top-level commands.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Create a new pattern file from a built-in template.
@@ -35,7 +37,8 @@ pub enum Command {
     Open(OpenArgs),
     /// Run the cloth solver headlessly and optionally write outputs.
     Simulate(SimulateArgs),
-    /// Export a saved simulation result to Wavefront OBJ.
+    /// Export a saved simulation result to OBJ, retopologised OBJ, glTF, GLB, OBJ frames,
+    /// or an animation cache.
     Export(ExportArgs),
     /// Render a software SVG preview from a saved simulation result.
     Render(RenderArgs),
@@ -46,6 +49,8 @@ pub enum Command {
     AddPiece(AddPieceArgs),
     /// Rename a piece in a pattern file.
     RenamePiece(RenamePieceArgs),
+    /// Delete a piece and remove every sewing relation, pin, tack, and pleat that uses it.
+    RemovePiece(RemovePieceArgs),
     /// Move an outline point (start, segment end, or cubic control point).
     SetPoint(SetPointArgs),
     /// Insert a point on an outline segment at parameter t.
@@ -60,6 +65,20 @@ pub enum Command {
     AddInternalLine(AddInternalLineArgs),
     /// Sew two seam lines together.
     AddSewing(AddSewingArgs),
+    /// Remove a seam line that is not used by sewing relations or pins.
+    RemoveSeam(RemoveSeamArgs),
+    /// Remove an internal line (guide, dart, or grain line) from a piece.
+    RemoveInternalLine(RemoveInternalLineArgs),
+    /// Set the collision layer order of a piece. Higher layers sit outside lower layers.
+    SetLayer(SetLayerArgs),
+    /// Add a tack pinning a point on one piece to a point or line on another.
+    AddTack(AddTackArgs),
+    /// Remove a tack by identifier.
+    RemoveTack(RemoveTackArgs),
+    /// Add a pleat fold line to a piece.
+    AddPleat(AddPleatArgs),
+    /// Remove a pleat by identifier.
+    RemovePleat(RemovePleatArgs),
     /// Run a scripted batch of Muslin commands.
     Batch(BatchArgs),
     /// Start the built-in Model Context Protocol server over stdio.
@@ -76,6 +95,9 @@ pub enum TemplateArg {
     /// Four-piece T-shirt sewn and draped on the avatar mannequin.
     #[value(alias = "t-shirt", alias = "tee")]
     Tshirt,
+    /// Layered four-look outfit with pleated skirt, pressurised jacket, collar, and tacks.
+    #[value(alias = "layered-outfit")]
+    Layered,
 }
 
 impl TemplateArg {
@@ -85,6 +107,7 @@ impl TemplateArg {
             TemplateArg::Drape => "drape",
             TemplateArg::Panel => "panel",
             TemplateArg::Tshirt => "tshirt",
+            TemplateArg::Layered => "layered",
         }
     }
 }
@@ -101,8 +124,97 @@ impl From<TemplateArg> for TemplateKind {
             TemplateArg::Drape => TemplateKind::Drape,
             TemplateArg::Panel => TemplateKind::Panel,
             TemplateArg::Tshirt => TemplateKind::Tshirt,
+            TemplateArg::Layered => TemplateKind::Layered,
         }
     }
+}
+
+/// Fabric preset accepted by `muslin simulate --fabric`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FabricArg {
+    CottonPoplin,
+    Denim,
+    Silk,
+    KnitJersey,
+    Wool,
+    Leather,
+    Organza,
+    Neoprene,
+}
+
+impl From<FabricArg> for muslin_core::FabricKind {
+    fn from(value: FabricArg) -> Self {
+        match value {
+            FabricArg::CottonPoplin => muslin_core::FabricKind::CottonPoplin,
+            FabricArg::Denim => muslin_core::FabricKind::Denim,
+            FabricArg::Silk => muslin_core::FabricKind::Silk,
+            FabricArg::KnitJersey => muslin_core::FabricKind::KnitJersey,
+            FabricArg::Wool => muslin_core::FabricKind::Wool,
+            FabricArg::Leather => muslin_core::FabricKind::Leather,
+            FabricArg::Organza => muslin_core::FabricKind::Organza,
+            FabricArg::Neoprene => muslin_core::FabricKind::Neoprene,
+        }
+    }
+}
+
+/// Avatar body size accepted by `muslin simulate --body-size`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BodySizeArg {
+    S,
+    M,
+    L,
+}
+
+impl From<BodySizeArg> for muslin_core::BodySize {
+    fn from(value: BodySizeArg) -> Self {
+        match value {
+            BodySizeArg::S => muslin_core::BodySize::Small,
+            BodySizeArg::M => muslin_core::BodySize::Medium,
+            BodySizeArg::L => muslin_core::BodySize::Large,
+        }
+    }
+}
+
+/// Avatar pose accepted by `muslin simulate --body-pose`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BodyPoseArg {
+    #[value(alias = "a_pose", alias = "apose")]
+    APose,
+    #[value(alias = "t_pose", alias = "tpose")]
+    TPose,
+    #[value(alias = "arms_down", alias = "armsdown")]
+    ArmsDown,
+    Sitting,
+}
+
+impl From<BodyPoseArg> for muslin_core::BodyPose {
+    fn from(value: BodyPoseArg) -> Self {
+        match value {
+            BodyPoseArg::APose => muslin_core::BodyPose::APose,
+            BodyPoseArg::TPose => muslin_core::BodyPose::TPose,
+            BodyPoseArg::ArmsDown => muslin_core::BodyPose::ArmsDown,
+            BodyPoseArg::Sitting => muslin_core::BodyPose::Sitting,
+        }
+    }
+}
+
+fn parse_vec3(value: &str) -> std::result::Result<muslin_core::Vec3, String> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 3 {
+        return Err("expected three comma-separated numbers: x,y,z".to_owned());
+    }
+    let parse = |part: &str, axis: &str| {
+        part.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("invalid {axis} component '{part}'"))
+    };
+    Ok(muslin_core::Vec3::new(
+        parse(parts[0], "x")?,
+        parse(parts[1], "y")?,
+        parse(parts[2], "z")?,
+    ))
 }
 
 /// Arguments for `muslin new`.
@@ -160,6 +272,51 @@ pub struct SimulateArgs {
     /// Wrap the garment around the avatar mannequin and collide it with the body.
     #[arg(long)]
     pub avatar: bool,
+    /// Fabric preset that sets density, thickness, stretch, bend, shear, friction, and drag.
+    #[arg(long, value_enum)]
+    pub fabric: Option<FabricArg>,
+    /// Cloth thickness in millimetres (overrides the fabric preset).
+    #[arg(long)]
+    pub thickness: Option<f64>,
+    /// Shear projection stiffness on bias edges, 0..=1 (overrides the fabric preset).
+    #[arg(long)]
+    pub shear_stiffness: Option<f64>,
+    /// Disable spatial-hash cloth self-collision.
+    #[arg(long)]
+    pub no_self_collision: bool,
+    /// Self-collision separation margin in millimetres.
+    #[arg(long)]
+    pub self_collision_margin: Option<f64>,
+    /// Extra separation per layer difference in millimetres.
+    #[arg(long)]
+    pub layer_gap: Option<f64>,
+    /// Constant wind speed in metres per second.
+    #[arg(long)]
+    pub wind_speed: Option<f64>,
+    /// Wind direction as x,y,z (normalised by the solver).
+    #[arg(long, value_parser = parse_vec3, allow_hyphen_values = true)]
+    pub wind_direction: Option<muslin_core::Vec3>,
+    /// Peak gust speed added to constant wind, in metres per second.
+    #[arg(long)]
+    pub wind_gust: Option<f64>,
+    /// Gust frequency in hertz.
+    #[arg(long)]
+    pub wind_gust_hz: Option<f64>,
+    /// Pressure in pascals along cloth normals; positive inflates, negative deflates.
+    #[arg(long)]
+    pub pressure: Option<f64>,
+    /// Comma-separated piece identifiers affected by pressure (default: all).
+    #[arg(long, value_delimiter = ',')]
+    pub pressure_pieces: Vec<String>,
+    /// Avatar body size preset.
+    #[arg(long, value_enum, default_value = "m")]
+    pub body_size: BodySizeArg,
+    /// Avatar pose preset.
+    #[arg(long, value_enum, default_value = "a-pose")]
+    pub body_pose: BodyPoseArg,
+    /// Capture a frame every N steps (0 disables frame capture; 1 captures every step).
+    #[arg(long, default_value_t = 0)]
+    pub frames: usize,
     /// Save the full SimulationResult JSON for later export or render.
     #[arg(long)]
     pub save_result: Option<PathBuf>,
@@ -169,6 +326,21 @@ pub struct SimulateArgs {
     /// Write the final cloth mesh as OBJ.
     #[arg(long)]
     pub obj: Option<PathBuf>,
+    /// Write a retopologised quad OBJ with UV layout.
+    #[arg(long)]
+    pub obj_retopo: Option<PathBuf>,
+    /// Write a glTF 2.0 file with embedded buffer (requires --frames for animation).
+    #[arg(long)]
+    pub gltf: Option<PathBuf>,
+    /// Write a binary glTF (.glb) file (requires --frames for animation).
+    #[arg(long)]
+    pub glb: Option<PathBuf>,
+    /// Write one OBJ per captured frame into this directory.
+    #[arg(long)]
+    pub obj_frames: Option<PathBuf>,
+    /// Write the JSON animation cache (requires --frames).
+    #[arg(long)]
+    pub animation_cache: Option<PathBuf>,
     /// Write a software SVG preview.
     #[arg(long)]
     pub preview: Option<PathBuf>,
@@ -202,6 +374,44 @@ impl SimulateArgs {
         if self.avatar {
             config.avatar = true;
         }
+        if let Some(fabric) = self.fabric {
+            config.apply_fabric(fabric.into());
+        }
+        if let Some(value) = self.thickness {
+            config.thickness_mm = value;
+        }
+        if let Some(value) = self.shear_stiffness {
+            config.shear_stiffness = value;
+        }
+        if self.no_self_collision {
+            config.self_collision = false;
+        }
+        if let Some(value) = self.self_collision_margin {
+            config.self_collision_margin_mm = value;
+        }
+        if let Some(value) = self.layer_gap {
+            config.layer_gap_mm = value;
+        }
+        if let Some(value) = self.wind_speed {
+            config.wind_speed_m_s = value;
+        }
+        if let Some(value) = self.wind_direction {
+            config.wind_direction = value;
+        }
+        if let Some(value) = self.wind_gust {
+            config.wind_gust_m_s = value;
+        }
+        if let Some(value) = self.wind_gust_hz {
+            config.wind_gust_hz = value;
+        }
+        if let Some(value) = self.pressure {
+            config.pressure_pa = value;
+        }
+        if !self.pressure_pieces.is_empty() {
+            config.pressure_pieces = self.pressure_pieces.clone();
+        }
+        config.body_size = self.body_size.into();
+        config.body_pose = self.body_pose.into();
         config
     }
 }
@@ -211,9 +421,36 @@ impl SimulateArgs {
 pub struct ExportArgs {
     /// Simulation result JSON previously written by `--save-result`.
     pub input: PathBuf,
-    /// Output OBJ path.
+    /// Output triangle OBJ path.
     #[arg(long)]
-    pub obj: PathBuf,
+    pub obj: Option<PathBuf>,
+    /// Output retopologised quad OBJ path with UV layout.
+    #[arg(long)]
+    pub obj_retopo: Option<PathBuf>,
+    /// Output glTF 2.0 path with embedded binary buffer.
+    #[arg(long)]
+    pub gltf: Option<PathBuf>,
+    /// Output binary glTF (.glb) path.
+    #[arg(long)]
+    pub glb: Option<PathBuf>,
+    /// Directory for per-frame OBJ files (requires a result saved with --frames).
+    #[arg(long)]
+    pub obj_frames_dir: Option<PathBuf>,
+    /// Prefix for per-frame OBJ file names.
+    #[arg(long, default_value = "cloth")]
+    pub frame_prefix: String,
+    /// Output JSON animation cache path (requires a result saved with --frames).
+    #[arg(long)]
+    pub animation_cache: Option<PathBuf>,
+    /// Omit baked morph-target animation from glTF/GLB output.
+    #[arg(long)]
+    pub no_animation: bool,
+    /// Omit UVs from glTF/GLB output.
+    #[arg(long)]
+    pub no_uvs: bool,
+    /// Omit per-piece vertex colours from glTF/GLB output.
+    #[arg(long)]
+    pub no_colors: bool,
 }
 
 /// Arguments for `muslin render`.
@@ -531,6 +768,173 @@ pub struct AddSewingArgs {
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-piece`.
+#[derive(Debug, Args)]
+pub struct RemovePieceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier to delete.
+    #[arg(long)]
+    pub piece: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-seam`.
+#[derive(Debug, Args)]
+pub struct RemoveSeamArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Seam line identifier to remove.
+    #[arg(long)]
+    pub seam: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-internal-line`.
+#[derive(Debug, Args)]
+pub struct RemoveInternalLineArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Internal line identifier to remove.
+    #[arg(long)]
+    pub line: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-layer`.
+#[derive(Debug, Args)]
+pub struct SetLayerArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Layer order; higher numbers sit outside lower numbers.
+    #[arg(long)]
+    pub layer: i32,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-tack`.
+#[derive(Debug, Args)]
+pub struct AddTackArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Unique tack identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Piece that owns the pinned point.
+    #[arg(long)]
+    pub piece: String,
+    /// Point on `piece` as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub at: (f64, f64),
+    /// Target piece.
+    #[arg(long)]
+    pub target_piece: String,
+    /// Target point on the target piece as x,y. Cannot be combined with --line-end.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true, conflicts_with = "line_end")]
+    pub target_point: Option<(f64, f64)>,
+    /// Start of a target line as x,y. Requires --line-end.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true, requires = "line_end")]
+    pub line_start: Option<(f64, f64)>,
+    /// End of a target line as x,y.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub line_end: Option<(f64, f64)>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-tack`.
+#[derive(Debug, Args)]
+pub struct RemoveTackArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Tack identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-pleat`.
+#[derive(Debug, Args)]
+pub struct AddPleatArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Unique pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Fold line start as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub start: (f64, f64),
+    /// Fold line end as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub end: (f64, f64),
+    /// Pleat width in millimetres.
+    #[arg(long, default_value_t = 50.0)]
+    pub width: f64,
+    /// Pleat fold depth in millimetres.
+    #[arg(long, default_value_t = 15.0)]
+    pub depth: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-pleat`.
+#[derive(Debug, Args)]
+pub struct RemovePleatArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+fn parse_vec3_2(value: &str) -> std::result::Result<(f64, f64), String> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 2 {
+        return Err("expected two comma-separated numbers: x,y".to_owned());
+    }
+    let parse = |part: &str, axis: &str| {
+        part.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("invalid {axis} component '{part}'"))
+    };
+    Ok((parse(parts[0], "x")?, parse(parts[1], "y")?))
 }
 
 /// Arguments for `muslin batch`.

@@ -5,8 +5,9 @@ mod icons;
 mod screenshot;
 mod theme;
 
-use app::{FrameSelect, MuslinApp, ViewMode};
+use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;
+use muslin_core::{BodyPose, BodySize, FabricKind};
 use muslin_render::Camera;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,6 +20,7 @@ struct Args {
     mode: ViewMode,
     frame: FrameSelect,
     camera: Option<Camera>,
+    headless: HeadlessSettings,
 }
 
 fn parse_view_mode(value: &str) -> ViewMode {
@@ -46,7 +48,9 @@ fn parse_args() -> Result<Args, String> {
         mode: ViewMode::Studio,
         frame: FrameSelect::Last,
         camera: None,
+        headless: HeadlessSettings::default(),
     };
+    let mut no_self_collision = false;
     let mut yaw: Option<f32> = None;
     let mut pitch: Option<f32> = None;
     let mut distance: Option<f32> = None;
@@ -92,6 +96,84 @@ fn parse_args() -> Result<Args, String> {
                         .map_err(|_| "--distance must be a number".to_owned())?,
                 )
             }
+            "--fabric" => {
+                let value = next("--fabric")?;
+                args.headless.fabric = Some(
+                    value
+                        .parse::<FabricKind>()
+                        .map_err(|err| format!("--fabric: {err}"))?,
+                );
+            }
+            "--wind-speed" => {
+                args.headless.wind_speed = Some(
+                    next("--wind-speed")?
+                        .parse()
+                        .map_err(|_| "--wind-speed must be a number".to_owned())?,
+                );
+            }
+            "--wind-gust" => {
+                args.headless.wind_gust = Some(
+                    next("--wind-gust")?
+                        .parse()
+                        .map_err(|_| "--wind-gust must be a number".to_owned())?,
+                );
+            }
+            "--wind-direction" => {
+                args.headless.wind_direction_deg = Some(
+                    next("--wind-direction")?
+                        .parse()
+                        .map_err(|_| "--wind-direction must be degrees".to_owned())?,
+                );
+            }
+            "--pressure" => {
+                args.headless.pressure_pa = Some(
+                    next("--pressure")?
+                        .parse()
+                        .map_err(|_| "--pressure must be a number in pascals".to_owned())?,
+                );
+            }
+            "--pressure-pieces" => {
+                let value = next("--pressure-pieces")?;
+                args.headless.pressure_pieces = Some(
+                    value
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
+            }
+            "--body-size" => {
+                let value = next("--body-size")?;
+                args.headless.body_size = Some(
+                    value
+                        .parse::<BodySize>()
+                        .map_err(|err| format!("--body-size: {err}"))?,
+                );
+            }
+            "--body-pose" => {
+                let value = next("--body-pose")?;
+                args.headless.body_pose = Some(
+                    value
+                        .parse::<BodyPose>()
+                        .map_err(|err| format!("--body-pose: {err}"))?,
+                );
+            }
+            "--steps" => {
+                args.headless.steps = Some(
+                    next("--steps")?
+                        .parse()
+                        .map_err(|_| "--steps must be a positive integer".to_owned())?,
+                );
+            }
+            "--no-self-collision" => no_self_collision = true,
+            "--layer-gap" => {
+                args.headless.layer_gap_mm = Some(
+                    next("--layer-gap")?
+                        .parse()
+                        .map_err(|_| "--layer-gap must be millimetres".to_owned())?,
+                );
+            }
             "--pattern" => args.pattern = Some(PathBuf::from(next("--pattern")?)),
             "--version" | "-V" => {
                 println!("muslin-editor {}", env!("CARGO_PKG_VERSION"));
@@ -100,7 +182,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting] [--no-self-collision] [--layer-gap MM] [--steps N]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed)."
                 );
                 std::process::exit(0);
@@ -110,6 +192,9 @@ fn parse_args() -> Result<Args, String> {
             }
             other => args.pattern = Some(PathBuf::from(other)),
         }
+    }
+    if no_self_collision {
+        args.headless.self_collision = Some(false);
     }
     if yaw.is_some() || pitch.is_some() || distance.is_some() {
         let mut camera = Camera::default();
@@ -144,6 +229,7 @@ fn main() -> ExitCode {
             args.frame,
             args.camera,
             args.pattern,
+            &args.headless,
         ) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {

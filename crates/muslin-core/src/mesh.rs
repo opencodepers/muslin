@@ -12,7 +12,7 @@ use crate::geom2d::{
     polygon_centroid, polyline_length, sample_polyline,
 };
 use crate::math::Vec2;
-use crate::pattern::{BezierPath, Pattern, PatternPiece, PinTarget};
+use crate::pattern::{BezierPath, InternalLineKind, Pattern, PatternPiece, PinTarget, TackTarget};
 use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +103,24 @@ pub struct SewingMeshReport {
     pub stitch_constraints: usize,
 }
 
+/// Resolved target of a tack constraint between two particles (or a particle and a line).
+#[derive(Clone, Debug, PartialEq)]
+pub enum TackTargetPair {
+    /// Pin particle A to particle B.
+    Point(usize),
+    /// Pin particle A to the nearest point on the segment between particles B0 and B1.
+    Line(usize, usize),
+}
+
+/// One resolved tack constraint.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TackPair {
+    /// Particle on the moving piece.
+    pub a: usize,
+    /// Target on the other piece.
+    pub target: TackTargetPair,
+}
+
 /// Cloth topology built from a pattern. Positions are still in pattern space.
 #[derive(Clone, Debug)]
 pub struct ClothTopology {
@@ -128,6 +146,18 @@ pub struct ClothTopology {
     pub sewing_reports: Vec<SewingMeshReport>,
     /// Total flattened pattern area in square metres.
     pub total_area_m2: f64,
+    /// Layer order of each particle, copied from its piece.
+    pub layer_of_particle: Vec<i32>,
+    /// Extra shear constraints on bias-oriented triangle edges.
+    pub shear_edges: Vec<[usize; 2]>,
+    /// Crease constraints from pleats, darts, and guide lines.
+    pub crease_edges: Vec<[usize; 2]>,
+    /// Resolved tack constraints.
+    pub tack_pairs: Vec<TackPair>,
+    /// Per-particle in-plane pattern offset in millimetres from pleats and darts.
+    pub pleat_offsets_mm: Vec<Vec2>,
+    /// Per-particle out-of-plane lift in millimetres used for flat layouts.
+    pub pleat_lifts_mm: Vec<f64>,
 }
 
 struct BuiltPiece {
@@ -136,6 +166,10 @@ struct BuiltPiece {
     seam_boundary_indices: BTreeMap<String, Vec<usize>>,
     area_m2: f64,
     center_mm: Vec2,
+    pleat_offsets_mm: Vec<Vec2>,
+    pleat_lifts_mm: Vec<f64>,
+    crease_local_pairs: Vec<[usize; 2]>,
+    grain_direction: Vec2,
 }
 
 /// Build the cloth topology for a pattern.
@@ -145,7 +179,13 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
 
     let mut built_pieces = Vec::with_capacity(pattern.pieces.len());
     for piece in &pattern.pieces {
-        built_pieces.push(build_piece(piece, config)?);
+        let piece_pleats: Vec<(Vec2, Vec2, f64, f64)> = pattern
+            .pleats
+            .iter()
+            .filter(|pleat| pleat.piece == piece.id)
+            .map(|pleat| (pleat.start, pleat.end, pleat.width_mm, pleat.depth_mm))
+            .collect();
+        built_pieces.push(build_piece(piece, config, &piece_pleats)?);
     }
 
     let mut pattern_positions_mm = Vec::new();
@@ -154,6 +194,11 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
     let mut pieces = Vec::with_capacity(pattern.pieces.len());
     let mut particle_offsets = Vec::with_capacity(pattern.pieces.len());
     let mut total_area_m2 = 0.0;
+    let mut layer_of_particle = Vec::new();
+    let mut pleat_offsets_mm = Vec::new();
+    let mut pleat_lifts_mm = Vec::new();
+    let mut crease_local_pairs: Vec<(usize, [usize; 2])> = Vec::new();
+    let mut grain_directions: Vec<Vec2> = Vec::new();
 
     for (piece_index, (piece, built)) in pattern.pieces.iter().zip(&built_pieces).enumerate() {
         let particle_offset = pattern_positions_mm.len();
@@ -163,6 +208,16 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
 
         pattern_positions_mm.extend_from_slice(&built.positions_mm);
         piece_of_particle.extend(std::iter::repeat_n(piece_index, particle_count));
+        layer_of_particle.extend(std::iter::repeat_n(piece.layer, particle_count));
+        pleat_offsets_mm.extend_from_slice(&built.pleat_offsets_mm);
+        pleat_lifts_mm.extend_from_slice(&built.pleat_lifts_mm);
+        for pair in &built.crease_local_pairs {
+            crease_local_pairs.push((
+                particle_offset,
+                [pair[0] + particle_offset, pair[1] + particle_offset],
+            ));
+        }
+        grain_directions.push(built.grain_direction);
         triangles.extend(built.triangles.iter().map(|t| {
             [
                 t[0] + particle_offset,
@@ -196,6 +251,39 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         }
     }
     let stretch_edges: Vec<[usize; 2]> = edge_opposites.keys().map(|&(a, b)| [a, b]).collect();
+
+    // Bias-oriented triangle edges get extra shear stiffness, relative to each piece's grain
+    // line (or pattern X when no grain line exists).
+    let mut shear_edges = Vec::new();
+    for &[a, b] in &stretch_edges {
+        let piece_index = piece_of_particle[a];
+        if piece_of_particle[b] != piece_index {
+            continue;
+        }
+        let edge = pattern_positions_mm[b] - pattern_positions_mm[a];
+        let length = edge.length();
+        if length <= 1e-9 {
+            continue;
+        }
+        let grain = grain_directions[piece_index].normalize_or_zero();
+        let grain = if grain.length_sq() > 0.5 {
+            grain
+        } else {
+            Vec2::new(1.0, 0.0)
+        };
+        let along = edge.x * grain.x + edge.y * grain.y;
+        let across = -edge.x * grain.y + edge.y * grain.x;
+        if along.abs() > 0.25 * length && across.abs() > 0.25 * length {
+            shear_edges.push([a, b]);
+        }
+    }
+    let mut crease_set = BTreeSet::new();
+    for (_, [a, b]) in &crease_local_pairs {
+        if a != b {
+            crease_set.insert((*a, *b));
+        }
+    }
+    let crease_edges: Vec<[usize; 2]> = crease_set.into_iter().map(|(a, b)| [a, b]).collect();
 
     let mut bend_set = BTreeSet::new();
     for opposites in edge_opposites.values() {
@@ -320,6 +408,34 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
     }
     let pinned_particles: Vec<usize> = pin_set.into_iter().collect();
 
+    // Tacks: resolve pattern-space points and lines to nearest particles on the target piece.
+    let mut tack_pairs = Vec::with_capacity(pattern.tacks.len());
+    for tack in &pattern.tacks {
+        let piece_a_index = piece_index(pattern, &tack.piece_a)?;
+        let built_a = &built_pieces[piece_a_index];
+        let local_a = nearest_vertex(&built_a.positions_mm, tack.at_a);
+        let a = particle_offsets[piece_a_index] + local_a;
+        let target = match &tack.target {
+            TackTarget::Point { piece, at } => {
+                let index = piece_index(pattern, piece)?;
+                let built = &built_pieces[index];
+                let local = nearest_vertex(&built.positions_mm, *at);
+                TackTargetPair::Point(particle_offsets[index] + local)
+            }
+            TackTarget::Line { piece, start, end } => {
+                let index = piece_index(pattern, piece)?;
+                let built = &built_pieces[index];
+                let local_start = nearest_vertex(&built.positions_mm, *start);
+                let local_end = nearest_vertex(&built.positions_mm, *end);
+                TackTargetPair::Line(
+                    particle_offsets[index] + local_start,
+                    particle_offsets[index] + local_end,
+                )
+            }
+        };
+        tack_pairs.push(TackPair { a, target });
+    }
+
     Ok(ClothTopology {
         pattern_name: pattern.name.clone(),
         pieces,
@@ -332,6 +448,12 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         pinned_particles,
         sewing_reports,
         total_area_m2,
+        layer_of_particle,
+        shear_edges,
+        crease_edges,
+        tack_pairs,
+        pleat_offsets_mm,
+        pleat_lifts_mm,
     })
 }
 
@@ -356,7 +478,11 @@ fn nearest_vertex(points: &[Vec2], target: Vec2) -> usize {
     best_index
 }
 
-fn build_piece(piece: &PatternPiece, config: &MeshConfig) -> Result<BuiltPiece> {
+fn build_piece(
+    piece: &PatternPiece,
+    config: &MeshConfig,
+    pleats: &[(Vec2, Vec2, f64, f64)],
+) -> Result<BuiltPiece> {
     let spacing = config.spacing_mm;
     let mut boundary: Vec<Vec2> = Vec::new();
     let mut segment_ranges: BTreeMap<String, (usize, usize)> = BTreeMap::new();
@@ -563,13 +689,126 @@ fn build_piece(piece: &PatternPiece, config: &MeshConfig) -> Result<BuiltPiece> 
     }
 
     let cleaned = clean_ring(&boundary);
+    let (pleat_offsets_mm, pleat_lifts_mm, crease_local_pairs, grain_direction) =
+        build_folds_and_grain(piece, &points, boundary_count, spacing, pleats);
     Ok(BuiltPiece {
         positions_mm: points,
         triangles,
         seam_boundary_indices,
         area_m2,
         center_mm: polygon_centroid(&cleaned),
+        pleat_offsets_mm,
+        pleat_lifts_mm,
+        crease_local_pairs,
+        grain_direction,
     })
+}
+
+/// Compute pleat/dart pattern offsets, crease pairs, and the material grain direction.
+fn build_folds_and_grain(
+    piece: &PatternPiece,
+    points: &[Vec2],
+    boundary_count: usize,
+    spacing: f64,
+    pleats: &[(Vec2, Vec2, f64, f64)],
+) -> (Vec<Vec2>, Vec<f64>, Vec<[usize; 2]>, Vec2) {
+    let mut offsets = vec![Vec2::zero(); points.len()];
+    let mut lifts = vec![0.0f64; points.len()];
+    let mut crease_pairs: Vec<[usize; 2]> = Vec::new();
+    let mut grain = Vec2::new(1.0, 0.0);
+
+    let mut add_fold = |start: Vec2, end: Vec2, width: f64, depth: f64, interior_only: bool| {
+        let direction = end - start;
+        let length = direction.length();
+        if length <= 1e-9 || width <= 1e-9 {
+            return;
+        }
+        let normal = Vec2::new(-direction.y / length, direction.x / length);
+        for (index, point) in points.iter().enumerate() {
+            if interior_only && index < boundary_count {
+                continue;
+            }
+            let rel = *point - start;
+            let along = rel.x * direction.x / length + rel.y * direction.y / length;
+            if along < 0.0 || along > length {
+                continue;
+            }
+            let signed = rel.x * normal.x + rel.y * normal.y;
+            if signed <= 0.0 || signed >= width {
+                continue;
+            }
+            let profile = (std::f64::consts::PI * signed / width).sin();
+            offsets[index] = offsets[index] + normal * (depth * profile);
+            if depth > 0.0 {
+                lifts[index] += depth * profile;
+            }
+        }
+        // Crease pairs: sample the line and pair nearest particles on opposite sides.
+        let steps = ((length / (spacing * 0.5).max(1.0)).ceil() as usize).max(1);
+        let mut side_pos = vec![usize::MAX; steps + 1];
+        let mut side_neg = vec![usize::MAX; steps + 1];
+        for (step, (best_pos, best_neg)) in side_pos.iter_mut().zip(side_neg.iter_mut()).enumerate()
+        {
+            let t = step as f64 / steps as f64;
+            let sample = start + direction * t;
+            let mut best_pos_d = spacing * 2.5;
+            let mut best_neg_d = spacing * 2.5;
+            for (index, point) in points.iter().enumerate() {
+                if point.distance(sample) > spacing * 2.5 {
+                    continue;
+                }
+                let rel = *point - sample;
+                let signed = rel.x * normal.x + rel.y * normal.y;
+                let dist = point.distance(sample);
+                if signed > 0.0 && dist < best_pos_d {
+                    best_pos_d = dist;
+                    *best_pos = index;
+                } else if signed < 0.0 && dist < best_neg_d {
+                    best_neg_d = dist;
+                    *best_neg = index;
+                }
+            }
+            if *best_pos != usize::MAX && *best_neg != usize::MAX {
+                let pair = if *best_pos < *best_neg {
+                    [*best_pos, *best_neg]
+                } else {
+                    [*best_neg, *best_pos]
+                };
+                crease_pairs.push(pair);
+            }
+        }
+    };
+
+    for line in &piece.internal_lines {
+        let flat = line.path.flatten(0.5);
+        if flat.len() < 2 {
+            continue;
+        }
+        let start = flat[0];
+        let end = *flat.last().unwrap_or(&start);
+        match line.kind {
+            InternalLineKind::Grainline => {
+                let direction = end - start;
+                if direction.length() > 1e-6 {
+                    grain = direction;
+                }
+            }
+            InternalLineKind::Dart => {
+                let length = start.distance(end);
+                let depth = (length * 0.12).clamp(spacing * 0.25, spacing * 1.2);
+                add_fold(start, end, spacing * 1.2, depth, true);
+            }
+            InternalLineKind::Guide => {
+                add_fold(start, end, spacing * 0.9, 0.0, true);
+            }
+        }
+    }
+    for &(start, end, width, depth) in pleats {
+        add_fold(start, end, width, depth, true);
+    }
+    crease_pairs.sort_unstable();
+    crease_pairs.dedup();
+    (offsets, lifts, crease_pairs, grain)
 }
 
 #[cfg(test)]

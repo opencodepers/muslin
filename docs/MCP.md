@@ -1,20 +1,20 @@
-# Muslin MCP server (v0.2.0)
+# Muslin MCP server (v0.3.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.2.0 adds pattern editing, the T-shirt template, avatar simulation, and headless 3D PNG rendering.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 adds fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool for glTF/GLB/retopo/frame/cache exports.
 
 ## Start the server
 
 ```sh
 muslin mcp
 # or preload a pattern before serving
-muslin mcp --load examples/tshirt.muslin
+muslin mcp --load examples/layered.muslin
 ```
 
 - **Transport**: stdin/stdout, newline-delimited JSON-RPC 2.0. Send one JSON object per line (LF or CRLF). There are no `Content-Length` headers. stdout carries protocol frames only; log or error text goes to stderr.
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `0.2.0`.
+- **Server name/version**: `muslin` / `0.3.0`.
 
 ## Client configuration
 
@@ -42,10 +42,10 @@ The server keeps one in-memory session per stdio connection:
 - `create_pattern` and `open_pattern` replace the current pattern and clear the last simulation.
 - `add_panel`, `edit_piece`, and `add_sewing` edit the current pattern. If a simulation result already exists, it is marked **stale** (`simulation.stale = true`).
 - `run_simulation` stores a result and clears the stale flag.
-- `export_obj`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run `run_simulation` before exporting if the pattern changed.
+- `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run `run_simulation` before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools
+## Tools (13)
 
 Every tool returns an MCP tool result:
 
@@ -57,17 +57,50 @@ Every tool returns an MCP tool result:
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `get_state` | none | Server version, protocol versions, `pattern_loaded`, pattern summary (or null), and simulation availability, stale flag, and summary |
-| `create_pattern` | `template?` (`"drape"` default, `"panel"`, or `"tshirt"`), `name?` | `{ created: true, pattern: PatternSummary }` |
+| `create_pattern` | `template?` (`"drape"` default, `"panel"`, `"tshirt"`, or `"layered"`), `name?` | `{ created: true, pattern: PatternSummary }` |
 | `open_pattern` | `path` | `{ opened, pattern: PatternSummary }` |
 | `save_pattern` | `path` | `{ saved, pattern: PatternSummary }` |
 | `get_pattern` | none | `{ pattern: Pattern, summary: PatternSummary }` |
 | `add_panel` | `id`, `width_mm`, `height_mm`, `name?`, `x_mm?` (0), `y_mm?` (0) | `{ piece, pattern: PatternSummary }`. Adds a rectangle with seam lines `bottom`, `right`, `top`, `left` |
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below) | `{ piece, action, detail, pattern: PatternSummary }` |
 | `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false) | `{ sewing, pattern: PatternSummary }` |
-| `run_simulation` | `steps?`, `spacing_mm?`, `substeps?`, `iterations?`, `friction?`, `bend_stiffness?`, `drop_height_m?`, `avatar?` (false) | `{ pattern_name, summary, sewing, stale: false }` |
+| `run_simulation` | solver options below | `{ pattern_name, summary, sewing, frames_captured, stale: false }` |
 | `export_obj` | `path` | `{ path, format: "obj", units: "metres", vertices, triangles, bytes, stale }` |
+| `export_mesh` | `path`, `format` (`obj`, `retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`), `include_uvs?` (true), `include_animation?` (true), `include_colors?` (true), `frame_prefix?` (`"cloth"`) | `{ path, format, bytes, detail, stale }`; for `obj_frames`, `{ path, format: "obj_frames", files, bytes, stale }` |
 | `render_preview` | `path`, `width?` (320..=4096, default 1200), `height?` (240..=4096, default 800) | `{ path, format: "svg", width, height, bytes, stale }` |
 | `render_viewport` | `path`, `width?` (64..=4096, default 1400), `height?` (64..=4096, default 1400), `yaw_deg?` (24), `pitch_deg?` (7), `distance_m?` (3.55), `target_y_m?` (0.96), `fov_deg?` (30), `show_avatar?` (true), `show_floor?` (true) | `{ path, format: "png", width, height, bytes, adapter, stale }` |
+
+### `run_simulation` arguments
+
+All arguments are optional and override `SimConfig::default()`:
+
+| Argument | Type / values | Default | Meaning |
+| --- | --- | --- | --- |
+| `steps` | integer >= 1 | 180 | Time steps. |
+| `spacing_mm` | number 2..=200 | 25 | Mesh target spacing. |
+| `substeps` | integer >= 1 | 2 | Solver substeps per step. |
+| `iterations` | integer >= 1 | 8 | Constraint iterations per substep. |
+| `friction` | number 0..=1 | 0.35 | Ground, body, and cloth-to-cloth friction. |
+| `bend_stiffness` | number 0..=1 | 0.15 | Bend projection stiffness. |
+| `drop_height_m` | number >= 0 | 0.22 | Initial flat layout height. |
+| `avatar` | boolean | false | Wrap and collide with the avatar mannequin. |
+| `fabric` | string: `cotton-poplin`/`cotton_poplin`, `denim`, `silk`, `knit-jersey`/`knit_jersey`, `wool`, `leather`, `organza`, `neoprene` | cotton poplin | Applies the preset (density, thickness, stretch, bend, shear, friction, drag). |
+| `thickness_mm` | number > 0 | preset | Overrides preset thickness. |
+| `shear_stiffness` | number 0..=1 | preset | Overrides preset shear stiffness. |
+| `self_collision` | boolean | true | Spatial-hash cloth self-collision. |
+| `self_collision_margin_mm` | number >= 0 | 4.0 | Base separation margin. |
+| `layer_gap_mm` | number >= 0 | 2.0 | Extra separation per layer difference. |
+| `wind_speed_m_s` | number >= 0 | 0 | Constant wind speed. |
+| `wind_direction` | array of 3 numbers | `[0, 0, 1]` | Wind direction vector, normalised by the solver. |
+| `wind_gust_m_s` | number >= 0 | 0 | Peak gust speed added to constant wind. |
+| `wind_gust_hz` | number >= 0 | 0.8 | Gust frequency; 0 makes the gust constant. |
+| `pressure_pa` | number | 0 | Pressure along normals; positive inflates, negative deflates. |
+| `pressure_pieces` | array of piece ids | all | Pieces affected by pressure. |
+| `body_size` | string: `s`/`small`, `m`/`medium`, `l`/`large` | `m` | Avatar size preset. |
+| `body_pose` | string: `a_pose`/`a-pose`, `t_pose`/`t-pose`, `arms_down`/`arms-down`, `sitting` | `a_pose` | Avatar pose preset. |
+| `frame_stride` | integer >= 0 | 0 | Capture a frame every N steps (0 disables; 1 captures every step). Frame 0 and the final step are included when enabled. |
+
+The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames.
 
 ### `edit_piece` actions
 
@@ -79,21 +112,28 @@ Every tool returns an MCP tool result:
 | `remove_point` | `segment` | | Remove the vertex at the end of the segment. |
 | `set_segment_kind` | `segment`, `kind` (`line` or `cubic`) | | Convert segment geometry. |
 | `add_seam` | `seam_id`, `segments` (array of segment ids) | `seam_name` | Add a seam line naming a contiguous chain of outline segments. |
-| `remove_seam` | `seam_id` | | Remove a seam line. |
+| `remove_seam` | `seam_id` | | Remove a seam line (fails if a sewing relation or pin still uses it). |
 | `add_internal_line` | `line_id`, `start_x`, `start_y`, `end_x`, `end_y` | `line_name`, `line_kind` (`guide` default, `dart`, `grainline`) | Add a straight internal line. |
 | `remove_internal_line` | `line_id` | | Remove an internal line. |
+| `set_layer` | `layer` (integer -1000..=1000) | | Set the piece's layer order; higher sits outside lower. |
+| `remove_piece` (alias `delete_piece`) | none | | Delete the piece and every sewing relation, pin, tack, and pleat that references it. |
+| `add_tack` | `tack_id`, `point_x`, `point_y`, `target_piece`, and either `target_x`+`target_y` or `line_start_x`+`line_start_y`+`line_end_x`+`line_end_y` | `tack_name` | Pin a point on `piece` to a point or line on `target_piece`. |
+| `remove_tack` | `tack_id` | | Remove a tack. |
+| `add_pleat` | `pleat_id`, `start_x`, `start_y`, `end_x`, `end_y`, `width_mm`, `depth_mm` | `pleat_name` | Add a pleat fold line on `piece`. |
+| `remove_pleat` | `pleat_id` | | Remove a pleat. |
 
 ### Notes on individual tools
 
-- **`create_pattern`** names default to the template name ("Two-panel drape", "Single-panel drape", or "T-shirt on avatar"). Unknown template names fail the tool call. The new pattern is validated before it replaces the current one. `tshirt` creates four pieces and ten sewing relations; use `run_simulation` with `avatar: true` for it.
+- **`create_pattern`** names default to the template name ("Two-panel drape", "Single-panel drape", "T-shirt on avatar", or "Layered outfit"). Unknown template names fail the tool call. The new pattern is validated before it replaces the current one. `tshirt` creates four pieces and ten sewing relations; `layered` creates eight pieces, twelve sewing relations, six pleats, and four tacks. Use `run_simulation` with `avatar: true` for both.
 - **`open_pattern`** validates the file and its schema, so a malformed or self-intersecting outline fails with `isError: true` and leaves the current session unchanged.
-- **`save_pattern`**, **`export_obj`**, **`render_preview`**, and **`render_viewport`** create missing parent directories.
+- **`save_pattern`**, **`export_obj`**, **`export_mesh`**, **`render_preview`**, and **`render_viewport`** create missing parent directories.
 - **`add_panel`** requires positive finite `width_mm` and `height_mm`. A duplicate `id` or non-finite coordinate fails and leaves the pattern unchanged. The panel has no pin group; add it to a pinned template or expect it to fall onto the ground under gravity.
 - **`edit_piece`** validates the whole pattern after each edit; a failed edit leaves the pattern unchanged. Moving cubic control points on a line segment fails with a message to convert it to cubic first. Unknown actions fail with a list of valid actions.
 - **`add_sewing`** checks that both pieces and both seam lines exist. Use `reverse_b: true` when two adjacent counter-clockwise pieces traverse their shared edge in opposite directions (as in the drape template and the right armhole of the T-shirt).
-- **`run_simulation`** starts from `SimConfig::default()` and overrides only the arguments supplied. Unlisted parameters keep their defaults: `dt_s = 1/120`, `gravity_m_s2 = 9.81`, `drag_per_s = 0.8`, `areal_density_g_m2 = 150`, `stretch_stiffness = 1.0`, `flatten_tolerance_mm = 0.2`, `ground_y_m = 0.0`. Validation errors (for example `steps: 0` or `spacing_mm: 0.1`) come back as tool errors. Set `avatar: true` to wrap the garment around the mannequin and collide it with the body.
-- **`export_obj`**, **`render_preview`**, and **`render_viewport`** fail if no simulation has been run in the session.
-- **`render_viewport`** uses the wgpu 3D viewport renderer (avatar, cloth, floor) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found.
+- **`run_simulation`** starts from `SimConfig::default()` and overrides only the arguments supplied. Unlisted parameters keep their defaults: `dt_s = 1/120`, `gravity_m_s2 = 9.81`, `drag_per_s = 0.8`, `areal_density_g_m2 = 150`, `stretch_stiffness = 1.0`, `flatten_tolerance_mm = 0.2`, `ground_y_m = 0.0`, `self_collision = true`, `self_collision_margin_mm = 4.0`, `layer_gap_mm = 2.0`, `wind_direction = [0, 0, 1]`, `wind_gust_hz = 0.8`, `body_size = medium`, `body_pose = a_pose`. Validation errors (for example `steps: 0` or `spacing_mm: 0.1`) come back as tool errors. Set `avatar: true` to wrap the garment around the mannequin and collide it with the body.
+- **`export_obj`**, **`export_mesh`**, **`render_preview`**, and **`render_viewport`** fail if no simulation has been run in the session.
+- **`export_mesh`** writes `obj` (triangle OBJ), `retopo` (quad retopology OBJ with UVs), `gltf` (embedded buffer), `glb` (binary glTF), `obj_frames` (directory of per-frame OBJs; needs frames), or `animation_cache` (JSON cache; needs frames). glTF/GLB include baked morph-target animation when the result has frames and `include_animation` is true. `detail` carries format-specific counts (`vertices`, `triangles`, `frames`, or `particle_count`).
+- **`render_viewport`** uses the wgpu 3D viewport renderer (avatar, cloth, floor) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config.
 
 ### JSON Schemas
 
@@ -122,33 +162,34 @@ Shell pipeline using the built binary (messages one per line):
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"0.1"}}}' \
   '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_pattern","arguments":{"template":"tshirt","name":"MCP tee"}}}' \
-  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_simulation","arguments":{"avatar":true,"steps":60,"spacing_mm":30,"substeps":2,"iterations":10}}}' \
-  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"render_viewport","arguments":{"path":"tee.png","width":600,"height":750,"yaw_deg":24,"pitch_deg":7}}}' \
-  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"export_obj","arguments":{"path":"tee.obj"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_pattern","arguments":{"template":"layered","name":"MCP layered"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run_simulation","arguments":{"avatar":true,"steps":30,"spacing_mm":60,"iterations":6,"fabric":"cotton-poplin","wind_speed_m_s":4,"wind_direction":[1,0,0.2],"pressure_pa":25,"pressure_pieces":["jacket_front","jacket_back"],"body_size":"m","body_pose":"a_pose","frame_stride":10}}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"export_mesh","arguments":{"path":"layered.glb","format":"glb"}}}' \
+  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"render_viewport","arguments":{"path":"layered.png","width":600,"height":750,"yaw_deg":26,"pitch_deg":8}}}' \
   | muslin mcp
 ```
 
 Abridged responses:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.2.0"},"instructions":"..."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.3.0"},"instructions":"..."}}
 ```
 
 ```json
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"..."}],"structuredContent":{"created":true,"pattern":{"name":"MCP tee","units":"mm","piece_count":4,"seam_line_count":20,"internal_line_count":6,"sewing_count":10,"pin_count":0,"total_area_m2":0.6712987503781319}},"isError":false}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"..."}],"structuredContent":{"created":true,"pattern":{"name":"MCP layered","units":"mm","piece_count":8,"seam_line_count":40,"internal_line_count":8,"sewing_count":12,"pin_count":0,"tack_count":4,"pleat_count":6,"total_area_m2":1.6739}},"isError":false}}
 ```
 
-The `notifications/initialized` message has no `id`, so no line is printed for it. The final tool call writes `tee.obj` in the server's working directory and returns `vertices`, `triangles`, `bytes`, and `stale`. `render_viewport` writes `tee.png` and returns `format: "png"`, `width`, `height`, `bytes`, `adapter`, and `stale`.
+The `notifications/initialized` message has no `id`, so no line is printed for it. `export_mesh` writes `layered.glb` and returns `path`, `format`, `bytes`, `detail`, and `stale`. `render_viewport` writes `layered.png` and returns `format: "png"`, `width`, `height`, `bytes`, `adapter`, and `stale`.
 
-A typical agent loop is: `get_state` -> `create_pattern` or `open_pattern` -> `add_panel` / `edit_piece` / `add_sewing` -> `run_simulation` -> `render_preview` / `render_viewport` -> `export_obj` -> `save_pattern`. The pattern name, summary fields, and sewing report returned by `run_simulation` give the agent enough feedback to decide whether to adjust the pattern and run again.
+A typical agent loop is: `get_state` -> `create_pattern` or `open_pattern` -> `add_panel` / `edit_piece` / `add_sewing` -> `run_simulation` -> `render_preview` / `render_viewport` -> `export_obj` / `export_mesh` -> `save_pattern`. The pattern name, summary fields, and sewing report returned by `run_simulation` give the agent enough feedback to decide whether to adjust the pattern and run again.
 
 ## Headless limits
 
 - `render_preview` is a software SVG projection with flat shading. `render_viewport` is the wgpu 3D viewport renderer writing PNG; it needs a Vulkan-capable adapter (lavapipe works) but no display server.
 - Simulation is synchronous; a long `steps` value blocks the server until it finishes. Reasonable values for interactive use are a few dozen to a few hundred steps on small patterns.
-- No GUI windows, body sizes/poses, self-collision, or material presets exist to expose as tools yet.
-- Internal lines, darts, and grain lines can be added and removed but do not cut cloth or drive the solver.
+- No GUI windows, custom body measurements, per-piece fabric overrides, or interactive retopo editing exist to expose as tools yet.
+- Retopology is automatic and limited: it pairs triangles into quads where possible, keeps leftover triangles, and shelf-packs per-piece UVs from pattern positions. It does not decimate, smooth, or unwrap seams.
+- Fabric values are tuned starting points, not lab-measured data; see [FABRIC.md](FABRIC.md).
 
 ## Security
 
@@ -161,4 +202,4 @@ cargo test -p muslin-mcp
 cargo test -p muslin-cli mcp_subcommand_speaks_stdio_and_drives_the_core
 ```
 
-The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.
+The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.

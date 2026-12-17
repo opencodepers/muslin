@@ -1,12 +1,13 @@
 //! Headless screenshot path for the editor. It runs the real `MuslinApp::ui` code through an
 //! offscreen egui-wgpu render target, so showcase images come from the app without a display.
 
-use crate::app::{FrameSelect, MuslinApp, ViewMode};
+use crate::app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use crate::theme;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use muslin_render::write_png;
 use std::path::Path;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_screenshot(
     out: &Path,
     width: u32,
@@ -15,6 +16,7 @@ pub fn render_screenshot(
     frame_select: FrameSelect,
     camera: Option<muslin_render::Camera>,
     pattern_path: Option<std::path::PathBuf>,
+    headless_settings: &HeadlessSettings,
 ) -> Result<(), String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err("screenshot dimensions must be between 1 and 4096".to_owned());
@@ -23,7 +25,7 @@ pub fn render_screenshot(
     theme::setup(&ctx);
     ctx.set_pixels_per_point(1.0);
     let mut app = MuslinApp::new(pattern_path, false);
-    app.prepare_headless(width, height, mode, frame_select)?;
+    app.prepare_headless(width, height, mode, frame_select, headless_settings)?;
     if let Some(camera) = camera {
         app.set_camera(camera);
     }

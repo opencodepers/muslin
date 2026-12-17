@@ -4,13 +4,18 @@
 //! the cloth solver, OBJ export, and the software SVG preview as MCP tools. It uses the same
 //! `muslin-core` crate as the CLI.
 
-use muslin_core::export::{write_obj, write_preview_svg, PreviewOptions};
+use muslin_core::export::{
+    write_animation_cache, write_obj, write_obj_frames, write_preview_svg, PreviewOptions,
+};
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_point, add_seam, remove_internal_line, remove_point, remove_seam,
-    rename_piece, set_outline_point, set_segment_kind, simulate, InternalLineKind, Pattern,
-    PatternSummary, PointField, Result, SeamRef, SegmentKind, SewingRelation, SimConfig,
-    SimulationResult, TemplateKind, Vec2, VERSION,
+    add_internal_line, add_pleat, add_point, add_seam, add_tack, remove_internal_line,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_tack, rename_piece,
+    set_outline_point, set_piece_layer, set_segment_kind, simulate, simulate_with_frames,
+    write_glb, write_gltf, write_retopo_obj, BodyPose, BodySize, FabricKind, GltfOptions,
+    InternalLineKind, Pattern, PatternSummary, Pleat, PointField, Result, SeamRef, SegmentKind,
+    SewingRelation, SimConfig, SimulationResult, Tack, TackTarget, TemplateKind, Vec2, Vec3,
+    VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -43,6 +48,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "add_sewing",
     "run_simulation",
     "export_obj",
+    "export_mesh",
     "render_preview",
     "render_viewport",
 ];
@@ -140,7 +146,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.2.0 MCP server. Create or open a pattern (including the 'tshirt' template), edit pieces with add_panel and edit_piece, sew seams with add_sewing, run a headless cloth simulation (optionally on the avatar), then export OBJ, render an SVG preview, or render the wgpu 3D viewport to PNG with render_viewport."
+                        "instructions": "Muslin v0.3.0 MCP server. Create or open a pattern (including the 'tshirt' and 'layered' templates), edit pieces with add_panel and edit_piece, sew seams with add_sewing, run a headless cloth simulation with fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses (optionally capturing frames), export OBJ, retopologised quad OBJ, glTF, GLB, OBJ frame sequences or an animation cache with export_obj and export_mesh, render an SVG preview, or render the wgpu 3D viewport to PNG with render_viewport."
                     }),
                 ))
             }
@@ -385,16 +391,77 @@ impl McpServer {
                 if let Some(value) = args.avatar {
                     config.avatar = value;
                 }
+                if let Some(value) = &args.fabric {
+                    config.apply_fabric(
+                        value
+                            .parse::<FabricKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    );
+                }
+                if let Some(value) = args.thickness_mm {
+                    config.thickness_mm = value;
+                }
+                if let Some(value) = args.shear_stiffness {
+                    config.shear_stiffness = value;
+                }
+                if let Some(value) = args.self_collision {
+                    config.self_collision = value;
+                }
+                if let Some(value) = args.self_collision_margin_mm {
+                    config.self_collision_margin_mm = value;
+                }
+                if let Some(value) = args.layer_gap_mm {
+                    config.layer_gap_mm = value;
+                }
+                if let Some(value) = args.wind_speed_m_s {
+                    config.wind_speed_m_s = value;
+                }
+                if let Some(value) = args.wind_direction {
+                    if value.len() != 3 {
+                        return Err(ToolFailure::Tool(
+                            "Invalid arguments for tool 'run_simulation': 'wind_direction' must have three components [x, y, z]".to_owned(),
+                        ));
+                    }
+                    config.wind_direction = Vec3::new(value[0], value[1], value[2]);
+                }
+                if let Some(value) = args.wind_gust_m_s {
+                    config.wind_gust_m_s = value;
+                }
+                if let Some(value) = args.wind_gust_hz {
+                    config.wind_gust_hz = value;
+                }
+                if let Some(value) = args.pressure_pa {
+                    config.pressure_pa = value;
+                }
+                if let Some(value) = args.pressure_pieces {
+                    config.pressure_pieces = value;
+                }
+                if let Some(value) = &args.body_size {
+                    config.body_size = value
+                        .parse::<BodySize>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                if let Some(value) = &args.body_pose {
+                    config.body_pose = value
+                        .parse::<BodyPose>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
                 config
                     .validate()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 let pattern = self.require_pattern()?;
-                let result =
-                    simulate(pattern, &config).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let frame_stride = args.frame_stride.unwrap_or(0);
+                let result = if frame_stride > 0 {
+                    simulate_with_frames(pattern, &config, frame_stride, |_| {})
+                } else {
+                    simulate(pattern, &config)
+                }
+                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 let response = json!({
                     "pattern_name": result.pattern_name,
                     "summary": result.summary,
                     "sewing": result.sewing,
+                    "frames_captured": result.frames.len(),
                     "stale": false
                 });
                 self.last_result = Some(result);
@@ -417,6 +484,74 @@ impl McpServer {
                     "stale": self.simulation_stale
                 }))
             }
+            "export_mesh" => {
+                let args: ExportMeshArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let format = args.format.to_ascii_lowercase();
+                let result = self.require_result()?;
+                let path = Path::new(&args.path);
+                let options = GltfOptions {
+                    include_uvs: args.include_uvs.unwrap_or(true),
+                    include_animation: args.include_animation.unwrap_or(true),
+                    include_colors: args.include_colors.unwrap_or(true),
+                };
+                let (bytes, detail) = match format.as_str() {
+                    "obj" => (
+                        write_obj(result, path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len()}),
+                    ),
+                    "retopo" | "obj_retopo" => (
+                        write_retopo_obj(result, path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        json!({"vertices": result.positions_m.len(), "source_triangles": result.triangles.len()}),
+                    ),
+                    "gltf" => (
+                        write_gltf(result, path, &options)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation { result.frames.len() } else { 0 }}),
+                    ),
+                    "glb" => (
+                        write_glb(result, path, &options)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation { result.frames.len() } else { 0 }}),
+                    ),
+                    "obj_frames" | "frames" => {
+                        let files = write_obj_frames(
+                            result,
+                            path,
+                            args.frame_prefix.as_deref().unwrap_or("cloth"),
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let total: usize = files.iter().map(|(_, bytes)| *bytes).sum();
+                        return Ok(json!({
+                            "path": args.path,
+                            "format": "obj_frames",
+                            "files": files.len(),
+                            "bytes": total,
+                            "stale": self.simulation_stale
+                        }));
+                    }
+                    "animation_cache" | "cache" => {
+                        let bytes = write_animation_cache(result, path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let detail = json!({"frames": result.frames.len(), "particle_count": result.positions_m.len()});
+                        (bytes, detail)
+                    }
+                    other => {
+                        return Err(ToolFailure::Tool(format!(
+                            "Invalid arguments for tool 'export_mesh': unknown format '{other}' (expected obj, retopo, gltf, glb, obj_frames, or animation_cache)"
+                        )))
+                    }
+                };
+                Ok(json!({
+                    "path": args.path,
+                    "format": format,
+                    "bytes": bytes,
+                    "detail": detail,
+                    "stale": self.simulation_stale
+                }))
+            }
             "render_viewport" => {
                 let args: RenderViewportArgs = parse_tool_args(name, arguments)?;
                 require_non_empty(name, "path", &args.path)?;
@@ -433,6 +568,7 @@ impl McpServer {
                     },
                     show_avatar: args.show_avatar.unwrap_or(true),
                     show_floor: args.show_floor.unwrap_or(true),
+                    ..muslin_render::RenderSettings::default()
                 };
                 let renderer = muslin_render::ViewportRenderer::new()
                     .map_err(|err| ToolFailure::Tool(format!("creating wgpu renderer: {err}")))?;
@@ -615,6 +751,38 @@ struct EditPieceArgs {
     end_x: Option<f64>,
     #[serde(default)]
     end_y: Option<f64>,
+    #[serde(default)]
+    layer: Option<i32>,
+    #[serde(default)]
+    tack_id: Option<String>,
+    #[serde(default)]
+    tack_name: Option<String>,
+    #[serde(default)]
+    point_x: Option<f64>,
+    #[serde(default)]
+    point_y: Option<f64>,
+    #[serde(default)]
+    target_piece: Option<String>,
+    #[serde(default)]
+    target_x: Option<f64>,
+    #[serde(default)]
+    target_y: Option<f64>,
+    #[serde(default)]
+    line_start_x: Option<f64>,
+    #[serde(default)]
+    line_start_y: Option<f64>,
+    #[serde(default)]
+    line_end_x: Option<f64>,
+    #[serde(default)]
+    line_end_y: Option<f64>,
+    #[serde(default)]
+    pleat_id: Option<String>,
+    #[serde(default)]
+    pleat_name: Option<String>,
+    #[serde(default)]
+    width_mm: Option<f64>,
+    #[serde(default)]
+    depth_mm: Option<f64>,
 }
 
 fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<String> {
@@ -737,6 +905,91 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
             remove_internal_line(pattern, &args.piece, &line_id)?;
             Ok(format!("removed internal line '{line_id}'"))
         }
+        "set_layer" => {
+            let layer = args.layer.ok_or_else(|| {
+                muslin_core::MuslinError::InvalidPattern(
+                    "action 'set_layer' requires 'layer'".to_owned(),
+                )
+            })?;
+            set_piece_layer(pattern, &args.piece, layer)?;
+            Ok(format!("set layer to {layer}"))
+        }
+        "remove_piece" | "delete_piece" => {
+            remove_piece(pattern, &args.piece)?;
+            Ok(format!("removed piece '{}'", args.piece))
+        }
+        "add_tack" => {
+            let tack_id = need(&args.tack_id, "tack_id")?;
+            let target_piece = need(&args.target_piece, "target_piece")?;
+            let target = if let (Some(x), Some(y)) = (args.line_start_x, args.line_start_y) {
+                let Some((x2, y2)) = args
+                    .line_end_x
+                    .or(args.line_end_y)
+                    .map(|_| (args.line_end_x.unwrap_or(x), args.line_end_y.unwrap_or(y)))
+                else {
+                    return Err(muslin_core::MuslinError::InvalidPattern(
+                        "action 'add_tack' line target requires line_end_x and line_end_y"
+                            .to_owned(),
+                    ));
+                };
+                TackTarget::Line {
+                    piece: target_piece,
+                    start: Vec2::new(x, y),
+                    end: Vec2::new(x2, y2),
+                }
+            } else if let (Some(x), Some(y)) = (args.target_x, args.target_y) {
+                TackTarget::Point {
+                    piece: target_piece,
+                    at: Vec2::new(x, y),
+                }
+            } else {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'add_tack' requires target_x and target_y, or line_start_x/y and line_end_x/y".to_owned(),
+                ));
+            };
+            let tack = Tack {
+                id: tack_id.clone(),
+                name: args.tack_name.clone().unwrap_or_else(|| tack_id.clone()),
+                piece_a: args.piece.clone(),
+                at_a: Vec2::new(
+                    need_num(args.point_x, "point_x")?,
+                    need_num(args.point_y, "point_y")?,
+                ),
+                target,
+            };
+            add_tack(pattern, tack)?;
+            Ok(format!("added tack '{tack_id}'"))
+        }
+        "remove_tack" => {
+            let tack_id = need(&args.tack_id, "tack_id")?;
+            remove_tack(pattern, &tack_id)?;
+            Ok(format!("removed tack '{tack_id}'"))
+        }
+        "add_pleat" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            let pleat = Pleat {
+                id: pleat_id.clone(),
+                name: args.pleat_name.clone().unwrap_or_else(|| pleat_id.clone()),
+                piece: args.piece.clone(),
+                start: Vec2::new(
+                    need_num(args.start_x, "start_x")?,
+                    need_num(args.start_y, "start_y")?,
+                ),
+                end: Vec2::new(
+                    need_num(args.end_x, "end_x")?,
+                    need_num(args.end_y, "end_y")?,
+                ),
+                width_mm: args.width_mm.unwrap_or(50.0),
+                depth_mm: args.depth_mm.unwrap_or(15.0),
+            };
+            add_pleat(pattern, pleat)?;
+            Ok(format!("added pleat '{pleat_id}'"))
+        }
+        "remove_pleat" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            remove_pleat(pattern, &pleat_id)?;
+            Ok(format!("removed pleat '{pleat_id}'"))
+        }
         other => Err(muslin_core::MuslinError::InvalidPattern(format!(
             "unknown edit_piece action '{other}'"
         ))),
@@ -776,6 +1029,51 @@ struct RunSimulationArgs {
     drop_height_m: Option<f64>,
     #[serde(default)]
     avatar: Option<bool>,
+    #[serde(default)]
+    fabric: Option<String>,
+    #[serde(default)]
+    thickness_mm: Option<f64>,
+    #[serde(default)]
+    shear_stiffness: Option<f64>,
+    #[serde(default)]
+    self_collision: Option<bool>,
+    #[serde(default)]
+    self_collision_margin_mm: Option<f64>,
+    #[serde(default)]
+    layer_gap_mm: Option<f64>,
+    #[serde(default)]
+    wind_speed_m_s: Option<f64>,
+    #[serde(default)]
+    wind_direction: Option<Vec<f64>>,
+    #[serde(default)]
+    wind_gust_m_s: Option<f64>,
+    #[serde(default)]
+    wind_gust_hz: Option<f64>,
+    #[serde(default)]
+    pressure_pa: Option<f64>,
+    #[serde(default)]
+    pressure_pieces: Option<Vec<String>>,
+    #[serde(default)]
+    body_size: Option<String>,
+    #[serde(default)]
+    body_pose: Option<String>,
+    #[serde(default)]
+    frame_stride: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportMeshArgs {
+    path: String,
+    format: String,
+    #[serde(default)]
+    include_uvs: Option<bool>,
+    #[serde(default)]
+    include_animation: Option<bool>,
+    #[serde(default)]
+    include_colors: Option<bool>,
+    #[serde(default)]
+    frame_prefix: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -896,7 +1194,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "name": "create_pattern",
             "description": "Create a new in-memory pattern from a built-in template ('drape' with two sewn panels, 'panel' with one pinned panel, or 'tshirt' with four sewn pieces for the avatar). Replaces the current pattern and clears any simulation.",
             "inputSchema": object_schema(json!({
-                "template": { "type": "string", "enum": ["drape", "panel", "tshirt"], "default": "drape", "description": "Template to create." },
+                "template": { "type": "string", "enum": ["drape", "panel", "tshirt", "layered"], "default": "drape", "description": "Template to create." },
                 "name": { "type": "string", "description": "Optional pattern name." }
             }), &[])
         }),
@@ -933,10 +1231,10 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "edit_piece",
-            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, or add or remove an internal line (guide, dart, grainline). Marks any existing simulation as stale.",
+            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), set its collision layer, remove the piece, or add/remove a tack or pleat. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
                 "piece": { "type": "string", "description": "Piece identifier." },
-                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "remove_internal_line"], "description": "Edit operation to apply." },
+                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "add_pleat", "remove_pleat"], "description": "Edit operation to apply." },
                 "name": { "type": "string", "description": "New piece name for rename." },
                 "segment": { "type": "string", "description": "Outline segment id for point and segment actions." },
                 "field": { "type": "string", "enum": ["start", "to", "c1", "c2"], "description": "Point to move for set_point." },
@@ -953,7 +1251,23 @@ pub fn tool_definitions() -> Vec<Value> {
                 "start_x": { "type": "number", "description": "Internal line start X in millimetres." },
                 "start_y": { "type": "number", "description": "Internal line start Y in millimetres." },
                 "end_x": { "type": "number", "description": "Internal line end X in millimetres." },
-                "end_y": { "type": "number", "description": "Internal line end Y in millimetres." }
+                "end_y": { "type": "number", "description": "Internal line or pleat end Y in millimetres." },
+                "layer": { "type": "integer", "minimum": -1000, "maximum": 1000, "description": "Layer order for set_layer; higher layers sit outside lower layers." },
+                "tack_id": { "type": "string", "description": "Tack id for add_tack or remove_tack." },
+                "tack_name": { "type": "string", "description": "Display name for add_tack." },
+                "point_x": { "type": "number", "description": "Tacked point X on the piece in millimetres." },
+                "point_y": { "type": "number", "description": "Tacked point Y on the piece in millimetres." },
+                "target_piece": { "type": "string", "description": "Target piece for add_tack." },
+                "target_x": { "type": "number", "description": "Target point X for add_tack." },
+                "target_y": { "type": "number", "description": "Target point Y for add_tack." },
+                "line_start_x": { "type": "number", "description": "Target line start X for add_tack." },
+                "line_start_y": { "type": "number", "description": "Target line start Y for add_tack." },
+                "line_end_x": { "type": "number", "description": "Target line end X for add_tack." },
+                "line_end_y": { "type": "number", "description": "Target line end Y for add_tack." },
+                "pleat_id": { "type": "string", "description": "Pleat id for add_pleat or remove_pleat." },
+                "pleat_name": { "type": "string", "description": "Display name for add_pleat." },
+                "width_mm": { "type": "number", "description": "Pleat width in millimetres (default 50)." },
+                "depth_mm": { "type": "number", "description": "Pleat fold depth in millimetres (default 15)." }
             }), &["piece", "action"])
         }),
         json!({
@@ -971,7 +1285,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "run_simulation",
-            "description": "Run the headless cloth solver on the current pattern with default settings optionally overridden. Stores the result for export_obj and render_preview.",
+            "description": "Run the headless cloth solver on the current pattern with default settings optionally overridden: fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, and frame capture. Stores the result for export_obj, export_mesh, render_preview and render_viewport.",
             "inputSchema": object_schema(json!({
                 "steps": { "type": "integer", "minimum": 1, "description": "Number of time steps (default 180)." },
                 "spacing_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "Mesh target spacing in millimetres (default 25)." },
@@ -980,7 +1294,22 @@ pub fn tool_definitions() -> Vec<Value> {
                 "friction": { "type": "number", "minimum": 0, "maximum": 1, "description": "Ground friction factor (default 0.35)." },
                 "bend_stiffness": { "type": "number", "minimum": 0, "maximum": 1, "description": "Bend projection stiffness (default 0.15)." },
                 "drop_height_m": { "type": "number", "description": "Initial flat layout height in metres (default 0.22)." },
-                "avatar": { "type": "boolean", "default": false, "description": "Wrap the garment around the avatar mannequin and collide it with the body." }
+                "avatar": { "type": "boolean", "default": false, "description": "Wrap the garment around the avatar mannequin and collide it with the body." },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Fabric preset applied before explicit overrides." },
+                "thickness_mm": { "type": "number", "minimum": 0.01, "maximum": 20, "description": "Cloth thickness in millimetres." },
+                "shear_stiffness": { "type": "number", "minimum": 0, "maximum": 1, "description": "Shear projection stiffness on bias edges." },
+                "self_collision": { "type": "boolean", "default": true, "description": "Enable spatial-hash particle self-collision." },
+                "self_collision_margin_mm": { "type": "number", "minimum": 0, "maximum": 50, "description": "Self-collision separation margin in millimetres." },
+                "layer_gap_mm": { "type": "number", "minimum": 0, "maximum": 50, "description": "Extra separation per layer difference in millimetres." },
+                "wind_speed_m_s": { "type": "number", "minimum": 0, "maximum": 100, "description": "Constant wind speed in metres per second." },
+                "wind_direction": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Wind direction [x, y, z]." },
+                "wind_gust_m_s": { "type": "number", "minimum": 0, "maximum": 100, "description": "Peak gust speed added to constant wind." },
+                "wind_gust_hz": { "type": "number", "minimum": 0, "maximum": 20, "description": "Gust frequency in hertz." },
+                "pressure_pa": { "type": "number", "minimum": -200000, "maximum": 200000, "description": "Pressure along cloth normals in pascals; positive inflates, negative deflates." },
+                "pressure_pieces": { "type": "array", "items": { "type": "string" }, "description": "Piece ids affected by pressure (default all)." },
+                "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m", "description": "Avatar body size preset." },
+                "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose", "description": "Avatar pose preset." },
+                "frame_stride": { "type": "integer", "minimum": 0, "description": "Capture a frame every N steps (0 disables frame capture)." }
             }), &[])
         }),
         json!({
@@ -989,6 +1318,18 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "path": { "type": "string", "description": "Destination .obj path." }
             }), &["path"])
+        }),
+        json!({
+            "name": "export_mesh",
+            "description": "Export the most recent simulation result in a chosen format: triangle OBJ, retopologised quad OBJ with UV layout, glTF 2.0 (base64 embedded buffer, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Destination file or directory for frames." },
+                "format": { "type": "string", "enum": ["obj", "retopo", "gltf", "glb", "obj_frames", "animation_cache"], "description": "Output format." },
+                "include_uvs": { "type": "boolean", "default": true, "description": "Include UVs in glTF/GLB output." },
+                "include_animation": { "type": "boolean", "default": true, "description": "Include baked morph animation in glTF/GLB output." },
+                "include_colors": { "type": "boolean", "default": true, "description": "Include per-piece vertex colours in glTF/GLB output." },
+                "frame_prefix": { "type": "string", "default": "cloth", "description": "File prefix for obj_frames output." }
+            }), &["path", "format"])
         }),
         json!({
             "name": "render_preview",

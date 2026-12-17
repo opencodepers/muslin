@@ -1,11 +1,14 @@
 //! Shared operations used by the CLI and the batch runner.
 
 use anyhow::{bail, Context, Result};
-use muslin_core::export::{write_obj, write_preview_svg, PreviewOptions};
+use muslin_core::export::{
+    write_animation_cache, write_obj, write_obj_frames, write_preview_svg, PreviewOptions,
+};
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    simulate, Pattern, PatternSummary, SewingMeshReport, SimConfig, SimulationResult,
-    SimulationSummary, TemplateKind, VERSION,
+    simulate, simulate_with_frames, write_glb, write_gltf, write_retopo_obj, GltfOptions, Pattern,
+    PatternSummary, SewingMeshReport, SimConfig, SimulationResult, SimulationSummary, TemplateKind,
+    VERSION,
 };
 use serde::Serialize;
 use std::fs;
@@ -21,8 +24,20 @@ pub struct SimOutputs {
     pub summary: Option<PathBuf>,
     /// Path for the OBJ export.
     pub obj: Option<PathBuf>,
+    /// Path for the retopologised quad OBJ export.
+    pub obj_retopo: Option<PathBuf>,
+    /// Path for the glTF 2.0 export.
+    pub gltf: Option<PathBuf>,
+    /// Path for the binary glTF export.
+    pub glb: Option<PathBuf>,
+    /// Directory for per-frame OBJ files.
+    pub obj_frames: Option<PathBuf>,
+    /// Path for the JSON animation cache.
+    pub animation_cache: Option<PathBuf>,
     /// Path for the software SVG preview.
     pub preview: Option<PathBuf>,
+    /// Frame capture stride; 0 disables frame capture.
+    pub frame_stride: usize,
 }
 
 /// Output paths recorded in a summary report.
@@ -37,6 +52,21 @@ pub struct Outputs {
     /// OBJ path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obj: Option<String>,
+    /// Retopologised quad OBJ path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obj_retopo: Option<String>,
+    /// glTF path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gltf: Option<String>,
+    /// GLB path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glb: Option<String>,
+    /// Per-frame OBJ directory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub obj_frames: Option<String>,
+    /// Animation cache path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub animation_cache: Option<String>,
     /// SVG preview path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
@@ -51,6 +81,14 @@ impl Outputs {
                 .map(|p| p.display().to_string()),
             summary: outputs.summary.as_ref().map(|p| p.display().to_string()),
             obj: outputs.obj.as_ref().map(|p| p.display().to_string()),
+            obj_retopo: outputs.obj_retopo.as_ref().map(|p| p.display().to_string()),
+            gltf: outputs.gltf.as_ref().map(|p| p.display().to_string()),
+            glb: outputs.glb.as_ref().map(|p| p.display().to_string()),
+            obj_frames: outputs.obj_frames.as_ref().map(|p| p.display().to_string()),
+            animation_cache: outputs
+                .animation_cache
+                .as_ref()
+                .map(|p| p.display().to_string()),
             preview: outputs.preview.as_ref().map(|p| p.display().to_string()),
         }
     }
@@ -114,11 +152,35 @@ pub fn simulate_pattern(
     let started = Instant::now();
 
     let sim_started = Instant::now();
-    let result = simulate(pattern, config)?;
+    let result = if outputs.frame_stride > 0 {
+        simulate_with_frames(pattern, config, outputs.frame_stride, |_| {})?
+    } else {
+        simulate(pattern, config)?
+    };
     let simulation_ms = elapsed_ms(sim_started.elapsed());
 
     if let Some(path) = &outputs.obj {
         write_obj(&result, path).with_context(|| format!("writing OBJ to {}", path.display()))?;
+    }
+    if let Some(path) = &outputs.obj_retopo {
+        write_retopo_obj(&result, path)
+            .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;
+    }
+    if let Some(path) = &outputs.gltf {
+        write_gltf(&result, path, &GltfOptions::default())
+            .with_context(|| format!("writing glTF to {}", path.display()))?;
+    }
+    if let Some(path) = &outputs.glb {
+        write_glb(&result, path, &GltfOptions::default())
+            .with_context(|| format!("writing GLB to {}", path.display()))?;
+    }
+    if let Some(directory) = &outputs.obj_frames {
+        write_obj_frames(&result, directory, "cloth")
+            .with_context(|| format!("writing OBJ frames to {}", directory.display()))?;
+    }
+    if let Some(path) = &outputs.animation_cache {
+        write_animation_cache(&result, path)
+            .with_context(|| format!("writing animation cache to {}", path.display()))?;
     }
     if let Some(path) = &outputs.preview {
         write_preview_svg(&result, path, &PreviewOptions::default())
@@ -150,24 +212,100 @@ pub fn simulate_pattern(
 /// Metrics from exporting a saved result.
 #[derive(Clone, Debug)]
 pub struct ExportOutcome {
-    /// Number of vertices written.
+    /// Number of vertices in the result.
     pub vertices: usize,
-    /// Number of triangles written.
+    /// Number of triangles in the result.
     pub triangles: usize,
-    /// Number of bytes written.
+    /// Total bytes written across all requested outputs.
     pub bytes: usize,
+    /// Label and path for each written output.
+    pub written: Vec<(String, String, usize)>,
 }
 
-/// Load a saved result and export it as OBJ.
-pub fn export_result_file(input: &Path, obj: &Path) -> Result<ExportOutcome> {
+/// Outputs requested from `muslin export`.
+#[derive(Clone, Debug)]
+pub struct ExportRequest {
+    /// Triangle OBJ path.
+    pub obj: Option<PathBuf>,
+    /// Retopologised quad OBJ path.
+    pub obj_retopo: Option<PathBuf>,
+    /// glTF path.
+    pub gltf: Option<PathBuf>,
+    /// GLB path.
+    pub glb: Option<PathBuf>,
+    /// Per-frame OBJ output directory.
+    pub obj_frames_dir: Option<PathBuf>,
+    /// Prefix for per-frame OBJ files.
+    pub frame_prefix: String,
+    /// Animation cache path.
+    pub animation_cache: Option<PathBuf>,
+    /// glTF/GLB options.
+    pub gltf_options: GltfOptions,
+}
+
+/// Load a saved result and write every requested export format.
+pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<ExportOutcome> {
     let result = SimulationResult::load(input)
         .with_context(|| format!("loading simulation result {}", input.display()))?;
-    let bytes =
-        write_obj(&result, obj).with_context(|| format!("writing OBJ to {}", obj.display()))?;
+    let mut bytes = 0usize;
+    let mut written = Vec::new();
+    if let Some(path) = &request.obj {
+        let count = write_obj(&result, path)
+            .with_context(|| format!("writing OBJ to {}", path.display()))?;
+        bytes += count;
+        written.push(("OBJ".to_owned(), path.display().to_string(), count));
+    }
+    if let Some(path) = &request.obj_retopo {
+        let count = write_retopo_obj(&result, path)
+            .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;
+        bytes += count;
+        written.push((
+            "retopologised OBJ".to_owned(),
+            path.display().to_string(),
+            count,
+        ));
+    }
+    if let Some(path) = &request.gltf {
+        let count = write_gltf(&result, path, &request.gltf_options)
+            .with_context(|| format!("writing glTF to {}", path.display()))?;
+        bytes += count;
+        written.push(("glTF".to_owned(), path.display().to_string(), count));
+    }
+    if let Some(path) = &request.glb {
+        let count = write_glb(&result, path, &request.gltf_options)
+            .with_context(|| format!("writing GLB to {}", path.display()))?;
+        bytes += count;
+        written.push(("GLB".to_owned(), path.display().to_string(), count));
+    }
+    if let Some(directory) = &request.obj_frames_dir {
+        let files = write_obj_frames(&result, directory, &request.frame_prefix)
+            .with_context(|| format!("writing OBJ frames to {}", directory.display()))?;
+        let frame_bytes: usize = files.iter().map(|(_, bytes)| *bytes).sum();
+        bytes += frame_bytes;
+        written.push((
+            format!("OBJ frames ({})", files.len()),
+            directory.display().to_string(),
+            frame_bytes,
+        ));
+    }
+    if let Some(path) = &request.animation_cache {
+        let count = write_animation_cache(&result, path)
+            .with_context(|| format!("writing animation cache to {}", path.display()))?;
+        bytes += count;
+        written.push((
+            "animation cache".to_owned(),
+            path.display().to_string(),
+            count,
+        ));
+    }
+    if written.is_empty() {
+        bail!("export needs at least one output: --obj, --obj-retopo, --gltf, --glb, --obj-frames-dir or --animation-cache");
+    }
     Ok(ExportOutcome {
         vertices: result.positions_m.len(),
         triangles: result.triangles.len(),
         bytes,
+        written,
     })
 }
 
@@ -258,12 +396,14 @@ pub fn pattern_lines(summary: &PatternSummary) -> Vec<String> {
     vec![
         format!("Pattern: {} ({})", summary.name, summary.units),
         format!(
-            "Pieces: {} | seam lines: {} | internal lines: {} | sewing: {} | pin groups: {}",
+            "Pieces: {} | seam lines: {} | internal lines: {} | sewing: {} | pin groups: {} | tacks: {} | pleats: {}",
             summary.piece_count,
             summary.seam_line_count,
             summary.internal_line_count,
             summary.sewing_count,
-            summary.pin_count
+            summary.pin_count,
+            summary.tack_count,
+            summary.pleat_count
         ),
         format!("Flattened area: {:.4} m^2", summary.total_area_m2),
     ]
@@ -285,11 +425,18 @@ pub fn simulation_lines(report: &SummaryReport) -> Vec<String> {
             s.step_count, s.substep_count, s.solver_iteration_count, s.simulated_time_s
         ),
         format!(
-            "Constraints: {} stretch, {} bend, {} stitch | pinned particles: {}",
+            "Constraints: {} stretch, {} shear, {} bend, {} fold, {} stitch, {} tack | pinned particles: {}",
             s.stretch_constraint_count,
+            s.shear_constraint_count,
             s.bend_constraint_count,
+            s.fold_constraint_count,
             s.stitch_constraint_count,
+            s.tack_constraint_count,
             s.pinned_particle_count
+        ),
+        format!(
+            "Physics: fabric {:?} | self-collision {} | body {:?} {:?} | wind {:.1} m/s | pressure {:.1} Pa",
+            s.fabric, s.self_collision, s.body_size, s.body_pose, s.wind_speed_m_s, s.pressure_pa
         ),
         format!(
             "Ground contact: {} particles | mean drop: {:.1} cm | Y range: {:.3}..{:.3} m",
@@ -319,6 +466,21 @@ pub fn simulation_lines(report: &SummaryReport) -> Vec<String> {
     }
     if let Some(path) = &report.outputs.obj {
         lines.push(format!("OBJ: {path}"));
+    }
+    if let Some(path) = &report.outputs.obj_retopo {
+        lines.push(format!("Retopologised OBJ: {path}"));
+    }
+    if let Some(path) = &report.outputs.gltf {
+        lines.push(format!("glTF: {path}"));
+    }
+    if let Some(path) = &report.outputs.glb {
+        lines.push(format!("GLB: {path}"));
+    }
+    if let Some(path) = &report.outputs.obj_frames {
+        lines.push(format!("OBJ frames: {path}"));
+    }
+    if let Some(path) = &report.outputs.animation_cache {
+        lines.push(format!("Animation cache: {path}"));
     }
     if let Some(path) = &report.outputs.preview {
         lines.push(format!("Preview: {path}"));
