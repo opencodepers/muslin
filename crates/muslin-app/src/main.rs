@@ -175,6 +175,12 @@ fn parse_args() -> Result<Args, String> {
                 );
             }
             "--pattern" => args.pattern = Some(PathBuf::from(next("--pattern")?)),
+            "--design-prompt" => {
+                args.headless.design_prompt = Some(next("--design-prompt")?);
+            }
+            "--design-sketch" => {
+                args.headless.design_sketch = Some(next("--design-sketch")?);
+            }
             "--version" | "-V" => {
                 println!("muslin-editor {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -182,7 +188,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting] [--no-self-collision] [--layer-gap MM] [--steps N]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting] [--no-self-collision] [--layer-gap MM] [--steps N]\n      [--design-prompt TEXT | --design-sketch FILE]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed)."
                 );
                 std::process::exit(0);

@@ -1,6 +1,6 @@
-# Muslin MCP server (v0.3.0)
+# Muslin MCP server (v0.4.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 adds fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool for glTF/GLB/retopo/frame/cache exports.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 adds the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop, for 20 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `0.3.0`.
+- **Server name/version**: `muslin` / `0.4.0`.
 
 ## Client configuration
 
@@ -39,13 +39,17 @@ Relative paths passed to tools are resolved from the server process's current wo
 
 The server keeps one in-memory session per stdio connection:
 
-- `create_pattern` and `open_pattern` replace the current pattern and clear the last simulation.
-- `add_panel`, `edit_piece`, and `add_sewing` edit the current pattern. If a simulation result already exists, it is marked **stale** (`simulation.stale = true`).
+- `create_pattern` and `open_pattern` replace the current pattern and clear the last simulation and any review draft.
+- `design_from_prompt`, `design_from_spec`, and `design_from_sketch` store a **review draft** without changing the active pattern or simulation. The draft is a separate object (source, spec, understanding, review lines, pattern, sewing plan, validation, repairs; sketch drafts also carry `trace`).
+- `review_design` returns the current draft; `accept_design` commits it as the active pattern, clears the last simulation, and keeps the draft attached for the simulation loop. `accept_design` fails if there is no draft.
+- `add_panel`, `edit_piece`, and `add_sewing` edit the current pattern. If a simulation result already exists, it is marked **stale** (`simulation.stale = true`). An edit to an accepted pattern makes the next `simulate_design` iterate the edited geometry with `spec = null` instead of rebuilding the original prompt spec.
+- `propose_sewing` only reads the active pattern unless `apply: true`; applying marks any simulation stale.
+- `simulate_design` runs the fit/retry loop on the active accepted pattern, stores the selected best pattern as the active pattern and its result as the last result, and clears staleness.
 - `run_simulation` stores a result and clears the stale flag.
-- `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run `run_simulation` before exporting if the pattern changed.
+- `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (13)
+## Tools (20)
 
 Every tool returns an MCP tool result:
 
@@ -69,6 +73,13 @@ Every tool returns an MCP tool result:
 | `export_mesh` | `path`, `format` (`obj`, `retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`), `include_uvs?` (true), `include_animation?` (true), `include_colors?` (true), `frame_prefix?` (`"cloth"`) | `{ path, format, bytes, detail, stale }`; for `obj_frames`, `{ path, format: "obj_frames", files, bytes, stale }` |
 | `render_preview` | `path`, `width?` (320..=4096, default 1200), `height?` (240..=4096, default 800) | `{ path, format: "svg", width, height, bytes, stale }` |
 | `render_viewport` | `path`, `width?` (64..=4096, default 1400), `height?` (64..=4096, default 1400), `yaw_deg?` (24), `pitch_deg?` (7), `distance_m?` (3.55), `target_y_m?` (0.96), `fov_deg?` (30), `show_avatar?` (true), `show_floor?` (true) | `{ path, format: "png", width, height, bytes, adapter, stale }` |
+| `design_from_prompt` | `prompt`, `name?` | Review draft object (`accepted: false`): `source`, `spec`, `understanding`, `review`, `pattern`, `pattern_summary`, `sewing_plan`, `validation`, `repairs`. Does not change the active pattern |
+| `design_from_spec` | `spec` (structured garment object, unknown fields rejected), `name?` | Same review draft shape, source kind `spec` |
+| `design_from_sketch` | `path`, `name?`, `target_mm?` (100..=1500, default 560), `propose_back?` (default true) | Same review draft shape plus `trace` (format, contour counts, closed, area/dimensions, `back_proposed`) |
+| `review_design` | none | Current review draft, or an error if no draft exists |
+| `accept_design` | `name?` | `{ accepted: true, pattern: PatternSummary, stale: false }`. Commits the draft to the active pattern |
+| `propose_sewing` | `tolerance_percent?` (0..=100, default 15), `apply?` (default false) | `{ plan, pattern }`; `plan` has `pairs`, `mismatches`, `unpaired`, `open_edges`, `tolerance_percent` |
+| `simulate_design` | `max_iterations?` (0..=4, default 2), `steps?` (110), `spacing_mm?` (30), `substeps?` (2), `iterations?` (8), `body_size?` (`s`/`m`/`l`), `body_pose?` (`a_pose`/`t_pose`/`arms_down`/`sitting`), `fabric?`, `frame_stride?` (0) | `{ pattern: PatternSummary, fit_report, summary, sewing, frames_captured, stale: false }` |
 
 ### `run_simulation` arguments
 
@@ -122,6 +133,31 @@ The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pos
 | `add_pleat` | `pleat_id`, `start_x`, `start_y`, `end_x`, `end_y`, `width_mm`, `depth_mm` | `pleat_name` | Add a pleat fold line on `piece`. |
 | `remove_pleat` | `pleat_id` | | Remove a pleat. |
 
+### Design workflow tools
+
+The design tools call the same offline rule-based generator, sketch tracer, sewing matcher, and fit loop as `muslin design`, `muslin sketch`, `muslin sewing-proposal`, and `muslin design-to-mesh`. Nothing leaves the machine and no API key is used. See [AI.md](AI.md) for the grammar, spec enum values, sketch rules, fit scoring, and limits.
+
+- **`design_from_prompt`** parses a plain-text garment prompt (for example `"pleated midi skirt in denim"`) and returns the field-by-field understanding, validated pattern, automatic sewing plan with length mismatches, validation report, and review lines. A prompt without a supported garment fails with `isError: true`.
+- **`design_from_spec`** accepts a structured garment spec directly from the agent. The schema enum values are `snake_case` ids: garments `tshirt`, `shirt`, `dress`, `skirt`, `trousers`, `hoodie`, `jacket`, `coat`; fits `fitted`, `regular`, `straight`, `relaxed`, `oversized`, `aline`, `pleated`; lengths `cropped`, `waist`, `hip`, `short`, `knee`, `midi`, `long`, `ankle`, `maxi`; sleeves `sleeveless`, `short`, `elbow`, `three_quarter`, `long`; necklines `not_applicable`, `crew`, `v_neck`, `scoop`, `boat`, `square`, `mock`, `halter`; collars `none`, `shirt`, `stand`, `lapel`, `hood`; fabrics `cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`. Omitted fields default; values are sanitised and repairs recorded.
+- **`design_from_sketch`** traces an SVG or PNG sketch into a closed cubic-Bezier piece, scaled so its longest side is `target_mm` (default 560 mm), and proposes a mirrored back piece by default (`propose_back: false` disables it). `trace` reports the source format, contour/simplified point counts, segment counts, closed flag, area and width/height in mm, and whether a back was proposed.
+- **`review_design`** returns the same draft object without changing anything.
+- **`accept_design`** is the review gate: until it is called, the active pattern, sewing, and simulations are untouched. It validates before committing and rejects missing/invalid drafts. After acceptance, `simulate_design` runs the fit loop.
+- **`propose_sewing`** classifies seams from their ids/names (side, shoulder, armhole, sleeve cap, underarm, outseam, inseam, open edges), matches compatible opposite sides across pieces or within a piece by length within tolerance, and returns pairs with lengths and length difference percent, `mismatches` outside tolerance, `unpaired` sewable seams, and `open_edges`. With `apply: true` it adds the matched relations to the active pattern; otherwise the preview does not modify anything.
+- **`simulate_design`** runs the baseline plus up to `max_iterations` automatic retries (default 2, max 4). It forces avatar placement, uses the garment's fabric preset unless `fabric` overrides it, adjusts ease and length based on the critique (mean/max cloth strain, body penetration count/share/depth, body gap mean/min, same-piece collision-pair proxy, silhouette coverage, stitch gap, ground contact), keeps the highest-scoring iteration, and stores that pattern as active and its result as the latest result. `fit_report` contains every iteration (ease, length scale, length mm, adjustment and reason, metrics, notes, run ms, `selected_as_best`), `best_iteration`, `best_fit_score`, `best_fit_ok`, `simulation` settings, and `decision`. The result is stored, so `export_mesh` (`obj`, `retopo`, `gltf`, `glb`), `render_preview`, and `render_viewport` work immediately afterwards.
+
+A typical agent design loop:
+
+```text
+design_from_prompt { "prompt": "pleated midi skirt in denim" }
+review_design {}
+accept_design {}
+simulate_design { "max_iterations": 2 }
+export_mesh { "path": "skirt.glb", "format": "glb" }
+export_mesh { "path": "skirt-retopo.obj", "format": "retopo" }
+```
+
+For a sketch, replace the first step with `design_from_sketch { "path": "examples/sketch-dress.png" }`; for a structured garment, use `design_from_spec` with the spec object. If the agent wants to edit after `accept_design`, call `edit_piece`/`add_sewing` and then `simulate_design`; the loop iterates the edited pattern instead of rebuilding the original prompt.
+
 ### Notes on individual tools
 
 - **`create_pattern`** names default to the template name ("Two-panel drape", "Single-panel drape", "T-shirt on avatar", or "Layered outfit"). Unknown template names fail the tool call. The new pattern is validated before it replaces the current one. `tshirt` creates four pieces and ten sewing relations; `layered` creates eight pieces, twelve sewing relations, six pleats, and four tacks. Use `run_simulation` with `avatar: true` for both.
@@ -172,7 +208,7 @@ printf '%s\n' \
 Abridged responses:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.3.0"},"instructions":"..."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.4.0"},"instructions":"..."}}
 ```
 
 ```json
@@ -202,4 +238,4 @@ cargo test -p muslin-mcp
 cargo test -p muslin-cli mcp_subcommand_speaks_stdio_and_drives_the_core
 ```
 
-The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.
+The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), the v0.4 design review/accept/simulate/export flow for prompt, structured spec (including `aline`), and sketch (`v04_design_prompt_sketch_review_accept_loop_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.

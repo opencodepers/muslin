@@ -5,22 +5,33 @@
 //! the headless renderer, and the desktop editor.
 
 pub mod avatar;
+pub mod design;
 pub mod edit;
 pub mod error;
 pub mod export;
 pub mod fabric;
+pub mod fit;
 pub mod geom2d;
 pub mod gltf;
 pub mod math;
 pub mod mesh;
+pub mod patch;
 pub mod pattern;
+pub mod pipeline;
 pub mod retopo;
+pub mod sewing;
 pub mod sim;
+pub mod sketch;
 pub mod templates;
 
 pub use avatar::{
     inflated_mannequin, inflated_mannequin_for, mannequin, mannequin_for, AvatarMeasurements,
     AvatarSpec, BodyPose, BodyPrimitive, BodySize,
+};
+pub use design::{
+    build_from_spec, parse_prompt, BuiltDesign, Collar, DesignDraft, DesignSource,
+    DesignUnderstanding, Fit as GarmentFit, GarmentLength, GarmentSpec, GarmentType, Neckline,
+    SleeveLength, UnderstandingField,
 };
 pub use edit::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
@@ -33,22 +44,33 @@ pub use export::{
     write_animation_cache, write_obj_frames, AnimationCache,
 };
 pub use fabric::{FabricKind, FabricParams};
+pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
 pub use math::{Vec2, Vec3};
 pub use mesh::{
     build_topology, ClothTopology, MeshConfig, PieceRegion, SewingMeshReport, TackPair,
     TackTargetPair,
 };
+pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
     BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, PatternSummary,
     PinGroup, PinTarget, Pleat, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack,
     TackTarget, SCHEMA_VERSION, UNITS_MM,
 };
+pub use pipeline::{
+    run_pipeline, DesignFlowOptions, DesignFlowResult, FitAdjustment, FitIteration, FitReport,
+    FitSimConfig,
+};
 pub use retopo::{retopo_obj_string, retopologize, write_retopo_obj, RetopoMesh};
+pub use sewing::{
+    apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, LengthMismatch, SewingPlan,
+    SewingProposal, UnpairedSeam,
+};
 pub use sim::{
     simulate, simulate_with_frames, ResultPieceRegion, SimConfig, SimulationFrame,
     SimulationResult, SimulationSummary, RESULT_SCHEMA_VERSION,
 };
+pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
 
 /// Version of the Muslin workspace that built this crate.

@@ -9,12 +9,14 @@ use muslin_core::export::{
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_tack, remove_internal_line,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_tack, rename_piece,
-    set_outline_point, set_piece_layer, set_segment_kind, simulate, simulate_with_frames,
-    write_glb, write_gltf, write_retopo_obj, BodyPose, BodySize, FabricKind, GltfOptions,
-    InternalLineKind, Pattern, PatternSummary, Pleat, PointField, Result, SeamRef, SegmentKind,
-    SewingRelation, SimConfig, SimulationResult, Tack, TackTarget, TemplateKind, Vec2, Vec3,
+    add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan, propose_sewing,
+    propose_sewing_with_tolerance, remove_internal_line, remove_piece, remove_pleat, remove_point,
+    remove_seam, remove_tack, rename_piece, run_pipeline, set_outline_point, set_piece_layer,
+    set_segment_kind, simulate, simulate_with_frames, sketch_to_draft, write_glb, write_gltf,
+    write_retopo_obj, BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource,
+    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind, Pattern,
+    PatternSummary, Pleat, PointField, Result, SeamRef, SegmentKind, SewingRelation, SimConfig,
+    SimulationResult, SketchOptions, Tack, TackTarget, TemplateKind, ValidationReport, Vec2, Vec3,
     VERSION,
 };
 use serde::de::DeserializeOwned;
@@ -46,6 +48,13 @@ pub const TOOL_NAMES: &[&str] = &[
     "add_panel",
     "edit_piece",
     "add_sewing",
+    "design_from_prompt",
+    "design_from_spec",
+    "design_from_sketch",
+    "review_design",
+    "accept_design",
+    "propose_sewing",
+    "simulate_design",
     "run_simulation",
     "export_obj",
     "export_mesh",
@@ -59,6 +68,7 @@ pub struct McpServer {
     pattern: Option<Pattern>,
     last_result: Option<SimulationResult>,
     simulation_stale: bool,
+    draft: Option<DesignDraft>,
 }
 
 impl McpServer {
@@ -84,6 +94,7 @@ impl McpServer {
         self.pattern = Some(pattern);
         self.last_result = None;
         self.simulation_stale = false;
+        self.draft = None;
         Ok(summary)
     }
 
@@ -146,7 +157,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.3.0 MCP server. Create or open a pattern (including the 'tshirt' and 'layered' templates), edit pieces with add_panel and edit_piece, sew seams with add_sewing, run a headless cloth simulation with fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses (optionally capturing frames), export OBJ, retopologised quad OBJ, glTF, GLB, OBJ frame sequences or an animation cache with export_obj and export_mesh, render an SVG preview, or render the wgpu 3D viewport to PNG with render_viewport."
+                        "instructions": "Muslin v0.4.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review the draft with review_design; accept it with accept_design; propose sewing with propose_sewing; run the automatic try-on critique loop (simulate on avatar, measure strain/penetration/collisions/coverage, adjust ease and length, keep the best) with simulate_design; then export OBJ, retopologised quad OBJ with UVs, glTF, GLB, OBJ frames, or an animation cache with export_obj or export_mesh. Existing pattern editing, run_simulation, render_preview, and render_viewport tools are still available."
                     }),
                 ))
             }
@@ -235,6 +246,7 @@ impl McpServer {
                     .summary()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 self.pattern = Some(candidate);
+                self.draft = None;
                 self.clear_simulation();
                 Ok(json!({ "created": true, "pattern": summary }))
             }
@@ -363,6 +375,223 @@ impl McpServer {
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 self.mark_simulation_stale();
                 Ok(json!({ "sewing": relation, "pattern": summary }))
+            }
+            "design_from_prompt" => {
+                let args: DesignPromptArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "prompt", &args.prompt)?;
+                let mut draft = DesignDraft::from_prompt(&args.prompt)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                if let Some(new_name) = args.name {
+                    require_non_empty(name, "name", &new_name)?;
+                    draft.pattern.name = new_name;
+                    draft
+                        .pattern
+                        .validate()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let response = draft_json(&draft)?;
+                self.draft = Some(draft);
+                Ok(response)
+            }
+            "design_from_spec" => {
+                let args: DesignSpecArgs = parse_tool_args(name, arguments)?;
+                let mut draft = DesignDraft::from_spec(args.spec)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                if let Some(new_name) = args.name {
+                    require_non_empty(name, "name", &new_name)?;
+                    draft.pattern.name = new_name;
+                    draft
+                        .pattern
+                        .validate()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let response = draft_json(&draft)?;
+                self.draft = Some(draft);
+                Ok(response)
+            }
+            "design_from_sketch" => {
+                let args: DesignSketchArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let options = SketchOptions {
+                    target_mm: args
+                        .target_mm
+                        .unwrap_or(muslin_core::sketch::DEFAULT_TARGET_MM),
+                    propose_back: args.propose_back.unwrap_or(true),
+                    ..SketchOptions::default()
+                };
+                let (mut draft, trace) = sketch_to_draft(Path::new(&args.path), &options)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                if let Some(new_name) = args.name {
+                    require_non_empty(name, "name", &new_name)?;
+                    draft.pattern.name = new_name;
+                    draft
+                        .pattern
+                        .validate()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let mut response = draft_json(&draft)?;
+                if let Some(object) = response.as_object_mut() {
+                    object.insert("trace".to_owned(), json!(trace));
+                }
+                self.draft = Some(draft);
+                Ok(response)
+            }
+            "review_design" => {
+                let _: NoArgs = parse_tool_args(name, arguments)?;
+                let draft = self
+                    .draft
+                    .as_ref()
+                    .ok_or_else(|| ToolFailure::Tool(NO_DRAFT_MESSAGE.to_owned()))?;
+                draft_json(draft)
+            }
+            "accept_design" => {
+                let args: AcceptDesignArgs = parse_tool_args(name, arguments)?;
+                let mut draft = self
+                    .draft
+                    .clone()
+                    .ok_or_else(|| ToolFailure::Tool(NO_DRAFT_MESSAGE.to_owned()))?;
+                if let Some(new_name) = args.name {
+                    require_non_empty(name, "name", &new_name)?;
+                    draft.pattern.name = new_name;
+                    draft
+                        .pattern
+                        .validate()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let summary = draft
+                    .pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.pattern = Some(draft.pattern.clone());
+                self.draft = Some(draft);
+                self.clear_simulation();
+                Ok(json!({
+                    "accepted": true,
+                    "pattern": summary,
+                    "stale": false
+                }))
+            }
+            "propose_sewing" => {
+                let args: ProposeSewingArgs = parse_tool_args(name, arguments)?;
+                let apply = args.apply.unwrap_or(false);
+                let tolerance = args
+                    .tolerance_percent
+                    .unwrap_or(muslin_core::sewing::DEFAULT_TOLERANCE_PERCENT);
+                let (plan, added, summary) = {
+                    let pattern = self
+                        .pattern
+                        .as_mut()
+                        .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                    let plan = propose_sewing_with_tolerance(pattern, tolerance);
+                    let added = if apply {
+                        apply_sewing_plan(pattern, &plan)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    } else {
+                        0
+                    };
+                    let summary = pattern
+                        .summary()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    (plan, added, summary)
+                };
+                if apply && added > 0 {
+                    self.mark_simulation_stale();
+                }
+                Ok(json!({
+                    "plan": plan,
+                    "applied": apply,
+                    "added": added,
+                    "pattern": summary,
+                    "stale": self.simulation_stale
+                }))
+            }
+            "simulate_design" => {
+                let args: DesignFlowArgs = parse_tool_args(name, arguments)?;
+                let pattern = self
+                    .pattern
+                    .clone()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let mut options = DesignFlowOptions {
+                    max_iterations: args.max_iterations.unwrap_or(2),
+                    ..DesignFlowOptions::default()
+                };
+                if let Some(value) = args.steps {
+                    options.sim.steps = value;
+                }
+                if let Some(value) = args.spacing_mm {
+                    options.sim.spacing_mm = value;
+                }
+                if let Some(value) = args.substeps {
+                    options.sim.substeps = value;
+                }
+                if let Some(value) = args.iterations {
+                    options.sim.iterations = value;
+                }
+                if let Some(value) = args.frame_stride {
+                    options.frame_stride = value;
+                }
+                if let Some(value) = &args.body_size {
+                    options.sim.body_size = value
+                        .parse::<BodySize>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                if let Some(value) = &args.body_pose {
+                    options.sim.body_pose = value
+                        .parse::<BodyPose>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let fabric_override = match &args.fabric {
+                    Some(value) => Some(
+                        value
+                            .parse::<FabricKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    ),
+                    None => None,
+                };
+                let mut draft = match self.draft.clone() {
+                    Some(mut draft) => {
+                        if draft.pattern != pattern {
+                            // The agent edited the accepted pattern: iterate on the edited
+                            // geometry instead of rebuilding the original prompt spec.
+                            draft.pattern = pattern;
+                            draft
+                                .pattern
+                                .validate()
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                            draft.spec = None;
+                            draft.source = DesignSource::Spec;
+                            draft.sewing_plan = propose_sewing(&draft.pattern);
+                        }
+                        draft
+                    }
+                    None => draft_from_pattern(&pattern)?,
+                };
+                if let Some(fabric) = fabric_override {
+                    if let Some(spec) = draft.spec.as_mut() {
+                        spec.fabric = fabric;
+                    } else {
+                        options.sim.apply_fabric(fabric);
+                    }
+                }
+                let flow = run_pipeline(draft, &options)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = flow
+                    .pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let response = json!({
+                    "pattern": summary,
+                    "fit_report": flow.fit_report,
+                    "summary": flow.result.summary,
+                    "sewing": flow.result.sewing,
+                    "frames_captured": flow.result.frames.len(),
+                    "stale": false
+                });
+                self.pattern = Some(flow.pattern.clone());
+                self.draft = Some(flow.draft.clone());
+                self.last_result = Some(flow.result);
+                self.simulation_stale = false;
+                Ok(response)
             }
             "run_simulation" => {
                 let args: RunSimulationArgs = parse_tool_args(name, arguments)?;
@@ -665,6 +894,8 @@ impl McpServer {
     }
 }
 
+const NO_DRAFT_MESSAGE: &str =
+    "No design draft is available. Call design_from_prompt, design_from_spec, or design_from_sketch first.";
 const NO_PATTERN_MESSAGE: &str = "No pattern is loaded. Call create_pattern or open_pattern first.";
 const NO_SIMULATION_MESSAGE: &str = "No simulation result is available. Call run_simulation first.";
 
@@ -1012,6 +1243,73 @@ struct AddSewingArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DesignPromptArgs {
+    prompt: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesignSpecArgs {
+    spec: GarmentSpec,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesignSketchArgs {
+    path: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    target_mm: Option<f64>,
+    #[serde(default)]
+    propose_back: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AcceptDesignArgs {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProposeSewingArgs {
+    #[serde(default)]
+    tolerance_percent: Option<f64>,
+    #[serde(default)]
+    apply: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DesignFlowArgs {
+    #[serde(default)]
+    max_iterations: Option<usize>,
+    #[serde(default)]
+    steps: Option<usize>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    substeps: Option<usize>,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    body_size: Option<String>,
+    #[serde(default)]
+    body_pose: Option<String>,
+    #[serde(default)]
+    fabric: Option<String>,
+    #[serde(default)]
+    frame_stride: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunSimulationArgs {
     #[serde(default)]
     steps: Option<usize>,
@@ -1114,6 +1412,53 @@ struct RenderViewportArgs {
     show_avatar: Option<bool>,
     #[serde(default)]
     show_floor: Option<bool>,
+}
+
+fn draft_json(draft: &DesignDraft) -> std::result::Result<Value, ToolFailure> {
+    let summary = draft
+        .pattern
+        .summary()
+        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    Ok(json!({
+        "source": draft.source,
+        "spec": draft.spec,
+        "understanding": draft.understanding,
+        "review": draft.review_lines(),
+        "pattern": draft.pattern,
+        "pattern_summary": summary,
+        "sewing_plan": draft.sewing_plan,
+        "validation": draft.validation,
+        "repairs": draft.repairs,
+        "accepted": false
+    }))
+}
+
+fn draft_from_pattern(pattern: &Pattern) -> std::result::Result<DesignDraft, ToolFailure> {
+    let plan = propose_sewing(pattern);
+    let summary = pattern
+        .summary()
+        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    Ok(DesignDraft {
+        schema_version: 1,
+        source: DesignSource::Spec,
+        spec: None,
+        understanding: DesignUnderstanding {
+            prompt: String::new(),
+            fields: Vec::new(),
+            assumptions: Vec::new(),
+            unrecognized: Vec::new(),
+            summary: format!("Current pattern '{}'", pattern.name),
+        },
+        pattern: pattern.clone(),
+        sewing_plan: plan,
+        validation: ValidationReport {
+            validated: true,
+            piece_count: summary.piece_count,
+            sewing_count: summary.sewing_count,
+            repairs: Vec::new(),
+        },
+        repairs: Vec::new(),
+    })
 }
 
 fn parse_tool_args<T: DeserializeOwned>(
@@ -1282,6 +1627,83 @@ pub fn tool_definitions() -> Vec<Value> {
                 "seam_b": { "type": "string", "description": "Seam line identifier on piece_b." },
                 "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." }
             }), &["id", "piece_a", "seam_a", "piece_b", "seam_b"])
+        }),
+        json!({
+            "name": "design_from_prompt",
+            "description": "Offline deterministic design assistant: parse a plain-text garment prompt into a structured spec, field-by-field understanding, validated parametric pattern pieces, and an automatic sewing proposal with a length-mismatch report. Stores the result as a review draft; the current pattern and simulation are not changed until accept_design is called.",
+            "inputSchema": object_schema(json!({
+                "prompt": { "type": "string", "description": "Garment prompt, for example 'pleated midi skirt in denim'." },
+                "name": { "type": "string", "description": "Optional pattern name override." }
+            }), &["prompt"])
+        }),
+        json!({
+            "name": "design_from_spec",
+            "description": "Build a validated pattern draft from a structured garment specification supplied by an external agent. Supported garments: tshirt, shirt, dress, skirt, trousers, hoodie, jacket, coat. Stores a review draft until accept_design is called.",
+            "inputSchema": object_schema(json!({
+                "spec": {
+                    "type": "object",
+                    "description": "Structured garment spec. Unknown fields are rejected.",
+                    "properties": {
+                        "garment": { "type": "string", "enum": ["tshirt", "shirt", "dress", "skirt", "trousers", "hoodie", "jacket", "coat"] },
+                        "length": { "type": "string", "enum": ["cropped", "waist", "hip", "short", "knee", "midi", "long", "ankle", "maxi"] },
+                        "fit": { "type": "string", "enum": ["fitted", "regular", "straight", "relaxed", "oversized", "aline", "pleated"] },
+                        "sleeves": { "type": "string", "enum": ["sleeveless", "short", "elbow", "three_quarter", "long"] },
+                        "neckline": { "type": "string", "enum": ["not_applicable", "crew", "v_neck", "scoop", "boat", "square", "mock", "halter"] },
+                        "collar": { "type": "string", "enum": ["none", "shirt", "stand", "lapel", "hood"] },
+                        "pleats": { "type": "integer", "minimum": 0, "maximum": 24 },
+                        "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"] },
+                        "colour": { "type": "string" },
+                        "ease_mm": { "type": "number", "minimum": 0, "maximum": 420 },
+                        "length_scale": { "type": "number", "minimum": 0.75, "maximum": 1.35 }
+                    }
+                },
+                "name": { "type": "string", "description": "Optional pattern name override." }
+            }), &["spec"])
+        }),
+        json!({
+            "name": "design_from_sketch",
+            "description": "Trace an SVG or PNG sketch: SVG paths and shapes are read directly; PNG rasters are decoded, edge-detected, contour-followed, simplified, and fitted with cubic Beziers. Closes the outline and proposes a mirrored back piece by default. Stores a review draft until accept_design is called.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Path to a .svg or .png sketch file." },
+                "name": { "type": "string", "description": "Optional pattern name override." },
+                "target_mm": { "type": "number", "minimum": 100, "maximum": 1500, "description": "Longest side of the traced piece in millimetres (default 560)." },
+                "propose_back": { "type": "boolean", "default": true, "description": "Propose a mirrored back piece." }
+            }), &["path"])
+        }),
+        json!({
+            "name": "review_design",
+            "description": "Return the current review draft: prompt understanding, pattern pieces, automatic sewing plan with length mismatches and unpaired seams, validation report, and review lines. Nothing is simulated or changed.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "accept_design",
+            "description": "Accept the current review draft as the active pattern and clear any previous simulation. Optional name renames the pattern. Missing or invalid drafts are rejected. After acceptance the agent can edit pieces or call simulate_design.",
+            "inputSchema": object_schema(json!({
+                "name": { "type": "string", "description": "Optional pattern name override." }
+            }), &[])
+        }),
+        json!({
+            "name": "propose_sewing",
+            "description": "Propose sewing relations for the active pattern by matching seam labels, boundary lengths, and traversal directions. Returns the plan plus a length-mismatch report and unpaired seams. Set apply=true to add the relations to the active pattern.",
+            "inputSchema": object_schema(json!({
+                "tolerance_percent": { "type": "number", "minimum": 0, "maximum": 100, "default": 15, "description": "Length mismatch tolerance as a percentage of the longer seam." },
+                "apply": { "type": "boolean", "default": false, "description": "Add the proposed relations to the active pattern." }
+            }), &[])
+        }),
+        json!({
+            "name": "simulate_design",
+            "description": "Run the automatic try-on critique loop on the active pattern: simulate on the avatar, measure cloth strain, body penetration and gap, cloth collisions, stitch gap, and silhouette coverage; adjust ease and length; re-run up to max_iterations times; keep and store the best iteration as the active pattern and latest result. Returns every iteration's metrics and the decision.",
+            "inputSchema": object_schema(json!({
+                "max_iterations": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2, "description": "Automatic re-runs after the baseline." },
+                "steps": { "type": "integer", "minimum": 1, "description": "Time steps per run (default 110)." },
+                "spacing_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "Mesh target spacing in millimetres (default 30)." },
+                "substeps": { "type": "integer", "minimum": 1, "description": "Solver substeps per step (default 2)." },
+                "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
+                "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
+                "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Optional fabric override." },
+                "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture frames every N steps on the selected iteration for animated glTF/GLB export." }
+            }), &[])
         }),
         json!({
             "name": "run_simulation",

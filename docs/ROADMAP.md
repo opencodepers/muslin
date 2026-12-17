@@ -73,9 +73,24 @@ Merged the planned sewing/avatar and fabric/solver work into one release: layere
 - [ ] Interactive seam mapping with length-mismatch hints (the UI still lacks length-mismatch hints).
 - [ ] Collision visualisation overlays.
 
-## v0.4.0 - Solver hardening and editor depth (next)
+## v0.4.0 - AI design workflow (shipped 2026-12-17)
 
-The cloth-physics and preset items originally planned here shipped in v0.3.0; the remaining work is hardening and interactive depth.
+Pulled forward from the old v0.7.0 slot as Cudic's headline feature. It is an offline, deterministic design assistant: a rule-based prompt grammar plus parametric block templates, a sketch contour tracer, a seam-matching proposal, and a measured fit/retry loop. It is not a neural model and uses no network or API keys. Remaining roadmap sections were renumbered (see [DECISIONS.md](DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap)).
+
+- [x] Text prompt to validated pattern pieces (using the core schema and validation). Rule-based grammar with synonyms for T-shirt, shirt, dress (A-line/fitted), skirt (straight/A-line/pleated), trousers, hoodie, jacket, coat; shows what was understood and rejects prompts without a garment; structured garment specs accepted through CLI and MCP.
+- [x] Sketch to pattern pieces with user review before sewing. SVG path/shape parsing and PNG decoding with threshold/Sobel edge detection, contour following, simplification, cubic Bezier fitting, closing, and an optional mirrored back piece; draft preview in CLI/app/MCP, explicit accept before simulation.
+- [x] Automatic sewing plan proposal, simulation preview, critique, and iteration. Label/side/length seam matching with a length-mismatch and unpaired-seam report; fit critique from cloth strain, body penetration/gap, collision pairs, stitch gap, and silhouette coverage; automatic ease/length retries (default 2, max 4) keeping the best and recording every iteration.
+- [x] End-to-end flow: sketch or prompt -> pattern -> sewn avatar-fit garment -> simulated -> retopologised with UVs -> exported. `muslin design-to-mesh` writes pattern, result, report, SVG preview, OBJ, retopo OBJ with UVs, glTF, and GLB (plus animation cache with frames).
+- [x] MCP tools for the AI workflow, so external agents can do the same loop. Seven new tools (20 total): `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`; draft stays separate until accepted.
+- [x] Document cost, data handling, and an offline/no-AI path. No AI feature may bypass pattern validation. [docs/AI.md](AI.md) covers what it does and cannot do, nothing leaving the machine, zero cost, the manual path, and the validation/repair gate applied to every draft and iteration.
+- [x] Exit criteria: a documented, tested example from prompt/sketch to exported mesh, with honest quality notes. Prompt and sketch flows, validation rejection, sewing proposal, and full pipeline are tested; real showcase renders are in `assets/showcase/`; quality limits and heuristic fit scoring are stated in AI.md, SPEC, and DECISIONS.
+- [x] Editor design panel with prompt/sketch fields, draft preview, understanding and seam report, Accept and simulate / Edit first / Discard, plus headless `--design-prompt` and `--design-sketch` screenshot flags.
+- [x] Version tag `v0.4.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, `.sha256` files, combined checksums, and notes listing sizes/hashes.
+- [x] Measured v0.4.0 release-profile performance log with machine named ([PERFORMANCE](PERFORMANCE.md)).
+
+## v0.5.0 - Solver hardening and editor depth (next)
+
+The cloth-physics and preset items originally planned here shipped in v0.3.0; the remaining work is hardening and interactive depth. Originally numbered v0.4.0; moved down when the AI design workflow was pulled forward to v0.4.0.
 
 - [x] Self-collision and piece-to-piece separation (shipped in v0.3.0).
 - [x] Layering controls and layer order (shipped in v0.3.0).
@@ -92,7 +107,7 @@ The cloth-physics and preset items originally planned here shipped in v0.3.0; th
 - [ ] Optional XPBD or improved integration evaluated against the current PBD solver, with raw comparisons.
 - [ ] Exit criteria: a side-by-side regression scene pack passes determinism/stability checks across fabric presets.
 
-## v0.5.0 - 3D studio
+## v0.6.0 - 3D studio
 
 - [x] `wgpu` 3D viewport with PBR-ish fabric shading, studio lighting, and floor/grid.
 - [x] Camera orbit and zoom in the app; CLI/MCP camera yaw/pitch/distance/target/FOV controls. (Orthographic toggle and focus/reset are not implemented.)
@@ -103,7 +118,7 @@ The cloth-physics and preset items originally planned here shipped in v0.3.0; th
 - [x] Measured viewport/simulation performance on named hardware; no unmeasured FPS claims.
 - [x] Exit criteria: edit and simulate in the app, watch playback in a shaded 3D viewport, and save/reopen the project. (Window interaction verified through the headless UI path.)
 
-## v0.6.0 - Retopology, UVs, and export (partly shipped in v0.3.0)
+## v0.7.0 - Retopology, UVs, and export (partly shipped in v0.3.0)
 
 - [x] Quad-friendly retopology for simulation output: deterministic triangle pairing into quads, leftover triangles kept (shipped in v0.3.0; pairing-only, no decimation/smoothing).
 - [x] UV layout and export of OBJ with UVs/normals/groups: shelf-packed per-piece UV atlas from pattern positions (shipped in v0.3.0; not seam-aware unwrap).
@@ -112,16 +127,6 @@ The cloth-physics and preset items originally planned here shipped in v0.3.0; th
 - [ ] FBX export and import support (at least OBJ); material/texture support in glTF.
 - [ ] Load exported assets in at least one third-party DCC/game engine and document the result.
 - [ ] Exit criteria: produce a game/DCC-usable mesh with UVs from a draped pattern and load it in a third-party tool.
-
-## v0.7.0 - AI workflow
-
-- [ ] Text prompt to validated pattern pieces (using the core schema and validation).
-- [ ] Sketch to pattern pieces with user review before sewing.
-- [ ] Automatic sewing plan proposal, simulation preview, critique, and iteration.
-- [ ] End-to-end flow: sketch or prompt -> pattern -> sewn avatar-fit garment -> simulated -> retopologised -> exported.
-- [ ] MCP tools for the AI workflow, so external agents can do the same loop.
-- [ ] Document cost, data handling, and an offline/no-AI path. No AI feature may bypass pattern validation.
-- [ ] Exit criteria: a documented, tested example from prompt/sketch to exported mesh, with honest quality notes.
 
 ## v1.0.0 - Target: solid 60% of Marvelous Designer's core loop
 

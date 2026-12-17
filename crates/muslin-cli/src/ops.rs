@@ -6,9 +6,11 @@ use muslin_core::export::{
 };
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    simulate, simulate_with_frames, write_glb, write_gltf, write_retopo_obj, GltfOptions, Pattern,
-    PatternSummary, SewingMeshReport, SimConfig, SimulationResult, SimulationSummary, TemplateKind,
-    VERSION,
+    run_pipeline, simulate, simulate_with_frames, sketch_to_draft, write_glb, write_gltf,
+    write_retopo_obj, DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource,
+    DesignUnderstanding, FitReport, GarmentSpec, GltfOptions, Pattern, PatternSummary,
+    SewingMeshReport, SewingPlan, SimConfig, SimulationResult, SimulationSummary, SketchOptions,
+    TemplateKind, VERSION,
 };
 use serde::Serialize;
 use std::fs;
@@ -389,6 +391,311 @@ pub fn render_3d_result_file(
         bytes,
         adapter,
     })
+}
+
+/// Load a design draft from exactly one of prompt, spec JSON, or sketch file.
+pub fn load_design_draft(
+    prompt: Option<&str>,
+    sketch: Option<&Path>,
+    spec: Option<&Path>,
+    target_mm: Option<f64>,
+    no_back: bool,
+) -> Result<DesignDraft> {
+    let sources = prompt.is_some() as u8 + sketch.is_some() as u8 + spec.is_some() as u8;
+    if sources != 1 {
+        bail!("provide exactly one design input: a prompt, --spec <file>, or --sketch <file>");
+    }
+    let draft = if let Some(prompt) = prompt {
+        DesignDraft::from_prompt(prompt).context("generating pattern from prompt")?
+    } else if let Some(spec_path) = spec {
+        let text = fs::read_to_string(spec_path)
+            .with_context(|| format!("reading garment spec {}", spec_path.display()))?;
+        let garment_spec: GarmentSpec = serde_json::from_str(&text)
+            .with_context(|| format!("parsing garment spec {}", spec_path.display()))?;
+        DesignDraft::from_spec(garment_spec).context("generating pattern from structured spec")?
+    } else {
+        let sketch_path = sketch.unwrap();
+        let options = SketchOptions {
+            target_mm: target_mm.unwrap_or(muslin_core::sketch::DEFAULT_TARGET_MM),
+            propose_back: !no_back,
+            ..SketchOptions::default()
+        };
+        let (draft, _trace) = sketch_to_draft(sketch_path, &options)
+            .with_context(|| format!("tracing sketch {}", sketch_path.display()))?;
+        draft
+    };
+    draft
+        .pattern
+        .validate()
+        .context("validating design draft")?;
+    Ok(draft)
+}
+
+/// Save a validated draft pattern, respecting the overwrite guard.
+pub fn save_pattern_file(pattern: &Pattern, output: &Path, force: bool) -> Result<usize> {
+    if output.exists() && !force {
+        bail!(
+            "refusing to overwrite existing file {} (use --force to overwrite)",
+            output.display()
+        );
+    }
+    pattern
+        .save(output)
+        .with_context(|| format!("writing pattern to {}", output.display()))?;
+    let bytes = fs::metadata(output).map(|m| m.len() as usize).unwrap_or(0);
+    Ok(bytes)
+}
+
+/// Format a sewing plan for terminal output.
+pub fn sewing_plan_lines(plan: &SewingPlan) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Sewing plan: {} proposed pair(s), {} length mismatch(es), {} unpaired seam(s), {} open edge(s), tolerance {:.0}%",
+        plan.pairs.len(),
+        plan.mismatches.len(),
+        plan.unpaired.len(),
+        plan.open_edges.len(),
+        plan.tolerance_percent
+    )];
+    for pair in &plan.pairs {
+        lines.push(format!(
+            "  sew {}.{} <-> {}.{} ({} mm vs {} mm, diff {:+.1} mm / {:+.1}%, reverse_b={})",
+            pair.a.piece,
+            pair.a.seam,
+            pair.b.piece,
+            pair.b.seam,
+            pair.length_a_mm.round() as i64,
+            pair.length_b_mm.round() as i64,
+            pair.length_diff_mm,
+            pair.length_diff_percent,
+            pair.reverse_b
+        ));
+    }
+    for mismatch in &plan.mismatches {
+        lines.push(format!(
+            "  MISMATCH {}.{} <-> {}.{}: {} mm vs {} mm ({:+.1}%) - {}",
+            mismatch.a.piece,
+            mismatch.a.seam,
+            mismatch.b.piece,
+            mismatch.b.seam,
+            mismatch.length_a_mm.round() as i64,
+            mismatch.length_b_mm.round() as i64,
+            mismatch.length_diff_percent,
+            mismatch.note
+        ));
+    }
+    for seam in &plan.unpaired {
+        lines.push(format!(
+            "  unpaired {}.{} ({} mm, {})",
+            seam.piece,
+            seam.seam,
+            seam.length_mm.round() as i64,
+            seam.category
+        ));
+    }
+    for seam in &plan.open_edges {
+        lines.push(format!(
+            "  open edge {}.{} ({} mm)",
+            seam.piece,
+            seam.seam,
+            seam.length_mm.round() as i64
+        ));
+    }
+    lines
+}
+
+/// One file written by `design-to-mesh`.
+#[derive(Clone, Debug, Serialize)]
+pub struct DesignOutputFile {
+    /// Output role label.
+    pub label: String,
+    /// File path.
+    pub path: String,
+    /// File size in bytes.
+    pub bytes: usize,
+}
+
+/// Wall-clock timings for `design-to-mesh`, in milliseconds.
+#[derive(Clone, Debug, Serialize)]
+pub struct DesignRunTimings {
+    /// Fit loop time (baseline plus automatic retries).
+    pub fitting: f64,
+    /// Total solver time summed over every evaluated iteration.
+    pub simulation: f64,
+    /// Time spent writing all exports.
+    pub export: f64,
+    /// Total command time up to the report.
+    pub total: f64,
+}
+
+/// JSON report written to `report.json` by `design-to-mesh`.
+#[derive(Clone, Debug, Serialize)]
+pub struct DesignRunReport {
+    /// Muslin version.
+    pub muslin_version: String,
+    /// Design source.
+    pub source: DesignSource,
+    /// Prompt understanding or sketch summary.
+    pub understanding: DesignUnderstanding,
+    /// Structured garment spec when the design came from a prompt or spec.
+    pub spec: Option<GarmentSpec>,
+    /// Pattern summary of the selected iteration.
+    pub pattern: PatternSummary,
+    /// Sewing plan of the selected pattern.
+    pub sewing_plan: SewingPlan,
+    /// Fit iteration report.
+    pub fit_report: FitReport,
+    /// Deterministic end-state simulation metrics of the selected iteration.
+    pub simulation: SimulationSummary,
+    /// Export files written.
+    pub outputs: Vec<DesignOutputFile>,
+    /// Timings.
+    pub timings_ms: DesignRunTimings,
+}
+
+/// Run the accepted design loop and write every output into `out_dir`.
+pub fn run_design_to_mesh(
+    draft: DesignDraft,
+    options: &DesignFlowOptions,
+    out_dir: &Path,
+    force: bool,
+) -> Result<(DesignFlowResult, DesignRunReport, PathBuf)> {
+    let started = Instant::now();
+    let files = [
+        "pattern.muslin",
+        "result.json",
+        "report.json",
+        "preview.svg",
+        "mesh.obj",
+        "mesh-retopo.obj",
+        "mesh.gltf",
+        "mesh.glb",
+        "animation.json",
+    ];
+    if !force {
+        for name in files {
+            let path = out_dir.join(name);
+            if path.exists() {
+                bail!(
+                    "refusing to overwrite existing file {} (use --force to overwrite)",
+                    path.display()
+                );
+            }
+        }
+    }
+    fs::create_dir_all(out_dir)
+        .with_context(|| format!("creating output directory {}", out_dir.display()))?;
+
+    let flow = run_pipeline(draft, options).context("running design try-on loop")?;
+    let fitting_ms = flow.fitting_time_ms;
+    let simulation_ms = flow.fit_report.simulation_time_ms;
+    let export_start = Instant::now();
+    let mut outputs: Vec<DesignOutputFile> = Vec::new();
+    let pattern_path = out_dir.join("pattern.muslin");
+    flow.pattern
+        .save(&pattern_path)
+        .with_context(|| format!("writing pattern to {}", pattern_path.display()))?;
+    let bytes = fs::metadata(&pattern_path)
+        .map(|m| m.len() as usize)
+        .unwrap_or(0);
+    outputs.push(DesignOutputFile {
+        label: "pattern".to_owned(),
+        path: pattern_path.display().to_string(),
+        bytes,
+    });
+
+    let result_path = out_dir.join("result.json");
+    flow.result
+        .save(&result_path)
+        .with_context(|| format!("writing result to {}", result_path.display()))?;
+    let bytes = fs::metadata(&result_path)
+        .map(|m| m.len() as usize)
+        .unwrap_or(0);
+    outputs.push(DesignOutputFile {
+        label: "simulation result".to_owned(),
+        path: result_path.display().to_string(),
+        bytes,
+    });
+
+    let preview_path = out_dir.join("preview.svg");
+    let bytes = write_preview_svg(&flow.result, &preview_path, &PreviewOptions::default())
+        .with_context(|| format!("writing preview to {}", preview_path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: "software preview".to_owned(),
+        path: preview_path.display().to_string(),
+        bytes,
+    });
+
+    let obj_path = out_dir.join("mesh.obj");
+    let bytes = write_obj(&flow.result, &obj_path)
+        .with_context(|| format!("writing OBJ to {}", obj_path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: "OBJ".to_owned(),
+        path: obj_path.display().to_string(),
+        bytes,
+    });
+
+    let retopo_path = out_dir.join("mesh-retopo.obj");
+    let bytes = write_retopo_obj(&flow.result, &retopo_path)
+        .with_context(|| format!("writing retopo OBJ to {}", retopo_path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: "retopo OBJ with UVs".to_owned(),
+        path: retopo_path.display().to_string(),
+        bytes,
+    });
+
+    let gltf_options = GltfOptions::default();
+    let gltf_path = out_dir.join("mesh.gltf");
+    let bytes = write_gltf(&flow.result, &gltf_path, &gltf_options)
+        .with_context(|| format!("writing glTF to {}", gltf_path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: "glTF".to_owned(),
+        path: gltf_path.display().to_string(),
+        bytes,
+    });
+
+    let glb_path = out_dir.join("mesh.glb");
+    let bytes = write_glb(&flow.result, &glb_path, &gltf_options)
+        .with_context(|| format!("writing GLB to {}", glb_path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: "GLB".to_owned(),
+        path: glb_path.display().to_string(),
+        bytes,
+    });
+
+    if options.frame_stride > 0 {
+        let animation_path = out_dir.join("animation.json");
+        let bytes = write_animation_cache(&flow.result, &animation_path)
+            .with_context(|| format!("writing animation cache to {}", animation_path.display()))?;
+        outputs.push(DesignOutputFile {
+            label: "animation cache".to_owned(),
+            path: animation_path.display().to_string(),
+            bytes,
+        });
+    }
+    let export_ms = elapsed_ms(export_start.elapsed());
+    let total_ms = elapsed_ms(started.elapsed());
+    let pattern_summary = flow.pattern.summary()?;
+    let report = DesignRunReport {
+        muslin_version: VERSION.to_owned(),
+        source: flow.draft.source.clone(),
+        understanding: flow.draft.understanding.clone(),
+        spec: flow.draft.spec.clone(),
+        pattern: pattern_summary,
+        sewing_plan: flow.sewing_plan.clone(),
+        fit_report: flow.fit_report.clone(),
+        simulation: flow.result.summary.clone(),
+        outputs,
+        timings_ms: DesignRunTimings {
+            fitting: fitting_ms,
+            simulation: simulation_ms,
+            export: export_ms,
+            total: total_ms,
+        },
+    };
+    let report_path = out_dir.join("report.json");
+    write_pretty_json(&report_path, &report)
+        .with_context(|| format!("writing report to {}", report_path.display()))?;
+    Ok((flow, report, report_path))
 }
 
 /// Human-readable lines for a pattern summary.

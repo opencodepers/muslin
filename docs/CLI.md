@@ -1,4 +1,4 @@
-# Muslin CLI reference (v0.3.0)
+# Muslin CLI reference (v0.4.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -18,6 +18,10 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | --- | --- |
 | `new` | Create a pattern file from a built-in template |
 | `open` | Load, validate, and summarise a pattern file |
+| `design` | Turn a prompt or structured garment spec into a reviewed, validated pattern draft (preview or `--accept`) |
+| `sketch` | Trace an SVG or PNG sketch into a reviewed pattern draft (preview or `--accept`) |
+| `sewing-proposal` | Propose seams by labels/lengths with a mismatch report (preview or `--apply`) |
+| `design-to-mesh` | One-command flow: prompt/spec/sketch -> pattern -> sew -> fit loop -> retopo/UV -> exports |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
 | `export` | Write OBJ, retopologised OBJ, glTF, GLB, OBJ frames, or an animation cache from a saved result |
 | `render` | Write an SVG preview from a saved simulation result |
@@ -40,7 +44,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio |
+| `mcp` | Serve Model Context Protocol over stdio (20 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -54,13 +58,15 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
               [--wind-direction DEG] [--pressure PA] [--pressure-pieces a,b]
               [--body-size s|m|l] [--body-pose a-pose|t-pose|arms-down|sitting]
               [--no-self-collision] [--layer-gap MM] [--steps N]
+              [--design-prompt TEXT | --design-sketch FILE]
 ```
 
 - **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes fabrics, wind, gust, wind azimuth, pressure (all pieces or selected piece only), layer gap, body size, body pose, piece layers, tacks, and pleats.
 - **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--pattern` loads a specific pattern file.
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
-- The screenshot path runs the simulation synchronously before rendering the UI. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; see [PERFORMANCE.md](PERFORMANCE.md).
-- **Not in the UI:** only triangle OBJ is exported from the app modal; glTF, GLB, retopo, frame exports, and the animation cache are CLI/MCP only. Wind has no vertical component or numeric vector; gust frequency is fixed at the default; one fabric applies to all pieces; pressure supports all or selected piece only; avatar measurements are presets only.
+- **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
+- The screenshot path runs the simulation synchronously before rendering the UI unless a design draft flag is used. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; a design draft screenshot takes about 70 ms. See [PERFORMANCE.md](PERFORMANCE.md).
+- **Not in the UI:** only triangle OBJ is exported from the app modal; glTF, GLB, retopo, frame exports, and the animation cache are CLI/MCP only. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Wind has no vertical component or numeric vector; gust frequency is fixed at the default; one fabric applies to all pieces; pressure supports all or selected piece only; avatar measurements are presets only.
 
 ## `muslin new`
 
@@ -87,6 +93,114 @@ muslin open <INPUT> [--json]
 ```
 
 Loads and validates a `.muslin` file and prints a summary: name, units, piece/seam/internal/sewing/pin/tack/pleat counts, and total flattened area. `--json` prints the `PatternSummary` object as pretty JSON. This command does not open a GUI.
+
+## `muslin design`
+
+```text
+muslin design <PROMPT> [OPTIONS]
+muslin design --spec <SPEC.json> [OPTIONS]
+muslin design --sketch <FILE.svg|FILE.png> [OPTIONS]
+```
+
+Parses a plain-text garment prompt with the offline, deterministic rule-based grammar (garment type, length, fit, sleeves, neckline, collar, pleats, fabric, colour) and builds validated parametric pattern pieces, an automatic sewing proposal with a length-mismatch report, and a validation/repair report. It is a design assistant, not a neural model, and uses no network or API keys. See [AI.md](AI.md) for the grammar, spec values, and limitations.
+
+Without `--accept` it prints a preview (understanding fields and assumptions, pattern summary, sewing plan and mismatches) and writes nothing. With `--accept` it writes the validated pattern to `-o`/`--output` (default `design.muslin`). A prompt with no supported garment is rejected with an error. `--json` prints the full draft JSON.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `PROMPT` | required unless `--spec` or `--sketch` | Plain-text prompt, for example `"pleated midi skirt in denim"`. |
+| `--spec FILE` | none | Structured garment spec JSON (fields documented in [AI.md](AI.md#structured-specs-mcp-and-cli)); conflicts with prompt/sketch. |
+| `--sketch FILE` | none | Trace an SVG/PNG sketch into a draft; conflicts with prompt/spec. |
+| `-o`, `--output FILE` | `design.muslin` with `--accept` | Output pattern path. |
+| `--accept` | off | Save the validated draft. Without it, preview only. |
+| `--force` | off | Overwrite an existing output file. |
+| `--json` | off | Print the draft (`DesignDraft`: source, spec, understanding, pattern, sewing plan, validation, repairs) as JSON. |
+| `--target-mm MM` | 560 | Longest sketch side in millimetres (sketch input). |
+| `--no-back` | off | Do not propose a mirrored back piece (sketch input). |
+
+```sh
+muslin design "pleated midi skirt in denim"
+muslin design "fitted sleeveless mini dress in black silk" --json
+muslin design "pleated midi skirt in denim" -o skirt.muslin --accept
+muslin design --spec examples/pleated-skirt.spec.json -o skirt.muslin --accept
+```
+
+## `muslin sketch`
+
+```text
+muslin sketch <FILE.svg|FILE.png> [OPTIONS]
+```
+
+Traces an SVG or PNG sketch: reads SVG paths/shapes (ignoring a full-canvas background rect) or decodes the PNG, detects the outline, follows the boundary contour, simplifies it, fits cubic Bezier curves, closes the outline, scales it so the longest side is `--target-mm`, and proposes a mirrored back piece unless `--no-back` is given. Prints the trace report and draft preview by default; `--accept` saves the validated pattern.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `INPUT` | required | SVG or PNG sketch file. |
+| `-o`, `--output FILE` | `sketch.muslin` with `--accept` | Output pattern path. |
+| `--accept` | off | Save the validated sketch draft; otherwise preview only. |
+| `--force` | off | Overwrite an existing output file. |
+| `--json` | off | Print the draft JSON, including `trace`. |
+| `--target-mm MM` | 560 | Longest side in millimetres (100..=1500 via MCP; CLI accepts a positive value). |
+| `--no-back` | off | Do not propose the mirrored back piece. |
+
+```sh
+muslin sketch examples/sketch-dress.png
+muslin sketch examples/sketch-dress.svg -o dress.muslin --accept
+```
+
+## `muslin sewing-proposal`
+
+```text
+muslin sewing-proposal <PATTERN.muslin> [OPTIONS]
+```
+
+Classifies seam lines by name/id category and side, matches compatible seams across pieces (or opposite sides within a piece) by physical side and closest boundary length, and reports matched pairs, length mismatches outside the tolerance, unpaired sewable seams, and open edges. Preview only by default; `--apply` adds the proposed relations to the pattern.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `INPUT` | required | Pattern file to analyse. |
+| `-o`, `--output FILE` | in place with `--apply` | Write the modified pattern to a different file. |
+| `--apply` | off | Add the proposed sewing relations to the pattern. Without it, preview only. |
+| `--tolerance PERCENT` | 15 | Length mismatch tolerance. |
+| `--report FILE` | none | Write the sewing plan as JSON to this path. |
+| `--json` | off | Print the plan as JSON. |
+
+## `muslin design-to-mesh`
+
+```text
+muslin design-to-mesh [PROMPT] [OPTIONS]
+muslin design-to-mesh --sketch <FILE> [OPTIONS]
+muslin design-to-mesh --spec <SPEC.json> [OPTIONS]
+```
+
+One-command flow: prompt/spec/sketch -> validated pattern -> proposed sewing -> avatar simulation -> fit critique and automatic retries -> retopology with UVs -> export. Without `--accept` it prints a preview and writes nothing. With `--accept` it runs the fit loop and writes into `--out-dir`: `pattern.muslin`, `result.json`, `report.json`, `preview.svg`, `mesh.obj`, `mesh-retopo.obj` (quads with `vt` UVs), `mesh.gltf`, `mesh.glb`, and `animation.json` when `--frames N` is set. It refuses to overwrite existing files in the output directory unless `--force` is given.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `PROMPT` | required unless `--sketch`/`--spec` | Garment prompt. |
+| `--spec FILE` | none | Structured garment spec JSON. |
+| `--sketch FILE` | none | SVG or PNG sketch. |
+| `--out-dir DIR` | `muslin-design` | Output directory. |
+| `--accept` | off | Run the simulation, fit loop, and exports. Without it, preview only. |
+| `--force` | off | Overwrite existing files in the output directory. |
+| `--steps N` | 110 | Simulation steps per run. |
+| `--spacing MM` | 30 | Mesh target spacing in millimetres. |
+| `--substeps N` | 2 | Solver substeps per step. |
+| `--solver-iterations N` | 8 | Constraint iterations per substep. |
+| `--fit-iterations N` | 2 | Maximum automatic fit re-runs after the baseline (0..=4; the core clamps to 4). |
+| `--frames N` | 0 | Capture animation frames every N steps on a final run of the selected pattern (writes `animation.json` and bakes morph animation into glTF/GLB). |
+| `--body-size s\|m\|l` | `m` | Avatar body size preset. |
+| `--body-pose a-pose\|t-pose\|arms-down\|sitting` | `a-pose` | Avatar pose preset. |
+| `--target-mm MM`, `--no-back` | 560, back on | Sketch tracing options. |
+
+The console prints every iteration (ease, length scale, fit score, mean strain, penetration count, collision pairs, silhouette coverage, adjustment reason, run time), the selected iteration and decision, every output file with bytes, and fitting/simulation/export/total timings. `report.json` contains source, understanding, spec (if any), pattern summary, sewing plan, `fit_report` with every iteration's metrics/adjustment/selection, deterministic simulation summary, outputs, and timings.
+
+```sh
+muslin design-to-mesh "pleated midi skirt in denim"
+muslin design-to-mesh "pleated midi skirt in denim" --out-dir skirt-flow --accept
+muslin design-to-mesh --sketch examples/sketch-dress.png --out-dir dress-flow --accept
+muslin design-to-mesh --spec examples/pleated-skirt.spec.json --out-dir spec-flow --accept
+```
 
 ## `muslin simulate`
 
@@ -139,7 +253,7 @@ The JSON summary report has this shape (fields abridged):
 
 ```json
 {
-  "muslin_version": "0.3.0",
+  "muslin_version": "0.4.0",
   "simulation": {
     "pattern_name": "Layered outfit",
     "particle_count": 1644,

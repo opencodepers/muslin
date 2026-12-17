@@ -11,8 +11,8 @@ use std::path::PathBuf;
     name = "muslin",
     version,
     about = "Muslin - open-source 3D clothing design and cloth simulation",
-    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.3.0 adds layered cloth physics with self-collision, fabric presets, wind, pressure, tacks, pleats, avatar sizes and poses, glTF/GLB export with baked animation, OBJ frame sequences, retopology, and an animation cache.",
-    after_help = "The Muslin editor (muslin-editor) exposes the same fabrics, wind, pressure, layers, tacks, pleats, and avatar presets, and renders headless screenshots with --screenshot."
+    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.4.0 adds an offline deterministic design assistant: turn a text prompt or an SVG/PNG sketch into validated pattern pieces, sew them automatically, simulate on the avatar, critique the fit, retry once or twice, retopologize, and export glTF/GLB and OBJ in one flow.",
+    after_help = "The Muslin editor (muslin-editor) exposes the same design panel, fabrics, wind, pressure, layers, tacks, pleats, and avatar presets, and renders headless screenshots with --screenshot."
 )]
 pub struct Cli {
     /// Subcommand to run.
@@ -79,6 +79,16 @@ pub enum Command {
     AddPleat(AddPleatArgs),
     /// Remove a pleat by identifier.
     RemovePleat(RemovePleatArgs),
+    /// Turn a prompt, structured spec, or sketch into a validated pattern draft (preview by default; --accept saves it).
+    Design(DesignArgs),
+    /// Trace an SVG or PNG sketch into a pattern draft with a mirrored back piece.
+    Sketch(SketchArgs),
+    /// Propose sewing relations from seam labels, lengths, and directions with a mismatch report.
+    #[command(name = "sewing-proposal")]
+    SewingProposal(SewingProposalArgs),
+    /// Run prompt or sketch -> pattern -> sew -> simulate -> critique/iterate -> retopo -> export in one flow.
+    #[command(name = "design-to-mesh")]
+    DesignToMesh(DesignToMeshArgs),
     /// Run a scripted batch of Muslin commands.
     Batch(BatchArgs),
     /// Start the built-in Model Context Protocol server over stdio.
@@ -935,6 +945,136 @@ fn parse_vec3_2(value: &str) -> std::result::Result<(f64, f64), String> {
             .ok_or_else(|| format!("invalid {axis} component '{part}'"))
     };
     Ok((parse(parts[0], "x")?, parse(parts[1], "y")?))
+}
+
+/// Arguments for `muslin design`.
+#[derive(Debug, Args)]
+pub struct DesignArgs {
+    /// Garment prompt, for example "pleated midi skirt in denim".
+    pub prompt: Option<String>,
+    /// Read a structured garment spec JSON file instead of a prompt.
+    #[arg(long, conflicts_with_all = ["prompt", "sketch"])]
+    pub spec: Option<PathBuf>,
+    /// Trace an SVG or PNG sketch instead of a prompt.
+    #[arg(long, conflicts_with_all = ["prompt", "spec"])]
+    pub sketch: Option<PathBuf>,
+    /// Draft pattern output path (default design.muslin with --accept).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Accept the draft and save the validated pattern. Without this flag only a preview is printed.
+    #[arg(long)]
+    pub accept: bool,
+    /// Overwrite an existing output file.
+    #[arg(long)]
+    pub force: bool,
+    /// Print the draft (understanding, pattern, sewing plan) as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Longest sketch side in millimetres.
+    #[arg(long)]
+    pub target_mm: Option<f64>,
+    /// Do not propose a mirrored back piece for a sketch.
+    #[arg(long)]
+    pub no_back: bool,
+}
+
+/// Arguments for `muslin sketch`.
+#[derive(Debug, Args)]
+pub struct SketchArgs {
+    /// SVG or PNG sketch file.
+    pub input: PathBuf,
+    /// Draft pattern output path (default sketch.muslin with --accept).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Accept the traced draft and save the validated pattern.
+    #[arg(long)]
+    pub accept: bool,
+    /// Overwrite an existing output file.
+    #[arg(long)]
+    pub force: bool,
+    /// Print the draft as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Longest sketch side in millimetres.
+    #[arg(long)]
+    pub target_mm: Option<f64>,
+    /// Do not propose a mirrored back piece.
+    #[arg(long)]
+    pub no_back: bool,
+}
+
+/// Arguments for `muslin sewing-proposal`.
+#[derive(Debug, Args)]
+pub struct SewingProposalArgs {
+    /// Pattern file to analyse.
+    pub input: PathBuf,
+    /// Write the modified pattern here when --apply is used (default: in place).
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Add the proposed sewing relations to the pattern.
+    #[arg(long)]
+    pub apply: bool,
+    /// Length mismatch tolerance in percent.
+    #[arg(long)]
+    pub tolerance: Option<f64>,
+    /// Write the sewing plan as JSON to this path.
+    #[arg(long)]
+    pub report: Option<PathBuf>,
+    /// Print the sewing plan as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin design-to-mesh`.
+#[derive(Debug, Args)]
+pub struct DesignToMeshArgs {
+    /// Garment prompt, for example "pleated midi skirt in denim".
+    pub prompt: Option<String>,
+    /// Read a structured garment spec JSON file instead of a prompt.
+    #[arg(long, conflicts_with_all = ["prompt", "sketch"])]
+    pub spec: Option<PathBuf>,
+    /// Trace an SVG or PNG sketch instead of a prompt.
+    #[arg(long, conflicts_with_all = ["prompt", "spec"])]
+    pub sketch: Option<PathBuf>,
+    /// Output directory for pattern, result, report, renders, and meshes.
+    #[arg(long, default_value = "muslin-design")]
+    pub out_dir: PathBuf,
+    /// Accept the design and run the simulation, critique loop, and exports.
+    #[arg(long)]
+    pub accept: bool,
+    /// Overwrite existing files in the output directory.
+    #[arg(long)]
+    pub force: bool,
+    /// Simulation time steps per run.
+    #[arg(long)]
+    pub steps: Option<usize>,
+    /// Mesh target spacing in millimetres.
+    #[arg(long)]
+    pub spacing: Option<f64>,
+    /// Solver substeps per step.
+    #[arg(long)]
+    pub substeps: Option<usize>,
+    /// Solver constraint iterations per substep.
+    #[arg(long, name = "solver-iterations")]
+    pub solver_iterations: Option<usize>,
+    /// Maximum automatic fit re-runs (0..=4).
+    #[arg(long, default_value_t = 2)]
+    pub fit_iterations: usize,
+    /// Capture animation frames every N steps.
+    #[arg(long, default_value_t = 0)]
+    pub frames: usize,
+    /// Avatar body size preset.
+    #[arg(long, value_enum, default_value = "m")]
+    pub body_size: BodySizeArg,
+    /// Avatar pose preset.
+    #[arg(long, value_enum, default_value = "a-pose")]
+    pub body_pose: BodyPoseArg,
+    /// Longest sketch side in millimetres.
+    #[arg(long)]
+    pub target_mm: Option<f64>,
+    /// Do not propose a mirrored back piece for a sketch.
+    #[arg(long)]
+    pub no_back: bool,
 }
 
 /// Arguments for `muslin batch`.

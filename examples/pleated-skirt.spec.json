@@ -1,0 +1,13 @@
+{
+  "garment": "skirt",
+  "length": "midi",
+  "fit": "pleated",
+  "sleeves": "sleeveless",
+  "neckline": "not_applicable",
+  "collar": "none",
+  "pleats": 8,
+  "fabric": "denim",
+  "colour": "indigo",
+  "ease_mm": 150.0,
+  "length_scale": 1.0
+}

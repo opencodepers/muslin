@@ -1,5 +1,5 @@
 # Package built muslin and muslin-editor binaries for Windows.
-# Usage: ./scripts/package-windows.ps1 -Tag v0.3.0 -Label windows-x86_64
+# Usage: ./scripts/package-windows.ps1 -Tag v0.4.0 -Label windows-x86_64
 # Run from the repository root after `cargo build --release --locked -p muslin-cli -p muslin-app`.
 param(
     [Parameter(Mandatory = $true)][string]$Tag,
@@ -18,6 +18,9 @@ Copy-Item "README.md" $stage
 Copy-Item "LICENSE" $stage
 Copy-Item "examples/tshirt.muslin" (Join-Path $stage "examples")
 Copy-Item "examples/layered.muslin" (Join-Path $stage "examples")
+Copy-Item "examples/sketch-dress.svg" (Join-Path $stage "examples")
+Copy-Item "examples/sketch-dress.png" (Join-Path $stage "examples")
+Copy-Item "examples/pleated-skirt.spec.json" (Join-Path $stage "examples")
 
 $archiveName = "muslin-$Tag-$Label.zip"
 $archivePath = Join-Path "dist" $archiveName

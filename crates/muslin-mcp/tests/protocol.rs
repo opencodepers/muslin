@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.3.0");
+    assert_eq!(result["serverInfo"]["version"], "0.4.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -769,5 +769,196 @@ fn v03_layered_physics_edits_and_exports_work() {
         json!({ "path": dir.join("x.txt").to_string_lossy(), "format": "step" }),
     );
     assert!(bad.contains("unknown format"), "{bad}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v04_design_prompt_sketch_review_accept_loop_and_exports_work() {
+    let dir = temp_dir("v04-mcp");
+    let mut server = McpServer::new();
+
+    // Without a draft, review and accept fail clearly.
+    let bad = tool_error(&mut server, 1, "review_design", json!({}));
+    assert!(bad.contains("No design draft"), "{bad}");
+    let bad = tool_error(&mut server, 2, "accept_design", json!({}));
+    assert!(bad.contains("No design draft"), "{bad}");
+
+    // Prompt design creates a review draft only; the active pattern stays empty.
+    let draft = ok_tool(
+        &mut server,
+        3,
+        "design_from_prompt",
+        json!({ "prompt": "pleated midi skirt in denim" }),
+    );
+    assert_eq!(draft["accepted"], false);
+    assert_eq!(draft["pattern_summary"]["piece_count"], 2);
+    assert_eq!(draft["pattern_summary"]["sewing_count"], 2);
+    assert_eq!(draft["sewing_plan"]["pairs"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        draft["sewing_plan"]["mismatches"].as_array().unwrap().len(),
+        0
+    );
+    let summary = draft["understanding"]["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("skirt") && summary.contains("denim"),
+        "{summary}"
+    );
+    let fields = draft["understanding"]["fields"].as_array().unwrap();
+    assert!(fields
+        .iter()
+        .any(|f| f["field"] == "fabric" && f["value"] == "denim"));
+    assert!(fields
+        .iter()
+        .any(|f| f["field"] == "colour" && f["value"] == "indigo"));
+    let state = ok_tool(&mut server, 4, "get_state", json!({}));
+    assert_eq!(state["pattern_loaded"], false);
+
+    let reviewed = ok_tool(&mut server, 5, "review_design", json!({}));
+    assert_eq!(reviewed["pattern_summary"]["piece_count"], 2);
+    assert!(reviewed["review"].as_array().unwrap().len() > 4);
+
+    let accepted = ok_tool(
+        &mut server,
+        6,
+        "accept_design",
+        json!({ "name": "MCP pleated skirt" }),
+    );
+    assert_eq!(accepted["accepted"], true);
+    assert_eq!(accepted["pattern"]["name"], "MCP pleated skirt");
+    let state = ok_tool(&mut server, 7, "get_state", json!({}));
+    assert_eq!(state["pattern_loaded"], true);
+    assert_eq!(state["pattern"]["piece_count"], 2);
+
+    let plan = ok_tool(
+        &mut server,
+        8,
+        "propose_sewing",
+        json!({ "tolerance_percent": 15.0, "apply": true }),
+    );
+    assert_eq!(plan["plan"]["pairs"].as_array().unwrap().len(), 2);
+    assert_eq!(plan["stale"], false);
+
+    let simulated = ok_tool(
+        &mut server,
+        9,
+        "simulate_design",
+        json!({
+            "max_iterations": 1, "steps": 5, "spacing_mm": 95.0,
+            "substeps": 1, "iterations": 2
+        }),
+    );
+    assert_eq!(simulated["stale"], false);
+    let iterations = simulated["fit_report"]["iterations"].as_array().unwrap();
+    assert_eq!(iterations.len(), 2);
+    assert!(simulated["fit_report"]["best_iteration"].as_u64().unwrap() < 2);
+    assert!(simulated["fit_report"]["iterations"][1]["adjustment"]["reason"].is_string());
+    assert!(simulated["summary"]["particle_count"].as_u64().unwrap() > 0);
+    assert_eq!(simulated["pattern"]["name"], "MCP pleated skirt");
+
+    let obj_path = dir.join("design.obj");
+    let glb_path = dir.join("design.glb");
+    let gltf_path = dir.join("design.gltf");
+    let retopo_path = dir.join("design-retopo.obj");
+    for (id, format, path) in [
+        (10, "obj", &obj_path),
+        (11, "gltf", &gltf_path),
+        (12, "glb", &glb_path),
+        (13, "retopo", &retopo_path),
+    ] {
+        let exported = ok_tool(
+            &mut server,
+            id,
+            "export_mesh",
+            json!({ "path": path.to_string_lossy(), "format": format }),
+        );
+        assert!(
+            exported["bytes"].as_u64().unwrap() > 100,
+            "{format}: {exported}"
+        );
+    }
+    assert_eq!(&fs::read(&glb_path).unwrap()[..4], b"glTF");
+    let gltf: Value = serde_json::from_str(&fs::read_to_string(&gltf_path).unwrap()).unwrap();
+    assert!(gltf["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_number());
+    assert!(fs::read_to_string(&retopo_path).unwrap().contains("vt "));
+    assert!(fs::read_to_string(&obj_path)
+        .unwrap()
+        .starts_with("# Muslin"));
+
+    // Structured spec from an external agent.
+    let spec = ok_tool(
+        &mut server,
+        14,
+        "design_from_spec",
+        json!({
+            "spec": {
+                "garment": "skirt", "length": "midi", "fit": "pleated", "pleats": 6,
+                "fabric": "denim", "colour": "indigo", "ease_mm": 140.0, "length_scale": 1.0,
+                "sleeves": "sleeveless", "neckline": "not_applicable", "collar": "none"
+            }
+        }),
+    );
+    assert_eq!(spec["spec"]["pleats"], 6);
+    assert_eq!(spec["pattern_summary"]["pleat_count"], 6);
+    assert_eq!(spec["validation"]["validated"], true);
+    assert_eq!(spec["source"]["kind"], "spec");
+    let aline = ok_tool(
+        &mut server,
+        20,
+        "design_from_spec",
+        json!({
+            "spec": {
+                "garment": "dress", "length": "midi", "fit": "aline", "pleats": 0,
+                "fabric": "silk", "colour": "ivory", "ease_mm": 110.0, "length_scale": 1.0,
+                "sleeves": "short", "neckline": "v_neck", "collar": "none"
+            }
+        }),
+    );
+    assert_eq!(aline["spec"]["fit"], "aline");
+    assert_eq!(aline["validation"]["validated"], true);
+
+    // Sketch design from the shipped PNG sample.
+    let sketch_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/sketch-dress.png");
+    let sketch = ok_tool(
+        &mut server,
+        15,
+        "design_from_sketch",
+        json!({ "path": sketch_path.to_string_lossy() }),
+    );
+    assert_eq!(sketch["trace"]["format"], "png");
+    assert_eq!(sketch["trace"]["back_proposed"], true);
+    assert_eq!(sketch["pattern_summary"]["piece_count"], 2);
+    let accepted_sketch = ok_tool(&mut server, 16, "accept_design", json!({}));
+    assert_eq!(accepted_sketch["accepted"], true);
+    let simulated = ok_tool(
+        &mut server,
+        17,
+        "simulate_design",
+        json!({ "max_iterations": 0, "steps": 4, "spacing_mm": 95.0, "substeps": 1, "iterations": 2 }),
+    );
+    assert_eq!(
+        simulated["fit_report"]["iterations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(simulated["summary"]["particle_count"].as_u64().unwrap() > 0);
+
+    // Reject an unparseable prompt and a malformed sketch.
+    let bad = tool_error(
+        &mut server,
+        18,
+        "design_from_prompt",
+        json!({ "prompt": "make me something nice" }),
+    );
+    assert!(bad.contains("garment"), "{bad}");
+    let bad = tool_error(
+        &mut server,
+        19,
+        "design_from_sketch",
+        json!({ "path": dir.join("missing.png").to_string_lossy() }),
+    );
+    assert!(!bad.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }

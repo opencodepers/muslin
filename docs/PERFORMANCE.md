@@ -2,6 +2,115 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v0.4.0 measurements (2026-12-17)
+
+### Machine and build
+
+- **Date:** 2026-12-17
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 2 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor
+- **RAM:** 3.8 GiB total
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1
+- **Build:** release profile (`cargo build --release --locked -p muslin-cli -p muslin-app`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none; app UI renders use the headless `--screenshot` path
+
+### Workloads and commands
+
+```sh
+# Prompt design flow with default fit loop (three runs, separate output dirs)
+./target/release/muslin design-to-mesh "pleated midi skirt in denim" \
+  --out-dir /tmp/muslin-v04/perf/prompt-1 --accept
+
+# Sketch design flow with default fit loop (three runs)
+./target/release/muslin design-to-mesh --sketch examples/sketch-dress.png \
+  --out-dir /tmp/muslin-v04/perf/sketch-1 --accept
+
+# Editor design draft screenshot, unaccepted draft preview (three runs)
+./target/release/muslin-editor --screenshot /tmp/muslin-v04/perf/editor-draft-1.png \
+  --width 1600 --height 1000 --mode 2d --design-prompt "pleated midi skirt in denim"
+
+# Viewport render of the simulated prompt skirt result (three runs)
+./target/release/muslin render-3d /tmp/muslin-v04/flow-prompt/result.json \
+  --png /tmp/muslin-v04/perf/render-1.png --width 1200 --height 1500 --yaw 24 --pitch 8
+```
+
+Wall-clock times were measured around each process with `date +%s%N` in bash, three sequential runs each, no CPU pinning, in a shared cloud VM. The design flows use the release defaults: fit loop max 2 retries, avatar on, 110 steps, 30 mm spacing, 2 substeps, 8 iterations, body size M, A-pose. The prompt flow uses the parsed denim fabric preset; the sketch flow uses the default cotton poplin.
+
+### Raw runs
+
+| Run | Prompt design flow (ms) | Sketch design flow (ms) | Editor design draft 1600 x 1000 (ms) | `render-3d` prompt skirt 1200 x 1500 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 1484 | 414 | 68 | 74 |
+| 2 | 1430 | 431 | 67 | 71 |
+| 3 | 1488 | 414 | 68 | 71 |
+
+The prompt flow is three full simulations (baseline plus two retries) and seven output files; the sketch flow is also three simulations and seven output files. Each full run took under 1.5 s wall time on this machine. `render-3d` time includes process startup, wgpu device creation on llvmpipe, render, readback, and PNG encoding. The editor draft screenshot creates the draft and renders the real UI through offscreen wgpu without simulating.
+
+### Prompt design flow result (`"pleated midi skirt in denim"`, defaults)
+
+| Iteration | Label | Ease (mm) | Length x | Fit score | Mean strain | Max strain | Penetration | Collisions | Coverage | Stitch gap max | Selected |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | baseline | 148 | 1.00 | 74.25 | 2.15% | 39.19% | 0 | 0 | 100.0% | 0.0 mm | no |
+| 1 | adjustment 1 | 160 | 1.00 | 74.32 | 2.14% | 42.78% | 0 | 0 | 100.0% | 0.0 mm | yes |
+| 2 | adjustment 2 | 172 | 1.00 | 74.32 | 2.14% | 42.78% | 0 | 0 | 100.0% | 0.0 mm | no |
+
+- Decision: iteration 1 kept (74.32 vs 74.25), iteration 2 rejected (tie did not beat best by >0.001). `best_fit_ok` is false because mean strain 2.14% is just above the 2% heuristic target; the reported best is the best available. No speedup or fit-quality guarantee is claimed.
+- Pattern: 2 pieces (`skirt_front`, `skirt_back`), 2 sewing relations, 8 pleats; 7,675 bytes.
+- Simulation: 1,188 particles, 2,184 triangles, 110 steps, 2 substeps, 8 iterations, denim preset, avatar M/A-pose.
+- Report timings (run 1): fitting 1473.4 ms, simulation 1470.6 ms, export 7.8 ms, total 1481.3 ms.
+- Output sizes: `pattern.muslin` 7,675; `result.json` 261,869; `preview.svg` 313,040; `mesh.obj` 138,358; `mesh-retopo.obj` 154,682; `mesh.gltf` 112,530; `mesh.glb` 84,768 bytes.
+
+### Sketch design flow result (`examples/sketch-dress.png`, defaults)
+
+- Trace: PNG, 1,298 traced points -> 7 simplified points -> 7 cubic curves + 0 lines, 291 x 560 mm, closed outline, mirrored back proposed.
+- Pattern: 2 pieces (`front`, `back`), 2 sewing relations (left/right side seams with equal lengths), 0 pleats; 8,934 bytes.
+- Simulation: 342 particles, 566 triangles, 110 steps, 2 substeps, 8 iterations, cotton poplin, avatar M/A-pose.
+
+| Iteration | Label | Ease (mm) | Length x | Fit score | Mean strain | Max strain | Penetration | Collisions | Coverage | Stitch gap max | Selected |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 0 | baseline | 0 | 1.00 | 80.75 | 0.60% | 20.52% | 0 | 0 | 95.8% | 0.0 mm | yes |
+| 1 | adjustment 1 | 0 | 1.02 | 79.99 | 0.82% | 17.66% | 0 | 0 | 97.0% | 0.0 mm | no |
+| 2 | adjustment 2 | 0 | 1.02 | 79.99 | 0.82% | 17.66% | 0 | 0 | 97.0% | 0.0 mm | no |
+
+- Decision: baseline selected (`fit_ok` true); both longer retries scored lower (79.99) and were rejected.
+- Report timings (run 1): fitting 404.8 ms, simulation 402.5 ms, export 2.5 ms, total 407.3 ms.
+- Output sizes: `pattern.muslin` 8,934; `result.json` 76,046; `preview.svg` 83,306; `mesh.obj` 36,617; `mesh-retopo.obj` 41,764; `mesh.gltf` 32,521; `mesh.glb` 24,768 bytes.
+
+### Showcase images generated from these runs
+
+| Asset | Size (bytes) | Dimensions |
+| --- | ---: | --- |
+| `assets/showcase/design-prompt-draft.png` | 314,629 | 1600 x 1000 |
+| `assets/showcase/design-prompt-render.png` | 598,403 | 1200 x 1500 |
+| `assets/showcase/design-sketch-draft.png` | 374,431 | 1600 x 1000 |
+| `assets/showcase/design-sketch-render.png` | 571,123 | 1200 x 1500 |
+
+The draft screenshots are the editor with the unaccepted draft panel (`--design-prompt ...` / `--design-sketch ...`, `--mode 2d`); the renders are `muslin render-3d` of the simulated results (`--yaw 24 --pitch 8`). All use llvmpipe software Vulkan.
+
+### Determinism observed
+
+All three runs of each flow produced byte-identical result JSON and GLB files:
+
+```text
+948b9a36c137a2ee98fcffc6220f461ef386511f7a92cdc55277dc7ef7bef03f  prompt-{1,2,3}/result.json
+9dc87b06be61c50102a939c3069929892df65ac492507e69f970ae7df1baf2ce  prompt-{1,2,3}/mesh.glb
+22d35ad58d876c24b4dc6809c35728deda702a4b62ee642016026a36e6ececa8  sketch-{1,2,3}/result.json
+d00136c456e17a5d76fd727a9f6166614585eb7e07de63957d9bcf6192c1886f  sketch-{1,2,3}/mesh.glb
+```
+
+Reports contain timings and therefore differ in timing fields; the deterministic result and mesh outputs match. This confirms determinism on this machine and build only; cross-architecture bit equality is not claimed.
+
+### What this does not measure
+
+- Hardware GPU rendering, windowed frame rate, interactive input latency, or live window design-panel clicks; llvmpipe is software Vulkan and the UI was rendered headlessly.
+- Memory use, startup time, or larger garments/finer meshes.
+- Fit quality against real garments or wearers; the fit score/thresholds are heuristics (see [DECISIONS.md](DECISIONS.md#d-39-fit-critique-and-retry-is-a-transparent-heuristic-over-solver-metrics-not-a-tailoring-standard)).
+- Sketch tracing accuracy on noisy, low-contrast, colour, multi-piece, or photo inputs; only the shipped SVG/PNG samples are measured.
+- Prompt parser coverage beyond the tested lists; it is a rule-based grammar, not a language model.
+- No speedup claim over v0.3.0; workloads and code differ.
+
 ## v0.3.0 measurements (2026-12-17)
 
 ### Machine and build

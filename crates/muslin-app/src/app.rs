@@ -12,12 +12,13 @@ use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_pleat,
     remove_point, remove_seam, remove_tack, set_outline_point, set_piece_layer,
-    simulate_with_frames, AvatarSpec, BezierPath, BodyPose, BodySize, FabricKind, InternalLineKind,
-    PathSegment, Pattern, Pleat, PointField, SeamRef, SegmentGeometry, SewingRelation, SimConfig,
-    SimulationFrame, SimulationResult, Tack, TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
+    simulate_with_frames, sketch_to_draft, AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft,
+    FabricKind, InternalLineKind, PathSegment, Pattern, Pleat, PointField, SeamRef,
+    SegmentGeometry, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
+    Tack, TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{Camera, ClothFrame, RenderSettings, ViewportRenderer};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
@@ -243,6 +244,10 @@ pub struct HeadlessSettings {
     pub layer_gap_mm: Option<f64>,
     /// Override the number of headless simulation steps (default 30).
     pub steps: Option<usize>,
+    /// Generate a design draft from this prompt before the screenshot (no simulation).
+    pub design_prompt: Option<String>,
+    /// Trace this SVG/PNG sketch into a design draft before the screenshot (no simulation).
+    pub design_sketch: Option<String>,
 }
 
 #[derive(Clone)]
@@ -318,6 +323,11 @@ pub struct MuslinApp {
     headless: bool,
     pointer_world: Option<PVec2>,
     canvas_rect: Rect,
+    design_prompt: String,
+    design_sketch: String,
+    design_draft: Option<DesignDraft>,
+    design_previous: Option<Pattern>,
+    design_error: Option<String>,
 }
 
 impl MuslinApp {
@@ -399,6 +409,11 @@ impl MuslinApp {
             headless: false,
             pointer_world: None,
             canvas_rect: Rect::NOTHING,
+            design_prompt: "pleated midi skirt in denim".to_owned(),
+            design_sketch: String::new(),
+            design_draft: None,
+            design_previous: None,
+            design_error: None,
         };
         if auto_start {
             app.start_simulation();
@@ -470,6 +485,23 @@ impl MuslinApp {
         }
         if let Some(value) = headless.layer_gap_mm {
             self.settings.layer_gap_mm = value;
+        }
+        if headless.design_prompt.is_some() || headless.design_sketch.is_some() {
+            if let Some(prompt) = &headless.design_prompt {
+                self.design_prompt = prompt.clone();
+            }
+            if let Some(sketch) = &headless.design_sketch {
+                self.design_sketch = sketch.clone();
+            }
+            self.generate_design_draft();
+            if let Some(err) = self.design_error.clone() {
+                return Err(format!("headless design draft failed: {err}"));
+            }
+            self.status_message =
+                "Design draft ready. Review it, accept, edit, or discard before simulating."
+                    .to_owned();
+            let _ = (width, height);
+            return Ok(());
         }
         let mut config = self.sim_config_for(&self.pattern);
         if let Some(steps) = headless.steps {
@@ -649,6 +681,214 @@ impl MuslinApp {
         }
         self.viewport_dirty = true;
         self.status_message = message;
+    }
+
+    /// Generate a design draft from the prompt or sketch path and show it for review.
+    /// Nothing is simulated until the user accepts.
+    pub fn generate_design_draft(&mut self) {
+        self.design_error = None;
+        let sketch = self.design_sketch.trim().to_owned();
+        let prompt = self.design_prompt.trim().to_owned();
+        let result = if !sketch.is_empty() {
+            match sketch_to_draft(Path::new(&sketch), &SketchOptions::default()) {
+                Ok((draft, _trace)) => Ok(draft),
+                Err(err) => Err(err.to_string()),
+            }
+        } else if prompt.is_empty() {
+            Err("Enter a prompt or a sketch path first.".to_owned())
+        } else {
+            DesignDraft::from_prompt(&prompt).map_err(|err| err.to_string())
+        };
+        match result {
+            Ok(draft) => {
+                self.design_previous = Some(self.pattern.clone());
+                self.pattern = draft.pattern.clone();
+                self.pattern_path = None;
+                self.design_draft = Some(draft);
+                self.result = None;
+                self.frames.clear();
+                self.current_frame = 0;
+                self.sim_status = SimStatus::Idle;
+                self.sim_stale = false;
+                self.sim_error = None;
+                self.selected_piece = Some(0);
+                self.selected_sewing = None;
+                self.selected_vertex = None;
+                self.view.initialized = false;
+                self.viewport_dirty = true;
+                self.status_message =
+                    "Design draft ready. Review it, accept, edit, or discard before simulating."
+                        .to_owned();
+            }
+            Err(err) => {
+                self.design_error = Some(err);
+            }
+        }
+    }
+
+    fn accept_design_and_simulate(&mut self) {
+        if self.design_draft.take().is_some() {
+            self.design_previous = None;
+            self.history.push(self.pattern.clone());
+            self.history_index = self.history.len() - 1;
+            self.status_message =
+                "Design accepted. Simulating on the avatar with the fabric from the design."
+                    .to_owned();
+            let fabric = if self.design_sketch.trim().is_empty() {
+                muslin_core::parse_prompt(&self.design_prompt)
+                    .ok()
+                    .map(|(spec, _)| spec.fabric)
+            } else {
+                None
+            };
+            if let Some(fabric) = fabric {
+                self.settings.fabric = fabric;
+            }
+            self.start_simulation();
+        }
+    }
+
+    fn commit_design_draft(&mut self) {
+        if self.design_draft.take().is_some() {
+            self.design_previous = None;
+            self.history.push(self.pattern.clone());
+            self.history_index = self.history.len() - 1;
+            self.status_message =
+                "Draft committed for editing. Move points or edit pieces, then press Simulate."
+                    .to_owned();
+        }
+    }
+
+    fn discard_design_draft(&mut self) {
+        if let Some(previous) = self.design_previous.take() {
+            self.pattern = previous;
+            self.view.initialized = false;
+            self.viewport_dirty = true;
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.selected_vertex = None;
+            self.sim_status = SimStatus::Idle;
+            self.sim_stale = false;
+            self.status_message = "Design draft discarded.".to_owned();
+        }
+        self.design_draft = None;
+        self.design_error = None;
+    }
+
+    fn design_panel(&mut self, ui: &mut Ui) {
+        section_label(ui, "Design assistant");
+        ui.label(
+            RichText::new("Offline, deterministic rule-based generator. No network, no API keys.")
+                .size(10.0)
+                .color(FAINT),
+        );
+        ui.add_space(4.0);
+        ui.label(RichText::new("Prompt").size(10.5).color(MUTED));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.design_prompt)
+                .hint_text("pleated midi skirt in denim")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new("Sketch path (.svg / .png), optional")
+                .size(10.5)
+                .color(MUTED),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.design_sketch)
+                .hint_text("examples/sketch-dress.png")
+                .desired_width(f32::INFINITY),
+        );
+        ui.add_space(4.0);
+        if action_button(ui, "sparkles", "Generate draft", true, true).clicked() {
+            self.generate_design_draft();
+        }
+        if let Some(err) = &self.design_error {
+            ui.label(RichText::new(err).size(10.5).color(DANGER));
+        }
+        if let Some(draft) = self.design_draft.clone() {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                pill(ui, "DRAFT", WARNING);
+                ui.label(
+                    RichText::new("Not simulated until you accept")
+                        .size(10.0)
+                        .color(FAINT),
+                );
+            });
+            ui.label(
+                RichText::new(&draft.understanding.summary)
+                    .size(11.5)
+                    .color(TEXT),
+            );
+            ui.add_space(3.0);
+            for field in draft.understanding.fields.iter().take(10) {
+                ui.label(
+                    RichText::new(format!(
+                        "{}: {} ({})",
+                        field.field, field.value, field.source
+                    ))
+                    .size(10.0)
+                    .color(MUTED),
+                );
+            }
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} pieces, {} proposed seams, {} length mismatch(es), {} pleat(s)",
+                    draft.pattern.pieces.len(),
+                    draft.sewing_plan.pairs.len(),
+                    draft.sewing_plan.mismatches.len(),
+                    draft.pattern.pleats.len()
+                ))
+                .size(10.5)
+                .color(TEXT),
+            );
+            for pair in draft.sewing_plan.pairs.iter().take(8) {
+                ui.label(
+                    RichText::new(format!(
+                        "{}.{} <-> {}.{} (diff {:+.1}%)",
+                        pair.a.piece,
+                        pair.a.seam,
+                        pair.b.piece,
+                        pair.b.seam,
+                        pair.length_diff_percent
+                    ))
+                    .size(10.0)
+                    .color(MUTED),
+                );
+            }
+            for mismatch in &draft.sewing_plan.mismatches {
+                ui.label(
+                    RichText::new(format!(
+                        "Mismatch {}.{} <-> {}.{}: {:+.1}%",
+                        mismatch.a.piece,
+                        mismatch.a.seam,
+                        mismatch.b.piece,
+                        mismatch.b.seam,
+                        mismatch.length_diff_percent
+                    ))
+                    .size(10.0)
+                    .color(DANGER),
+                );
+            }
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                if action_button(ui, "check", "Accept and simulate", true, true).clicked() {
+                    self.accept_design_and_simulate();
+                }
+                if action_button(ui, "pen-line", "Edit first", false, true).clicked() {
+                    self.commit_design_draft();
+                }
+                if action_button(ui, "x", "Discard", false, true).clicked() {
+                    self.discard_design_draft();
+                }
+            });
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        ui.add_space(8.0);
     }
 
     fn start_simulation(&mut self) {
@@ -1511,13 +1751,16 @@ impl MuslinApp {
                         draw_mark(ui.painter(), mark_rect.center(), 10.5);
                         ui.add_space(2.0);
                         ui.label(RichText::new("Muslin").size(15.0).strong().color(TEXT));
-                        pill(ui, "v0.3.0", MUTED);
+                        pill(ui, "v0.4.0", MUTED);
                         ui.add_space(12.0);
                         ui.separator();
                         ui.add_space(12.0);
                         ui.label(RichText::new(&self.pattern.name).size(13.5).color(TEXT));
                         if self.pattern_path.is_some() {
                             ui.label(RichText::new("saved").size(11.0).color(FAINT));
+                        }
+                        if self.design_draft.is_some() {
+                            pill(ui, "DESIGN DRAFT", WARNING);
                         }
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             match self.sim_status {
@@ -1690,6 +1933,7 @@ impl MuslinApp {
     }
 
     fn inspector_contents(&mut self, ui: &mut Ui) {
+        self.design_panel(ui);
         section_label(ui, "Pieces");
         let pieces: Vec<(String, String, Color32, bool)> = self
             .pattern

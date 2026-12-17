@@ -266,9 +266,66 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 
 **Consequences.** The release has three platform archives, one explicit source archive (in addition to GitHub's auto-generated source links), per-file checksum files, and a combined checksum list. macOS binaries are still unsigned and not notarised.
 
+## D-34: v0.4.0 pulls the AI workflow forward and renumbers the roadmap
+
+**Context.** Cudic's v0.4.0 brief asks to pull the AI workflow forward from its planned slot as the headline feature, while the old v0.4.0 solver-hardening and editor-depth items were not requested for this release. The roadmap had AI under v0.7.0 and solver/editor depth under v0.4.0.
+
+**Decision.** Make v0.4.0 the AI design workflow release. Move the AI section from v0.7.0 to v0.4.0 and tick every item that shipped. Renumber the remaining unshipped sections in order: old v0.4.0 solver hardening and editor depth becomes v0.5.0, old v0.5.0 3D studio becomes v0.6.0, and old v0.6.0 retopology, UVs, and export becomes v0.7.0. v1.0.0 and later sections keep their numbers. Record the reorder here, mark the old section as moved in ROADMAP.md, and leave every old v0.4 solver-hardening checkbox unchecked so the work is still visible.
+
+**Consequences.** Version numbers are release slots, not promises; v0.5.0 is now the next planned slot. No solver-hardening or editor-depth work was dropped from the roadmap, only renumbered. Historical v0.3.0 docs and decisions are unchanged.
+
+## D-35: The design assistant is an offline rule-based grammar plus parametric blocks, not a neural model
+
+**Context.** The brief requires an AI design feature that works offline with no API keys and no network, and explicitly permits a deterministic rule-based generator as long as it is described honestly. Cudic is offline and cloud VMs cannot depend on external model services.
+
+**Decision.** Implement a deterministic prompt parser and parametric block generator in `muslin-core::design`. The parser normalises text, matches garment nouns and synonym phrases for garment type, length, fit, sleeves, neckline, collar, pleats, fabric, and colour, records each field's value and source (`prompt`, `inferred`, `spec`), lists assumptions and unrecognised words, and rejects prompts that do not name a supported garment. Garment families are T-shirt, shirt, dress (A-line/fitted), skirt (straight/A-line/pleated), trousers, hoodie, jacket, and coat. A `GarmentSpec` can bypass the grammar through CLI `--spec` and MCP `design_from_spec`; it rejects unknown fields and sanitises values (clamps pleats, ease 0..=420 mm, length scale 0.75..=1.35; clears irrelevant fields for skirts/trousers). Call it a design assistant or generator in all UI and docs; never claim a neural network, LLM, or image model. No model files, API keys, network calls, or new dependencies are added.
+
+**Consequences.** Results are deterministic and free to run, but the grammar only understands supported garment nouns and listed modifiers; everything else is ignored and filled with defaults. The generated blocks are simple parametric garment studies, not tailored production patterns (no darts, grading, lining, closures, or pockets). The manual path remains fully available.
+
+## D-36: Every draft passes validation and repair before it is shown
+
+**Context.** The brief says every output must pass core schema validation, reject or repair bad pieces, and never emit invalid patterns, and no AI feature may bypass validation.
+
+**Decision.** Add `muslin-core::patch::repair_and_validate`. Generated drafts, sketch drafts, accepted patterns, and every iteration candidate run through core validation. When validation fails on a single piece or on sewing/pin/tack/pleat references, the repair drops the offending item and records a human-readable reason in `validation.repairs` and `repairs`; the remaining pattern is validated again before it is returned. If the result is still invalid, the command or tool returns an error and writes nothing. Sanitisation repairs spec values before generation and also records them. Patterns use the existing schema version 1 with no new required fields.
+
+**Consequences.** The caller always receives a valid pattern plus a repair list; silent corruption is not possible through the design path. A repair can leave a simpler garment than requested (for example a dropped piece), and the report says so. Structured CLI output and MCP responses expose the validation report and repairs.
+
+## D-37: Sketch tracing is geometric contour fitting with a mirrored back proposal and explicit limits
+
+**Context.** The brief requires SVG/PNG sketch input: trace contours with edge detection and contour following for raster, read paths for SVG, simplify, fit cubic Beziers, close the outline, propose a mirrored or offset back piece, output a draft, and include a documented sample sketch.
+
+**Decision.** Implement `muslin-core::sketch` with no new crates. SVG reads `path` (M/L/H/V/C/S/Q/T/Z, absolute and relative), `polygon`, `polyline`, `rect`, `circle`, and `ellipse`, ignores one full-canvas background rectangle, and chooses the largest closed loop. PNG uses a built-in PNG decoder (zlib inflate, filters, Adam7 not needed for samples but standard non-interlaced decoding supported as implemented), tonal thresholding with a Sobel-gradient fallback, boundary-edge contour following, closed-loop area selection, Ramer-Douglas-Peucker simplification, and Catmull-Rom cubic Bezier fitting; if the fitted outline self-intersects, fall back to a coarser simplification, then straight line segments. Scale the longest side to 560 mm by default (`--target-mm`, 100..=1500). Propose a mirrored back piece by default, rotated at its lowest-left vertex so seam chain lengths match, with auto-generated bottom/side_right/top/side_left seam chains and sewing between matching sides; `--no-back` disables it. Document how to draw a sketch that traces well in `docs/AI.md` and ship `examples/sketch-dress.svg` and `examples/sketch-dress.png` used by tests.
+
+**Consequences.** Sketches trace deterministically and produce editable curved pattern pieces, but tracing is purely geometric: it does not interpret sleeves, seams, darts, pockets, or multiple pieces in one image, and PNG inputs need a plain background and a single dark silhouette. The auto back piece is a mirror, not a drafted back block. Interlaced/APNG PNG variants beyond the built-in decoder's supported subset fail with a clear error.
+
+## D-38: Sewing proposal is a label/side/length heuristic with an explicit mismatch report
+
+**Context.** The brief requires automatic seam proposals by matching boundary lengths, labels, and directions, with a length-mismatch report, and an explicit accept/preview step before simulating.
+
+**Decision.** Implement `muslin-core::sewing::propose_sewing`. Each seam line is classified from its id and name into side, shoulder, armhole, sleeve cap, underarm, outseam, inseam, generic side, open edge, or other, with left/right and front/back tokens. Physical side is flipped for back pieces because their outlines are not mirrored on the pattern sheet. Pairs are matched greedily by compatible category and physical side and then by closest boundary length within a tolerance (default 15%); armhole pairs with cap and outseam pairs close leg tubes. Matched pairs are added with the correct `reverse_b`; pairs outside tolerance are listed in `mismatches`; unmatched sewable seams are listed in `unpaired`; open edges (hem, waist, neckline, top, bottom, collar) are reported separately. Drafts are review objects: CLI prints a preview and writes nothing without `--accept`/`--apply`; the app shows a draft panel with Accept and simulate, Edit first, and Discard; MCP keeps the draft separate from the active pattern until `accept_design`, and `propose_sewing` does not modify the pattern unless `apply: true`.
+
+**Consequences.** Generated garments and the shipped samples pair cleanly, but arbitrary seam names outside the conventions are reported as unpaired rather than guessed, and matching is greedy rather than globally optimal or seam-aware for ease distribution. There is no partial-seam or multi-piece chain matching.
+
+## D-39: Fit critique and retry is a transparent heuristic over solver metrics, not a tailoring standard
+
+**Context.** The brief requires measuring cloth strain, body penetration or gap, collisions, and silhouette coverage, then adjusting ease, size, or length and re-running once or twice automatically, keeping the best and recording every iteration. There is no fitting-standard dataset or wearer trial available.
+
+**Decision.** Implement `muslin-core::fit::critique` and `muslin-core::pipeline::run_pipeline`. Metrics are computed from the deterministic simulation result: mean/max relative stretch error, cloth particles inside the avatar with share and deepest penetration, mean/min distance to the body surface, a same-piece close-but-far-in-pattern particle-pair proxy for fold interpenetration, ground contact, silhouette coverage of the avatar by the garment bounding box, and stitch gap. The 0..100 fit score starts at 100 and subtracts bounded penalties for mean strain, max strain, penetration share, penetration depth, missing coverage, stitch gap, and collision pairs; `fit_ok` uses fixed thresholds (penetration allowance, mean strain <= 2%, coverage >= 80%, max stitch gap <= 8 mm). Adjustments change only ease (clamped 0..=420 mm) and length scale (clamped 0.75..=1.35) by small documented rules; the default maximum retries is 2 (CLI accepts 0..=4), each later run must beat the best score by more than 0.001, ties keep the earlier run, and the loop stops early when a selected run passes all checks. Every iteration is recorded in `fit_report.iterations` with metrics, adjustment, reason, run time, and selection; the best pattern and deterministic end-state simulation are kept. Default simulation settings for the loop are steps 110, spacing 30 mm, substeps 2, iterations 8, avatar on, with the garment's fabric preset.
+
+**Consequences.** The loop is deterministic, inspectable, and sometimes changes the garment only slightly (for example the tested pleated skirt improves from 74.25 to 74.32 while mean strain stays just above 2%; the sketch dress keeps its baseline at 80.75). The score is a heuristic, not validated against real fit; the loop does not alter pattern shape, grading, or body size, and the collision metric is a particle-pair proxy rather than continuous collision detection. No speedup or quality guarantee is claimed beyond the recorded examples.
+
+## D-40: v0.4.0 release assets include the new design examples and verified checksums
+
+**Context.** v0.4.0 ships new CLI/MCP/app features and needs the same release discipline as v0.3.0: Linux x86_64, macOS arm64, Windows x86_64, source archive, per-file `.sha256`, combined checksums, notes with sizes and hashes, and post-publish verification.
+
+**Decision.** Reuse the release workflow and packaging scripts, adding `examples/sketch-dress.svg`, `examples/sketch-dress.png`, and `examples/pleated-skirt.spec.json` to binary archives alongside the existing patterns and README/LICENSE. Generate `muslin-v0.4.0-source.tar.gz` from tag `v0.4.0` plus its `.sha256` and `muslin-v0.4.0-SHA256SUMS.txt`. Write notes in `docs/releases/v0.4.0.md` and on GitHub listing every asset with size and SHA-256, download every asset from the published release, and verify hashes and archive contents. State macOS runner queueing plainly if it happens.
+
+**Consequences.** Release archives contain the sample sketch and spec; source archive contains all docs and tests from the tag. macOS binaries remain unsigned and unnotarised.
+
 ## Open items for Cudic
 
 - Manually exercise the windowed app on a real desktop (Linux/macOS/Windows): orbit camera drag, timeline scrub/play, point dragging, modals, open/save dialogs, and keyboard shortcuts.
+- Manually exercise the v0.4.0 Design assistant panel in a real window: Generate draft, Accept and simulate, Edit first, Discard, prompt and sketch error states, and the fabric applied on accept.
 - Replace the legacy v0.1.0 cloth-on-rail files in `assets/brand/` with Meridian-mark exports, or remove them if nothing links to them.
 - Set the GitHub repository social preview in repository settings if desired.
 - Decide whether macOS release binaries should be signed/notarised and whether to ship a universal build in a later release.
@@ -276,4 +333,6 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 - Manually exercise the v0.3.0 inspector controls and the new tack/pleat modals in a real window.
 - Replace the tuned fabric presets with measured swatch data when a lab or supplier data is available, and document the calibration method.
 - Consider a pressure-volume or implicit pressure step if high pressure on light fabrics becomes a common workflow.
-- Confirm the FBX SDK or converter strategy before a later release; none is bundled in v0.3.0.
+- Confirm the FBX SDK or converter strategy before a later release; none is bundled in v0.4.0.
+- Calibrate or replace the fit-score weights and thresholds in `fit.rs`/`pipeline.rs` with fitting data; today they are transparent heuristics, and the default pleated skirt run stays at 74.3 because mean strain is just over 2%.
+- Improve the parametric blocks and sketch tracer for darts, multi-piece sketches, sleeves from sketches, closures, grading, and more garment families; today they are simple blocks and a single mirrored back proposal.

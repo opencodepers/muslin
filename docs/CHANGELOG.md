@@ -4,7 +4,49 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v0.3.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v0.4.0 (next planned slot is v0.5.0: solver hardening and editor depth).
+
+## [0.4.0] - 2026-12-17
+
+Offline AI design workflow release: prompt, structured spec, or SVG/PNG sketch to validated pattern, sewing plan, avatar fit simulation with critique and retries, retopo/UV, and glTF/GLB/OBJ export in one flow. It is a deterministic, rule-based design assistant with no network, API keys, or neural model.
+
+### Added
+
+- `muslin-core::design`: deterministic prompt grammar with synonyms and assumptions for garment type (T-shirt, shirt, dress A-line/fitted, skirt straight/A-line/pleated, trousers, hoodie, jacket, coat), length, fit, sleeves, neckline, collar, pleats, fabric, and colour; field-by-field understanding; rejection of prompts without a garment; structured `GarmentSpec` sanitisation; parametric blocks for every family; `DesignDraft` review model.
+- `muslin-core::sketch`: SVG path/shape parsing and PNG decoding (built-in inflate, threshold + Sobel fallback, boundary contour following), simplification, Catmull-Rom cubic Bezier fitting, closed outline, mirrored back piece with matching seam chains; `SketchOptions`, `SketchTrace`.
+- `muslin-core::sewing`: label/side/length seam proposal with armhole-cap, side, shoulder, underarm, outseam and leg-tube matching, tolerance, `mismatches`, `unpaired`, open-edge reporting, reverse handling, and `apply_sewing_plan`.
+- `muslin-core::fit`: fit critique with cloth strain (mean/max), body penetration count/share/depth, body gap mean/min, same-piece collision-pair proxy, silhouette coverage, stitch gap, ground contact, 0-100 fit score, `fit_ok`, and notes.
+- `muslin-core::patch`: `repair_and_validate` validation and repair gate used by every draft and iteration.
+- `muslin-core::pipeline`: `run_pipeline` baseline-plus-retries fit loop (default max 2, max 4), ease/length adjustments with reasons, best-iteration retention, full `FitReport`, optional frames; `DesignFlowOptions` defaults (110 steps, 30 mm, 2 substeps, 8 iterations, avatar).
+- CLI commands `muslin design`, `muslin sketch`, `muslin sewing-proposal`, and `muslin design-to-mesh`; preview by default and explicit `--accept` / `--apply`; `--spec` structured input; `design-to-mesh --accept` writes `pattern.muslin`, `result.json`, `report.json`, `preview.svg`, `mesh.obj`, `mesh-retopo.obj`, `mesh.gltf`, `mesh.glb`, plus `animation.json` with `--frames`.
+- MCP tools `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design` (20 tools total); draft state stays separate from the active pattern until accepted; edits after accept are iterated with `spec = null`.
+- Editor Design assistant inspector panel: prompt and sketch path fields, Generate draft, draft badge, understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, Accept and simulate, Edit first, Discard; version pill v0.4.0. Headless screenshot flags `--design-prompt` and `--design-sketch`.
+- Examples `examples/sketch-dress.svg`, `examples/sketch-dress.png`, `examples/pleated-skirt.spec.json`; tested prompt and sketch flows.
+- Real showcase images `assets/showcase/design-prompt-draft.png`, `design-prompt-render.png`, `design-sketch-draft.png`, `design-sketch-render.png`.
+- Tests: prompt parsing for all garments and attributes, prompt rejection, validation/repair for every garment and bad specs, sketch tracing for SVG and PNG, sewing proposal/mismatches, full prompt and sketch pipeline determinism; CLI integration for design preview/accept/reject, sketch, sewing proposal, spec, full prompt/sketch/spec flows and overwrite protection; MCP flow for draft review/accept/simulate/exports, structured spec, sketch, and error cases.
+- Docs: `docs/AI.md` (what it does and cannot do, data handling, offline path, grammar, spec enum values, sketch drawing guide, fit rules, tested examples); `docs/releases/v0.4.0.md`; updated README, ROADMAP (AI moved to v0.4.0, remaining sections renumbered), CLI, MCP, SPEC, PERFORMANCE, DECISIONS (D-34..D-40).
+
+### Changed
+
+- Workspace and crate versions are 0.4.0; `Cargo.lock` updated.
+- `muslin-core::design::GarmentSpec::describe` avoids duplicate "pleated" wording for pleated garments (`8-pleat midi skirt ...`).
+- `SimConfig` avatar wrap places `leg_left` / `leg_right` pieces around the leg capsules and anchors `skirt*` pieces at the waist.
+- `build_candidate` in the pipeline preserves the draft's custom pattern name across iterations.
+- `FitSimConfig` records body size/pose as stable ids (`m`, `a_pose`) instead of Debug names.
+- App version pill and CLI/MCP server version are 0.4.0; binary archives also include the sketch and spec examples.
+- Roadmap reorder: old v0.4.0 solver hardening/editor depth -> v0.5.0, old v0.5.0 3D studio -> v0.6.0, old v0.6.0 retopo/UV/export -> v0.7.0; explained in DECISIONS D-34.
+
+### Known limitations
+
+- The design assistant is a rule-based grammar and parametric block generator, not a neural model or LLM; unusual prose is rejected or falls back to defaults with ignored words listed.
+- Generated garments are simple parametric blocks, not tailored production patterns (no darts, grading, lining, closures, or pockets).
+- Sketch tracing is geometric only: one closed shape, plain background for PNG, no sleeves/seams/darts/multiple pieces interpreted; back piece is a mirror.
+- Sewing matching relies on seam naming conventions and is greedy, not globally optimal.
+- Fit critique/retry is a transparent heuristic over solver metrics; it only changes ease and length, and the score thresholds are not a tailoring standard. The tested pleated skirt ends at 74.3/100 because mean strain is 2.14% against a 2% target, while the sketch dress keeps its baseline at 80.75/100.
+- Retopology is triangle pairing plus shelf UVs; glTF has no materials/textures; colour is recorded in the report, not painted on the mesh.
+- Windowed editor interaction (including the new Design panel buttons) was not manually tested in the cloud VM; verification used headless screenshots and tests.
+- macOS release binaries are unsigned and unnotarised; old solver-hardening items remain planned for v0.5.0.
+
 
 ## [0.3.0] - 2026-12-17
 

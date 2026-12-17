@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.3.0");
+    assert_eq!(version.trim(), "muslin 0.4.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.3.0");
+    assert_eq!(summary["muslin_version"], "0.4.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.3.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.4.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.3.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.4.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.3.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.4.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        13
+        20
     );
 
     let pattern_result = &responses[2]["result"];
@@ -975,4 +975,347 @@ fn v03_solver_exports_edits_and_batch_upgrades_work() {
     let err = run_err(&dir, &["batch", "bad_render3d.batch"]);
     assert!(err.contains("loading simulation result"), "{err}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v04_design_prompt_sketch_and_full_pipeline_work() {
+    let dir = temp_dir("v04-cli");
+    let examples = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+
+    // Preview only: nothing saved.
+    let preview = run_ok(&dir, &["design", "pleated midi skirt in denim"]);
+    assert!(preview.contains("Understood:"), "{preview}");
+    assert!(preview.contains("Sewing plan:"), "{preview}");
+    assert!(preview.contains("Preview only"), "{preview}");
+    assert!(!dir.join("design.muslin").exists());
+
+    // Reject a prompt without a garment.
+    let err = run_err(&dir, &["design", "make me something nice"]);
+    assert!(err.contains("garment"), "{err}");
+
+    // Accept a prompt draft and inspect the saved pattern.
+    let accepted = run_ok(
+        &dir,
+        &[
+            "design",
+            "pleated midi skirt in denim",
+            "-o",
+            "skirt.muslin",
+            "--accept",
+        ],
+    );
+    assert!(
+        accepted.contains("Accepted and saved validated pattern"),
+        "{accepted}"
+    );
+    let opened = run_ok(&dir, &["open", "skirt.muslin", "--json"]);
+    let summary: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    assert_eq!(summary["piece_count"], 2);
+    assert_eq!(summary["sewing_count"], 2);
+    assert_eq!(summary["pleat_count"], 8);
+    assert!(summary["seam_line_count"].as_u64().unwrap() > 0);
+
+    // JSON draft output is valid JSON and reports the parsed fields.
+    let json_draft = run_ok(
+        &dir,
+        &[
+            "design",
+            "fitted sleeveless mini dress in black silk",
+            "--json",
+        ],
+    );
+    let draft: serde_json::Value = serde_json::from_str(&json_draft).unwrap();
+    assert_eq!(draft["spec"]["garment"], "dress");
+    assert_eq!(draft["spec"]["fit"], "fitted");
+    assert_eq!(draft["spec"]["fabric"], "silk");
+    assert_eq!(draft["spec"]["colour"], "black");
+    assert_eq!(draft["spec"]["sleeves"], "sleeveless");
+    assert_eq!(draft["validation"]["validated"], true);
+
+    // Structured spec input.
+    let spec_path = dir.join("spec.json");
+    fs::write(
+        &spec_path,
+        r#"{"garment":"dress","length":"midi","fit":"aline","pleats":0,"fabric":"silk","colour":"ivory","ease_mm":110.0,"length_scale":1.0,"sleeves":"short","neckline":"v_neck","collar":"none"}"#,
+    )
+    .unwrap();
+    let spec_out = run_ok(
+        &dir,
+        &[
+            "design",
+            "--spec",
+            "spec.json",
+            "-o",
+            "spec.muslin",
+            "--accept",
+        ],
+    );
+    assert!(spec_out.contains("Accepted and saved"), "{spec_out}");
+    let example_spec = examples.join("pleated-skirt.spec.json");
+    let example_out = run_ok(
+        &dir,
+        &[
+            "design",
+            "--spec",
+            example_spec.to_string_lossy().as_ref(),
+            "--json",
+        ],
+    );
+    let example_draft: serde_json::Value = serde_json::from_str(&example_out).unwrap();
+    assert_eq!(example_draft["spec"]["garment"], "skirt");
+    assert_eq!(example_draft["spec"]["fit"], "pleated");
+    assert_eq!(example_draft["spec"]["pleats"], 8);
+    assert_eq!(example_draft["spec"]["fabric"], "denim");
+    assert_eq!(
+        example_draft["pattern"]["pleats"].as_array().unwrap().len(),
+        8
+    );
+    assert_eq!(example_draft["validation"]["validated"], true);
+
+    // Sewing proposal preview and apply on a template pattern with no sewing.
+    run_ok(&dir, &["new", "tshirt.muslin", "--template", "tshirt"]);
+    let plan = run_ok(&dir, &["sewing-proposal", "tshirt.muslin", "--json"]);
+    let plan_json: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    assert!(plan_json["pairs"].is_array());
+    assert!(plan_json["mismatches"].is_array());
+    let plan_preview = run_ok(&dir, &["sewing-proposal", "tshirt.muslin"]);
+    assert!(
+        plan_preview.contains("Sewing proposal") || plan_preview.contains("sewing"),
+        "{plan_preview}"
+    );
+    let skirt_plan = run_ok(
+        &dir,
+        &[
+            "sewing-proposal",
+            "skirt.muslin",
+            "--json",
+            "--report",
+            "plan.json",
+        ],
+    );
+    let skirt_json: serde_json::Value = serde_json::from_str(&skirt_plan).unwrap();
+    assert_eq!(skirt_json["pairs"].as_array().unwrap().len(), 2);
+    assert!(dir.join("plan.json").exists());
+
+    // Sketch tracing from SVG and PNG samples.
+    let sketch_png = examples.join("sketch-dress.png");
+    let sketch_svg = examples.join("sketch-dress.svg");
+    let sketch_preview = run_ok(&dir, &["sketch", sketch_png.to_string_lossy().as_ref()]);
+    assert!(sketch_preview.contains("Preview only"), "{sketch_preview}");
+    let traced = run_ok(
+        &dir,
+        &[
+            "sketch",
+            sketch_png.to_string_lossy().as_ref(),
+            "-o",
+            "sketch-png.muslin",
+            "--accept",
+        ],
+    );
+    assert!(
+        traced.contains("Accepted and saved validated sketch pattern"),
+        "{traced}"
+    );
+    let traced_summary = run_ok(&dir, &["open", "sketch-png.muslin", "--json"]);
+    let traced_json: serde_json::Value = serde_json::from_str(&traced_summary).unwrap();
+    assert_eq!(traced_json["piece_count"], 2);
+    assert_eq!(traced_json["sewing_count"], 2);
+    assert_eq!(traced_json["piece_count"], 2);
+    run_ok(
+        &dir,
+        &[
+            "design",
+            "--sketch",
+            sketch_svg.to_string_lossy().as_ref(),
+            "-o",
+            "sketch-svg.muslin",
+            "--accept",
+        ],
+    );
+
+    // One-command flow: without --accept prints a preview and writes nothing.
+    let flow_preview = run_ok(
+        &dir,
+        &[
+            "design-to-mesh",
+            "pleated midi skirt in denim",
+            "--out-dir",
+            "flow-preview",
+        ],
+    );
+    assert!(flow_preview.contains("Preview only"), "{flow_preview}");
+    assert!(!dir.join("flow-preview").exists());
+
+    // Full prompt flow with fast settings.
+    let flow = run_ok(
+        &dir,
+        &[
+            "design-to-mesh",
+            "pleated midi skirt in denim",
+            "--out-dir",
+            "flow",
+            "--accept",
+            "--steps",
+            "6",
+            "--spacing",
+            "90",
+            "--substeps",
+            "1",
+            "--solver-iterations",
+            "2",
+            "--fit-iterations",
+            "1",
+        ],
+    );
+    assert!(flow.contains("Iteration 0 (baseline)"), "{flow}");
+    assert!(flow.contains("Iteration 1"), "{flow}");
+    assert!(flow.contains("Selected iteration"), "{flow}");
+    for name in [
+        "pattern.muslin",
+        "result.json",
+        "report.json",
+        "preview.svg",
+        "mesh.obj",
+        "mesh-retopo.obj",
+        "mesh.gltf",
+        "mesh.glb",
+    ] {
+        let path = dir.join("flow").join(name);
+        assert!(path.exists(), "missing {}", path.display());
+        assert!(
+            fs::metadata(&path).unwrap().len() > 100,
+            "small {}",
+            path.display()
+        );
+    }
+    let report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
+    assert_eq!(report["muslin_version"], "0.4.0");
+    assert_eq!(report["source"]["kind"], "prompt");
+    assert_eq!(
+        report["fit_report"]["iterations"].as_array().unwrap().len(),
+        2
+    );
+    assert!(report["fit_report"]["iterations"][1]["adjustment"]["reason"].is_string());
+    assert!(
+        report["fit_report"]["iterations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["selected_as_best"] == true)
+            .count()
+            == 1
+    );
+    assert!(report["simulation"]["particle_count"].as_u64().unwrap() > 0);
+    assert!(report["outputs"].as_array().unwrap().len() >= 7);
+    assert_eq!(&fs::read(dir.join("flow/mesh.glb")).unwrap()[..4], b"glTF");
+    let gltf: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("flow/mesh.gltf")).unwrap()).unwrap();
+    assert!(gltf["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"].is_number());
+    assert!(fs::read_to_string(dir.join("flow/mesh-retopo.obj"))
+        .unwrap()
+        .contains("vt "));
+    assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
+        .unwrap()
+        .starts_with("# Muslin 0.4.0 cloth mesh"));
+    let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
+    let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    assert_eq!(saved_json["piece_count"], 2);
+
+    // Overwrite protection in the output directory.
+    let err = run_err(
+        &dir,
+        &[
+            "design-to-mesh",
+            "pleated midi skirt in denim",
+            "--out-dir",
+            "flow",
+            "--accept",
+            "--steps",
+            "4",
+            "--spacing",
+            "95",
+            "--substeps",
+            "1",
+            "--solver-iterations",
+            "2",
+            "--fit-iterations",
+            "0",
+        ],
+    );
+    assert!(err.contains("refusing to overwrite"), "{err}");
+
+    // Full sketch flow from the SVG sample.
+    let sketch_flow = run_ok(
+        &dir,
+        &[
+            "design-to-mesh",
+            "--sketch",
+            sketch_svg.to_string_lossy().as_ref(),
+            "--out-dir",
+            "flow-sketch",
+            "--accept",
+            "--steps",
+            "5",
+            "--spacing",
+            "95",
+            "--substeps",
+            "1",
+            "--solver-iterations",
+            "2",
+            "--fit-iterations",
+            "1",
+        ],
+    );
+    assert!(sketch_flow.contains("Selected iteration"), "{sketch_flow}");
+    let sketch_report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("flow-sketch/report.json")).unwrap())
+            .unwrap();
+    assert_eq!(sketch_report["source"]["kind"], "sketch");
+    assert_eq!(sketch_report["source"]["format"], "svg");
+    assert!(
+        sketch_report["fit_report"]["iterations"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 2
+    );
+    assert!(dir.join("flow-sketch/mesh.glb").exists());
+    assert!(dir.join("flow-sketch/mesh-retopo.obj").exists());
+
+    // Full structured spec flow.
+    let spec_flow = run_ok(
+        &dir,
+        &[
+            "design-to-mesh",
+            "--spec",
+            "spec.json",
+            "--out-dir",
+            "flow-spec",
+            "--accept",
+            "--steps",
+            "5",
+            "--spacing",
+            "95",
+            "--substeps",
+            "1",
+            "--solver-iterations",
+            "2",
+            "--fit-iterations",
+            "0",
+        ],
+    );
+    assert!(spec_flow.contains("Selected iteration"), "{spec_flow}");
+    let spec_report: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("flow-spec/report.json")).unwrap())
+            .unwrap();
+    assert_eq!(spec_report["source"]["kind"], "spec");
+    assert_eq!(
+        spec_report["fit_report"]["iterations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(dir.join("flow-spec/mesh.glb").exists());
 }

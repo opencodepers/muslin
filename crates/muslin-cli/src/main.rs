@@ -9,6 +9,7 @@ use cli::{Cli, Command};
 use muslin_core::Pattern;
 use muslin_mcp::McpServer;
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -148,6 +149,223 @@ fn run() -> Result<()> {
                 outcome.height,
                 outcome.bytes,
                 outcome.adapter
+            )?;
+        }
+        Command::Design(args) => {
+            let draft = ops::load_design_draft(
+                args.prompt.as_deref(),
+                args.sketch.as_deref(),
+                args.spec.as_deref(),
+                args.target_mm,
+                args.no_back,
+            )?;
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&draft)?)?;
+            } else {
+                for line in draft.review_lines() {
+                    writeln!(stdout, "{line}")?;
+                }
+            }
+            if args.accept {
+                let output = args
+                    .output
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("design.muslin"));
+                let bytes = ops::save_pattern_file(&draft.pattern, &output, args.force)?;
+                if !args.json {
+                    writeln!(
+                        stdout,
+                        "Accepted and saved validated pattern: {} ({} bytes, {} pieces, {} sewing relations)",
+                        output.display(),
+                        bytes,
+                        draft.pattern.pieces.len(),
+                        draft.pattern.sewing.len()
+                    )?;
+                }
+            } else if !args.json {
+                writeln!(
+                    stdout,
+                    "Preview only: draft not saved and nothing simulated. Re-run with --accept [-o FILE] to write the validated pattern."
+                )?;
+            }
+        }
+        Command::Sketch(args) => {
+            let draft = ops::load_design_draft(
+                None,
+                Some(&args.input),
+                None,
+                args.target_mm,
+                args.no_back,
+            )?;
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&draft)?)?;
+            } else {
+                for line in draft.review_lines() {
+                    writeln!(stdout, "{line}")?;
+                }
+            }
+            if args.accept {
+                let output = args
+                    .output
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("sketch.muslin"));
+                let bytes = ops::save_pattern_file(&draft.pattern, &output, args.force)?;
+                if !args.json {
+                    writeln!(
+                        stdout,
+                        "Accepted and saved validated sketch pattern: {} ({} bytes, {} pieces, {} sewing relations)",
+                        output.display(),
+                        bytes,
+                        draft.pattern.pieces.len(),
+                        draft.pattern.sewing.len()
+                    )?;
+                }
+            } else if !args.json {
+                writeln!(
+                    stdout,
+                    "Preview only: draft not saved. Re-run with --accept [-o FILE] to write the validated pattern."
+                )?;
+            }
+        }
+        Command::SewingProposal(args) => {
+            let mut pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            let tolerance = args
+                .tolerance
+                .unwrap_or(muslin_core::sewing::DEFAULT_TOLERANCE_PERCENT);
+            let plan = muslin_core::propose_sewing_with_tolerance(&pattern, tolerance);
+            if let Some(report) = &args.report {
+                ops::write_pretty_json(report, &plan)?;
+            }
+            let mut added = 0usize;
+            if args.apply {
+                added = muslin_core::apply_sewing_plan(&mut pattern, &plan)?;
+                let destination = args.output.as_deref().unwrap_or(&args.input);
+                pattern
+                    .save(destination)
+                    .with_context(|| format!("writing pattern to {}", destination.display()))?;
+            }
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&plan)?)?;
+                if args.apply {
+                    eprintln!(
+                        "Applied {} new sewing relation(s) to {}",
+                        added,
+                        args.output.as_deref().unwrap_or(&args.input).display()
+                    );
+                }
+            } else {
+                for line in ops::sewing_plan_lines(&plan) {
+                    writeln!(stdout, "{line}")?;
+                }
+                if args.apply {
+                    writeln!(
+                        stdout,
+                        "Applied {} new sewing relation(s) to {} ({} total)",
+                        added,
+                        args.output.as_deref().unwrap_or(&args.input).display(),
+                        pattern.sewing.len()
+                    )?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "Preview only: pass --apply to add these sewing relations to the pattern."
+                    )?;
+                }
+            }
+        }
+        Command::DesignToMesh(args) => {
+            let draft = ops::load_design_draft(
+                args.prompt.as_deref(),
+                args.sketch.as_deref(),
+                args.spec.as_deref(),
+                args.target_mm,
+                args.no_back,
+            )?;
+            for line in draft.review_lines() {
+                writeln!(stdout, "{line}")?;
+            }
+            if !args.accept {
+                writeln!(
+                    stdout,
+                    "Preview only: nothing simulated and no files written. Re-run with --accept to run the try-on loop and export glTF, GLB, OBJ, and retopo OBJ."
+                )?;
+                return Ok(());
+            }
+            let mut options = muslin_core::DesignFlowOptions {
+                max_iterations: args.fit_iterations,
+                ..muslin_core::DesignFlowOptions::default()
+            };
+            if let Some(value) = args.steps {
+                options.sim.steps = value;
+            }
+            if let Some(value) = args.spacing {
+                options.sim.spacing_mm = value;
+            }
+            if let Some(value) = args.substeps {
+                options.sim.substeps = value;
+            }
+            if let Some(value) = args.solver_iterations {
+                options.sim.iterations = value;
+            }
+            options.sim.body_size = args.body_size.into();
+            options.sim.body_pose = args.body_pose.into();
+            options.frame_stride = args.frames;
+            let (_flow, report, report_path) =
+                ops::run_design_to_mesh(draft, &options, &args.out_dir, args.force)?;
+            let fit_report = &report.fit_report;
+            for iteration in &fit_report.iterations {
+                let marker = if iteration.selected_as_best {
+                    " *selected"
+                } else {
+                    ""
+                };
+                writeln!(
+                    stdout,
+                    "Iteration {} ({}): ease {:.0} mm, length x{:.2} -> fit score {:.1}/100, strain {:.2}%, penetration {}, collisions {}, coverage {:.0}%{}",
+                    iteration.iteration,
+                    iteration.label,
+                    iteration.ease_mm,
+                    iteration.length_scale,
+                    iteration.metrics.fit_score,
+                    iteration.metrics.strain_mean * 100.0,
+                    iteration.metrics.body_penetration_count,
+                    iteration.metrics.cloth_collision_pair_count,
+                    iteration.metrics.silhouette_coverage * 100.0,
+                    marker
+                )?;
+                if let Some(adjustment) = &iteration.adjustment {
+                    writeln!(stdout, "  adjustment: {}", adjustment.reason)?;
+                }
+                writeln!(stdout, "  run {:.1} ms", iteration.run_ms)?;
+            }
+            writeln!(
+                stdout,
+                "Selected iteration {}: fit score {:.1}/100 ({}), decision: {}",
+                fit_report.best_iteration,
+                fit_report.best_fit_score,
+                if fit_report.best_fit_ok {
+                    "within target"
+                } else {
+                    "best available"
+                },
+                fit_report.decision
+            )?;
+            for output in &report.outputs {
+                writeln!(
+                    stdout,
+                    "  {}: {} ({} bytes)",
+                    output.label, output.path, output.bytes
+                )?;
+            }
+            writeln!(
+                stdout,
+                "Report: {} | timings: fitting {:.1} ms, simulation {:.1} ms, export {:.1} ms, total {:.1} ms",
+                report_path.display(),
+                report.timings_ms.fitting,
+                report.timings_ms.simulation,
+                report.timings_ms.export,
+                report.timings_ms.total
             )?;
         }
         Command::AddPiece(args) => {

@@ -1,6 +1,6 @@
 # Muslin examples
 
-These files work with the v0.3.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
+These files work with the v0.4.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
 
 | File | What it is |
 | --- | --- |
@@ -8,9 +8,62 @@ These files work with the v0.3.0 binaries (`muslin` and `muslin-editor`). Run co
 | `layered.muslin` | Layered outfit for the avatar: shirt (layer 0), pleated skirt (layer 1), shortened jacket (layer 2), collar (layer 3); 8 pieces, 12 sewing relations, 6 pleats, 4 tacks. Used by the v0.3.0 showcase with wind and jacket pressure. |
 | `two-panel-drape.muslin` | Two 300 x 500 mm panels sewn along a centre seam. Both top edges are pinned; gravity makes the sewn sheet hang, fold, and pool on the ground. |
 | `single-panel.muslin` | One 300 x 400 mm rectangular panel pinned along its top edge. |
+| `sketch-dress.svg` | Sample SVG sketch: one closed dress silhouette path on a white background. `muslin sketch examples/sketch-dress.svg` traces it into a two-piece draft. |
+| `sketch-dress.png` | Sample PNG sketch: 300 x 500 dark filled dress silhouette on white. Used by the trace and pipeline tests. |
+| `pleated-skirt.spec.json` | Structured `GarmentSpec` example for `muslin design --spec` / `muslin design-to-mesh --spec` / MCP `design_from_spec`; matches the prompt `"pleated midi skirt in denim"`. |
 | `batch.muslin-script` | A full batch: open, simulate, export OBJ, render SVG, print status. |
 | `mcp-client-config.json` | Template for an MCP client that starts `muslin mcp --load ...`. Replace the absolute paths. |
 | `quickstart.sh` | Shell script that runs the basic create, simulate, export, and render flow into `examples/out/quickstart/`. |
+
+## Design from a prompt, sketch, or spec (v0.4.0)
+
+These run offline with no API keys. The design assistant is deterministic and rule-based (not a neural model); see [docs/AI.md](../docs/AI.md) for what it understands and its limits.
+
+```sh
+# Preview what the prompt parser understood; writes nothing.
+./target/release/muslin design "pleated midi skirt in denim"
+
+# Save the validated draft as a pattern, then simulate it however you like.
+./target/release/muslin design "pleated midi skirt in denim" -o examples/out/skirt.muslin --accept
+
+# Trace the shipped sketches; preview first, then accept.
+./target/release/muslin sketch examples/sketch-dress.png
+./target/release/muslin sketch examples/sketch-dress.svg -o examples/out/dress.muslin --accept
+
+# Use a structured garment spec instead of plain text.
+./target/release/muslin design --spec examples/pleated-skirt.spec.json -o examples/out/spec-skirt.muslin --accept
+
+# Propose seams on an existing pattern (preview; add --apply to write).
+./target/release/muslin sewing-proposal examples/out/skirt.muslin
+
+# One-command flow: prompt/sketch/spec -> pattern -> sew -> avatar fit loop ->
+# retopo + UVs -> glTF/GLB/OBJ. Without --accept it only previews.
+./target/release/muslin design-to-mesh "pleated midi skirt in denim" --out-dir examples/out/skirt-flow --accept
+./target/release/muslin design-to-mesh --sketch examples/sketch-dress.png --out-dir examples/out/dress-flow --accept
+./target/release/muslin design-to-mesh --spec examples/pleated-skirt.spec.json --out-dir examples/out/spec-flow --accept
+
+# Render a real viewport PNG from the selected simulation result.
+./target/release/muslin render-3d examples/out/skirt-flow/result.json \
+  --png examples/out/skirt-flow-render.png --width 1200 --height 1500 --yaw 24 --pitch 8
+```
+
+The accepted flow writes `pattern.muslin`, `result.json`, `report.json`, `preview.svg`, `mesh.obj`, `mesh-retopo.obj`, `mesh.gltf`, and `mesh.glb` (plus `animation.json` with `--frames N`). `report.json` records every fit iteration with ease, length, fit score, strain, penetration, collision pairs, coverage, adjustment reason, and selection.
+
+### How to make a sketch
+
+Draw one closed dark garment silhouette on a plain white background, filling most of the canvas, with no text, hatching, dimension lines, or separate pieces. One `<path>` in SVG or a 300 x 500 (or larger) PNG works best. Use `--target-mm` to change the 560 mm longest side and `--no-back` to skip the mirrored back. The shipped samples are `sketch-dress.svg` (single closed SVG path) and `sketch-dress.png` (300 x 500 filled silhouette, 946 bytes). Full guide: [docs/AI.md](../docs/AI.md#how-to-make-a-sketch-that-traces-well).
+
+### In the desktop app
+
+The right inspector starts with **Design assistant**: enter a prompt and/or sketch path, press **Generate draft**, review the understanding and seam report, then **Accept and simulate**, **Edit first**, or **Discard**. Headless screenshot of the review state (no simulation):
+
+```sh
+cargo build --release --locked -p muslin-app
+./target/release/muslin-editor --screenshot examples/out/design-draft.png --width 1600 --height 1000 \
+  --mode 2d --design-prompt "pleated midi skirt in denim"
+./target/release/muslin-editor --screenshot examples/out/sketch-draft.png --width 1600 --height 1000 \
+  --mode 2d --design-sketch examples/sketch-dress.png
+```
 
 ## Open the T-shirt in the desktop app
 

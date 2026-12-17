@@ -1391,12 +1391,14 @@ fn avatar_wrap_positions(
     let n = topology.pattern_positions_mm.len();
     let mut out = vec![Vec3::zero(); n];
     let is_sleeve = |id: &str| id == "sleeve_left" || id == "sleeve_right";
+    let is_leg = |id: &str| id == "leg_left" || id == "leg_right";
     let spec = AvatarSpec::resolve(config.body_size, config.body_pose);
     let scale = spec.scale;
+    let y_at = |base: f64| base * scale + spec.offset_y;
 
     let mut body_bounds: Option<(f64, f64, f64, f64)> = None;
     for piece in &topology.pieces {
-        if is_sleeve(&piece.piece_id) {
+        if is_sleeve(&piece.piece_id) || is_leg(&piece.piece_id) {
             continue;
         }
         for i in piece.particle_range.clone() {
@@ -1423,7 +1425,53 @@ fn avatar_wrap_positions(
         let range = piece.particle_range.clone();
         let radial_offset =
             (topology.layer_of_particle[range.start] - min_layer) as f64 * layer_spacing;
-        if is_sleeve(&piece.piece_id) {
+        if is_leg(&piece.piece_id) {
+            let side = if piece.piece_id == "leg_left" {
+                -1.0
+            } else {
+                1.0
+            };
+            let mut x0 = f64::INFINITY;
+            let mut x1 = f64::NEG_INFINITY;
+            let mut y0 = f64::INFINITY;
+            let mut y1 = f64::NEG_INFINITY;
+            for i in range.clone() {
+                let p = topology.pattern_positions_mm[i];
+                x0 = x0.min(p.x);
+                x1 = x1.max(p.x);
+                y0 = y0.min(p.y);
+                y1 = y1.max(p.y);
+            }
+            if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+                return Err(sim_error(format!(
+                    "avatar layout: leg piece '{}' is too small",
+                    piece.piece_id
+                )));
+            }
+            let hip = Vec3::new(side * 0.085 * scale, y_at(0.88), 0.0);
+            let ankle = Vec3::new(side * 0.09 * scale, y_at(0.10), 0.0);
+            let axis = (ankle - hip).normalize_or_zero();
+            let side_vec = Vec3::new(side, 0.0, 0.0);
+            let mut u = side_vec - axis * side_vec.dot(axis);
+            if u.length_sq() < 1e-6 {
+                let up = Vec3::up();
+                u = up - axis * up.dot(axis);
+            }
+            let u = u.normalize_or_zero();
+            let v = axis.cross(u).normalize_or_zero();
+            let leg_length = (y1 - y0) / 1000.0;
+            for i in range {
+                let p = topology.pattern_positions_mm[i];
+                let offset = topology.pleat_offsets_mm[i];
+                let fx = ((p.x + offset.x - x0) / (x1 - x0)).clamp(0.0, 1.0);
+                let down = ((p.y + offset.y - y0) / 1000.0).clamp(0.0, leg_length);
+                let theta = std::f64::consts::PI + two_pi * fx;
+                let radial = u * theta.cos() + v * theta.sin();
+                let radius =
+                    (0.078 * scale + 0.028 * scale * (down / leg_length.max(0.2))) + radial_offset;
+                out[i] = hip + axis * (down + 0.04) + radial * radius;
+            }
+        } else if is_sleeve(&piece.piece_id) {
             let side = if piece.piece_id == "sleeve_left" {
                 -1.0
             } else {
@@ -1503,7 +1551,13 @@ fn avatar_wrap_positions(
                 let fold_lift = topology.pleat_lifts_mm[i] / 1000.0;
                 let fx = ((p.x + offset.x - body_x0) / (body_x1 - body_x0)).clamp(0.0, 1.0);
                 let theta = two_pi * fx - std::f64::consts::FRAC_PI_2;
-                let y = y_top - (body_y1 - (p.y + offset.y)) / 1000.0;
+                let anchor_y = if piece.piece_id.starts_with("skirt") {
+                    // Skirts hang from the natural waist instead of the shoulder line.
+                    y_at(1.04)
+                } else {
+                    y_top
+                };
+                let y = anchor_y - (body_y1 - (p.y + offset.y)) / 1000.0;
                 let base = Vec3::new(torso_rx * theta.sin(), y, torso_rz * theta.cos());
                 let outward = Vec3::new(theta.sin() / torso_rx, 0.0, theta.cos() / torso_rz)
                     .normalize_or_zero();
