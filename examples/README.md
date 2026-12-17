@@ -1,6 +1,6 @@
 # Muslin examples
 
-These files work with the v0.4.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
+These files work with the v0.5.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
 
 | File | What it is |
 | --- | --- |
@@ -11,9 +11,48 @@ These files work with the v0.4.0 binaries (`muslin` and `muslin-editor`). Run co
 | `sketch-dress.svg` | Sample SVG sketch: one closed dress silhouette path on a white background. `muslin sketch examples/sketch-dress.svg` traces it into a two-piece draft. |
 | `sketch-dress.png` | Sample PNG sketch: 300 x 500 dark filled dress silhouette on white. Used by the trace and pipeline tests. |
 | `pleated-skirt.spec.json` | Structured `GarmentSpec` example for `muslin design --spec` / `muslin design-to-mesh --spec` / MCP `design_from_spec`; matches the prompt `"pleated midi skirt in denim"`. |
+| `pleated-skirt.muslin` | Accepted two-piece, eight-pleat midi skirt pattern generated from `pleated-skirt.spec.json`; used by the regression pack. |
+| `regression/` | Eight regression scene files (`.scene.json`) plus a README; run `muslin regression --dir examples/regression --runs 2`. |
 | `batch.muslin-script` | A full batch: open, simulate, export OBJ, render SVG, print status. |
 | `mcp-client-config.json` | Template for an MCP client that starts `muslin mcp --load ...`. Replace the absolute paths. |
 | `quickstart.sh` | Shell script that runs the basic create, simulate, export, and render flow into `examples/out/quickstart/`. |
+
+## Run the v0.5.0 regression pack and solver hardening
+
+```sh
+# Eight scenes, two runs each; checks deterministic hashes and stability bounds.
+./target/release/muslin regression --dir examples/regression --runs 2
+
+# Custom avatar measurements, pose blend, per-piece fabrics, implicit pressure.
+./target/release/muslin simulate examples/tshirt.muslin --avatar --fabric organza \
+  --steps 40 --spacing 35 --iterations 8 --pressure 6000 --pressure-mode implicit \
+  --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 \
+  --pose-blend a-pose:t-pose:0.45 --summary examples/out/measurements.json
+./target/release/muslin simulate examples/layered.muslin --avatar --steps 30 --spacing 40 \
+  --fabric wool --piece-fabric shirt_front=silk --piece-fabric shirt_back=silk \
+  --piece-fabric skirt_front=denim --piece-fabric skirt_back=denim
+```
+
+Headless editor depth demos (real UI through offscreen wgpu; no display server):
+
+```sh
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 2d \
+  --ui-demo mismatch --steps 10 --screenshot examples/out/seam-mismatch.png
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode studio \
+  --ui-demo measurements --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 \
+  --pose-blend a-pose:t-pose:0.45 --steps 20 --screenshot examples/out/measurements.png
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 3d \
+  --ui-demo export-dialog --steps 20 --screenshot examples/out/export-dialog.png
+./target/release/muslin-editor --pattern examples/layered.muslin --mode 2d \
+  --ui-demo tack-drag --steps 4 --screenshot examples/out/tack-drag.png
+./target/release/muslin-editor --pattern examples/layered.muslin --mode 2d \
+  --ui-demo pleat-drag --steps 4 --screenshot examples/out/pleat-drag.png
+
+# Headless export from the editor for any supported format.
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 2d --steps 8 \
+  --export-format glb --export-out examples/out/editor.glb \
+  --screenshot examples/out/editor-export.png
+```
 
 ## Design from a prompt, sketch, or spec (v0.4.0)
 

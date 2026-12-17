@@ -5,7 +5,9 @@
 //! pixels back, and writes a PNG. On machines with no GPU it uses software Vulkan (lavapipe).
 
 use bytemuck::{Pod, Zeroable};
-use muslin_core::avatar::{mannequin_for, BodyPose, BodyPrimitive, BodySize};
+use muslin_core::avatar::{
+    mannequin_custom, AvatarMeasurements, BodyPose, BodyPrimitive, BodySize, PoseBlend,
+};
 use muslin_core::{ResultPieceRegion, SimulationResult, Vec3};
 use std::borrow::Cow;
 use std::path::Path;
@@ -78,6 +80,10 @@ pub struct RenderSettings {
     pub body_size: BodySize,
     /// Avatar pose preset used when drawing the mannequin.
     pub body_pose: BodyPose,
+    /// Optional custom avatar measurements overriding the size preset.
+    pub avatar_measurements: Option<AvatarMeasurements>,
+    /// Optional pose blend overriding the pose preset.
+    pub pose_blend: Option<PoseBlend>,
 }
 
 impl Default for RenderSettings {
@@ -90,6 +96,8 @@ impl Default for RenderSettings {
             show_floor: true,
             body_size: BodySize::Medium,
             body_pose: BodyPose::APose,
+            avatar_measurements: None,
+            pose_blend: None,
         }
     }
 }
@@ -346,6 +354,8 @@ impl ViewportRenderer {
             settings.show_avatar,
             settings.body_size,
             settings.body_pose,
+            settings.avatar_measurements,
+            settings.pose_blend,
         );
         let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("muslin-scene-vertices"),
@@ -571,6 +581,8 @@ impl ViewportRenderer {
         let mut effective = *settings;
         effective.body_size = result.config.body_size;
         effective.body_pose = result.config.body_pose;
+        effective.avatar_measurements = result.config.avatar_measurements;
+        effective.pose_blend = result.config.pose_blend;
         self.render_rgba(Some(&frame), &effective)
     }
 
@@ -661,12 +673,14 @@ fn build_scene_vertices(
     show_avatar: bool,
     body_size: BodySize,
     body_pose: BodyPose,
+    avatar_measurements: Option<AvatarMeasurements>,
+    pose_blend: Option<PoseBlend>,
 ) -> (Vec<MeshVertex>, Vec<u32>) {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     if show_avatar {
         let color = srgb_to_linear([0.72, 0.70, 0.67]);
-        for part in mannequin_for(body_size, body_pose) {
+        for part in mannequin_custom(body_size, body_pose, avatar_measurements, pose_blend) {
             let (mut part_vertices, mut part_indices) = match part {
                 BodyPrimitive::Ellipsoid { center, radii } => ellipsoid_mesh(
                     [center.x as f32, center.y as f32, center.z as f32],

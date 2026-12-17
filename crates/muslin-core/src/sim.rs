@@ -9,17 +9,22 @@
 //! The step order, constraint order, and data layout are fixed, so results are deterministic
 //! for the same input and build target.
 
-use crate::avatar::{inflated_mannequin_for, project_out_of_body, AvatarSpec, BodyPose, BodySize};
+use crate::avatar::{
+    inflated_mannequin_custom, project_out_of_body, AvatarMeasurements, AvatarSpec, BodyPose,
+    BodySize, PoseBlend,
+};
 use crate::error::{MuslinError, Result};
-use crate::fabric::FabricKind;
+use crate::fabric::{FabricKind, FabricParams};
 use crate::math::{Vec2, Vec3};
 use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport, TackTargetPair};
 use crate::pattern::Pattern;
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::str::FromStr;
 
 /// Version of the saved simulation result schema.
 pub const RESULT_SCHEMA_VERSION: u32 = 1;
@@ -86,6 +91,92 @@ fn default_wind_drag_coefficient() -> f64 {
 }
 fn default_wind_gust_hz() -> f64 {
     0.8
+}
+
+/// Pressure integration mode. `Direct` is the v0.3/v0.4 explicit normal force. `Implicit` adds a
+/// per-substep CFL velocity limit on the pressure component so high pressure on light fabric does
+/// not destabilise the explicit step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PressureMode {
+    /// Explicit pressure force along cloth normals (existing behaviour).
+    #[default]
+    Direct,
+    /// Implicit/CFL-limited pressure velocity update along cloth normals.
+    Implicit,
+}
+
+impl PressureMode {
+    /// Identifier used in files, CLI, and MCP.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Implicit => "implicit",
+        }
+    }
+}
+
+impl fmt::Display for PressureMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PressureMode {
+    type Err = MuslinError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "direct" | "explicit" => Ok(Self::Direct),
+            "implicit" | "cfl" => Ok(Self::Implicit),
+            other => Err(MuslinError::Simulation(format!(
+                "unknown pressure mode '{other}' (expected direct or implicit)"
+            ))),
+        }
+    }
+}
+
+/// Constraint solver variant. `Pbd` is the default v0.3/v0.4 position-based projection. `Xpbd`
+/// is an optional extended position-based variant with compliance and Lagrange multipliers,
+/// kept for comparison and evaluation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SolverKind {
+    /// Position-based dynamics projection (default).
+    #[default]
+    Pbd,
+    /// Extended position-based dynamics with compliance and Lagrange multipliers.
+    Xpbd,
+}
+
+impl SolverKind {
+    /// Identifier used in files, CLI, and MCP.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pbd => "pbd",
+            Self::Xpbd => "xpbd",
+        }
+    }
+}
+
+impl fmt::Display for SolverKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SolverKind {
+    type Err = MuslinError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "pbd" | "position_based" => Ok(Self::Pbd),
+            "xpbd" | "extended" => Ok(Self::Xpbd),
+            other => Err(MuslinError::Simulation(format!(
+                "unknown solver '{other}' (expected pbd or xpbd)"
+            ))),
+        }
+    }
 }
 
 /// Configuration for one simulation run. All fields are public and serialisable.
@@ -171,6 +262,22 @@ pub struct SimConfig {
     /// Avatar pose preset.
     #[serde(default = "default_body_pose")]
     pub body_pose: BodyPose,
+    /// Optional custom avatar measurements overriding the size preset.
+    #[serde(default)]
+    pub avatar_measurements: Option<AvatarMeasurements>,
+    /// Optional linear blend between two poses. Overrides `body_pose` when set.
+    #[serde(default)]
+    pub pose_blend: Option<PoseBlend>,
+    /// Per-piece fabric overrides keyed by piece id. Pieces without an entry use the global
+    /// fabric and material fields.
+    #[serde(default)]
+    pub piece_fabrics: BTreeMap<String, FabricKind>,
+    /// Pressure integration mode. Default is the existing direct force.
+    #[serde(default)]
+    pub pressure_mode: PressureMode,
+    /// Constraint solver variant. Default is `pbd`.
+    #[serde(default)]
+    pub solver: SolverKind,
 }
 
 fn default_thickness() -> f64 {
@@ -210,6 +317,11 @@ impl Default for SimConfig {
             pressure_pieces: Vec::new(),
             body_size: default_body_size(),
             body_pose: default_body_pose(),
+            avatar_measurements: None,
+            pose_blend: None,
+            piece_fabrics: BTreeMap::new(),
+            pressure_mode: PressureMode::Direct,
+            solver: SolverKind::Pbd,
         }
     }
 }
@@ -369,6 +481,12 @@ impl SimConfig {
                 "pressure_pa must be finite and in [-200000, 200000]".to_owned(),
             ));
         }
+        if let Some(measurements) = &self.avatar_measurements {
+            measurements.validate()?;
+        }
+        if let Some(blend) = &self.pose_blend {
+            blend.validate()?;
+        }
         Ok(())
     }
 }
@@ -468,6 +586,12 @@ pub struct SimulationSummary {
     /// Wind speed used (constant component), in metres per second.
     #[serde(default)]
     pub wind_speed_m_s: f64,
+    /// Pressure integration mode used.
+    #[serde(default)]
+    pub pressure_mode: PressureMode,
+    /// Constraint solver used.
+    #[serde(default)]
+    pub solver: SolverKind,
 }
 
 /// One captured snapshot of a simulation, used for timeline playback in the editor.
@@ -794,10 +918,30 @@ where
         flags
     };
 
+    for piece_id in config.piece_fabrics.keys() {
+        if !topology.pieces.iter().any(|p| &p.piece_id == piece_id) {
+            return Err(sim_error(format!(
+                "piece_fabrics references unknown piece '{piece_id}'"
+            )));
+        }
+    }
     let mut masses = vec![0.0; n];
     let mut particle_area = vec![0.0; n];
     let mut pressure_particle = vec![false; n];
-    let density_kg_m2 = config.areal_density_g_m2 / 1000.0;
+    let mut stretch_particle = vec![config.stretch_stiffness; n];
+    let mut shear_particle = vec![config.shear_stiffness; n];
+    let mut bend_particle = vec![config.bend_stiffness; n];
+    let mut friction_particle = vec![config.friction; n];
+    let mut drag_particle = vec![config.drag_per_s; n];
+    let default_params = FabricParams {
+        density_g_m2: config.areal_density_g_m2,
+        thickness_mm: config.thickness_mm,
+        stretch_stiffness: config.stretch_stiffness,
+        bend_stiffness: config.bend_stiffness,
+        shear_stiffness: config.shear_stiffness,
+        friction: config.friction,
+        drag_per_s: config.drag_per_s,
+    };
     for piece in &topology.pieces {
         let count = piece.particle_range.len();
         if count == 0 {
@@ -806,6 +950,12 @@ where
                 piece.piece_id
             )));
         }
+        let params = config
+            .piece_fabrics
+            .get(&piece.piece_id)
+            .map(|kind| kind.params())
+            .unwrap_or(default_params);
+        let density_kg_m2 = params.density_g_m2 / 1000.0;
         let mass = (piece.area_m2 * density_kg_m2) / count as f64;
         let area = piece.area_m2 / count as f64;
         let pressure =
@@ -814,6 +964,11 @@ where
             masses[i] = mass;
             particle_area[i] = area;
             pressure_particle[i] = pressure;
+            stretch_particle[i] = params.stretch_stiffness;
+            shear_particle[i] = params.shear_stiffness;
+            bend_particle[i] = params.bend_stiffness;
+            friction_particle[i] = params.friction;
+            drag_particle[i] = params.drag_per_s;
         }
     }
     let inv_mass: Vec<f64> = (0..n)
@@ -834,19 +989,42 @@ where
         })
         .collect();
     let tacks = &topology.tack_pairs;
+    let per_constraint = |constraints: &[DistanceConstraint], values: &[f64]| -> Vec<f64> {
+        constraints
+            .iter()
+            .map(|c| 0.5 * (values[c.a] + values[c.b]))
+            .collect()
+    };
+    let stretch_stiff = per_constraint(&stretch, &stretch_particle);
+    let shear_stiff = per_constraint(&shear, &shear_particle);
+    let bend_stiff = per_constraint(&bend, &bend_particle);
+    let crease_stiff: Vec<f64> = per_constraint(&crease, &bend_particle)
+        .into_iter()
+        .map(|b| (0.30 + 0.70 * b).clamp(0.0, 1.0))
+        .collect();
 
     let dt = config.dt_s / config.substeps as f64;
-    let drag_factor = 1.0 / (1.0 + config.drag_per_s * dt);
     let mut previous = positions.clone();
     let mut velocities = vec![Vec3::zero(); n];
     let mut body_contact = vec![false; n];
     let body = if config.avatar {
         // Keep the cloth mesh a few millimetres above the visible mannequin so triangle chords
         // do not cut into curved body parts.
-        inflated_mannequin_for(config.body_size, config.body_pose, 0.005)
+        inflated_mannequin_custom(
+            config.body_size,
+            config.body_pose,
+            config.avatar_measurements,
+            config.pose_blend,
+            0.005,
+        )
     } else {
         Vec::new()
     };
+    let mut stretch_lambda = vec![0.0; stretch.len()];
+    let mut shear_lambda = vec![0.0; shear.len()];
+    let mut bend_lambda = vec![0.0; bend.len()];
+    let mut crease_lambda = vec![0.0; crease.len()];
+    let mut stitch_lambda = vec![0.0; stitches.len()];
 
     // Neighbour lists for self-collision exclusion (1-ring from triangles).
     let mut neighbours: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -918,7 +1096,6 @@ where
     let wind_direction = config.wind_direction.normalize_or_zero();
     let pressure_active = config.pressure_pa.abs() > 0.0;
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
-    let crease_stiffness = (0.30 + 0.70 * config.bend_stiffness).clamp(0.0, 1.0);
 
     for step in 1..=config.steps {
         for substep in 0..config.substeps {
@@ -956,66 +1133,150 @@ where
                             * particle_area[i]
                             * relative_len
                             / masses[i];
-                        velocities[i] += relative * (coefficient * dt);
+                        // Backward-Euler drag update: unconditionally stable for light fabric and
+                        // high wind speeds, where the explicit update would overshoot and diverge.
+                        let factor = coefficient * dt;
+                        let v = velocities[i];
+                        velocities[i] = (v + wind_velocity * factor) * (1.0 / (1.0 + factor));
                     }
                 }
                 if pressure_active && pressure_particle[i] {
                     let normal = normals[i];
                     if normal.length_sq() > 0.25 {
                         let coefficient = config.pressure_pa * particle_area[i] / masses[i];
-                        velocities[i] += normal * (coefficient * dt);
+                        let impulse = coefficient * dt;
+                        match config.pressure_mode {
+                            PressureMode::Direct => {
+                                velocities[i] += normal * impulse;
+                            }
+                            PressureMode::Implicit => {
+                                // Treat the pressure impulse implicitly with a CFL cap so a large
+                                // pressure on low-density cloth cannot inject unbounded velocity.
+                                let normal_velocity = velocities[i].dot(normal);
+                                let cap = (0.35 * config.spacing_mm / 1000.0 / dt).max(0.05);
+                                let target = (normal_velocity + impulse)
+                                    / (1.0 + (impulse.abs() / cap).min(50.0) * 0.05);
+                                let limited = target.clamp(-cap, cap);
+                                velocities[i] += normal * (limited - normal_velocity);
+                            }
+                        }
                     }
                 }
-                velocities[i] = velocities[i] * drag_factor;
+                velocities[i] = velocities[i] * (1.0 / (1.0 + drag_particle[i] * dt));
                 positions[i] += velocities[i] * dt;
             }
             body_contact.fill(false);
 
+            if config.solver == SolverKind::Xpbd {
+                stretch_lambda.fill(0.0);
+                shear_lambda.fill(0.0);
+                bend_lambda.fill(0.0);
+                crease_lambda.fill(0.0);
+                stitch_lambda.fill(0.0);
+            }
             for _ in 0..config.iterations {
-                for c in &stretch {
-                    project_distance(
-                        &mut positions,
-                        &inv_mass,
-                        c.a,
-                        c.b,
-                        c.rest,
-                        config.stretch_stiffness,
-                    );
-                }
-                if config.shear_stiffness > 0.0 {
-                    for c in &shear {
-                        project_distance(
-                            &mut positions,
-                            &inv_mass,
-                            c.a,
-                            c.b,
-                            c.rest,
-                            config.shear_stiffness,
-                        );
+                match config.solver {
+                    SolverKind::Pbd => {
+                        for (index, c) in stretch.iter().enumerate() {
+                            project_distance(
+                                &mut positions,
+                                &inv_mass,
+                                c.a,
+                                c.b,
+                                c.rest,
+                                stretch_stiff[index],
+                            );
+                        }
+                        if config.shear_stiffness > 0.0 {
+                            for (index, c) in shear.iter().enumerate() {
+                                project_distance(
+                                    &mut positions,
+                                    &inv_mass,
+                                    c.a,
+                                    c.b,
+                                    c.rest,
+                                    shear_stiff[index],
+                                );
+                            }
+                        }
+                        for (index, c) in bend.iter().enumerate() {
+                            project_distance(
+                                &mut positions,
+                                &inv_mass,
+                                c.a,
+                                c.b,
+                                c.rest,
+                                bend_stiff[index],
+                            );
+                        }
+                        for (index, c) in crease.iter().enumerate() {
+                            project_distance(
+                                &mut positions,
+                                &inv_mass,
+                                c.a,
+                                c.b,
+                                c.rest,
+                                crease_stiff[index],
+                            );
+                        }
+                        for c in &stitches {
+                            project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
+                        }
                     }
-                }
-                for c in &bend {
-                    project_distance(
-                        &mut positions,
-                        &inv_mass,
-                        c.a,
-                        c.b,
-                        c.rest,
-                        config.bend_stiffness,
-                    );
-                }
-                for c in &crease {
-                    project_distance(
-                        &mut positions,
-                        &inv_mass,
-                        c.a,
-                        c.b,
-                        c.rest,
-                        crease_stiffness,
-                    );
-                }
-                for c in &stitches {
-                    project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
+                    SolverKind::Xpbd => {
+                        for (index, c) in stretch.iter().enumerate() {
+                            project_distance_xpbd(
+                                &mut positions,
+                                &inv_mass,
+                                c,
+                                stretch_stiff[index],
+                                dt,
+                                &mut stretch_lambda[index],
+                            );
+                        }
+                        if config.shear_stiffness > 0.0 {
+                            for (index, c) in shear.iter().enumerate() {
+                                project_distance_xpbd(
+                                    &mut positions,
+                                    &inv_mass,
+                                    c,
+                                    shear_stiff[index],
+                                    dt,
+                                    &mut shear_lambda[index],
+                                );
+                            }
+                        }
+                        for (index, c) in bend.iter().enumerate() {
+                            project_distance_xpbd(
+                                &mut positions,
+                                &inv_mass,
+                                c,
+                                bend_stiff[index],
+                                dt,
+                                &mut bend_lambda[index],
+                            );
+                        }
+                        for (index, c) in crease.iter().enumerate() {
+                            project_distance_xpbd(
+                                &mut positions,
+                                &inv_mass,
+                                c,
+                                crease_stiff[index],
+                                dt,
+                                &mut crease_lambda[index],
+                            );
+                        }
+                        for (index, c) in stitches.iter().enumerate() {
+                            project_distance_xpbd(
+                                &mut positions,
+                                &inv_mass,
+                                c,
+                                1.0,
+                                dt,
+                                &mut stitch_lambda[index],
+                            );
+                        }
+                    }
                 }
                 project_tacks(&mut positions, &inv_mass, tacks);
                 clamp_ground(&mut positions, config.ground_y_m);
@@ -1058,7 +1319,7 @@ where
             for i in 0..n {
                 if inv_mass[i] > 0.0 {
                     let mut velocity = (positions[i] - previous[i]) * (1.0 / dt);
-                    let keep = (1.0 - config.friction).clamp(0.0, 1.0);
+                    let keep = (1.0 - friction_particle[i]).clamp(0.0, 1.0);
                     if positions[i].y <= config.ground_y_m + 1e-5 {
                         velocity.x *= keep;
                         velocity.z *= keep;
@@ -1076,13 +1337,17 @@ where
             // Coulomb-style velocity damping along cloth-cloth contact tangents. Normal
             // separation in `project_self_collision` stops pass-through; this tangential damping
             // is what lets an outer layer rest on an inner layer instead of sliding down it.
-            let cloth_friction = config.friction.clamp(0.0, 1.0);
-            if cloth_friction > 0.0 {
+            if !self_contacts.is_empty() {
                 for &(i, j, normal) in &self_contacts {
                     let wi = inv_mass[i];
                     let wj = inv_mass[j];
                     let total = wi + wj;
                     if total <= 0.0 {
+                        continue;
+                    }
+                    let cloth_friction =
+                        (0.5 * (friction_particle[i] + friction_particle[j])).clamp(0.0, 1.0);
+                    if cloth_friction <= 0.0 {
                         continue;
                     }
                     let relative = velocities[j] - velocities[i];
@@ -1202,6 +1467,41 @@ fn vertex_normals(topology: &ClothTopology, positions: &[Vec3], avatar: bool) ->
     normals
 }
 
+fn project_distance_xpbd(
+    positions: &mut [Vec3],
+    inv_mass: &[f64],
+    constraint: &DistanceConstraint,
+    stiffness: f64,
+    dt: f64,
+    lambda: &mut f64,
+) {
+    let a = constraint.a;
+    let b = constraint.b;
+    if a >= positions.len() || b >= positions.len() || a == b {
+        return;
+    }
+    let wa = inv_mass[a];
+    let wb = inv_mass[b];
+    let w = wa + wb;
+    if w <= 1e-18 {
+        return;
+    }
+    let delta = positions[a] - positions[b];
+    let len = delta.length();
+    if len <= 1e-12 {
+        return;
+    }
+    let normal = delta * (1.0 / len);
+    let c = len - constraint.rest;
+    let compliance = (1.0 - stiffness.clamp(0.0, 1.0)).max(0.0) * 1e-4;
+    let alpha_tilde = compliance / (dt * dt).max(1e-12);
+    let delta_lambda = (-c - alpha_tilde * *lambda) / (w + alpha_tilde);
+    *lambda += delta_lambda;
+    let correction = normal * delta_lambda;
+    positions[a] += correction * wa;
+    positions[b] -= correction * wb;
+}
+
 fn project_tacks(positions: &mut [Vec3], inv_mass: &[f64], tacks: &[crate::mesh::TackPair]) {
     for tack in tacks {
         let a = tack.a;
@@ -1259,11 +1559,14 @@ impl std::hash::Hasher for GridHasher {
 type GridMap<V> = HashMap<(i32, i32, i32), V, std::hash::BuildHasherDefault<GridHasher>>;
 
 fn grid_cell(p: Vec3, cell_size: f64) -> (i32, i32, i32) {
-    (
-        (p.x / cell_size).floor() as i32,
-        (p.y / cell_size).floor() as i32,
-        (p.z / cell_size).floor() as i32,
-    )
+    // Clamp to a wide finite range so extreme coordinates cannot overflow neighbour lookups.
+    let cell = |v: f64| -> i32 {
+        if !v.is_finite() {
+            return 0;
+        }
+        (v / cell_size).floor().clamp(-1_000_000.0, 1_000_000.0) as i32
+    };
+    (cell(p.x), cell(p.y), cell(p.z))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1305,7 +1608,11 @@ fn project_self_collision(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let Some(bucket) = grid.get(&(cx + dx, cy + dy, cz + dz)) else {
+                    let Some(bucket) = grid.get(&(
+                        cx.saturating_add(dx),
+                        cy.saturating_add(dy),
+                        cz.saturating_add(dz),
+                    )) else {
                         continue;
                     };
                     for &j_u32 in bucket {
@@ -1392,7 +1699,13 @@ fn avatar_wrap_positions(
     let mut out = vec![Vec3::zero(); n];
     let is_sleeve = |id: &str| id == "sleeve_left" || id == "sleeve_right";
     let is_leg = |id: &str| id == "leg_left" || id == "leg_right";
-    let spec = AvatarSpec::resolve(config.body_size, config.body_pose);
+    let spec = AvatarSpec::resolve_with(
+        config.body_size,
+        config.body_pose,
+        config.avatar_measurements,
+        config.pose_blend,
+    )
+    .unwrap_or_else(|_| AvatarSpec::resolve(config.body_size, config.body_pose));
     let scale = spec.scale;
     let y_at = |base: f64| base * scale + spec.offset_y;
 
@@ -1674,6 +1987,8 @@ fn summarize(
         body_pose: config.body_pose,
         pressure_pa: config.pressure_pa,
         wind_speed_m_s: config.wind_speed_m_s,
+        pressure_mode: config.pressure_mode,
+        solver: config.solver,
     }
 }
 
@@ -2402,5 +2717,202 @@ mod tests {
         }
         .validate()
         .is_err());
+    }
+
+    #[test]
+    fn implicit_pressure_stays_stable_on_light_fabric_at_high_pressure() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = fast_drape_config(40);
+        config.apply_fabric(FabricKind::Organza);
+        config.pressure_pa = 5_000.0;
+        config.pressure_mode = PressureMode::Implicit;
+        let result = simulate(&pattern, &config).unwrap();
+        assert_eq!(result.summary.pressure_mode, PressureMode::Implicit);
+        assert_eq!(result.summary.pressure_pa, 5_000.0);
+        assert!(result.positions_m.iter().all(|p| p.is_finite()));
+        let max_abs = result
+            .positions_m
+            .iter()
+            .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+            .fold(0.0_f64, f64::max);
+        assert!(max_abs < 2.0, "pressure blew up the cloth: max {max_abs}");
+        assert!(
+            result.summary.max_speed_m_s < 10.0,
+            "implicit pressure left large speed: {}",
+            result.summary.max_speed_m_s
+        );
+        let max_z = result
+            .positions_m
+            .iter()
+            .map(|p| p.z.abs())
+            .fold(0.0_f64, f64::max);
+        assert!(max_z > 0.001, "implicit pressure did not move the cloth");
+    }
+
+    #[test]
+    fn per_piece_fabric_override_changes_mass_and_rejects_unknown_piece() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let base = fast_drape_config(10);
+        let plain = simulate(&pattern, &base).unwrap();
+        let piece_id = pattern.pieces[0].id.clone();
+        let mut overridden = base.clone();
+        overridden
+            .piece_fabrics
+            .insert(piece_id.clone(), FabricKind::Denim);
+        let heavy = simulate(&pattern, &overridden).unwrap();
+        assert!(
+            heavy.summary.fabric_mass_kg > plain.summary.fabric_mass_kg * 1.5,
+            "denim override did not change mass: {} vs {}",
+            heavy.summary.fabric_mass_kg,
+            plain.summary.fabric_mass_kg
+        );
+        assert!(heavy.positions_m.iter().all(|p| p.is_finite()));
+
+        let mut bad = base;
+        bad.piece_fabrics
+            .insert("missing_piece".to_owned(), FabricKind::Silk);
+        let err = simulate(&pattern, &bad).unwrap_err().to_string();
+        assert!(err.contains("missing_piece"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn xpbd_solver_runs_and_stays_finite() {
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let base = fast_drape_config(20);
+        let pbd = simulate(&pattern, &base).unwrap();
+        let mut xpbd_config = base;
+        xpbd_config.solver = SolverKind::Xpbd;
+        let xpbd = simulate(&pattern, &xpbd_config).unwrap();
+        assert_eq!(pbd.summary.solver, SolverKind::Pbd);
+        assert_eq!(xpbd.summary.solver, SolverKind::Xpbd);
+        assert_eq!(xpbd.positions_m.len(), pbd.positions_m.len());
+        assert!(xpbd.positions_m.iter().all(|p| p.is_finite()));
+        assert!(xpbd.summary.stretch_error_mean_ratio.is_finite());
+        let max_abs = xpbd
+            .positions_m
+            .iter()
+            .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+            .fold(0.0_f64, f64::max);
+        assert!(max_abs < 2.0, "xpbd left the scene: max {max_abs}");
+    }
+
+    #[test]
+    fn fast_tight_wind_scene_does_not_tunnel_or_explode() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let mut config = fast_drape_config(40);
+        config.avatar = true;
+        config.spacing_mm = 30.0;
+        config.apply_fabric(FabricKind::Silk);
+        config.wind_speed_m_s = 45.0;
+        config.wind_gust_m_s = 15.0;
+        config.self_collision = true;
+        let result = simulate(&pattern, &config).unwrap();
+        assert!(result.positions_m.iter().all(|p| p.is_finite()));
+        let max_abs = result
+            .positions_m
+            .iter()
+            .map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs()))
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_abs < 100.0,
+            "fast wind blew cloth out of bounds: {max_abs}"
+        );
+        assert!(
+            result.summary.max_speed_m_s < 100.0,
+            "fast wind left runaway speed: {}",
+            result.summary.max_speed_m_s
+        );
+        assert!(result.summary.stretch_error_mean_ratio < 0.5);
+        // Tunnelling check: no particle ends inside the inflated avatar body.
+        let body = crate::avatar::inflated_mannequin_custom(
+            config.body_size,
+            config.body_pose,
+            config.avatar_measurements,
+            config.pose_blend,
+            0.0,
+        );
+        for p in &result.positions_m {
+            assert!(
+                !body.iter().any(|part| crate::avatar::is_inside(part, *p)),
+                "particle tunnelled inside the avatar body at {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn seam_length_report_lists_pairs_and_detects_mismatch() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let report = crate::sewing::seam_length_report(&pattern, 2.0);
+        assert_eq!(report.len(), pattern.sewing.len());
+        assert!(!report.is_empty());
+        for item in &report {
+            assert!(item.length_a_mm > 1.0);
+            assert!(item.length_b_mm > 1.0);
+            assert!((item.diff_mm - (item.length_a_mm - item.length_b_mm)).abs() < 1e-9);
+            let longer = item.length_a_mm.max(item.length_b_mm);
+            assert!((item.diff_percent - item.diff_mm / longer * 100.0).abs() < 1e-9);
+        }
+        let mut modified = pattern.clone();
+        let relation = modified.sewing[0].clone();
+        let piece_idx = modified
+            .pieces
+            .iter()
+            .position(|piece| piece.id == relation.b.piece)
+            .unwrap();
+        let seam_id = relation.b.seam.clone();
+        let segment_id = modified.pieces[piece_idx]
+            .seam_lines
+            .iter()
+            .find(|seam| seam.id == seam_id)
+            .and_then(|seam| seam.segment_ids.first().cloned())
+            .unwrap();
+        let segment_index = modified.pieces[piece_idx]
+            .outline
+            .segment_index(&segment_id)
+            .unwrap();
+        let end = modified.pieces[piece_idx].outline.segments[segment_index]
+            .geometry
+            .to();
+        crate::edit::set_outline_point(
+            &mut modified,
+            &relation.b.piece,
+            Some(&segment_id),
+            crate::edit::PointField::To,
+            Vec2::new(end.x + 40.0, end.y + 40.0),
+        )
+        .unwrap();
+        let changed = crate::sewing::seam_length_report(&modified, 2.0);
+        assert!(changed[0].over_tolerance);
+        assert!(changed[0].diff_mm.abs() > report[0].diff_mm.abs());
+    }
+
+    #[test]
+    fn config_validates_measurements_blends_and_pressure_mode_parsing() {
+        let base = SimConfig::default();
+        let mut bad_measure = base.clone();
+        bad_measure.avatar_measurements = Some(crate::avatar::AvatarMeasurements {
+            height_cm: 10.0,
+            chest_cm: 98.0,
+            waist_cm: 82.0,
+            hip_cm: 100.0,
+        });
+        assert!(bad_measure.validate().is_err());
+        let mut bad_blend = base;
+        bad_blend.pose_blend = Some(crate::avatar::PoseBlend {
+            from: BodyPose::APose,
+            to: BodyPose::TPose,
+            t: 2.0,
+        });
+        assert!(bad_blend.validate().is_err());
+        assert_eq!(
+            "direct".parse::<PressureMode>().unwrap(),
+            PressureMode::Direct
+        );
+        assert_eq!(
+            "implicit".parse::<PressureMode>().unwrap(),
+            PressureMode::Implicit
+        );
+        assert_eq!("pbd".parse::<SolverKind>().unwrap(), SolverKind::Pbd);
+        assert_eq!("xpbd".parse::<SolverKind>().unwrap(), SolverKind::Xpbd);
     }
 }

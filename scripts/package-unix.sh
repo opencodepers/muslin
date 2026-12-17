@@ -14,17 +14,17 @@ cp target/release/muslin "$stage/muslin"
 cp target/release/muslin-editor "$stage/muslin-editor"
 chmod +x "$stage/muslin" "$stage/muslin-editor"
 cp README.md LICENSE "$stage/"
-cp examples/tshirt.muslin examples/layered.muslin \
+mkdir -p "$stage/examples/regression"
+cp examples/tshirt.muslin examples/layered.muslin examples/pleated-skirt.muslin \
   examples/sketch-dress.svg examples/sketch-dress.png examples/pleated-skirt.spec.json "$stage/examples/"
+cp examples/regression/README.md examples/regression/*.scene.json "$stage/examples/regression/"
 
 if [ "$label" = "macos" ]; then
   label="macos-$(uname -m)"
 fi
 archive="muslin-${tag}-${label}.tar.gz"
 
-tar -czf "dist/${archive}" -C "$stage" muslin muslin-editor README.md LICENSE \
-  examples/tshirt.muslin examples/layered.muslin examples/sketch-dress.svg \
-  examples/sketch-dress.png examples/pleated-skirt.spec.json
+tar -czf "dist/${archive}" -C "$stage" muslin muslin-editor README.md LICENSE examples
 rm -rf "$stage"
 
 if command -v sha256sum >/dev/null 2>&1; then

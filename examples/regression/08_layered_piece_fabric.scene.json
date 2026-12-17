@@ -1,0 +1,19 @@
+{
+  "name": "layered_piece_fabric",
+  "description": "Layered outfit with per-piece fabric overrides (silk shirt, denim skirt).",
+  "pattern": "../layered.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "wool",
+    "steps": 30,
+    "spacing_mm": 40.0,
+    "iterations": 8,
+    "body_pose": "a_pose",
+    "piece_fabrics": {
+      "shirt_front": "silk",
+      "shirt_back": "silk",
+      "skirt_front": "denim",
+      "skirt_back": "denim"
+    }
+  }
+}

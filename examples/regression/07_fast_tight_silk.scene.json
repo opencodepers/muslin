@@ -1,0 +1,16 @@
+{
+  "name": "fast_tight_silk",
+  "description": "Fast tight mesh in light silk with wind and self-collision as a tunnelling stress scene.",
+  "pattern": "../tshirt.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "silk",
+    "steps": 45,
+    "spacing_mm": 28.0,
+    "iterations": 8,
+    "wind_speed_m_s": 20.0,
+    "wind_gust_m_s": 10.0,
+    "wind_gust_hz": 2.0,
+    "self_collision": true
+  }
+}

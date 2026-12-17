@@ -39,6 +39,11 @@ pub fn render_screenshot(
         )),
         ..Default::default()
     };
+    // Run one warm-up pass so anchored windows and scroll-to-focus requests settle, then run the
+    // pass whose paint jobs are captured.
+    let warmup = ctx.run(raw_input.clone(), |ctx| {
+        app.ui(ctx);
+    });
     let full_output = ctx.run(raw_input, |ctx| {
         app.ui(ctx);
     });
@@ -52,7 +57,12 @@ pub fn render_screenshot(
     );
     let format = wgpu::TextureFormat::Rgba8Unorm;
     let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
-    for (id, delta) in &full_output.textures_delta.set {
+    for (id, delta) in warmup
+        .textures_delta
+        .set
+        .iter()
+        .chain(full_output.textures_delta.set.iter())
+    {
         renderer.update_texture(&device, &queue, *id, delta);
     }
     let screen_descriptor = egui_wgpu::ScreenDescriptor {

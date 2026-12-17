@@ -690,6 +690,64 @@ pub fn apply_sewing_plan(pattern: &mut Pattern, plan: &SewingPlan) -> Result<usi
     Ok(added)
 }
 
+/// Live seam-length check result for one sewing relation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamLengthReport {
+    /// Sewing relation identifier.
+    pub id: String,
+    /// Relation display name.
+    pub name: String,
+    /// First seam.
+    pub a: SeamRef,
+    /// Second seam.
+    pub b: SeamRef,
+    /// Length of seam A in millimetres.
+    pub length_a_mm: f64,
+    /// Length of seam B in millimetres.
+    pub length_b_mm: f64,
+    /// Signed difference (A minus B) in millimetres.
+    pub diff_mm: f64,
+    /// Signed difference as a percentage of the longer seam.
+    pub diff_percent: f64,
+    /// True when absolute difference exceeds the tolerance.
+    pub over_tolerance: bool,
+}
+
+/// Interactive seam mismatch report for all sewing relations in a pattern.
+pub fn seam_length_report(pattern: &Pattern, tolerance_percent: f64) -> Vec<SeamLengthReport> {
+    let tolerance = tolerance_percent.abs();
+    pattern
+        .sewing
+        .iter()
+        .map(|relation| {
+            let length = |seam_ref: &SeamRef| -> Option<f64> {
+                pattern
+                    .pieces
+                    .iter()
+                    .find(|piece| piece.id == seam_ref.piece)
+                    .and_then(|piece| seam_length_mm(piece, &seam_ref.seam))
+            };
+            let length_a = length(&relation.a).unwrap_or(0.0);
+            let length_b = length(&relation.b).unwrap_or(0.0);
+            let diff = length_a - length_b;
+            let longer = length_a.abs().max(length_b.abs()).max(1e-9);
+            let diff_percent = diff / longer * 100.0;
+            SeamLengthReport {
+                id: relation.id.clone(),
+                name: relation.name.clone(),
+                a: relation.a.clone(),
+                b: relation.b.clone(),
+                length_a_mm: length_a,
+                length_b_mm: length_b,
+                diff_mm: diff,
+                diff_percent,
+                over_tolerance: diff.abs() / longer * 100.0 > tolerance,
+            }
+        })
+        .collect()
+}
+
 /// Return the seam geometry kind for a seam line, if it is a single cubic Bezier.
 pub fn first_segment_kind(piece: &PatternPiece, seam_id: &str) -> Option<&'static str> {
     let seam = piece.seam(seam_id)?;

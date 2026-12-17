@@ -88,7 +88,7 @@ Pulled forward from the old v0.7.0 slot as Cudic's headline feature. It is an of
 - [x] Version tag `v0.4.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, `.sha256` files, combined checksums, and notes listing sizes/hashes.
 - [x] Measured v0.4.0 release-profile performance log with machine named ([PERFORMANCE](PERFORMANCE.md)).
 
-## v0.5.0 - Solver hardening and editor depth (next)
+## v0.5.0 - Solver hardening and editor depth (shipped 2026-12-17)
 
 The cloth-physics and preset items originally planned here shipped in v0.3.0; the remaining work is hardening and interactive depth. Originally numbered v0.4.0; moved down when the AI design workflow was pulled forward to v0.4.0.
 
@@ -97,15 +97,17 @@ The cloth-physics and preset items originally planned here shipped in v0.3.0; th
 - [x] Separate stretch, shear, bend, and crease behavior; grain-based shear edges (shipped in v0.3.0).
 - [x] Fabric presets for cotton poplin, denim, silk, knit jersey, wool, leather, organza, neoprene, with honest tuned/reference notes (shipped in v0.3.0).
 - [x] Friction between cloth layers, cloth and body, and cloth and ground (shipped in v0.3.0; velocity damping, not calibrated Coulomb).
-- [x] Wind, pressure, and gravity controls (wind/pressure shipped in v0.3.0; UI wind is azimuth-only).
-- [ ] Interactive seam-length mismatch hints in the 2D editor.
-- [ ] Custom avatar measurements and pose blending; per-piece fabric overrides.
-- [ ] UI export for glTF/GLB, retopo OBJ, frame sequences, and animation cache.
-- [ ] Drag-editing tacks and pleats in the 2D view.
-- [ ] Pressure-volume or implicit pressure integration for high pressure on light fabric.
-- [ ] Solver hardening: regression scene pack, continuous-collision or tunnelling tests, and benchmark log on named hardware.
-- [ ] Optional XPBD or improved integration evaluated against the current PBD solver, with raw comparisons.
-- [ ] Exit criteria: a side-by-side regression scene pack passes determinism/stability checks across fabric presets.
+- [x] Wind, pressure, and gravity controls (wind/pressure shipped in v0.3.0; UI wind is azimuth-only; implicit pressure mode added in v0.5.0).
+- [x] Interactive seam-length mismatch hints in the 2D editor (live pair lengths, signed mismatch, and 2% warning colour on the canvas and sewing list).
+- [x] Custom avatar measurements and pose blending; per-piece fabric overrides (height/chest/waist/hip fields with preset reset, From/To/Blend pose slider, per-piece fabric rows in the inspector and CLI/MCP/config).
+- [x] UI export for glTF/GLB, retopo OBJ, frame sequences, and animation cache (Export modal format selector plus headless `--export-format`/`--export-out`).
+- [x] Drag-editing tacks and pleats in the 2D view (canvas handles for tack point/target/line and pleat ends, with undo/redo history).
+- [x] Pressure-volume or implicit pressure integration for high pressure on light fabric (implicit CFL-capped velocity update in `PressureMode::Implicit`; direct stays the default; D-41).
+- [x] Solver hardening: regression scene pack, continuous-collision or tunnelling tests, and benchmark log on named hardware (8 scenes in `examples/regression/`, deterministic hash check, fast/tight silk and body-tunnelling tests, wind implicit drag fix, collision grid clamp, measured log in [PERFORMANCE.md](PERFORMANCE.md)).
+- [x] Optional XPBD or improved integration evaluated against the current PBD solver, with raw comparisons (optional `SolverKind::Xpbd`; PBD kept as default after 8-scene comparison, D-42).
+- [x] Exit criteria: a side-by-side regression scene pack passes determinism/stability checks across fabric presets (all 8 scenes deterministic and stable over 2 runs each, release build).
+
+Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings and hashes are in [PERFORMANCE.md](PERFORMANCE.md); release notes are in [releases/v0.5.0.md](releases/v0.5.0.md).
 
 ## v0.6.0 - 3D studio
 

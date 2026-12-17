@@ -1,6 +1,6 @@
-# Muslin MCP server (v0.4.0)
+# Muslin MCP server (v0.5.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 adds the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop, for 20 tools total. It is rule-based and uses no network or API keys.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 adds custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack, for 21 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `0.4.0`.
+- **Server name/version**: `muslin` / `0.5.0`.
 
 ## Client configuration
 
@@ -46,10 +46,11 @@ The server keeps one in-memory session per stdio connection:
 - `propose_sewing` only reads the active pattern unless `apply: true`; applying marks any simulation stale.
 - `simulate_design` runs the fit/retry loop on the active accepted pattern, stores the selected best pattern as the active pattern and its result as the last result, and clears staleness.
 - `run_simulation` stores a result and clears the stale flag.
+- `run_regression` only runs a directory of scenes and returns a report; it does not modify the active pattern, last simulation, or design draft.
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (20)
+## Tools (21)
 
 Every tool returns an MCP tool result:
 
@@ -69,6 +70,7 @@ Every tool returns an MCP tool result:
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below) | `{ piece, action, detail, pattern: PatternSummary }` |
 | `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false) | `{ sewing, pattern: PatternSummary }` |
 | `run_simulation` | solver options below | `{ pattern_name, summary, sewing, frames_captured, stale: false }` |
+| `run_regression` | `dir?` (default `examples/regression`), `runs?` (integer >= 1, default 2) | `{ report, all_deterministic, all_stable }` where `report` is the full regression report |
 | `export_obj` | `path` | `{ path, format: "obj", units: "metres", vertices, triangles, bytes, stale }` |
 | `export_mesh` | `path`, `format` (`obj`, `retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`), `include_uvs?` (true), `include_animation?` (true), `include_colors?` (true), `frame_prefix?` (`"cloth"`) | `{ path, format, bytes, detail, stale }`; for `obj_frames`, `{ path, format: "obj_frames", files, bytes, stale }` |
 | `render_preview` | `path`, `width?` (320..=4096, default 1200), `height?` (240..=4096, default 800) | `{ path, format: "svg", width, height, bytes, stale }` |
@@ -107,11 +109,16 @@ All arguments are optional and override `SimConfig::default()`:
 | `wind_gust_hz` | number >= 0 | 0.8 | Gust frequency; 0 makes the gust constant. |
 | `pressure_pa` | number | 0 | Pressure along normals; positive inflates, negative deflates. |
 | `pressure_pieces` | array of piece ids | all | Pieces affected by pressure. |
+| `pressure_mode` | string: `direct`, `implicit` | `direct` | Pressure integration mode; `implicit` uses a CFL-capped normal-velocity update for high pressure on light fabric. |
+| `solver` | string: `pbd`, `xpbd` | `pbd` | Constraint solver variant; `xpbd` is an opt-in evaluation path and PBD stays recommended. |
 | `body_size` | string: `s`/`small`, `m`/`medium`, `l`/`large` | `m` | Avatar size preset. |
-| `body_pose` | string: `a_pose`/`a-pose`, `t_pose`/`t-pose`, `arms_down`/`arms-down`, `sitting` | `a_pose` | Avatar pose preset. |
+| `body_pose` | string: `a_pose`/`a-pose`, `t_pose`/`t-pose`, `arms_down`/`arms-down`, `sitting` | `a_pose` | Avatar pose preset; ignored when `pose_blend` is set. |
+| `avatar_measurements` | object `{ height_cm, chest_cm, waist_cm, hip_cm }`, all four required | none | Custom avatar measurements overriding the size preset (height 120..=230, chest 60..=170, waist 45..=160, hip 65..=180). |
+| `pose_blend` | object `{ from, to, t }` with pose enums and `t` in 0..=1 | none | Linear blend between two poses; overrides `body_pose`. |
+| `piece_fabrics` | object mapping piece id to fabric enum (`cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`) | none | Per-piece fabric overrides; unknown piece ids fail validation. |
 | `frame_stride` | integer >= 0 | 0 | Capture a frame every N steps (0 disables; 1 captures every step). Frame 0 and the final step are included when enabled. |
 
-The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames.
+The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames.
 
 ### `edit_piece` actions
 
@@ -166,7 +173,8 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`add_panel`** requires positive finite `width_mm` and `height_mm`. A duplicate `id` or non-finite coordinate fails and leaves the pattern unchanged. The panel has no pin group; add it to a pinned template or expect it to fall onto the ground under gravity.
 - **`edit_piece`** validates the whole pattern after each edit; a failed edit leaves the pattern unchanged. Moving cubic control points on a line segment fails with a message to convert it to cubic first. Unknown actions fail with a list of valid actions.
 - **`add_sewing`** checks that both pieces and both seam lines exist. Use `reverse_b: true` when two adjacent counter-clockwise pieces traverse their shared edge in opposite directions (as in the drape template and the right armhole of the T-shirt).
-- **`run_simulation`** starts from `SimConfig::default()` and overrides only the arguments supplied. Unlisted parameters keep their defaults: `dt_s = 1/120`, `gravity_m_s2 = 9.81`, `drag_per_s = 0.8`, `areal_density_g_m2 = 150`, `stretch_stiffness = 1.0`, `flatten_tolerance_mm = 0.2`, `ground_y_m = 0.0`, `self_collision = true`, `self_collision_margin_mm = 4.0`, `layer_gap_mm = 2.0`, `wind_direction = [0, 0, 1]`, `wind_gust_hz = 0.8`, `body_size = medium`, `body_pose = a_pose`. Validation errors (for example `steps: 0` or `spacing_mm: 0.1`) come back as tool errors. Set `avatar: true` to wrap the garment around the mannequin and collide it with the body.
+- **`run_simulation`** starts from `SimConfig::default()` and overrides only the arguments supplied. Unlisted parameters keep their defaults: `dt_s = 1/120`, `gravity_m_s2 = 9.81`, `drag_per_s = 0.8`, `areal_density_g_m2 = 150`, `stretch_stiffness = 1.0`, `flatten_tolerance_mm = 0.2`, `ground_y_m = 0.0`, `self_collision = true`, `self_collision_margin_mm = 4.0`, `layer_gap_mm = 2.0`, `wind_direction = [0, 0, 1]`, `wind_gust_hz = 0.8`, `body_size = medium`, `body_pose = a_pose`, `pressure_mode = direct`, `solver = pbd`. Validation errors (for example `steps: 0`, `spacing_mm: 0.1`, out-of-range measurements, or a `piece_fabrics` key that is not a piece id) come back as tool errors. Set `avatar: true` to wrap the garment around the mannequin and collide it with the body.
+- **`run_regression`** runs every `*.scene.json` in `dir` (default `examples/regression`) `runs` times per scene (default 2). Each scene file has `name`, optional `description`, `pattern` (resolved relative to the scene file), and a partial `config` where `fabric` applies a preset first and other fields override it; `body_size` uses `small`/`medium`/`large`. It checks deterministic hashes (FNV-1a 64 over nanometre-quantised final positions and counts) and stability bounds (finite, max abs coordinate <= 25 m, final max speed <= 100 m/s, mean stretch error < 0.5), and returns `{ report, all_deterministic, all_stable }`. It does not change session state.
 - **`export_obj`**, **`export_mesh`**, **`render_preview`**, and **`render_viewport`** fail if no simulation has been run in the session.
 - **`export_mesh`** writes `obj` (triangle OBJ), `retopo` (quad retopology OBJ with UVs), `gltf` (embedded buffer), `glb` (binary glTF), `obj_frames` (directory of per-frame OBJs; needs frames), or `animation_cache` (JSON cache; needs frames). glTF/GLB include baked morph-target animation when the result has frames and `include_animation` is true. `detail` carries format-specific counts (`vertices`, `triangles`, `frames`, or `particle_count`).
 - **`render_viewport`** uses the wgpu 3D viewport renderer (avatar, cloth, floor) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config.
@@ -208,7 +216,7 @@ printf '%s\n' \
 Abridged responses:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.4.0"},"instructions":"..."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.5.0"},"instructions":"..."}}
 ```
 
 ```json
@@ -223,7 +231,7 @@ A typical agent loop is: `get_state` -> `create_pattern` or `open_pattern` -> `a
 
 - `render_preview` is a software SVG projection with flat shading. `render_viewport` is the wgpu 3D viewport renderer writing PNG; it needs a Vulkan-capable adapter (lavapipe works) but no display server.
 - Simulation is synchronous; a long `steps` value blocks the server until it finishes. Reasonable values for interactive use are a few dozen to a few hundred steps on small patterns.
-- No GUI windows, custom body measurements, per-piece fabric overrides, or interactive retopo editing exist to expose as tools yet.
+- No GUI windows or interactive retopo editing exist to expose as tools. Custom body measurements, pose blending, per-piece fabric overrides, pressure mode, and the solver option are exposed through `run_simulation`; use `run_regression` to check determinism/stability over the scene pack.
 - Retopology is automatic and limited: it pairs triangles into quads where possible, keeps leftover triangles, and shelf-packs per-piece UVs from pattern positions. It does not decimate, smooth, or unwrap seams.
 - Fabric values are tuned starting points, not lab-measured data; see [FABRIC.md](FABRIC.md).
 
@@ -238,4 +246,4 @@ cargo test -p muslin-mcp
 cargo test -p muslin-cli mcp_subcommand_speaks_stdio_and_drives_the_core
 ```
 
-The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), the v0.4 design review/accept/simulate/export flow for prompt, structured spec (including `aline`), and sketch (`v04_design_prompt_sketch_review_accept_loop_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.
+The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), the v0.4 design review/accept/simulate/export flow for prompt, structured spec (including `aline`), and sketch (`v04_design_prompt_sketch_review_accept_loop_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), the v0.5 custom avatar measurements/pose blend/per-piece fabric/pressure mode/solver and `run_regression` test (`v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work`), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.

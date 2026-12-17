@@ -1,0 +1,14 @@
+{
+  "name": "high_pressure_organza_implicit",
+  "description": "Light organza T-shirt at high pressure using implicit CFL-limited pressure.",
+  "pattern": "../tshirt.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "organza",
+    "steps": 40,
+    "spacing_mm": 35.0,
+    "iterations": 8,
+    "pressure_pa": 6000.0,
+    "pressure_mode": "implicit"
+  }
+}

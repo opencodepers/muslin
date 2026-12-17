@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.4.0");
+    assert_eq!(version.trim(), "muslin 0.5.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.4.0");
+    assert_eq!(summary["muslin_version"], "0.5.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.4.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.5.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.4.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.5.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.4.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.5.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        20
+        21
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "0.4.0");
+    assert_eq!(report["muslin_version"], "0.5.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 0.4.0 cloth mesh"));
+        .starts_with("# Muslin 0.5.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1318,4 +1318,141 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         1
     );
     assert!(dir.join("flow-spec/mesh.glb").exists());
+}
+
+#[test]
+fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
+    let dir = temp_dir("v05");
+    run_ok(&dir, &["new", "tshirt.muslin"]);
+    let out = run_ok(
+        &dir,
+        &[
+            "simulate",
+            "tshirt.muslin",
+            "--avatar",
+            "--steps",
+            "8",
+            "--spacing",
+            "55",
+            "--substeps",
+            "1",
+            "--iterations",
+            "4",
+            "--height-cm",
+            "180",
+            "--chest-cm",
+            "102",
+            "--waist-cm",
+            "86",
+            "--hip-cm",
+            "105",
+            "--pose-blend",
+            "a-pose:t-pose:0.5",
+            "--piece-fabric",
+            "front=silk",
+            "--pressure",
+            "120",
+            "--pressure-mode",
+            "implicit",
+            "--solver",
+            "xpbd",
+            "--save-result",
+            "out/result.json",
+            "--summary",
+            "out/summary.json",
+        ],
+    );
+    assert!(out.contains("Simulated"), "unexpected output: {out}");
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("out/result.json")).unwrap()).unwrap();
+    assert_eq!(result["config"]["avatar_measurements"]["height_cm"], 180.0);
+    assert_eq!(result["config"]["avatar_measurements"]["chest_cm"], 102.0);
+    assert_eq!(result["config"]["avatar_measurements"]["waist_cm"], 86.0);
+    assert_eq!(result["config"]["avatar_measurements"]["hip_cm"], 105.0);
+    assert_eq!(result["config"]["pose_blend"]["from"], "a_pose");
+    assert_eq!(result["config"]["pose_blend"]["to"], "t_pose");
+    assert_eq!(result["config"]["pose_blend"]["t"], 0.5);
+    assert_eq!(result["config"]["piece_fabrics"]["front"], "silk");
+    assert_eq!(result["config"]["pressure_mode"], "implicit");
+    assert_eq!(result["config"]["solver"], "xpbd");
+    assert_eq!(result["summary"]["pressure_mode"], "implicit");
+    assert_eq!(result["summary"]["solver"], "xpbd");
+    assert!(result["positions_m"].as_array().unwrap().iter().all(|p| {
+        p.as_array().is_some_and(|a| {
+            a.len() == 3 && a.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
+        })
+    }));
+
+    let err = run_err(
+        &dir,
+        &[
+            "simulate",
+            "tshirt.muslin",
+            "--steps",
+            "4",
+            "--piece-fabric",
+            "missing=silk",
+        ],
+    );
+    assert!(err.contains("missing"), "{err}");
+    let err = run_err(
+        &dir,
+        &[
+            "simulate",
+            "tshirt.muslin",
+            "--steps",
+            "4",
+            "--pose-blend",
+            "a-pose:t-pose:2.0",
+        ],
+    );
+    assert!(
+        err.contains("pose_blend") || err.contains("t must"),
+        "{err}"
+    );
+
+    fs::create_dir_all(dir.join("scenes")).unwrap();
+    let scene = json!({
+        "name": "cli_regression_scene",
+        "description": "CLI regression determinism check",
+        "pattern": "../tshirt.muslin",
+        "config": {
+            "avatar": false,
+            "steps": 4,
+            "spacing_mm": 55.0,
+            "substeps": 1,
+            "iterations": 4
+        }
+    });
+    fs::write(dir.join("scenes/one.json"), scene.to_string()).unwrap();
+    let out = run_ok(
+        &dir,
+        &[
+            "regression",
+            "--dir",
+            "scenes",
+            "--runs",
+            "2",
+            "--out",
+            "regression.json",
+        ],
+    );
+    assert!(
+        out.contains("All deterministic: true | All stable: true"),
+        "unexpected regression output: {out}"
+    );
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["muslin_version"], "0.5.0");
+    assert_eq!(report["all_deterministic"], true);
+    assert_eq!(report["all_stable"], true);
+    assert_eq!(report["scenes"][0]["deterministic"], true);
+    assert_eq!(report["scenes"][0]["stable"], true);
+    assert_eq!(
+        report["scenes"][0]["run_hashes"][0],
+        report["scenes"][0]["run_hashes"][1]
+    );
+    assert_eq!(report["scenes"][0]["hash"].as_str().unwrap().len(), 16);
+    let _ = fs::remove_dir_all(&dir);
 }

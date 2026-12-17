@@ -1,0 +1,23 @@
+{
+  "name": "stretchy_knit_custom",
+  "description": "Stretchy knit T-shirt with custom measurements and a blended A-pose to sitting pose.",
+  "pattern": "../tshirt.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "knit_jersey",
+    "steps": 40,
+    "spacing_mm": 35.0,
+    "iterations": 8,
+    "avatar_measurements": {
+      "height_cm": 165.0,
+      "chest_cm": 90.0,
+      "waist_cm": 74.0,
+      "hip_cm": 96.0
+    },
+    "pose_blend": {
+      "from": "a_pose",
+      "to": "sitting",
+      "t": 0.4
+    }
+  }
+}

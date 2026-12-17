@@ -322,17 +322,67 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 
 **Consequences.** Release archives contain the sample sketch and spec; source archive contains all docs and tests from the tag. macOS binaries remain unsigned and unnotarised.
 
+## D-41: Implicit pressure is a velocity-limited CFL cap, not a gas law
+
+**Context.** v0.3.0 noted that high pressure on light, low-stretch fabric can destabilise the explicit pressure step. v0.5.0 asks for pressure-volume or implicit pressure integration so high pressure on light fabric does not destabilise, while keeping the existing pressure mode working. A full closed-volume gas model needs a per-piece enclosed volume, an opening/leak model, and careful handling for open garments such as T-shirts, which do not form a closed bag.
+
+**Decision.** Keep `PressureMode::Direct` as the default and unchanged. Add `PressureMode::Implicit`: each substep, the pressure impulse is treated with an implicit-style update on the normal velocity and capped by a CFL-style limit `cap = max(0.35 * spacing_m / dt, 0.05)` so a large pressure cannot inject unbounded velocity into low-mass particles. On the avatar, pressure still pushes away from the torso axis; in flat layouts it still pushes along +Y. Expose the mode as CLI `--pressure-mode`, MCP `pressure_mode`, app inspector select, and scene config `pressure_mode`. Document plainly that this is velocity-limited implicit integration, not a closed-volume gas law.
+
+**Consequences.** On the organza T-shirt stress test at 6000 Pa, 40 steps, the direct mode ended at 26,788 m/s and 1,071.7% mean stretch error, while implicit mode ended at 5.065 m/s and 7.875% mean stretch error (175.4 ms vs 127.9 ms solver time; see [PERFORMANCE.md](PERFORMANCE.md)). The direct mode remains the default so older results, tests, and low-pressure workflows keep their behaviour. A future volume-based pressure model remains open for closed inflatables.
+
+## D-42: PBD stays the default solver after the XPBD evaluation
+
+**Context.** The brief asks to evaluate optional XPBD or improved integration against the current PBD solver with raw timing and stability numbers, adopt it only if clearly better, and record the decision either way.
+
+**Decision.** Add an optional `SolverKind::Xpbd` path behind `--solver xpbd` / MCP `solver: "xpbd"` / config `solver`. It keeps per-constraint Lagrange accumulators (`stretch`, `shear`, `bend`, `crease`) reset each substep and uses a small compliance term derived from the constraint stiffness (`compliance = (1 - stiffness) * 1e-4`, `alpha_tilde = compliance / dt^2`) in the standard XPBD update. Run the 8-scene regression pack twice with each solver on the named build machine. Both were deterministic and stable. XPBD took 2295.5 ms total elapsed vs 2087.1 ms for PBD (about 10% more time) and had higher mean stretch error on 6 of 8 scenes; results are mixed, not clearly better. Keep `SolverKind::Pbd` as the default and keep XPBD as an opt-in evaluation option. Raw per-scene timings and bounds are in [PERFORMANCE.md](PERFORMANCE.md).
+
+**Consequences.** Default simulations and all existing tests use unchanged PBD behaviour. XPBD is tested for finite output and configuration parsing but is not recommended for general use; no speedup or quality claim is made.
+
+## D-43: Solver hardening fixes wind drag, self-collision cell overflow, and body collider radii
+
+**Context.** Building the regression scene pack exposed three real instabilities: high wind on light silk ran away to extreme speed; huge coordinates overflowed the self-collision grid index; and a previous collider change set body ellipsoids to wrap radii, causing the T-shirt to explode on the avatar. The brief also asks for fast/tight tunnelling tests and deterministic hashes across runs.
+
+**Decision.** (1) Replace explicit wind drag with a backward-Euler velocity update `v_new = (v + wind_drag * wind_velocity) / (1 + wind_drag)`, where `wind_drag` is the per-substep drag factor; this is unconditionally stable for light fabric and high wind and keeps the direct pressure mode separate. (2) Clamp self-collision grid cell coordinates to +/-1,000,000 and use saturating neighbour indices so extreme positions cannot overflow. (3) Restore collision ellipsoid radii to smaller ratios inside the wrap radius (chest, waist, hip) so the initial garment starts outside the collider; keep the larger visual mannequin separately. (4) Add `examples/regression/` with eight scene JSON files covering T-shirt cotton, layered wool T-pose, pleated skirt denim, high-wind silk, high-pressure organza implicit, stretchy knit with custom measurements and pose blend, fast/tight silk, and layered per-piece fabric. Each scene can override `SimConfig` fields with a `fabric` preset applied first. Determinism is checked by an FNV-1a 64 hash over nanometre-quantised final positions and counts; stability checks require finite positions, max absolute coordinate <= 25 m, max speed <= 100 m/s, and mean stretch error < 0.5. Add fast/tight wind/silk tunnelling and body-penetration tests plus config parsing/validation tests.
+
+**Consequences.** The release regression run is deterministic and stable for all eight scenes (2 runs each; hashes in [PERFORMANCE.md](PERFORMANCE.md)). High wind no longer diverges, and extreme coordinates no longer overflow the collision grid. The hash is a local determinism check, not a cross-architecture equality guarantee. The fast/tight test is a stress scene and does not claim continuous collision detection; it checks for tunnelling through the body and extreme speeds.
+
+## D-44: Editor depth uses real UI state and drag handles, verified headlessly
+
+**Context.** v0.5.0 adds interactive seam mismatch hints, custom avatar measurements, pose blending, per-piece fabric overrides, multi-format export, and drag editing of tacks and pleats in the 2D view. The cloud VM has no display server, so live pointer interaction cannot be tested.
+
+**Decision.** (1) Compute `seam_length_report(pattern, 2.0)` live in the 2D canvas: each mapped pair shows both seam lengths and signed difference in mm/percent while editing; mismatches over 2% use the warning colour on both canvas labels and the sewing list; the inspector lists all pair lengths and mismatches. (2) Add custom measurement fields (height, chest, waist, hip in cm) that fill from the size preset and can reset to the preset; add a pose blend control (From, To, Blend slider/readout) that linearly blends arms, offset, and sitting state between any two poses. Add per-piece fabric override rows in the physics inspector. (3) Expand the Export modal to select OBJ, retopo OBJ, glTF, GLB, frame sequences, or animation cache with a destination path, using the same core export code as the CLI. (4) Draw tack and pleat handles in the 2D canvas and drag them with the pointer, recording pattern edits through the normal history/undo path. (5) Expose all of this headlessly: `--height-cm`, `--chest-cm`, `--waist-cm`, `--hip-cm`, `--pose-blend FROM:TO:T`, `--piece-fabric PIECE=FABRIC`, `--pressure-mode`, `--solver`, `--export-format`, `--export-out`, and `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag`. UI demo states set real app state and drag handles through the same edit functions a pointer uses; the `mismatch` state applies a real outline point edit via the edit API so the live report can show a mismatch. Run unit tests for drag updates, settings-to-config mapping, and all six exports; render showcase images headlessly.
+
+**Consequences.** The editor now has parity with CLI/MCP for the v0.5 features in scope. Windowed pointer drag, modal clicks, and keyboard focus still need manual QA on a real desktop; the headless screenshots and tests verify the real UI code and state, not a live session. Seam hints are hidden when the 2D canvas is narrower than 700 px (for example in the studio split view) to avoid overlapping labels; full 2D mode shows them.
+
+## D-45: Cudic was offline for v0.5.0 and choices were made locally
+
+**Context.** Cudic has been offline for months, including the v0.5.0 cycle. Product and engineering questions could not be sent for approval in real time.
+
+**Decision.** Make the calls locally and record context, decision, and consequences in this file (D-41 to D-46) instead of blocking. Keep all work offline and dependency-free beyond existing crates: no new services, no network calls, no model downloads. Never claim unmeasured speed or cross-machine performance; report only numbers measured on the named build machine in [PERFORMANCE.md](PERFORMANCE.md). Keep the repository tidy: no temporary scripts, no stray generated output, and only the intended example/regression files committed.
+
+**Consequences.** These decisions are reviewable and reversible; Cudic can override any of them in a later release. Open manual QA and design questions are listed below.
+
+## D-46: v0.5.0 release assets include the regression pack, pleated skirt example, and verified checksums
+
+**Context.** v0.5.0 ships a regression scene pack, a new pleated-skirt pattern example, and five new showcase screenshots. Release assets must follow the v0.3/v0.4 discipline: Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes and hashes, and post-publish verification.
+
+**Decision.** Reuse the release workflow and packaging scripts. Add `examples/pleated-skirt.muslin` and the eight `examples/regression/*.scene.json` files (plus a short README) to both Unix and Windows binary archives, keeping the existing patterns and sketches. Generate the source tarball from tag `v0.5.0`, attach per-file checksums and `muslin-v0.5.0-SHA256SUMS.txt`, write sizes and SHA-256 values in `docs/releases/v0.5.0.md` and the GitHub Release body, download every published asset, and verify with `sha256sum -c` and archive listings. Do not commit generated downloads or clean-up leftovers; remove temporary files and `cargo clean` at the end.
+
+**Consequences.** Users of binary archives can run the regression pack and the pleated skirt example directly from the extracted folder. macOS binaries remain unsigned and unnotarised.
+
 ## Open items for Cudic
 
 - Manually exercise the windowed app on a real desktop (Linux/macOS/Windows): orbit camera drag, timeline scrub/play, point dragging, modals, open/save dialogs, and keyboard shortcuts.
 - Manually exercise the v0.4.0 Design assistant panel in a real window: Generate draft, Accept and simulate, Edit first, Discard, prompt and sketch error states, and the fabric applied on accept.
+- Manually exercise the v0.5.0 editor depth in a real window: live seam mismatch labels while dragging points, custom measurement fields and reset, pose blend slider, per-piece fabric override combos, Export modal for all six formats, and pointer drag of tack/pleat handles with undo.
+- Review the XPBD compliance mapping or a closed-volume pressure model if inflatable garments become a target use case.
 - Replace the legacy v0.1.0 cloth-on-rail files in `assets/brand/` with Meridian-mark exports, or remove them if nothing links to them.
 - Set the GitHub repository social preview in repository settings if desired.
 - Decide whether macOS release binaries should be signed/notarised and whether to ship a universal build in a later release.
 - Revisit the default solver parameters, sleeve-cap seam mapping, and templates when real garment blocks and fabric calibration data are available.
 - Manually exercise the v0.3.0 inspector controls and the new tack/pleat modals in a real window.
 - Replace the tuned fabric presets with measured swatch data when a lab or supplier data is available, and document the calibration method.
-- Consider a pressure-volume or implicit pressure step if high pressure on light fabrics becomes a common workflow.
+- Consider a closed-volume pressure model for inflatable garments; the v0.5 implicit mode is a CFL-capped velocity update.
 - Confirm the FBX SDK or converter strategy before a later release; none is bundled in v0.4.0.
 - Calibrate or replace the fit-score weights and thresholds in `fit.rs`/`pipeline.rs` with fitting data; today they are transparent heuristics, and the default pleated skirt run stays at 74.3 because mean strain is just over 2%.
 - Improve the parametric blocks and sketch tracer for darts, multi-piece sketches, sleeves from sketches, closures, grading, and more garment families; today they are simple blocks and a single mirrored back proposal.

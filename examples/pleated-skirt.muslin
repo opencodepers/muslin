@@ -1,0 +1,391 @@
+{
+  "schema_version": 1,
+  "name": "8-pleat midi skirt in indigo denim",
+  "units": "mm",
+  "pieces": [
+    {
+      "id": "skirt_front",
+      "name": "Skirt front",
+      "layer": 0,
+      "outline": {
+        "start": [
+          -619.0,
+          12.38
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "cubic",
+            "c1": [
+              -433.3,
+              -3.095
+            ],
+            "c2": [
+              -185.70000000000005,
+              -3.095
+            ],
+            "to": [
+              0.0,
+              12.38
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              0.0,
+              780.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "cubic",
+            "c1": [
+              -185.70000000000005,
+              783.714
+            ],
+            "c2": [
+              -433.3,
+              783.714
+            ],
+            "to": [
+              -619.0,
+              780.0
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              -619.0,
+              12.38
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "waist",
+          "name": "Waist",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "hem",
+          "name": "Hem",
+          "segment_ids": [
+            "bottom"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              -309.5,
+              117.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  -309.5,
+                  546.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "skirt_back",
+      "name": "Skirt back",
+      "layer": 0,
+      "outline": {
+        "start": [
+          0.0,
+          12.38
+        ],
+        "segments": [
+          {
+            "id": "bottom",
+            "kind": "cubic",
+            "c1": [
+              185.7,
+              -3.095
+            ],
+            "c2": [
+              433.29999999999995,
+              -3.095
+            ],
+            "to": [
+              619.0,
+              12.38
+            ]
+          },
+          {
+            "id": "side_right",
+            "kind": "line",
+            "to": [
+              619.0,
+              780.0
+            ]
+          },
+          {
+            "id": "top",
+            "kind": "cubic",
+            "c1": [
+              433.29999999999995,
+              783.714
+            ],
+            "c2": [
+              185.7,
+              783.714
+            ],
+            "to": [
+              0.0,
+              780.0
+            ]
+          },
+          {
+            "id": "side_left",
+            "kind": "line",
+            "to": [
+              0.0,
+              12.38
+            ]
+          }
+        ],
+        "closed": true
+      },
+      "seam_lines": [
+        {
+          "id": "side_left",
+          "name": "Left side seam",
+          "segment_ids": [
+            "side_left"
+          ]
+        },
+        {
+          "id": "side_right",
+          "name": "Right side seam",
+          "segment_ids": [
+            "side_right"
+          ]
+        },
+        {
+          "id": "waist",
+          "name": "Waist",
+          "segment_ids": [
+            "top"
+          ]
+        },
+        {
+          "id": "hem",
+          "name": "Hem",
+          "segment_ids": [
+            "bottom"
+          ]
+        }
+      ],
+      "internal_lines": [
+        {
+          "id": "grainline",
+          "name": "Grain line",
+          "kind": "grainline",
+          "path": {
+            "start": [
+              309.5,
+              117.0
+            ],
+            "segments": [
+              {
+                "id": "line",
+                "kind": "line",
+                "to": [
+                  309.5,
+                  546.0
+                ]
+              }
+            ],
+            "closed": false
+          }
+        }
+      ]
+    }
+  ],
+  "sewing": [
+    {
+      "id": "sew-skirt-front-side-left-to-skirt-back-side-right",
+      "name": "Skirt front skirt_front.side_left to skirt_back.side_right",
+      "a": {
+        "piece": "skirt_front",
+        "seam": "side_left"
+      },
+      "b": {
+        "piece": "skirt_back",
+        "seam": "side_right"
+      },
+      "reverse_b": true
+    },
+    {
+      "id": "sew-skirt-front-side-right-to-skirt-back-side-left",
+      "name": "Skirt front skirt_front.side_right to skirt_back.side_left",
+      "a": {
+        "piece": "skirt_front",
+        "seam": "side_right"
+      },
+      "b": {
+        "piece": "skirt_back",
+        "seam": "side_left"
+      },
+      "reverse_b": true
+    }
+  ],
+  "pins": [],
+  "tacks": [],
+  "pleats": [
+    {
+      "id": "skirt_front-pleat-1",
+      "name": "Knife pleat 1",
+      "piece": "skirt_front",
+      "start": [
+        -450.63199999999995,
+        756.6
+      ],
+      "end": [
+        -450.63199999999995,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_front-pleat-2",
+      "name": "Knife pleat 2",
+      "piece": "skirt_front",
+      "start": [
+        -356.544,
+        756.6
+      ],
+      "end": [
+        -356.544,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_front-pleat-3",
+      "name": "Knife pleat 3",
+      "piece": "skirt_front",
+      "start": [
+        -262.456,
+        756.6
+      ],
+      "end": [
+        -262.456,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_front-pleat-4",
+      "name": "Knife pleat 4",
+      "piece": "skirt_front",
+      "start": [
+        -168.36799999999994,
+        756.6
+      ],
+      "end": [
+        -168.36799999999994,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_back-pleat-1",
+      "name": "Knife pleat 1",
+      "piece": "skirt_back",
+      "start": [
+        168.36800000000002,
+        756.6
+      ],
+      "end": [
+        168.36800000000002,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_back-pleat-2",
+      "name": "Knife pleat 2",
+      "piece": "skirt_back",
+      "start": [
+        262.456,
+        756.6
+      ],
+      "end": [
+        262.456,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_back-pleat-3",
+      "name": "Knife pleat 3",
+      "piece": "skirt_back",
+      "start": [
+        356.544,
+        756.6
+      ],
+      "end": [
+        356.544,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    },
+    {
+      "id": "skirt_back-pleat-4",
+      "name": "Knife pleat 4",
+      "piece": "skirt_back",
+      "start": [
+        450.63200000000006,
+        756.6
+      ],
+      "end": [
+        450.63200000000006,
+        24.0
+      ],
+      "width_mm": 34.0,
+      "depth_mm": 13.0
+    }
+  ]
+}

@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.4.0");
+    assert_eq!(result["serverInfo"]["version"], "0.5.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -960,5 +960,111 @@ fn v04_design_prompt_sketch_review_accept_loop_and_exports_work() {
         json!({ "path": dir.join("missing.png").to_string_lossy() }),
     );
     assert!(!bad.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
+    let dir = temp_dir("v05");
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "v05 tee" }),
+    );
+    let simulated = ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 6,
+            "spacing_mm": 55.0,
+            "substeps": 1,
+            "iterations": 4,
+            "avatar_measurements": {
+                "height_cm": 182.0,
+                "chest_cm": 104.0,
+                "waist_cm": 88.0,
+                "hip_cm": 106.0
+            },
+            "pose_blend": { "from": "a_pose", "to": "t_pose", "t": 0.25 },
+            "piece_fabrics": { "front": "silk" },
+            "pressure_pa": 150.0,
+            "pressure_mode": "implicit",
+            "solver": "xpbd"
+        }),
+    );
+    assert_eq!(simulated["summary"]["pressure_mode"], "implicit");
+    assert_eq!(simulated["summary"]["solver"], "xpbd");
+
+    let bad = tool_error(
+        &mut server,
+        3,
+        "run_simulation",
+        json!({
+            "steps": 4,
+            "avatar_measurements": {
+                "height_cm": 5.0,
+                "chest_cm": 98.0,
+                "waist_cm": 82.0,
+                "hip_cm": 100.0
+            }
+        }),
+    );
+    assert!(
+        bad.contains("height_cm") || bad.contains("measurement"),
+        "{bad}"
+    );
+    let bad = tool_error(
+        &mut server,
+        4,
+        "run_simulation",
+        json!({ "steps": 4, "piece_fabrics": { "not_a_piece": "silk" } }),
+    );
+    assert!(bad.contains("not_a_piece"), "{bad}");
+
+    let pattern_path = dir.join("tee.muslin");
+    ok_tool(
+        &mut server,
+        5,
+        "save_pattern",
+        json!({ "path": pattern_path.to_string_lossy() }),
+    );
+    fs::write(
+        dir.join("tee.scene.json"),
+        json!({
+            "name": "mcp_regression_scene",
+            "description": "MCP regression check",
+            "pattern": "tee.muslin",
+            "config": {
+                "avatar": false,
+                "steps": 4,
+                "spacing_mm": 55.0,
+                "substeps": 1,
+                "iterations": 4
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let regression = ok_tool(
+        &mut server,
+        6,
+        "run_regression",
+        json!({ "dir": dir.to_string_lossy(), "runs": 2 }),
+    );
+    assert_eq!(regression["all_deterministic"], true);
+    assert_eq!(regression["all_stable"], true);
+    assert_eq!(regression["report"]["scenes"][0]["deterministic"], true);
+    assert_eq!(
+        regression["report"]["scenes"][0]["run_hashes"][0],
+        regression["report"]["scenes"][0]["run_hashes"][1]
+    );
+
+    assert_eq!(regression["report"]["muslin_version"], "0.5.0");
+    let tools = ok_tool(&mut server, 7, "get_state", json!({}));
+    assert_eq!(tools["server"]["version"], "0.5.0");
     let _ = fs::remove_dir_all(&dir);
 }

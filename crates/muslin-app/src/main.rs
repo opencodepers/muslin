@@ -7,7 +7,9 @@ mod theme;
 
 use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;
-use muslin_core::{BodyPose, BodySize, FabricKind};
+use muslin_core::{
+    AvatarMeasurements, BodyPose, BodySize, FabricKind, PoseBlend, PressureMode, SolverKind,
+};
 use muslin_render::Camera;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -54,6 +56,10 @@ fn parse_args() -> Result<Args, String> {
     let mut yaw: Option<f32> = None;
     let mut pitch: Option<f32> = None;
     let mut distance: Option<f32> = None;
+    let mut height_cm: Option<f64> = None;
+    let mut chest_cm: Option<f64> = None;
+    let mut waist_cm: Option<f64> = None;
+    let mut hip_cm: Option<f64> = None;
     let mut items = std::env::args().skip(1);
     while let Some(item) = items.next() {
         let mut next = |name: &str| -> Result<String, String> {
@@ -159,6 +165,99 @@ fn parse_args() -> Result<Args, String> {
                         .map_err(|err| format!("--body-pose: {err}"))?,
                 );
             }
+            "--height-cm" => {
+                height_cm = Some(
+                    next("--height-cm")?
+                        .parse()
+                        .map_err(|_| "--height-cm must be a number".to_owned())?,
+                );
+            }
+            "--chest-cm" => {
+                chest_cm = Some(
+                    next("--chest-cm")?
+                        .parse()
+                        .map_err(|_| "--chest-cm must be a number".to_owned())?,
+                );
+            }
+            "--waist-cm" => {
+                waist_cm = Some(
+                    next("--waist-cm")?
+                        .parse()
+                        .map_err(|_| "--waist-cm must be a number".to_owned())?,
+                );
+            }
+            "--hip-cm" => {
+                hip_cm = Some(
+                    next("--hip-cm")?
+                        .parse()
+                        .map_err(|_| "--hip-cm must be a number".to_owned())?,
+                );
+            }
+            "--pose-blend" => {
+                let value = next("--pose-blend")?;
+                let parts: Vec<&str> = value.split(':').collect();
+                if parts.len() != 3 {
+                    return Err(
+                        "--pose-blend must be FROM:TO:T, for example a-pose:t-pose:0.5".to_owned(),
+                    );
+                }
+                let from = parts[0]
+                    .parse::<BodyPose>()
+                    .map_err(|err| format!("--pose-blend FROM: {err}"))?;
+                let to = parts[1]
+                    .parse::<BodyPose>()
+                    .map_err(|err| format!("--pose-blend TO: {err}"))?;
+                let t = parts[2]
+                    .parse::<f64>()
+                    .map_err(|_| "--pose-blend t must be a number".to_owned())?;
+                let blend = PoseBlend { from, to, t };
+                blend
+                    .validate()
+                    .map_err(|err| format!("--pose-blend: {err}"))?;
+                args.headless.pose_blend = Some(blend);
+            }
+            "--piece-fabric" => {
+                let value = next("--piece-fabric")?;
+                let (piece, fabric) = value
+                    .split_once('=')
+                    .ok_or_else(|| "--piece-fabric must be PIECE=FABRIC".to_owned())?;
+                let kind = fabric
+                    .trim()
+                    .parse::<FabricKind>()
+                    .map_err(|err| format!("--piece-fabric {piece}: {err}"))?;
+                args.headless
+                    .piece_fabrics
+                    .insert(piece.trim().to_owned(), kind);
+            }
+            "--pressure-mode" => {
+                let value = next("--pressure-mode")?;
+                args.headless.pressure_mode = Some(match value.to_ascii_lowercase().as_str() {
+                    "direct" | "explicit" => PressureMode::Direct,
+                    "implicit" | "cfl" => PressureMode::Implicit,
+                    other => {
+                        return Err(format!(
+                            "--pressure-mode must be direct or implicit, got '{other}'"
+                        ))
+                    }
+                });
+            }
+            "--solver" => {
+                let value = next("--solver")?;
+                args.headless.solver = Some(match value.to_ascii_lowercase().as_str() {
+                    "pbd" => SolverKind::Pbd,
+                    "xpbd" => SolverKind::Xpbd,
+                    other => return Err(format!("--solver must be pbd or xpbd, got '{other}'")),
+                });
+            }
+            "--export-format" => {
+                args.headless.export_format = Some(next("--export-format")?);
+            }
+            "--export-out" => {
+                args.headless.export_path = Some(PathBuf::from(next("--export-out")?));
+            }
+            "--ui-demo" => {
+                args.headless.ui_demo = Some(next("--ui-demo")?);
+            }
             "--steps" => {
                 args.headless.steps = Some(
                     next("--steps")?
@@ -188,7 +287,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting] [--no-self-collision] [--layer-gap MM] [--steps N]\n      [--design-prompt TEXT | --design-sketch FILE]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo sewing|measurements|export-dialog|tack-drag|pleat-drag]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed)."
                 );
                 std::process::exit(0);
@@ -201,6 +300,20 @@ fn parse_args() -> Result<Args, String> {
     }
     if no_self_collision {
         args.headless.self_collision = Some(false);
+    }
+    if height_cm.is_some() || chest_cm.is_some() || waist_cm.is_some() || hip_cm.is_some() {
+        let base =
+            AvatarMeasurements::for_size(args.headless.body_size.unwrap_or(BodySize::Medium));
+        let custom = AvatarMeasurements {
+            height_cm: height_cm.unwrap_or(base.height_cm),
+            chest_cm: chest_cm.unwrap_or(base.chest_cm),
+            waist_cm: waist_cm.unwrap_or(base.waist_cm),
+            hip_cm: hip_cm.unwrap_or(base.hip_cm),
+        };
+        custom
+            .validate()
+            .map_err(|err| format!("custom measurements: {err}"))?;
+        args.headless.avatar_measurements = Some(custom);
     }
     if yaw.is_some() || pitch.is_some() || distance.is_some() {
         let mut camera = Camera::default();

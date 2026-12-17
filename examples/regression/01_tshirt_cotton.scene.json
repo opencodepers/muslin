@@ -1,0 +1,14 @@
+{
+  "name": "tshirt_cotton",
+  "description": "Four-piece T-shirt in cotton poplin on the A-pose avatar.",
+  "pattern": "../tshirt.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "cotton_poplin",
+    "steps": 40,
+    "spacing_mm": 35.0,
+    "iterations": 8,
+    "body_size": "medium",
+    "body_pose": "a_pose"
+  }
+}

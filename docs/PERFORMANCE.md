@@ -2,6 +2,97 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v0.5.0 measurements (2026-12-17)
+
+### Machine and build
+
+- **Date:** 2026-12-17
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 4 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor (`/proc/cpuinfo` model name)
+- **RAM:** 7.8 GiB total (`MemTotal` 8,126,620 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0f 2026-11-05)
+- **Build:** release profile (`cargo build --release --offline`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none; app UI renders use the headless `--screenshot` path
+
+### Workloads and commands
+
+```sh
+# Regression scene pack (8 scenes, 2 runs per scene) with default PBD solver
+./target/release/muslin regression --dir examples/regression --runs 2 \
+  --out /tmp/v05bench/reg-pbd.json
+
+# Same pack with "solver": "xpbd" added to each scene config, in a temporary copy
+./target/release/muslin regression --dir /tmp/v05bench/xpbd --runs 2 \
+  --out /tmp/v05bench/reg-xpbd.json
+
+# High pressure on a light fabric: direct vs implicit pressure
+./target/release/muslin simulate examples/tshirt.muslin --avatar --fabric organza \
+  --steps 40 --spacing 35 --iterations 8 --pressure 6000 --pressure-mode direct \
+  --summary /tmp/v05bench/pressure-direct.json
+./target/release/muslin simulate examples/tshirt.muslin --avatar --fabric organza \
+  --steps 40 --spacing 35 --iterations 8 --pressure 6000 --pressure-mode implicit \
+  --summary /tmp/v05bench/pressure-implicit.json
+```
+
+The regression report records `run_ms` per scene run, final max speed, mean stretch error, maximum coordinate, particle/triangle counts, and the determinism hash (FNV-1a 64 over nanometre-quantised final positions and counts). The scene pack covers cotton T-shirt, layered wool T-pose, pleated denim skirt, high-wind silk, high-pressure organza with implicit pressure, stretchy knit with custom measurements and pose blend, fast/tight silk with self-collision, and layered per-piece fabrics. Times are wall-clock measurements from one shared cloud VM, no CPU pinning, two sequential runs per scene. No speedup is claimed.
+
+### PBD vs XPBD (v0.5.0 evaluation)
+
+Both solvers ran the same 8 scenes twice each. Every scene was deterministic across its two runs and passed stability bounds (finite positions, max absolute coordinate <= 25 m, final max speed <= 100 m/s, mean stretch error < 0.5) with no errors. The XPBD path uses per-constraint compliance and Lagrange multipliers reset each substep; it is selectable with `--solver xpbd` and is not the default.
+
+| Scene | Particles | PBD mean ms (runs) | XPBD mean ms (runs) | PBD / XPBD max speed (m/s) | PBD / XPBD mean stretch error | Same hash PBD vs XPBD |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `tshirt_cotton` | 772 | 115.9 (114, 118) | 136.0 (141, 131) | 0.919 / 1.207 | 1.086% / 2.436% | no |
+| `layered_wool_tpose` | 1283 | 143.1 (143, 143) | 140.3 (141, 140) | 2.276 / 3.698 | 2.072% / 2.856% | no |
+| `pleated_skirt_denim` | 714 | 108.1 (107, 109) | 134.7 (141, 129) | 3.106 / 2.586 | 1.335% / 1.165% | no |
+| `high_wind_silk` | 772 | 118.3 (122, 115) | 115.5 (119, 112) | 30.267 / 30.296 | 0.664% / 1.206% | no |
+| `high_pressure_organza_implicit` | 772 | 115.3 (115, 116) | 119.5 (113, 126) | 5.065 / 9.982 | 7.875% / 5.619% | no |
+| `stretchy_knit_custom` | 772 | 115.7 (116, 116) | 147.9 (156, 140) | 0.943 / 0.778 | 1.290% / 2.171% | no |
+| `fast_tight_silk` | 1124 | 185.5 (189, 182) | 204.1 (190, 218) | 26.252 / 26.327 | 0.505% / 0.966% | no |
+| `layered_piece_fabric` | 1283 | 141.6 (141, 142) | 149.8 (156, 144) | 2.281 / 6.351 | 2.629% / 3.178% | no |
+| **Total (16 runs)** | | **2087.1 ms** (wall 2091 ms) | **2295.5 ms** (wall 2300 ms) | | | |
+
+- XPBD took about 10% more total time in this run (2295.5 ms vs 2087.1 ms reported elapsed) and 6 of 8 scenes had higher mean stretch error under XPBD.
+- Hash values differ between PBD and XPBD (different constraint projections), so each solver is deterministic only against itself. PBD hashes: `tshirt_cotton` `376b9809fa963795`, `layered_wool_tpose` `ec42dcfd09ac9a2e`, `pleated_skirt_denim` `c1861c4645e1af7b`, `high_wind_silk` `b1af38f09170e0da`, `high_pressure_organza_implicit` `3493dfc297912c60`, `stretchy_knit_custom` `868a737a7c450e33`, `fast_tight_silk` `567b65a4150bf4cf`, `layered_piece_fabric` `6179f462cb030633`.
+- Decision: keep PBD as the default; XPBD stays available as an evaluation option. See [DECISIONS.md](DECISIONS.md#d-42-pbd-stays-the-default-solver-after-the-xpbd-evaluation).
+
+### High pressure on light fabric: direct vs implicit
+
+Organza T-shirt, avatar on, 40 steps, 35 mm spacing, 8 iterations, 6000 Pa. Each mode ran once; both processes exited with status 0. Stability bound for the regression pack is max speed <= 100 m/s; the direct run is far outside it, and the implicit run is inside it.
+
+| Mode | Wall (ms) | Solver simulation (ms) | Final max speed (m/s) | Kinetic energy (J) | Stretch error mean / max | Stitch gap mean / max (mm) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `direct` | 130 | 127.924 | 26788.426 | 9519810.4633 | 1071.721% / 47271.237% | 29.327 / 496.513 |
+| `implicit` | 178 | 175.408 | 5.065 | 0.0342 | 7.875% / 426.996% | 0.100 / 1.226 |
+
+- The implicit mode caps the pressure-driven normal velocity change per substep using a CFL-style limit; it is a velocity-limited pressure integration, not a closed-volume gas law. It is slower on this workload (175.4 ms vs 127.9 ms solver time) and keeps the result finite and bounded. `direct` remains the default and is unchanged from earlier releases.
+- The 6000 Pa value is a stress test, not a calibrated pressure range. See [DECISIONS.md](DECISIONS.md#d-41-implicit-pressure-is-a-velocity-limited-cfl-cap-not-a-gas-law).
+
+### Showcase images generated for v0.5.0
+
+All five images were produced with the release `muslin-editor` on llvmpipe using headless `--screenshot`; none was edited or composited. The `mismatch` demo state moves one real outline point with the edit API before the screenshot.
+
+| Asset | Size (bytes) | Dimensions | Command summary |
+| --- | ---: | --- | --- |
+| `assets/showcase/seam-mismatch-hints.png` | 444,370 | 1600 x 1200 | `--pattern examples/tshirt.muslin --mode 2d --ui-demo mismatch --steps 10` |
+| `assets/showcase/avatar-measurements-panel.png` | 544,419 | 1600 x 1000 | `--pattern examples/tshirt.muslin --mode studio --ui-demo measurements --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 --pose-blend a-pose:t-pose:0.45 --steps 20 --yaw 18 --pitch 5` |
+| `assets/showcase/export-dialog.png` | 557,520 | 1600 x 1000 | `--pattern examples/tshirt.muslin --mode 3d --ui-demo export-dialog --steps 20 --yaw 18 --pitch 5` |
+| `assets/showcase/tack-drag.png` | 412,807 | 1600 x 1000 | `--pattern examples/layered.muslin --mode 2d --ui-demo tack-drag --steps 4` |
+| `assets/showcase/pleat-drag.png` | 415,452 | 1600 x 1000 | `--pattern examples/layered.muslin --mode 2d --ui-demo pleat-drag --steps 4` |
+
+The headless editor export flags were also exercised on this build: `--export-format glb --export-out /tmp/v05-export/tshirt.glb` wrote a 134,232-byte GLB, and `--export-format obj-frames --export-out /tmp/v05-export/frames` wrote two frame OBJ files (`cloth_0000.obj`, `cloth_0001.obj`). The app unit test covers all six export formats.
+
+### What this does not measure
+
+- Windowed frame rate, hardware GPU rendering, live pointer dragging, or manual clicks; the cloud VM has no display server. Drag logic and UI state are covered by Rust tests and headless screenshots, not a live desktop session.
+- Cross-machine or cross-architecture bit equality; determinism is shown on this machine and build only.
+- Memory use, startup time, or garments larger than the shipped examples.
+- XPBD beyond this scene pack and setting; only one compliance mapping was tried, and no claim is made that another mapping cannot do better.
+- A general pressure-volume gas model; implicit mode is a CFL-capped velocity update.
+- Any speedup over v0.4.0; workloads differ.
+
 ## v0.4.0 measurements (2026-12-17)
 
 ### Machine and build

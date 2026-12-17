@@ -1,0 +1,14 @@
+{
+  "name": "pleated_skirt_denim",
+  "description": "Eight-pleat midi skirt in denim on the avatar.",
+  "pattern": "../pleated-skirt.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "denim",
+    "steps": 40,
+    "spacing_mm": 40.0,
+    "iterations": 8,
+    "body_size": "medium",
+    "body_pose": "a_pose"
+  }
+}

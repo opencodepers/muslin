@@ -488,3 +488,49 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - Retopology remains pairing-only with shelf UVs; glTF has no materials/textures; colour is recorded in the name/report, not painted.
 - Pattern and result schemas remain version 1 with no new required fields; v0.1-v0.3 files still load.
 - Windowed app interaction, including the Design assistant panel buttons, was not manually tested in the cloud VM (no display server); verification used headless screenshots and tests. macOS release binaries are still unsigned and unnotarised.
+
+## 14. v0.5.0 additions
+
+### 14.1 Custom avatar measurements and pose blending (`muslin-core::avatar`)
+
+- `AvatarMeasurements { height_cm, chest_cm, waist_cm, hip_cm }` is a full override of the size preset measurements. Validation ranges: height 120..=230, chest 60..=170, waist 45..=160, hip 65..=180 cm. `for_size(size)` returns the preset values; partial CLI values merge with `for_size` of the selected size.
+- Geometry derives vertical scale from height, chest/waist/hip scales from the circumferences relative to the preset, and adds waist and hip collision ellipsoids sized from the custom values. Collision ellipsoids stay inside the wrap radius (chest `torso_rx*0.155/0.19`, `0.30*s`, `torso_rz*0.095/0.13`; waist `waist_rx*0.145/0.165`, `0.12*s`, `waist_rz*0.085/0.105`; hip `hip_rx*0.165/0.175`, `0.15*s`, `hip_rz*0.105/0.11`) so the initial garment starts outside the collider. `resolve_with(measurements, pose_blend)` resolves wrap and `mannequin_custom`/`inflated_mannequin_custom` render and collide the same geometry.
+- `PoseBlend { from, to, t }` with pose enums `a_pose`, `t_pose`, `arms_down`, `sitting` and `t` in 0.0..=1.0 linearly interpolates arm angles, body offset, and sitting state. It validates finite values and non-equal or equal poses; `pose_blend` overrides `body_pose` when set.
+- `SimConfig` fields `avatar_measurements: Option<AvatarMeasurements>` and `pose_blend: Option<PoseBlend>` are defaulted; summary reports them when set. CLI `--height-cm --chest-cm --waist-cm --hip-cm --pose-blend FROM:TO:T`; MCP `avatar_measurements`, `pose_blend`; app inspector fields and blend slider.
+
+### 14.2 Per-piece fabric overrides
+
+- `SimConfig::piece_fabrics: BTreeMap<String, FabricKind>` maps piece ids to fabric presets. Unknown piece ids fail validation with an error at simulate/config parse time. For each piece the preset supplies density (mass), stretch/shear/bend stiffness, friction, and drag; pieces without an override keep the top-level fabric/material values. CLI repeatable `--piece-fabric PIECE=FABRIC`; MCP `piece_fabrics`; scene config object; editor per-piece rows.
+
+### 14.3 Pressure modes
+
+- `PressureMode::{Direct, Implicit}` (default `Direct`). Direct behaviour is unchanged from v0.3.0: acceleration `pressure_pa * particle_area / mass` along the area-weighted vertex normal (outward from the torso axis on the avatar, +Y in flat layouts).
+- Implicit mode computes the pressure impulse implicitly on the normal velocity and caps the velocity change per substep: `cap = max(0.35 * spacing_m / dt, 0.05)` m/s, updating the normal velocity toward the pressure-driven target without exceeding the cap. It is a velocity-limited CFL-capped update, not a closed-volume gas model. It applies the same piece filtering and normal orientation as direct.
+- Exposed as CLI `--pressure-mode`, MCP `pressure_mode`, app inspector select, and scene config `pressure_mode`; summary reports `pressure_mode`.
+
+### 14.4 Optional XPBD solver
+
+- `SolverKind::{Pbd, Xpbd}` (default `Pbd`). XPBD uses per-constraint Lagrange accumulators for stretch, shear, bend, and crease constraints, reset to zero at each substep, with `compliance = (1 - stiffness).clamp(0, 1) * 1e-4`, `alpha_tilde = compliance / dt^2`, and `delta_lambda = (-C - alpha_tilde * lambda) / (w + alpha_tilde)` where `w` is the inverse-mass sum along the constraint gradient. Stitch constraints use stiffness 1.0. PBD projection is unchanged.
+- Exposed as CLI `--solver`, MCP `solver`, app inspector select, and scene config `solver`; summary reports `solver`. PBD remains the default after the v0.5 evaluation (D-42); XPBD is an opt-in evaluation path.
+
+### 14.5 Seam length report, regression runner, and hardening fixes
+
+- `muslin-core::sewing::seam_length_report(pattern, tolerance_percent) -> Vec<SeamLengthReport>` reports for each mapped sewing relation: relation id/name, piece and seam ids, both flattened seam lengths in mm, signed difference `length_a - length_b`, difference percent, and whether it exceeds tolerance. The editor uses tolerance 2%.
+- `muslin-core::regression` loads scene JSON `{ name, description?, pattern, config? }` where `pattern` resolves relative to the scene file and `config` is a partial `SimConfig` JSON; a `config.fabric` string applies `SimConfig::with_fabric` first and remaining config fields override it. `run_regression_dir(dir, runs)` runs each `*.scene.json` in sorted filename order `runs` times. `result_hash(result)` is FNV-1a 64 over nanometre-quantised final positions (`(coord_m * 1e9).round() as i64`) and particle/triangle counts, printed as 16 hex digits. Stability requires finite positions, max absolute coordinate <= 25 m, final max speed <= 100 m/s, and mean stretch error ratio < 0.5. `RegressionReport { schema_version: 1, muslin_version, runs_per_scene, all_deterministic, all_stable, total_elapsed_ms, scenes }`; each `RegressionSceneResult` carries runs, booleans, hash, run hashes, run_ms, particle/triangle counts, max speed, max abs coordinate, mean stretch ratio, and optional error.
+- Hardening: wind drag uses backward Euler `v_new = (v + wind_drag * wind_velocity) / (1 + wind_drag)`; self-collision grid cells clamp to +/-1,000,000 with saturating neighbour indices; body collision ellipsoids stay inside the wrap radius as in 14.1. `examples/regression/` contains 8 scene files (T-shirt cotton, layered wool T-pose, pleated skirt denim, high-wind silk, high-pressure organza implicit, stretchy knit custom pose, fast/tight silk, layered per-piece fabric). CLI `muslin regression`; MCP `run_regression`.
+
+### 14.6 Editor additions and exports
+
+- 2D canvas: live seam labels show pair lengths and signed mismatch for tolerance 2%, coloured by pass/warn; labels are hidden when the canvas is narrower than 700 px. Tack handles (anchor, point target, line start/end) and pleat handles (start/end) draw and drag with the pointer, updating the pattern through the same edit API and history path as point edits. `muslin-core::edit` adds `set_tack` and `set_pleat`.
+- Inspector: custom measurement DragValue fields with reset to preset, pose blend checkbox/From/To/slider/readout, per-piece fabric override rows, pressure mode select, solver select, and seam pair length/mismatch list.
+- Export modal: format selector for `obj` (triangle OBJ), `retopo` (retopo OBJ), `gltf`, `glb`, `obj-frames` (frame directory), and `animation-cache`, with destination path and format-specific hint. Uses the same core export writers as CLI/MCP. Frame formats need captured frames.
+- Headless editor: flags `--height-cm`, `--chest-cm`, `--waist-cm`, `--hip-cm`, `--pose-blend FROM:TO:T`, repeatable `--piece-fabric PIECE=FABRIC`, `--pressure-mode`, `--solver`, `--export-format`, `--export-out`, and `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag`. UI demo states set real app state: `mismatch` moves one outline point via `set_outline_point`, the drag demos call the same handle drag function as pointer input, and `measurements` scrolls the inspector to the avatar section. The screenshot path runs one warm-up egui pass and merges texture updates from both passes so anchored modals and scroll requests settle.
+- Pattern and result schemas remain version 1; all new config and summary fields are defaulted or optional, and v0.1-v0.4 files still load.
+
+### 14.7 Known limitations (v0.5.0)
+
+- Windowed pointer drag, modal clicks, and keyboard focus were not manually tested on a display; headless screenshots and Rust tests verify real UI state and drag/edit logic.
+- Implicit pressure is not a closed-volume gas model; direct pressure still destabilises high pressure on light fabric.
+- XPBD is evaluated with one compliance mapping and is not the default; regression hashes are deterministic on one machine/build, not across CPU architectures bit-for-bit.
+- The fast/tight scene is a stress test, not continuous collision detection.
+- Seam hints are hidden below 700 px canvas width; wind vector/gust frequency and arbitrary pressure piece lists remain CLI/MCP-only; glTF still has no materials or textures; macOS binaries are unsigned and unnotarised.

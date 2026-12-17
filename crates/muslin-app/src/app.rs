@@ -6,18 +6,22 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, PointerButton, Pos2,
     Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
-use muslin_core::export::write_obj;
+use muslin_core::export::{write_animation_cache, write_obj, write_obj_frames};
 use muslin_core::geom2d::{distance_point_to_segment, point_in_polygon, polygon_centroid};
+use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
+use muslin_core::retopo::write_retopo_obj;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_pleat,
-    remove_point, remove_seam, remove_tack, set_outline_point, set_piece_layer,
-    simulate_with_frames, sketch_to_draft, AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft,
-    FabricKind, InternalLineKind, PathSegment, Pattern, Pleat, PointField, SeamRef,
-    SegmentGeometry, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
-    Tack, TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
+    remove_point, remove_seam, remove_tack, seam_length_report, set_outline_point, set_piece_layer,
+    set_pleat, set_tack, simulate_with_frames, sketch_to_draft, AvatarMeasurements, AvatarSpec,
+    BezierPath, BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind, PathSegment,
+    Pattern, Pleat, PointField, PoseBlend, PressureMode, SeamRef, SegmentGeometry, SewingRelation,
+    SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
+    TemplateKind, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{Camera, ClothFrame, RenderSettings, ViewportRenderer};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -105,6 +109,92 @@ enum ModalKind {
     ExportObj,
     AddTack,
     AddPleat,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportFormat {
+    Obj,
+    Retopo,
+    Gltf,
+    Glb,
+    ObjFrames,
+    AnimationCache,
+}
+
+impl ExportFormat {
+    const ALL: [ExportFormat; 6] = [
+        ExportFormat::Obj,
+        ExportFormat::Retopo,
+        ExportFormat::Gltf,
+        ExportFormat::Glb,
+        ExportFormat::ObjFrames,
+        ExportFormat::AnimationCache,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            ExportFormat::Obj => "OBJ mesh",
+            ExportFormat::Retopo => "Retopo quad OBJ",
+            ExportFormat::Gltf => "glTF 2.0 (.gltf)",
+            ExportFormat::Glb => "Binary glTF (.glb)",
+            ExportFormat::ObjFrames => "OBJ frame sequence (folder)",
+            ExportFormat::AnimationCache => "Animation cache (.json)",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            ExportFormat::Obj | ExportFormat::Retopo => "Destination .obj path",
+            ExportFormat::Gltf => "Destination .gltf path",
+            ExportFormat::Glb => "Destination .glb path",
+            ExportFormat::ObjFrames => "Destination folder for frame OBJ files",
+            ExportFormat::AnimationCache => "Destination animation cache .json path",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Obj | ExportFormat::Retopo => "obj",
+            ExportFormat::Gltf => "gltf",
+            ExportFormat::Glb => "glb",
+            ExportFormat::ObjFrames => "frames",
+            ExportFormat::AnimationCache => "animation.json",
+        }
+    }
+}
+
+impl std::str::FromStr for ExportFormat {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "obj" => Ok(ExportFormat::Obj),
+            "retopo" | "obj-retopo" => Ok(ExportFormat::Retopo),
+            "gltf" => Ok(ExportFormat::Gltf),
+            "glb" => Ok(ExportFormat::Glb),
+            "obj-frames" | "frames" => Ok(ExportFormat::ObjFrames),
+            "animation-cache" | "cache" => Ok(ExportFormat::AnimationCache),
+            other => Err(format!(
+                "unknown export format '{other}' (expected obj, retopo, gltf, glb, obj-frames, animation-cache)"
+            )),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragKind {
+    TackA,
+    TackTarget,
+    TackLineStart,
+    TackLineEnd,
+    PleatStart,
+    PleatEnd,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DragHandle {
+    kind: DragKind,
+    index: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -199,6 +289,16 @@ pub struct AppSimSettings {
     pub self_collision: bool,
     /// Extra separation per layer difference in millimetres.
     pub layer_gap_mm: f64,
+    /// Optional custom avatar measurements overriding the body size preset.
+    pub avatar_measurements: Option<AvatarMeasurements>,
+    /// Optional pose blend overriding the body pose preset.
+    pub pose_blend: Option<PoseBlend>,
+    /// Per-piece fabric overrides keyed by piece id.
+    pub piece_fabrics: BTreeMap<String, FabricKind>,
+    /// Pressure integration mode.
+    pub pressure_mode: PressureMode,
+    /// Constraint solver variant.
+    pub solver: SolverKind,
 }
 
 impl Default for AppSimSettings {
@@ -215,6 +315,11 @@ impl Default for AppSimSettings {
             body_pose: BodyPose::APose,
             self_collision: true,
             layer_gap_mm: 2.0,
+            avatar_measurements: None,
+            pose_blend: None,
+            piece_fabrics: BTreeMap::new(),
+            pressure_mode: PressureMode::Direct,
+            solver: SolverKind::Pbd,
         }
     }
 }
@@ -248,6 +353,22 @@ pub struct HeadlessSettings {
     pub design_prompt: Option<String>,
     /// Trace this SVG/PNG sketch into a design draft before the screenshot (no simulation).
     pub design_sketch: Option<String>,
+    /// Override custom avatar measurements.
+    pub avatar_measurements: Option<AvatarMeasurements>,
+    /// Override pose blend.
+    pub pose_blend: Option<PoseBlend>,
+    /// Per-piece fabric overrides for headless runs.
+    pub piece_fabrics: BTreeMap<String, FabricKind>,
+    /// Override pressure integration mode.
+    pub pressure_mode: Option<PressureMode>,
+    /// Override solver variant.
+    pub solver: Option<SolverKind>,
+    /// Export format written after a headless run (obj, retopo, gltf, glb, obj-frames, animation-cache).
+    pub export_format: Option<String>,
+    /// Output path for the headless export.
+    pub export_path: Option<PathBuf>,
+    /// UI state to show in a screenshot (sewing, measurements, export-dialog, tack-drag, pleat-drag).
+    pub ui_demo: Option<String>,
 }
 
 #[derive(Clone)]
@@ -313,10 +434,14 @@ pub struct MuslinApp {
     viewport_adapter: String,
     drag_point: Option<VertexSel>,
     drag_before: Option<Pattern>,
+    drag_handle: Option<DragHandle>,
     line_drag_start: Option<PVec2>,
     line_drag_preview: Option<PVec2>,
     modal: Option<ModalKind>,
     modal_path: String,
+    export_format: ExportFormat,
+    headless_ui: Option<String>,
+    headless_scroll_offset: f32,
     sewing_form: SewingForm,
     status_message: String,
     mode: ViewMode,
@@ -399,10 +524,14 @@ impl MuslinApp {
             viewport_adapter: String::new(),
             drag_point: None,
             drag_before: None,
+            drag_handle: None,
             line_drag_start: None,
             line_drag_preview: None,
             modal: None,
             modal_path: String::new(),
+            export_format: ExportFormat::Obj,
+            headless_ui: None,
+            headless_scroll_offset: 0.0,
             sewing_form: SewingForm::default(),
             status_message: "T-shirt example ready. Pattern and 3D viewport are live.".to_owned(),
             mode: ViewMode::Studio,
@@ -486,6 +615,22 @@ impl MuslinApp {
         if let Some(value) = headless.layer_gap_mm {
             self.settings.layer_gap_mm = value;
         }
+        if let Some(value) = headless.avatar_measurements {
+            self.settings.avatar_measurements = Some(value);
+        }
+        if let Some(value) = headless.pose_blend {
+            self.settings.pose_blend = Some(value);
+        }
+        if !headless.piece_fabrics.is_empty() {
+            self.settings.piece_fabrics = headless.piece_fabrics.clone();
+        }
+        if let Some(value) = headless.pressure_mode {
+            self.settings.pressure_mode = value;
+        }
+        if let Some(value) = headless.solver {
+            self.settings.solver = value;
+        }
+        self.headless_ui = headless.ui_demo.clone();
         if headless.design_prompt.is_some() || headless.design_sketch.is_some() {
             if let Some(prompt) = &headless.design_prompt {
                 self.design_prompt = prompt.clone();
@@ -560,6 +705,76 @@ impl MuslinApp {
                 .map(|r| r.summary.simulated_time_s)
                 .unwrap_or(0.0)
         );
+        if let Some(demo) = &headless.ui_demo {
+            match demo.as_str() {
+                "sewing" => {
+                    self.selected_sewing = if self.pattern.sewing.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    };
+                }
+                "mismatch" => {
+                    if let Some(relation) = self.pattern.sewing.first().cloned() {
+                        if let Some(piece) = self
+                            .pattern
+                            .pieces
+                            .iter()
+                            .find(|piece| piece.id == relation.b.piece)
+                        {
+                            if let Some(segment_id) = piece
+                                .seam_lines
+                                .iter()
+                                .find(|seam| seam.id == relation.b.seam)
+                                .and_then(|seam| seam.segment_ids.first().cloned())
+                            {
+                                if let Some(segment_index) =
+                                    piece.outline.segment_index(&segment_id)
+                                {
+                                    let end = piece.outline.segments[segment_index].geometry.to();
+                                    let edited = PVec2::new(end.x + 26.0, end.y + 14.0);
+                                    let _ = set_outline_point(
+                                        &mut self.pattern,
+                                        &relation.b.piece,
+                                        Some(&segment_id),
+                                        PointField::To,
+                                        edited,
+                                    );
+                                    self.sim_stale = self.result.is_some();
+                                    self.status_message = format!(
+                                        "Live seam check: moved {}.{} point to ({:.0}, {:.0}) mm",
+                                        relation.b.piece, segment_id, edited.x, edited.y
+                                    );
+                                }
+                            }
+                        }
+                        self.selected_sewing = Some(0);
+                    }
+                }
+                "export-dialog" => {
+                    self.export_format = ExportFormat::Glb;
+                    self.modal = Some(ModalKind::ExportObj);
+                    self.modal_path = self
+                        .pattern_path
+                        .as_ref()
+                        .map(|p| {
+                            p.with_extension(self.export_format.extension())
+                                .display()
+                                .to_string()
+                        })
+                        .unwrap_or_else(|| "tshirt.glb".to_owned());
+                }
+                "tack-drag" => self.demo_handle_drag(DragKind::TackA),
+                "pleat-start-drag" => self.demo_handle_drag(DragKind::PleatStart),
+                "pleat-drag" | "pleat-end-drag" => self.demo_handle_drag(DragKind::PleatEnd),
+                "measurements" => self.selected_piece = Some(0),
+                _ => {}
+            }
+        }
+        if let (Some(format), Some(path)) = (&headless.export_format, &headless.export_path) {
+            let format: ExportFormat = format.parse()?;
+            self.export_to(format, path)?;
+        }
         let _ = (width, height);
         Ok(())
     }
@@ -605,6 +820,12 @@ impl MuslinApp {
             show_floor: self.show_floor,
             body_size: result.map(|r| r.config.body_size).unwrap_or_default(),
             body_pose: result.map(|r| r.config.body_pose).unwrap_or_default(),
+            avatar_measurements: result
+                .and_then(|r| r.config.avatar_measurements)
+                .or(self.settings.avatar_measurements),
+            pose_blend: result
+                .and_then(|r| r.config.pose_blend)
+                .or(self.settings.pose_blend),
         };
         let positions: Option<&[Vec3]> = if self.frames.is_empty() {
             result.map(|r| r.positions_m.as_slice())
@@ -655,6 +876,11 @@ impl MuslinApp {
             body_pose: self.settings.body_pose,
             self_collision: self.settings.self_collision,
             layer_gap_mm: self.settings.layer_gap_mm,
+            avatar_measurements: self.settings.avatar_measurements,
+            pose_blend: self.settings.pose_blend,
+            piece_fabrics: self.settings.piece_fabrics.clone(),
+            pressure_mode: self.settings.pressure_mode,
+            solver: self.settings.solver,
             ..SimConfig::default()
         };
         config.apply_fabric(self.settings.fabric);
@@ -1168,25 +1394,57 @@ impl MuslinApp {
         }
     }
 
-    fn export_obj_path(&mut self, path: &str) {
+    fn export_to(&mut self, format: ExportFormat, path: &Path) -> Result<String, String> {
         let Some(result) = &self.result else {
-            self.status_message = "Run a simulation before exporting OBJ.".to_owned();
-            return;
+            return Err("Run a simulation before exporting.".to_owned());
         };
-        let path_buf = PathBuf::from(path.trim());
-        if path.trim().is_empty() {
-            self.status_message = "Enter an OBJ path.".to_owned();
+        let display = path.display();
+        let message = match format {
+            ExportFormat::Obj => write_obj(result, path)
+                .map(|bytes| format!("Exported OBJ to {display} ({bytes} bytes)")),
+            ExportFormat::Retopo => write_retopo_obj(result, path)
+                .map(|bytes| format!("Exported retopo OBJ to {display} ({bytes} bytes)")),
+            ExportFormat::Gltf => write_gltf(result, path, &GltfOptions::default())
+                .map(|bytes| format!("Exported glTF to {display} ({bytes} bytes)")),
+            ExportFormat::Glb => write_glb(result, path, &GltfOptions::default())
+                .map(|bytes| format!("Exported GLB to {display} ({bytes} bytes)")),
+            ExportFormat::ObjFrames => {
+                if result.frames.is_empty() {
+                    Err(muslin_core::MuslinError::Export(
+                        "animation cache needs a result with captured frames".to_owned(),
+                    ))
+                } else {
+                    write_obj_frames(result, path, "cloth")
+                        .map(|files| format!("Exported {} OBJ frames to {display}", files.len()))
+                }
+            }
+            ExportFormat::AnimationCache => {
+                if result.frames.is_empty() {
+                    Err(muslin_core::MuslinError::Export(
+                        "animation cache needs a result with captured frames".to_owned(),
+                    ))
+                } else {
+                    write_animation_cache(result, path).map(|bytes| {
+                        format!("Exported animation cache to {display} ({bytes} bytes)")
+                    })
+                }
+            }
+        }
+        .map_err(|err| format!("Could not export {}: {err}", format.label()))?;
+        self.modal = None;
+        self.status_message = message.clone();
+        Ok(message)
+    }
+
+    fn export_from_dialog(&mut self, path: &str) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            self.status_message = "Enter an export path.".to_owned();
             return;
         }
-        match write_obj(result, &path_buf) {
-            Ok(bytes) => {
-                self.modal = None;
-                self.status_message =
-                    format!("Exported OBJ to {} ({bytes} bytes)", path_buf.display());
-            }
-            Err(err) => {
-                self.status_message = format!("Could not export OBJ: {err}");
-            }
+        let format = self.export_format;
+        if let Err(err) = self.export_to(format, &PathBuf::from(trimmed)) {
+            self.status_message = err;
         }
     }
 
@@ -1516,7 +1774,7 @@ impl MuslinApp {
             ModalKind::Save => "Save pattern",
             ModalKind::New => "New pattern",
             ModalKind::AddSewing => "Sew two seams",
-            ModalKind::ExportObj => "Export OBJ",
+            ModalKind::ExportObj => "Export",
             ModalKind::AddTack => "Add tack",
             ModalKind::AddPleat => "Add pleat",
         };
@@ -1549,11 +1807,11 @@ impl MuslinApp {
                             action = Action::New(TemplateKind::Panel);
                         }
                     }
-                    ModalKind::Open | ModalKind::Save | ModalKind::ExportObj => {
+                    ModalKind::Open | ModalKind::Save => {
                         let hint = match kind {
                             ModalKind::Open => "Pattern file path",
                             ModalKind::Save => "Destination .muslin path",
-                            _ => "Destination .obj path",
+                            _ => "",
                         };
                         ui.label(RichText::new(hint).color(MUTED));
                         ui.add_space(4.0);
@@ -1567,14 +1825,97 @@ impl MuslinApp {
                             let label = match kind {
                                 ModalKind::Open => "Open",
                                 ModalKind::Save => "Save",
-                                _ => "Export",
+                                _ => "",
                             };
                             if action_button(ui, "check", label, true, true).clicked() {
                                 action = match kind {
                                     ModalKind::Open => Action::Open,
                                     ModalKind::Save => Action::Save,
-                                    _ => Action::ExportObj,
+                                    _ => Action::None,
                                 };
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::Close;
+                            }
+                        });
+                    }
+                    ModalKind::ExportObj => {
+                        ui.label(
+                            RichText::new(
+                                "Export the current simulation result in a standard format.",
+                            )
+                            .color(MUTED),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Format").size(11.5).color(FAINT));
+                        egui::ComboBox::from_id_salt("export-format-select")
+                            .selected_text(self.export_format.label())
+                            .width(380.0)
+                            .show_ui(ui, |ui| {
+                                for format in ExportFormat::ALL {
+                                    let old = self.export_format;
+                                    if ui
+                                        .selectable_value(
+                                            &mut self.export_format,
+                                            format,
+                                            format.label(),
+                                        )
+                                        .changed()
+                                        && old != self.export_format
+                                    {
+                                        let base = self
+                                            .pattern_path
+                                            .as_ref()
+                                            .map(|p| p.with_extension(""))
+                                            .unwrap_or_else(|| PathBuf::from("tshirt"));
+                                        self.modal_path = base
+                                            .with_extension(self.export_format.extension())
+                                            .display()
+                                            .to_string();
+                                    }
+                                }
+                            });
+                        let has_frames = self
+                            .result
+                            .as_ref()
+                            .is_some_and(|result| !result.frames.is_empty());
+                        if matches!(
+                            self.export_format,
+                            ExportFormat::ObjFrames | ExportFormat::AnimationCache
+                        ) {
+                            ui.label(
+                                RichText::new(if has_frames {
+                                    format!(
+                                        "{} captured frames are ready.",
+                                        self.result.as_ref().map(|r| r.frames.len()).unwrap_or(0)
+                                    )
+                                } else {
+                                    "No captured frames yet; run a simulation first.".to_owned()
+                                })
+                                .size(10.5)
+                                .color(if has_frames {
+                                    MUTED
+                                } else {
+                                    WARNING
+                                }),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(self.export_format.hint())
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.modal_path)
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::new(12.5, FontFamily::Monospace)),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "download", "Export", true, true).clicked() {
+                                action = Action::ExportObj;
                             }
                             if action_button(ui, "x", "Cancel", false, true).clicked() {
                                 action = Action::Close;
@@ -1726,7 +2067,7 @@ impl MuslinApp {
             Action::AddSewing => self.add_sewing_from_form(),
             Action::ExportObj => {
                 let path = self.modal_path.clone();
-                self.export_obj_path(&path);
+                self.export_from_dialog(&path);
             }
             Action::AddTack => self.add_tack_from_form(),
             Action::AddPleat => self.add_pleat_from_form(),
@@ -1751,7 +2092,7 @@ impl MuslinApp {
                         draw_mark(ui.painter(), mark_rect.center(), 10.5);
                         ui.add_space(2.0);
                         ui.label(RichText::new("Muslin").size(15.0).strong().color(TEXT));
-                        pill(ui, "v0.4.0", MUTED);
+                        pill(ui, "v0.5.0", MUTED);
                         ui.add_space(12.0);
                         ui.separator();
                         ui.add_space(12.0);
@@ -1924,11 +2265,13 @@ impl MuslinApp {
                     .inner_margin(egui::Margin::symmetric(12, 12)),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.inspector_contents(ui);
-                    });
+                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                if self.headless_scroll_offset > 0.0 {
+                    area = area.vertical_scroll_offset(self.headless_scroll_offset);
+                }
+                area.show(ui, |ui| {
+                    self.inspector_contents(ui);
+                });
             });
     }
 
@@ -2006,22 +2349,30 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         section_label(ui, "Sewing");
-        let relations: Vec<(String, String, bool)> = self
+        let seam_report = seam_length_report(&self.pattern, 2.0);
+        let relations: Vec<(String, String, bool, bool)> = self
             .pattern
             .sewing
             .iter()
             .enumerate()
             .map(|(i, rel)| {
-                let detail = format!(
-                    "{}.{} to {}.{}",
-                    rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam
-                );
-                let detail = if detail.chars().count() > 32 {
-                    format!("{}...", detail.chars().take(29).collect::<String>())
-                } else {
-                    detail
+                let detail = match seam_report.get(i) {
+                    Some(report) => format!(
+                        "{:.1} / {:.1} mm  {:+.1} mm ({:+.1}%)",
+                        report.length_a_mm, report.length_b_mm, report.diff_mm, report.diff_percent
+                    ),
+                    None => format!(
+                        "{}.{} to {}.{}",
+                        rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam
+                    ),
                 };
-                (rel.name.clone(), detail, self.selected_sewing == Some(i))
+                let over = seam_report.get(i).is_some_and(|r| r.over_tolerance);
+                (
+                    rel.name.clone(),
+                    detail,
+                    self.selected_sewing == Some(i),
+                    over,
+                )
             })
             .collect();
         ui.horizontal(|ui| {
@@ -2032,7 +2383,7 @@ impl MuslinApp {
             );
         });
         let mut clicked_sewing = None;
-        egui::Frame::new()
+        let sewing_frame = egui::Frame::new()
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, LINE))
             .corner_radius(CornerRadius::same(8))
@@ -2050,7 +2401,8 @@ impl MuslinApp {
                     .max_height(176.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for (index, (name, detail, selected)) in relations.iter().enumerate() {
+                        for (index, (name, detail, selected, over)) in relations.iter().enumerate()
+                        {
                             let (rect, response) = ui.allocate_exact_size(
                                 Vec2::new(ui.available_width(), 34.0),
                                 Sense::click(),
@@ -2094,13 +2446,48 @@ impl MuslinApp {
                                 Align2::LEFT_CENTER,
                                 detail,
                                 FontId::new(9.0, FontFamily::Monospace),
-                                FAINT,
+                                if *over { WARNING } else { FAINT },
                             );
                             if response.clicked() {
                                 clicked_sewing = Some(index);
                             }
                         }
                     });
+                if !seam_report.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new("Seam pair lengths and mismatch")
+                            .size(10.5)
+                            .color(FAINT),
+                    );
+                    for report in &seam_report {
+                        let color = if report.over_tolerance {
+                            WARNING
+                        } else {
+                            SUCCESS
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}: {:.1} / {:.1} mm",
+                                    report.name, report.length_a_mm, report.length_b_mm
+                                ))
+                                .size(10.0)
+                                .color(MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{:+.1} mm ({:+.1}%)",
+                                        report.diff_mm, report.diff_percent
+                                    ))
+                                    .font(FontId::new(9.5, FontFamily::Monospace))
+                                    .color(color),
+                                );
+                            });
+                        });
+                    }
+                }
                 if action_button(ui, "plus", "Sew seams", false, true).clicked() {
                     let defaults = self
                         .pattern
@@ -2123,6 +2510,12 @@ impl MuslinApp {
                     self.modal = Some(ModalKind::AddSewing);
                 }
             });
+        if matches!(
+            self.headless_ui.as_deref(),
+            Some("sewing") | Some("mismatch")
+        ) {
+            ui.scroll_to_rect(sewing_frame.response.rect, Some(Align::Min));
+        }
         if let Some(index) = clicked_sewing {
             self.selected_sewing = Some(index);
             self.selected_vertex = None;
@@ -2247,6 +2640,110 @@ impl MuslinApp {
                         changed |= response.changed();
                     });
                 });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Pressure mode").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.pressure_mode;
+                        egui::ComboBox::from_id_salt("pressure-mode-select")
+                            .selected_text(match self.settings.pressure_mode {
+                                PressureMode::Direct => "Direct",
+                                PressureMode::Implicit => "Implicit (CFL)",
+                            })
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.pressure_mode,
+                                    PressureMode::Direct,
+                                    "Direct",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.pressure_mode,
+                                    PressureMode::Implicit,
+                                    "Implicit (CFL)",
+                                );
+                            });
+                        changed |= before != self.settings.pressure_mode;
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Solver").size(11.5).color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.solver;
+                        egui::ComboBox::from_id_salt("solver-select")
+                            .selected_text(match self.settings.solver {
+                                SolverKind::Pbd => "PBD",
+                                SolverKind::Xpbd => "XPBD (eval)",
+                            })
+                            .width(140.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.settings.solver,
+                                    SolverKind::Pbd,
+                                    "PBD",
+                                );
+                                ui.selectable_value(
+                                    &mut self.settings.solver,
+                                    SolverKind::Xpbd,
+                                    "XPBD (eval)",
+                                );
+                            });
+                        changed |= before != self.settings.solver;
+                    });
+                });
+                if let Some(piece_id) = self
+                    .selected_piece
+                    .and_then(|index| self.pattern.pieces.get(index))
+                    .map(|piece| piece.id.clone())
+                {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("Fabric override · {piece_id}"))
+                                .size(11.5)
+                                .color(MUTED),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let current = self.settings.piece_fabrics.get(&piece_id).copied();
+                            let before = current;
+                            egui::ComboBox::from_id_salt("piece-fabric-select")
+                                .selected_text(
+                                    current
+                                        .map(|kind| kind.label())
+                                        .unwrap_or("Use global fabric"),
+                                )
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(current.is_none(), "Use global fabric")
+                                        .clicked()
+                                    {
+                                        self.settings.piece_fabrics.remove(&piece_id);
+                                    }
+                                    for kind in FabricKind::ALL {
+                                        if ui
+                                            .selectable_label(current == Some(kind), kind.label())
+                                            .clicked()
+                                        {
+                                            self.settings
+                                                .piece_fabrics
+                                                .insert(piece_id.clone(), kind);
+                                        }
+                                    }
+                                });
+                            changed |=
+                                before != self.settings.piece_fabrics.get(&piece_id).copied();
+                        });
+                    });
+                    if !self.settings.piece_fabrics.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "{} per-piece override(s)",
+                                self.settings.piece_fabrics.len()
+                            ))
+                            .size(9.5)
+                            .color(FAINT),
+                        );
+                    }
+                }
                 if changed {
                     self.mark_config_changed(
                         "Physics settings changed. Re-run to apply.".to_owned(),
@@ -2424,7 +2921,7 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         section_label(ui, "Avatar");
-        egui::Frame::new()
+        let avatar_frame = egui::Frame::new()
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, LINE))
             .corner_radius(CornerRadius::same(8))
@@ -2432,6 +2929,7 @@ impl MuslinApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 5.0;
                 let mut changed = false;
+                let mut size_changed = false;
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Size").size(11.5).color(MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2448,9 +2946,13 @@ impl MuslinApp {
                                     );
                                 }
                             });
-                        changed |= before != self.settings.body_size;
+                        size_changed = before != self.settings.body_size;
+                        changed |= size_changed;
                     });
                 });
+                if size_changed {
+                    self.settings.avatar_measurements = None;
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Pose").size(11.5).color(MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2459,12 +2961,7 @@ impl MuslinApp {
                             .selected_text(self.settings.body_pose.label())
                             .width(140.0)
                             .show_ui(ui, |ui| {
-                                for pose in [
-                                    BodyPose::APose,
-                                    BodyPose::TPose,
-                                    BodyPose::ArmsDown,
-                                    BodyPose::Sitting,
-                                ] {
+                                for pose in BodyPose::ALL {
                                     ui.selectable_value(
                                         &mut self.settings.body_pose,
                                         pose,
@@ -2475,24 +2972,179 @@ impl MuslinApp {
                         changed |= before != self.settings.body_pose;
                     });
                 });
-                let spec = AvatarSpec::resolve(self.settings.body_size, self.settings.body_pose);
+                let current = AvatarSpec::resolve_with(
+                    self.settings.body_size,
+                    self.settings.body_pose,
+                    self.settings.avatar_measurements,
+                    self.settings.pose_blend,
+                )
+                .map(|spec| spec.measurements)
+                .unwrap_or_else(|_| AvatarMeasurements::for_size(self.settings.body_size));
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Custom measurements (cm)")
+                        .size(10.5)
+                        .color(FAINT),
+                );
+                let labels = ["Height", "Chest", "Waist", "Hip"];
+                let ranges = [
+                    (120.0_f64, 230.0_f64),
+                    (60.0, 170.0),
+                    (45.0, 160.0),
+                    (65.0, 180.0),
+                ];
+                let mut values = [
+                    current.height_cm,
+                    current.chest_cm,
+                    current.waist_cm,
+                    current.hip_cm,
+                ];
+                let original = values;
+                for (index, label) in labels.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(*label).size(11.0).color(MUTED));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut values[index])
+                                    .range(ranges[index].0..=ranges[index].1)
+                                    .speed(0.2)
+                                    .suffix(" cm"),
+                            );
+                        });
+                    });
+                }
+                if values != original {
+                    let candidate = AvatarMeasurements {
+                        height_cm: values[0],
+                        chest_cm: values[1],
+                        waist_cm: values[2],
+                        hip_cm: values[3],
+                    };
+                    if candidate.validate().is_ok() {
+                        self.settings.avatar_measurements = Some(candidate);
+                        changed = true;
+                    }
+                }
+                if self.settings.avatar_measurements.is_some()
+                    && action_button(ui, "rotate-ccw", "Use size preset", false, true).clicked()
+                {
+                    self.settings.avatar_measurements = None;
+                    changed = true;
+                }
+                ui.add_space(2.0);
+                let blend_enabled = self.settings.pose_blend.is_some();
+                if ui
+                    .checkbox(&mut { blend_enabled }, "Blend two poses")
+                    .changed()
+                {
+                    if self.settings.pose_blend.is_some() {
+                        self.settings.pose_blend = None;
+                    } else {
+                        let from = self.settings.body_pose;
+                        let to = if from == BodyPose::TPose {
+                            BodyPose::APose
+                        } else {
+                            BodyPose::TPose
+                        };
+                        self.settings.pose_blend = Some(PoseBlend { from, to, t: 0.5 });
+                    }
+                    changed = true;
+                }
+                if let Some(blend) = &mut self.settings.pose_blend {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("From").size(11.0).color(MUTED));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("pose-blend-from")
+                                .selected_text(blend.from.label())
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for pose in BodyPose::ALL {
+                                        if ui
+                                            .selectable_value(&mut blend.from, pose, pose.label())
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("To").size(11.0).color(MUTED));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            egui::ComboBox::from_id_salt("pose-blend-to")
+                                .selected_text(blend.to.label())
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for pose in BodyPose::ALL {
+                                        if ui
+                                            .selectable_value(&mut blend.to, pose, pose.label())
+                                            .changed()
+                                        {
+                                            changed = true;
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                    changed |= ui
+                        .add(
+                            egui::Slider::new(&mut blend.t, 0.0..=1.0)
+                                .text("Blend")
+                                .fixed_decimals(2),
+                        )
+                        .changed();
+                    ui.label(
+                        RichText::new(format!(
+                            "{} -> {} at {:.2}",
+                            blend.from.label(),
+                            blend.to.label(),
+                            blend.t
+                        ))
+                        .size(10.0)
+                        .color(FAINT),
+                    );
+                }
+                let spec = AvatarSpec::resolve_with(
+                    self.settings.body_size,
+                    self.settings.body_pose,
+                    self.settings.avatar_measurements,
+                    self.settings.pose_blend,
+                )
+                .unwrap_or_else(|_| {
+                    AvatarSpec::resolve(self.settings.body_size, self.settings.body_pose)
+                });
                 ui.label(
                     RichText::new(format!(
-                        "{:.0} cm · chest {:.0} · waist {:.0} · hip {:.0} cm",
+                        "{:.0} cm · chest {:.0} · waist {:.0} · hip {:.0} cm{}",
                         spec.measurements.height_cm,
                         spec.measurements.chest_cm,
                         spec.measurements.waist_cm,
-                        spec.measurements.hip_cm
+                        spec.measurements.hip_cm,
+                        match self.settings.pose_blend {
+                            Some(blend) => format!(
+                                " · {} {}% -> {}",
+                                blend.from.label(),
+                                (blend.t * 100.0).round() as i32,
+                                blend.to.label()
+                            ),
+                            None => String::new(),
+                        }
                     ))
                     .size(10.5)
                     .color(FAINT),
                 );
                 if changed {
                     self.mark_config_changed(
-                        "Avatar size or pose changed. Re-run to apply.".to_owned(),
+                        "Avatar size, measurements, or pose changed. Re-run to apply.".to_owned(),
                     );
                 }
             });
+        if self.headless_ui.as_deref() == Some("measurements") && self.headless_scroll_offset == 0.0
+        {
+            self.headless_scroll_offset =
+                (avatar_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
 
         ui.add_space(10.0);
         section_label(ui, "Simulation");
@@ -2571,14 +3223,20 @@ impl MuslinApp {
                     self.start_simulation();
                 }
                 ui.add_space(4.0);
-                if action_button(ui, "download", "Export OBJ", false, self.result.is_some()).clicked()
+                if action_button(ui, "download", "Export...", false, self.result.is_some()).clicked()
                 {
                     self.modal = Some(ModalKind::ExportObj);
                     self.modal_path = self
                         .pattern_path
                         .as_ref()
-                        .map(|p| p.with_extension("obj").display().to_string())
-                        .unwrap_or_else(|| "tshirt.obj".to_owned());
+                        .map(|p| {
+                            p.with_extension(self.export_format.extension())
+                                .display()
+                                .to_string()
+                        })
+                        .unwrap_or_else(|| {
+                            format!("tshirt.{}", self.export_format.extension())
+                        });
                 }
             });
     }
@@ -2964,6 +3622,8 @@ impl MuslinApp {
         painter.rect_filled(rect, 0.0, Color32::from_rgb(0x0E, 0x0E, 0x10));
         self.draw_grid(&painter, rect);
         self.draw_pattern(&painter, rect);
+        self.draw_seam_hints(&painter, rect);
+        self.draw_tack_pleat_handles(&painter, rect);
         self.draw_canvas_chrome(&painter, rect);
         self.handle_canvas_input(ui, rect, &response);
     }
@@ -3233,6 +3893,360 @@ impl MuslinApp {
         }
     }
 
+    fn draw_seam_hints(&self, painter: &egui::Painter, rect: Rect) {
+        if rect.width() < 700.0 {
+            return;
+        }
+        let report = seam_length_report(&self.pattern, 2.0);
+        for (index, item) in report.iter().enumerate() {
+            let color = if item.over_tolerance {
+                WARNING
+            } else {
+                SUCCESS
+            };
+            let mut anchor: Option<Pos2> = None;
+            for seam_ref in [&item.a, &item.b] {
+                if let Some(piece_idx) = self
+                    .pattern
+                    .pieces
+                    .iter()
+                    .position(|piece| piece.id == seam_ref.piece)
+                {
+                    draw_seam(
+                        painter,
+                        self,
+                        rect,
+                        &self.pattern,
+                        piece_idx,
+                        &seam_ref.seam,
+                        color,
+                        2.6,
+                    );
+                    if anchor.is_none() {
+                        let pts = seam_points(&self.pattern, piece_idx, &seam_ref.seam);
+                        if !pts.is_empty() {
+                            let mid = pts[pts.len() / 2];
+                            anchor = Some(self.world_to_screen(rect, mid));
+                        }
+                    }
+                }
+            }
+            if let Some(mut pos) = anchor {
+                pos.y -= 16.0 + (index % 3) as f32 * 14.0;
+                let label = format!(
+                    "{}: {:.1} / {:.1} mm  {:+.1} mm ({:+.1}%)",
+                    item.id, item.length_a_mm, item.length_b_mm, item.diff_mm, item.diff_percent
+                );
+                let width = label.chars().count() as f32 * 5.7 + 14.0;
+                pos.x = pos.x.clamp(
+                    rect.left() + width * 0.5 + 8.0,
+                    rect.right() - width * 0.5 - 8.0,
+                );
+                pos.y = pos.y.clamp(rect.top() + 54.0, rect.bottom() - 14.0);
+                let bg_rect = Rect::from_center_size(pos, Vec2::new(width, 18.0));
+                painter.rect_filled(bg_rect, CornerRadius::same(5), alpha(BG, 225));
+                painter.rect_stroke(
+                    bg_rect,
+                    CornerRadius::same(5),
+                    Stroke::new(1.0_f32, alpha(color, 220)),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    pos,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::new(9.5, FontFamily::Monospace),
+                    color,
+                );
+            }
+        }
+    }
+
+    fn draw_tack_pleat_handles(&self, painter: &egui::Painter, rect: Rect) {
+        let handle_selected =
+            |kind: DragKind, index: usize| self.drag_handle == Some(DragHandle { kind, index });
+        for (index, tack) in self.pattern.tacks.iter().enumerate() {
+            let at = self.world_to_screen(rect, tack.at_a);
+            let mut target_screen = None;
+            match &tack.target {
+                TackTarget::Point { at: target, .. } => {
+                    let p = self.world_to_screen(rect, *target);
+                    target_screen = Some(p);
+                    painter.line_segment([at, p], Stroke::new(1.2_f32, alpha(INFO, 180)));
+                    painter.rect_filled(
+                        Rect::from_center_size(p, Vec2::splat(7.0)),
+                        CornerRadius::same(2),
+                        WARNING,
+                    );
+                    if handle_selected(DragKind::TackTarget, index) {
+                        painter.rect_stroke(
+                            Rect::from_center_size(p, Vec2::splat(12.0)),
+                            CornerRadius::same(3),
+                            Stroke::new(1.8_f32, INFO),
+                            StrokeKind::Inside,
+                        );
+                    }
+                }
+                TackTarget::Line { start, end, .. } => {
+                    let a = self.world_to_screen(rect, *start);
+                    let b = self.world_to_screen(rect, *end);
+                    painter.line_segment([a, b], Stroke::new(1.2_f32, alpha(INFO, 180)));
+                    for (kind, point) in [(DragKind::TackLineStart, a), (DragKind::TackLineEnd, b)]
+                    {
+                        painter.circle_filled(point, 3.6, WARNING);
+                        if handle_selected(kind, index) {
+                            painter.circle_stroke(point, 6.5, Stroke::new(1.8_f32, INFO));
+                        }
+                    }
+                    let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                    painter.line_segment([at, mid], Stroke::new(1.0_f32, alpha(INFO, 120)));
+                }
+            }
+            let _ = target_screen;
+            painter.rect_filled(
+                Rect::from_center_size(at, Vec2::splat(7.0)),
+                CornerRadius::same(2),
+                BRAND,
+            );
+            if handle_selected(DragKind::TackA, index) {
+                painter.rect_stroke(
+                    Rect::from_center_size(at, Vec2::splat(12.0)),
+                    CornerRadius::same(3),
+                    Stroke::new(1.8_f32, INFO),
+                    StrokeKind::Inside,
+                );
+            }
+        }
+        for (index, pleat) in self.pattern.pleats.iter().enumerate() {
+            let a = self.world_to_screen(rect, pleat.start);
+            let b = self.world_to_screen(rect, pleat.end);
+            stroke_polyline_dashed(
+                painter,
+                &[a, b],
+                Stroke::new(1.6_f32, alpha(WARNING, 190)),
+                true,
+            );
+            for (kind, point) in [(DragKind::PleatStart, a), (DragKind::PleatEnd, b)] {
+                painter.circle_filled(point, 4.0, WARNING);
+                if handle_selected(kind, index) {
+                    painter.circle_stroke(point, 7.5, Stroke::new(1.8_f32, INFO));
+                }
+            }
+            let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            painter.text(
+                mid + Vec2::new(8.0, 0.0),
+                Align2::LEFT_CENTER,
+                format!(
+                    "{} · {:.0}×{:.0} mm",
+                    pleat.id, pleat.width_mm, pleat.depth_mm
+                ),
+                FontId::new(9.0, FontFamily::Monospace),
+                alpha(WARNING, 220),
+            );
+        }
+        if let Some(active) = self.drag_handle {
+            if let Some(world) = self.handle_world_pos(active) {
+                let p = self.world_to_screen(rect, world);
+                painter.text(
+                    p + Vec2::new(12.0, -12.0),
+                    Align2::LEFT_CENTER,
+                    "dragging",
+                    FontId::new(10.0, FontFamily::Monospace),
+                    INFO,
+                );
+            }
+        }
+    }
+
+    fn handle_world_pos(&self, handle: DragHandle) -> Option<PVec2> {
+        match handle.kind {
+            DragKind::TackA => self.pattern.tacks.get(handle.index).map(|tack| tack.at_a),
+            DragKind::TackTarget => {
+                self.pattern
+                    .tacks
+                    .get(handle.index)
+                    .map(|tack| match &tack.target {
+                        TackTarget::Point { at, .. } => *at,
+                        TackTarget::Line { start, end, .. } => {
+                            PVec2::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5)
+                        }
+                    })
+            }
+            DragKind::TackLineStart => {
+                self.pattern
+                    .tacks
+                    .get(handle.index)
+                    .and_then(|tack| match &tack.target {
+                        TackTarget::Line { start, .. } => Some(*start),
+                        TackTarget::Point { .. } => None,
+                    })
+            }
+            DragKind::TackLineEnd => {
+                self.pattern
+                    .tacks
+                    .get(handle.index)
+                    .and_then(|tack| match &tack.target {
+                        TackTarget::Line { end, .. } => Some(*end),
+                        TackTarget::Point { .. } => None,
+                    })
+            }
+            DragKind::PleatStart => self.pattern.pleats.get(handle.index).map(|p| p.start),
+            DragKind::PleatEnd => self.pattern.pleats.get(handle.index).map(|p| p.end),
+        }
+    }
+
+    fn hit_handle(&self, pos: Pos2) -> Option<DragHandle> {
+        let rect = self.last_rect();
+        let mut best: Option<(f32, DragHandle)> = None;
+        for index in 0..self.pattern.tacks.len() {
+            let tack = &self.pattern.tacks[index];
+            let mut candidates = vec![(DragKind::TackA, tack.at_a)];
+            match &tack.target {
+                TackTarget::Point { at, .. } => candidates.push((DragKind::TackTarget, *at)),
+                TackTarget::Line { start, end, .. } => {
+                    candidates.push((DragKind::TackLineStart, *start));
+                    candidates.push((DragKind::TackLineEnd, *end));
+                }
+            }
+            for (kind, world) in candidates {
+                let d = self.world_to_screen(rect, world).distance(pos);
+                if d <= 10.0 && best.as_ref().is_none_or(|b| d < b.0) {
+                    best = Some((d, DragHandle { kind, index }));
+                }
+            }
+        }
+        for index in 0..self.pattern.pleats.len() {
+            let pleat = &self.pattern.pleats[index];
+            for (kind, world) in [
+                (DragKind::PleatStart, pleat.start),
+                (DragKind::PleatEnd, pleat.end),
+            ] {
+                let d = self.world_to_screen(rect, world).distance(pos);
+                if d <= 10.0 && best.as_ref().is_none_or(|b| d < b.0) {
+                    best = Some((d, DragHandle { kind, index }));
+                }
+            }
+        }
+        best.map(|(_, handle)| handle)
+    }
+
+    fn update_handle_world(&mut self, handle: DragHandle, world: PVec2) -> Result<String, String> {
+        if !world.x.is_finite() || !world.y.is_finite() {
+            return Err("handle position must be finite".to_owned());
+        }
+        match handle.kind {
+            DragKind::PleatStart | DragKind::PleatEnd => {
+                let mut pleat = self
+                    .pattern
+                    .pleats
+                    .get(handle.index)
+                    .cloned()
+                    .ok_or_else(|| "pleat not found".to_owned())?;
+                if handle.kind == DragKind::PleatStart {
+                    pleat.start = world;
+                } else {
+                    pleat.end = world;
+                }
+                set_pleat(&mut self.pattern, pleat.clone()).map_err(|err| err.to_string())?;
+                Ok(format!(
+                    "Moved pleat '{}' handle to ({:.0}, {:.0}) mm",
+                    pleat.id, world.x, world.y
+                ))
+            }
+            _ => {
+                let mut tack = self
+                    .pattern
+                    .tacks
+                    .get(handle.index)
+                    .cloned()
+                    .ok_or_else(|| "tack not found".to_owned())?;
+                match handle.kind {
+                    DragKind::TackA => tack.at_a = world,
+                    DragKind::TackTarget => match &mut tack.target {
+                        TackTarget::Point { at, .. } => *at = world,
+                        TackTarget::Line { start, end, .. } => {
+                            let delta = PVec2::new(world.x - start.x, world.y - start.y);
+                            *start = world;
+                            end.x += delta.x;
+                            end.y += delta.y;
+                        }
+                    },
+                    DragKind::TackLineStart => match &mut tack.target {
+                        TackTarget::Line { start, .. } => *start = world,
+                        TackTarget::Point { .. } => {
+                            return Err("tack target is a point, not a line".to_owned())
+                        }
+                    },
+                    DragKind::TackLineEnd => match &mut tack.target {
+                        TackTarget::Line { end, .. } => *end = world,
+                        TackTarget::Point { .. } => {
+                            return Err("tack target is a point, not a line".to_owned())
+                        }
+                    },
+                    DragKind::PleatStart | DragKind::PleatEnd => unreachable!(),
+                }
+                set_tack(&mut self.pattern, tack.clone()).map_err(|err| err.to_string())?;
+                Ok(format!(
+                    "Moved tack '{}' handle to ({:.0}, {:.0}) mm",
+                    tack.id, world.x, world.y
+                ))
+            }
+        }
+    }
+
+    fn demo_handle_drag(&mut self, kind: DragKind) {
+        let handle = match kind {
+            DragKind::TackA
+            | DragKind::TackTarget
+            | DragKind::TackLineStart
+            | DragKind::TackLineEnd => {
+                let preferred = self.pattern.tacks.iter().enumerate().find(|(_, tack)| {
+                    matches!(
+                        (&kind, &tack.target),
+                        (DragKind::TackLineStart, TackTarget::Line { .. })
+                            | (DragKind::TackLineEnd, TackTarget::Line { .. })
+                            | (DragKind::TackTarget, TackTarget::Point { .. })
+                            | (DragKind::TackA, _)
+                    )
+                });
+                preferred.map(|(index, _)| DragHandle { kind, index })
+            }
+            DragKind::PleatStart | DragKind::PleatEnd => self
+                .pattern
+                .pleats
+                .first()
+                .map(|_| DragHandle { kind, index: 0 }),
+        };
+        let Some(handle) = handle else {
+            return;
+        };
+        let Some(origin) = self.handle_world_pos(handle) else {
+            return;
+        };
+        let offset = match kind {
+            DragKind::TackA => (34.0, 18.0),
+            DragKind::TackTarget => (0.0, 24.0),
+            DragKind::TackLineStart => (-26.0, 14.0),
+            DragKind::TackLineEnd => (26.0, 14.0),
+            DragKind::PleatStart => (28.0, 20.0),
+            DragKind::PleatEnd => (-26.0, 24.0),
+        };
+        self.drag_before = Some(self.pattern.clone());
+        self.drag_handle = Some(handle);
+        let target = PVec2::new(origin.x + offset.0, origin.y + offset.1);
+        match self.update_handle_world(handle, target) {
+            Ok(message) => {
+                self.status_message = format!("Dragging: {message}");
+                self.sim_stale = self.result.is_some();
+            }
+            Err(err) => {
+                self.drag_handle = None;
+                self.drag_before = None;
+                self.status_message = format!("Could not drag handle: {err}");
+            }
+        }
+    }
+
     fn draw_canvas_chrome(&self, painter: &egui::Painter, rect: Rect) {
         let chip_rect = Rect::from_min_size(
             Pos2::new(rect.left() + 12.0, rect.top() + 12.0),
@@ -3305,7 +4319,12 @@ impl MuslinApp {
                 let world = self.screen_to_world(rect, pos);
                 match self.tool {
                     Tool::Select => {
-                        if let Some(hit) = self.hit_vertex(rect, pos) {
+                        if let Some(handle) = self.hit_handle(pos) {
+                            self.selected_sewing = None;
+                            self.drag_handle = Some(handle);
+                            self.drag_before = Some(self.pattern.clone());
+                            self.status_message = "Dragging tack or pleat handle".to_owned();
+                        } else if let Some(hit) = self.hit_vertex(rect, pos) {
                             self.selected_piece = Some(hit.piece);
                             self.selected_vertex = Some(VertexSel {
                                 piece: hit.piece,
@@ -3363,6 +4382,19 @@ impl MuslinApp {
                             }
                         }
                     }
+                } else if let Some(handle) = self.drag_handle {
+                    match self.update_handle_world(handle, world) {
+                        Ok(message) => {
+                            self.sim_stale = self.result.is_some();
+                            self.status_message = format!("Dragging: {message}");
+                        }
+                        Err(err) => {
+                            if let Some(before) = &self.drag_before {
+                                self.pattern = before.clone();
+                            }
+                            self.status_message = format!("Edit rejected: {err}");
+                        }
+                    }
                 } else if self.line_drag_start.is_some() {
                     self.line_drag_preview = Some(world);
                 }
@@ -3370,6 +4402,19 @@ impl MuslinApp {
         }
 
         if response.drag_stopped() {
+            if self.drag_handle.take().is_some() {
+                if let Some(before) = self.drag_before.take() {
+                    if self.pattern != before {
+                        let message = self
+                            .status_message
+                            .strip_prefix("Dragging: ")
+                            .unwrap_or(&self.status_message)
+                            .to_owned();
+                        self.on_pattern_edited(&message);
+                    }
+                }
+                self.drag_point = None;
+            }
             if let Some(before) = self.drag_before.take() {
                 if self.pattern != before {
                     self.drag_point = None;
@@ -3398,6 +4443,9 @@ impl MuslinApp {
     fn handle_canvas_click(&mut self, pos: Pos2, world: PVec2) {
         match self.tool {
             Tool::Select => {
+                if self.hit_handle(pos).is_some() {
+                    return;
+                }
                 if let Some(hit) = self.hit_vertex_piece(pos) {
                     // hit_vertex_piece returns (piece_idx, VertexSel)
                     self.selected_piece = Some(hit.0);
@@ -3879,4 +4927,139 @@ fn stroke_polyline_dashed(painter: &egui::Painter, points: &[Pos2], stroke: Stro
         }
     }
     let _ = distance_point_to_segment;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app() -> MuslinApp {
+        MuslinApp::new(None, false)
+    }
+
+    #[test]
+    fn export_formats_parse_and_reject_unknown() {
+        for (text, expected) in [
+            ("obj", ExportFormat::Obj),
+            ("retopo", ExportFormat::Retopo),
+            ("gltf", ExportFormat::Gltf),
+            ("glb", ExportFormat::Glb),
+            ("obj-frames", ExportFormat::ObjFrames),
+            ("animation-cache", ExportFormat::AnimationCache),
+        ] {
+            assert_eq!(text.parse::<ExportFormat>().unwrap(), expected);
+            assert!(expected.hint().contains("path") || expected.hint().contains("folder"));
+            assert!(!expected.label().is_empty());
+        }
+        assert!("stl".parse::<ExportFormat>().is_err());
+    }
+
+    #[test]
+    fn dragging_tack_and_pleat_handles_updates_the_pattern() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Layered, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        let tack_handle = DragHandle {
+            kind: DragKind::TackA,
+            index: 0,
+        };
+        let tack_before = app.pattern.tacks[0].at_a;
+        let target = PVec2::new(tack_before.x + 25.0, tack_before.y + 15.0);
+        let message = app.update_handle_world(tack_handle, target).unwrap();
+        assert!(message.contains("Moved tack"), "{message}");
+        assert_eq!(app.pattern.tacks[0].at_a, target);
+
+        let pleat_handle = DragHandle {
+            kind: DragKind::PleatEnd,
+            index: 0,
+        };
+        let pleat_before = app.pattern.pleats[0].end;
+        let pleat_target = PVec2::new(pleat_before.x - 12.0, pleat_before.y + 30.0);
+        let message = app.update_handle_world(pleat_handle, pleat_target).unwrap();
+        assert!(message.contains("Moved pleat"), "{message}");
+        assert_eq!(app.pattern.pleats[0].end, pleat_target);
+
+        let line_start = DragHandle {
+            kind: DragKind::TackLineStart,
+            index: 0,
+        };
+        let line_before = app.pattern.tacks[0].target.clone();
+        let moved = app
+            .update_handle_world(line_start, PVec2::new(10.0, 20.0))
+            .unwrap();
+        assert!(moved.contains("Moved tack"), "{moved}");
+        match (&line_before, &app.pattern.tacks[0].target) {
+            (TackTarget::Line { start: old, .. }, TackTarget::Line { start: new, .. }) => {
+                assert_ne!(old, new);
+                assert_eq!(*new, PVec2::new(10.0, 20.0));
+            }
+            _ => panic!("expected line tack target"),
+        }
+    }
+
+    #[test]
+    fn editor_settings_reach_sim_config() {
+        let mut app = test_app();
+        app.settings.avatar_measurements = Some(AvatarMeasurements {
+            height_cm: 184.0,
+            chest_cm: 104.0,
+            waist_cm: 88.0,
+            hip_cm: 106.0,
+        });
+        app.settings.pose_blend = Some(PoseBlend {
+            from: BodyPose::APose,
+            to: BodyPose::TPose,
+            t: 0.4,
+        });
+        app.settings
+            .piece_fabrics
+            .insert("front".to_owned(), FabricKind::Silk);
+        app.settings.pressure_mode = PressureMode::Implicit;
+        app.settings.solver = SolverKind::Xpbd;
+        let config = app.sim_config_for(&app.pattern);
+        assert_eq!(config.avatar_measurements, app.settings.avatar_measurements);
+        assert_eq!(config.pose_blend, app.settings.pose_blend);
+        assert_eq!(
+            config.piece_fabrics.get("front").copied(),
+            Some(FabricKind::Silk)
+        );
+        assert_eq!(config.pressure_mode, PressureMode::Implicit);
+        assert_eq!(config.solver, SolverKind::Xpbd);
+    }
+
+    #[test]
+    fn editor_exports_all_formats() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap();
+        assert!(!result.frames.is_empty());
+        app.result = Some(result);
+
+        let dir =
+            std::env::temp_dir().join(format!("muslin-editor-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let outputs = [
+            (ExportFormat::Obj, dir.join("mesh.obj")),
+            (ExportFormat::Retopo, dir.join("retopo.obj")),
+            (ExportFormat::Gltf, dir.join("mesh.gltf")),
+            (ExportFormat::Glb, dir.join("mesh.glb")),
+            (ExportFormat::ObjFrames, dir.join("frames")),
+            (ExportFormat::AnimationCache, dir.join("cache.json")),
+        ];
+        for (format, path) in outputs {
+            let message = app.export_to(format, &path).unwrap();
+            assert!(!message.is_empty());
+            assert!(path.exists(), "missing export {}", path.display());
+        }
+        let frame_count = std::fs::read_dir(dir.join("frames")).unwrap().count();
+        assert!(frame_count >= 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

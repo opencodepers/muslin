@@ -11,17 +11,18 @@ use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan, propose_sewing,
     propose_sewing_with_tolerance, remove_internal_line, remove_piece, remove_pleat, remove_point,
-    remove_seam, remove_tack, rename_piece, run_pipeline, set_outline_point, set_piece_layer,
-    set_segment_kind, simulate, simulate_with_frames, sketch_to_draft, write_glb, write_gltf,
-    write_retopo_obj, BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource,
-    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind, Pattern,
-    PatternSummary, Pleat, PointField, Result, SeamRef, SegmentKind, SewingRelation, SimConfig,
-    SimulationResult, SketchOptions, Tack, TackTarget, TemplateKind, ValidationReport, Vec2, Vec3,
-    VERSION,
+    remove_seam, remove_tack, rename_piece, run_pipeline, run_regression_dir, set_outline_point,
+    set_piece_layer, set_segment_kind, simulate, simulate_with_frames, sketch_to_draft, write_glb,
+    write_gltf, write_retopo_obj, AvatarMeasurements, BodyPose, BodySize, DesignDraft,
+    DesignFlowOptions, DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions,
+    InternalLineKind, Pattern, PatternSummary, Pleat, PointField, PoseBlend, PressureMode, Result,
+    SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind,
+    Tack, TackTarget, TemplateKind, ValidationReport, Vec2, Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::Path;
 
@@ -60,6 +61,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "export_mesh",
     "render_preview",
     "render_viewport",
+    "run_regression",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -157,7 +159,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.4.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review the draft with review_design; accept it with accept_design; propose sewing with propose_sewing; run the automatic try-on critique loop (simulate on avatar, measure strain/penetration/collisions/coverage, adjust ease and length, keep the best) with simulate_design; then export OBJ, retopologised quad OBJ with UVs, glTF, GLB, OBJ frames, or an animation cache with export_obj or export_mesh. Existing pattern editing, run_simulation, render_preview, and render_viewport tools are still available."
+                        "instructions": "Muslin v0.5.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
                     }),
                 ))
             }
@@ -675,6 +677,21 @@ impl McpServer {
                         .parse::<BodyPose>()
                         .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 }
+                if let Some(value) = args.avatar_measurements {
+                    config.avatar_measurements = Some(value);
+                }
+                if let Some(value) = args.pose_blend {
+                    config.pose_blend = Some(value);
+                }
+                if let Some(value) = args.piece_fabrics {
+                    config.piece_fabrics = value;
+                }
+                if let Some(value) = args.pressure_mode {
+                    config.pressure_mode = value;
+                }
+                if let Some(value) = args.solver {
+                    config.solver = value;
+                }
                 config
                     .validate()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
@@ -696,6 +713,17 @@ impl McpServer {
                 self.last_result = Some(result);
                 self.simulation_stale = false;
                 Ok(response)
+            }
+            "run_regression" => {
+                let args: RunRegressionArgs = parse_tool_args(name, arguments)?;
+                let dir = args.dir.as_deref().unwrap_or("examples/regression");
+                let report = run_regression_dir(Path::new(dir), args.runs.unwrap_or(2))
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                Ok(json!({
+                    "report": report,
+                    "all_deterministic": report.all_deterministic,
+                    "all_stable": report.all_stable,
+                }))
             }
             "export_obj" => {
                 let args: ExportObjArgs = parse_tool_args(name, arguments)?;
@@ -1357,6 +1385,25 @@ struct RunSimulationArgs {
     body_pose: Option<String>,
     #[serde(default)]
     frame_stride: Option<usize>,
+    #[serde(default)]
+    avatar_measurements: Option<AvatarMeasurements>,
+    #[serde(default)]
+    pose_blend: Option<PoseBlend>,
+    #[serde(default)]
+    piece_fabrics: Option<BTreeMap<String, FabricKind>>,
+    #[serde(default)]
+    pressure_mode: Option<PressureMode>,
+    #[serde(default)]
+    solver: Option<SolverKind>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunRegressionArgs {
+    #[serde(default)]
+    dir: Option<String>,
+    #[serde(default)]
+    runs: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -1731,6 +1778,36 @@ pub fn tool_definitions() -> Vec<Value> {
                 "pressure_pieces": { "type": "array", "items": { "type": "string" }, "description": "Piece ids affected by pressure (default all)." },
                 "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m", "description": "Avatar body size preset." },
                 "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose", "description": "Avatar pose preset." },
+                "avatar_measurements": {
+                    "type": "object",
+                    "description": "Custom avatar measurements overriding the size preset.",
+                    "properties": {
+                        "height_cm": { "type": "number", "minimum": 120, "maximum": 230 },
+                        "chest_cm": { "type": "number", "minimum": 60, "maximum": 170 },
+                        "waist_cm": { "type": "number", "minimum": 45, "maximum": 160 },
+                        "hip_cm": { "type": "number", "minimum": 65, "maximum": 180 }
+                    },
+                    "required": ["height_cm", "chest_cm", "waist_cm", "hip_cm"],
+                    "additionalProperties": false
+                },
+                "pose_blend": {
+                    "type": "object",
+                    "description": "Linear blend between two poses; overrides body_pose when set.",
+                    "properties": {
+                        "from": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"] },
+                        "to": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"] },
+                        "t": { "type": "number", "minimum": 0, "maximum": 1 }
+                    },
+                    "required": ["from", "to", "t"],
+                    "additionalProperties": false
+                },
+                "piece_fabrics": {
+                    "type": "object",
+                    "description": "Per-piece fabric overrides keyed by piece id.",
+                    "additionalProperties": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"] }
+                },
+                "pressure_mode": { "type": "string", "enum": ["direct", "implicit"], "default": "direct", "description": "Pressure integration mode; implicit adds a CFL velocity cap for high pressure on light fabric." },
+                "solver": { "type": "string", "enum": ["pbd", "xpbd"], "default": "pbd", "description": "Constraint solver variant; xpbd is an evaluation option." },
                 "frame_stride": { "type": "integer", "minimum": 0, "description": "Capture a frame every N steps (0 disables frame capture)." }
             }), &[])
         }),
@@ -1777,6 +1854,14 @@ pub fn tool_definitions() -> Vec<Value> {
                 "show_avatar": { "type": "boolean", "default": true, "description": "Draw the avatar mannequin." },
                 "show_floor": { "type": "boolean", "default": true, "description": "Draw the studio floor and grid." }
             }), &["path"])
+        }),
+        json!({
+            "name": "run_regression",
+            "description": "Run the regression scene pack (default examples/regression) a number of times per scene and compare deterministic hashes, stability bounds, particle counts, and timings. Returns the full report.",
+            "inputSchema": object_schema(json!({
+                "dir": { "type": "string", "default": "examples/regression", "description": "Directory of regression scene JSON files." },
+                "runs": { "type": "integer", "minimum": 1, "default": 2, "description": "Runs per scene for hash comparison." }
+            }), &[])
         }),
     ]
 }

@@ -520,6 +520,32 @@ pub fn remove_tack(pattern: &mut Pattern, tack_id: &str) -> Result<()> {
     })
 }
 
+/// Replace an existing tack (matched by id) with updated geometry.
+pub fn set_tack(pattern: &mut Pattern, tack: Tack) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .tacks
+            .iter()
+            .position(|existing| existing.id == tack.id)
+            .ok_or_else(|| edit_error(format!("tack '{}' not found", tack.id)))?;
+        candidate.tacks[position] = tack.clone();
+        Ok(())
+    })
+}
+
+/// Replace an existing pleat (matched by id) with updated geometry.
+pub fn set_pleat(pattern: &mut Pattern, pleat: Pleat) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .pleats
+            .iter()
+            .position(|existing| existing.id == pleat.id)
+            .ok_or_else(|| edit_error(format!("pleat '{}' not found", pleat.id)))?;
+        candidate.pleats[position] = pleat.clone();
+        Ok(())
+    })
+}
+
 /// Add a pleat fold line to a piece.
 pub fn add_pleat(pattern: &mut Pattern, pleat: Pleat) -> Result<Pleat> {
     if pleat.id.trim().is_empty() {

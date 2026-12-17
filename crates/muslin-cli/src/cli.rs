@@ -11,7 +11,7 @@ use std::path::PathBuf;
     name = "muslin",
     version,
     about = "Muslin - open-source 3D clothing design and cloth simulation",
-    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.4.0 adds an offline deterministic design assistant: turn a text prompt or an SVG/PNG sketch into validated pattern pieces, sew them automatically, simulate on the avatar, critique the fit, retry once or twice, retopologize, and export glTF/GLB and OBJ in one flow.",
+    long_about = "Muslin is a free, MIT-licensed clothing design studio. v0.5.0 hardens the solver and deepens the editor: custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure, an optional XPBD solver, a regression scene pack, live seam mismatch hints, drag-edited tacks and pleats, and multi-format export from the editor and headless CLI/MCP.",
     after_help = "The Muslin editor (muslin-editor) exposes the same design panel, fabrics, wind, pressure, layers, tacks, pleats, and avatar presets, and renders headless screenshots with --screenshot."
 )]
 pub struct Cli {
@@ -89,6 +89,8 @@ pub enum Command {
     /// Run prompt or sketch -> pattern -> sew -> simulate -> critique/iterate -> retopo -> export in one flow.
     #[command(name = "design-to-mesh")]
     DesignToMesh(DesignToMeshArgs),
+    /// Run the regression scene pack twice and check deterministic hashes and stability.
+    Regression(RegressionArgs),
     /// Run a scripted batch of Muslin commands.
     Batch(BatchArgs),
     /// Start the built-in Model Context Protocol server over stdio.
@@ -324,6 +326,30 @@ pub struct SimulateArgs {
     /// Avatar pose preset.
     #[arg(long, value_enum, default_value = "a-pose")]
     pub body_pose: BodyPoseArg,
+    /// Custom avatar height in centimetres (overrides the body size preset).
+    #[arg(long)]
+    pub height_cm: Option<f64>,
+    /// Custom avatar chest circumference in centimetres.
+    #[arg(long)]
+    pub chest_cm: Option<f64>,
+    /// Custom avatar waist circumference in centimetres.
+    #[arg(long)]
+    pub waist_cm: Option<f64>,
+    /// Custom avatar hip circumference in centimetres.
+    #[arg(long)]
+    pub hip_cm: Option<f64>,
+    /// Blend between two poses as FROM:TO:T, for example a-pose:t-pose:0.5.
+    #[arg(long, value_name = "FROM:TO:T")]
+    pub pose_blend: Option<String>,
+    /// Per-piece fabric override as PIECE=FABRIC (repeatable).
+    #[arg(long = "piece-fabric", value_name = "PIECE=FABRIC")]
+    pub piece_fabrics: Vec<String>,
+    /// Pressure integration mode.
+    #[arg(long, value_enum)]
+    pub pressure_mode: Option<PressureModeArg>,
+    /// Constraint solver variant for evaluation.
+    #[arg(long, value_enum)]
+    pub solver: Option<SolverArg>,
     /// Capture a frame every N steps (0 disables frame capture; 1 captures every step).
     #[arg(long, default_value_t = 0)]
     pub frames: usize,
@@ -358,7 +384,7 @@ pub struct SimulateArgs {
 
 impl SimulateArgs {
     /// Build a simulation configuration from defaults plus command-line overrides.
-    pub fn sim_config(&self) -> muslin_core::SimConfig {
+    pub fn sim_config(&self) -> std::result::Result<muslin_core::SimConfig, String> {
         let mut config = muslin_core::SimConfig::default();
         if let Some(value) = self.steps {
             config.steps = value;
@@ -422,8 +448,114 @@ impl SimulateArgs {
         }
         config.body_size = self.body_size.into();
         config.body_pose = self.body_pose.into();
-        config
+        if self.height_cm.is_some()
+            || self.chest_cm.is_some()
+            || self.waist_cm.is_some()
+            || self.hip_cm.is_some()
+        {
+            let base = muslin_core::BodySize::from(self.body_size);
+            let base = muslin_core::AvatarMeasurements::for_size(base);
+            config.avatar_measurements = Some(muslin_core::AvatarMeasurements {
+                height_cm: self.height_cm.unwrap_or(base.height_cm),
+                chest_cm: self.chest_cm.unwrap_or(base.chest_cm),
+                waist_cm: self.waist_cm.unwrap_or(base.waist_cm),
+                hip_cm: self.hip_cm.unwrap_or(base.hip_cm),
+            });
+        }
+        if let Some(blend) = &self.pose_blend {
+            let parts: Vec<&str> = blend.split(':').collect();
+            if parts.len() != 3 {
+                return Err(
+                    "pose-blend must be FROM:TO:T, for example a-pose:t-pose:0.5".to_owned(),
+                );
+            }
+            let from = parts[0]
+                .parse::<muslin_core::BodyPose>()
+                .map_err(|err| format!("invalid pose-blend FROM: {err}"))?;
+            let to = parts[1]
+                .parse::<muslin_core::BodyPose>()
+                .map_err(|err| format!("invalid pose-blend TO: {err}"))?;
+            let t = parts[2]
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("invalid pose-blend t '{}'", parts[2]))?;
+            let blend = muslin_core::PoseBlend { from, to, t };
+            blend.validate().map_err(|err| err.to_string())?;
+            config.pose_blend = Some(blend);
+        }
+        for spec in &self.piece_fabrics {
+            let (piece, fabric) = spec
+                .split_once('=')
+                .ok_or_else(|| format!("piece-fabric must be PIECE=FABRIC, got '{spec}'"))?;
+            let piece = piece.trim();
+            if piece.is_empty() {
+                return Err(format!("piece-fabric has an empty piece id: '{spec}'"));
+            }
+            let kind = fabric
+                .trim()
+                .parse::<muslin_core::FabricKind>()
+                .map_err(|err| format!("invalid piece-fabric '{spec}': {err}"))?;
+            config.piece_fabrics.insert(piece.to_owned(), kind);
+        }
+        if let Some(mode) = self.pressure_mode {
+            config.pressure_mode = mode.into();
+        }
+        if let Some(solver) = self.solver {
+            config.solver = solver.into();
+        }
+        Ok(config)
     }
+}
+
+/// Pressure mode accepted by `muslin simulate --pressure-mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum PressureModeArg {
+    Direct,
+    Implicit,
+}
+
+impl From<PressureModeArg> for muslin_core::PressureMode {
+    fn from(value: PressureModeArg) -> Self {
+        match value {
+            PressureModeArg::Direct => muslin_core::PressureMode::Direct,
+            PressureModeArg::Implicit => muslin_core::PressureMode::Implicit,
+        }
+    }
+}
+
+/// Solver variant accepted by `muslin simulate --solver`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SolverArg {
+    Pbd,
+    Xpbd,
+}
+
+impl From<SolverArg> for muslin_core::SolverKind {
+    fn from(value: SolverArg) -> Self {
+        match value {
+            SolverArg::Pbd => muslin_core::SolverKind::Pbd,
+            SolverArg::Xpbd => muslin_core::SolverKind::Xpbd,
+        }
+    }
+}
+
+/// Arguments for `muslin regression`.
+#[derive(Debug, Args)]
+pub struct RegressionArgs {
+    /// Directory of regression scene JSON files.
+    #[arg(long, default_value = "examples/regression")]
+    pub dir: PathBuf,
+    /// Runs per scene for deterministic hash comparison.
+    #[arg(long, default_value_t = 2)]
+    pub runs: usize,
+    /// Print the full report as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Write the full JSON report to this path.
+    #[arg(long)]
+    pub out: Option<PathBuf>,
 }
 
 /// Arguments for `muslin export`.
@@ -1069,6 +1201,30 @@ pub struct DesignToMeshArgs {
     /// Avatar pose preset.
     #[arg(long, value_enum, default_value = "a-pose")]
     pub body_pose: BodyPoseArg,
+    /// Custom avatar height in centimetres (overrides the body size preset).
+    #[arg(long)]
+    pub height_cm: Option<f64>,
+    /// Custom avatar chest circumference in centimetres.
+    #[arg(long)]
+    pub chest_cm: Option<f64>,
+    /// Custom avatar waist circumference in centimetres.
+    #[arg(long)]
+    pub waist_cm: Option<f64>,
+    /// Custom avatar hip circumference in centimetres.
+    #[arg(long)]
+    pub hip_cm: Option<f64>,
+    /// Blend between two poses as FROM:TO:T, for example a-pose:t-pose:0.5.
+    #[arg(long, value_name = "FROM:TO:T")]
+    pub pose_blend: Option<String>,
+    /// Per-piece fabric override as PIECE=FABRIC (repeatable).
+    #[arg(long = "piece-fabric", value_name = "PIECE=FABRIC")]
+    pub piece_fabrics: Vec<String>,
+    /// Pressure integration mode.
+    #[arg(long, value_enum)]
+    pub pressure_mode: Option<PressureModeArg>,
+    /// Constraint solver variant for evaluation.
+    #[arg(long, value_enum)]
+    pub solver: Option<SolverArg>,
     /// Longest sketch side in millimetres.
     #[arg(long)]
     pub target_mm: Option<f64>,

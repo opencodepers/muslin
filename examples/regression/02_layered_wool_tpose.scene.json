@@ -1,0 +1,15 @@
+{
+  "name": "layered_wool_tpose",
+  "description": "Layered outfit in wool on the T-pose avatar with tacks, pleats, and self-collision.",
+  "pattern": "../layered.muslin",
+  "config": {
+    "avatar": true,
+    "fabric": "wool",
+    "steps": 30,
+    "spacing_mm": 40.0,
+    "iterations": 8,
+    "body_size": "medium",
+    "body_pose": "t_pose",
+    "self_collision": true
+  }
+}

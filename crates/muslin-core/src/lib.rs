@@ -18,6 +18,7 @@ pub mod mesh;
 pub mod patch;
 pub mod pattern;
 pub mod pipeline;
+pub mod regression;
 pub mod retopo;
 pub mod sewing;
 pub mod sim;
@@ -25,8 +26,9 @@ pub mod sketch;
 pub mod templates;
 
 pub use avatar::{
-    inflated_mannequin, inflated_mannequin_for, mannequin, mannequin_for, AvatarMeasurements,
-    AvatarSpec, BodyPose, BodyPrimitive, BodySize,
+    inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for, mannequin,
+    mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
+    BodyPrimitive, BodySize, PoseBlend,
 };
 pub use design::{
     build_from_spec, parse_prompt, BuiltDesign, Collar, DesignDraft, DesignSource,
@@ -36,7 +38,8 @@ pub use design::{
 pub use edit::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
     remove_piece, remove_pleat, remove_point, remove_seam, remove_tack, rename_piece,
-    set_outline_point, set_piece_layer, set_segment_kind, upsert_piece, PointField, SegmentKind,
+    set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_tack, upsert_piece,
+    PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -61,14 +64,18 @@ pub use pipeline::{
     run_pipeline, DesignFlowOptions, DesignFlowResult, FitAdjustment, FitIteration, FitReport,
     FitSimConfig,
 };
+pub use regression::{
+    load_scene, result_hash, run_regression_dir, scene_config, RegressionReport, RegressionScene,
+    RegressionSceneResult, REGRESSION_SCHEMA_VERSION,
+};
 pub use retopo::{retopo_obj_string, retopologize, write_retopo_obj, RetopoMesh};
 pub use sewing::{
-    apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, LengthMismatch, SewingPlan,
-    SewingProposal, UnpairedSeam,
+    apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, seam_length_report,
+    LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
 };
 pub use sim::{
-    simulate, simulate_with_frames, ResultPieceRegion, SimConfig, SimulationFrame,
-    SimulationResult, SimulationSummary, RESULT_SCHEMA_VERSION,
+    simulate, simulate_with_frames, PressureMode, ResultPieceRegion, SimConfig, SimulationFrame,
+    SimulationResult, SimulationSummary, SolverKind, RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};

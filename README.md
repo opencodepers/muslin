@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/showcase/design-prompt-draft.png" alt="Muslin editor: Design assistant draft preview of a pleated midi skirt in denim" width="100%">
+  <img src="assets/showcase/avatar-measurements-panel.png" alt="Muslin editor: custom avatar measurements, pose blend, and live seam pair lengths" width="100%">
 </p>
 
 <h1 align="center">Muslin</h1>
@@ -10,16 +10,38 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.4.0"><img src="https://img.shields.io/badge/version-v0.4.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.4.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/version-v0.5.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.5.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v0.4.0 is the AI design workflow release.** Turn a prompt, a structured spec, or an SVG/PNG sketch into validated pattern pieces, weld them with a proposed sewing plan, simulate on the avatar, critique the fit and retry automatically, retopologise with UVs, and export glTF, GLB, and OBJ in one flow. It is an **offline, deterministic design assistant** — a rule-based grammar plus parametric block templates, not a neural network. There is no network, no API key, and no cost per run. CLI, MCP (20 tools), and the editor's new Design assistant panel share the same core code. All v0.3.0 solver, export, and editor features remain.
+> **v0.5.0 is the solver hardening and editor depth release.** The 2D editor now shows live seam pair lengths and mismatch warnings while you edit, supports custom avatar measurements (height, chest, waist, hip) and pose blending, per-piece fabric overrides, drag-edited tacks and pleats, and a multi-format Export modal (OBJ, retopo OBJ, glTF, GLB, frame sequences, animation cache). The solver adds an implicit CFL-capped pressure mode for high pressure on light fabric, fixes high-wind and collision-grid instabilities, ships a deterministic 8-scene regression pack, and evaluates an optional XPBD solver against PBD (PBD stays the default). CLI, MCP (21 tools), and the editor share the same core code. The v0.4.0 offline design assistant and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
 ## Showcase
 
-These are real images from the v0.4.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
+These are real images from the v0.5.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
 
-### Prompt to pattern to mesh
+### v0.5.0 editor depth
+
+![Live seam-length mismatch hints in the 2D editor](assets/showcase/seam-mismatch-hints.png)
+
+*Live seam checks in 2D mode (`--mode 2d --ui-demo mismatch --steps 10`). The demo state moves one real outline point with the edit API; the canvas labels show each pair's two seam lengths and signed difference, mismatched seams and rows turn warning colour, and the inspector lists every pair. Pair 1 is 390.0 / 404.8 mm, -14.8 mm (-3.7%).*
+
+![Custom measurements and pose blend in the inspector](assets/showcase/avatar-measurements-panel.png)
+
+*Custom measurements and pose blending (`--mode studio --ui-demo measurements --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 --pose-blend a-pose:t-pose:0.45 --steps 20`). The inspector scrolls to the Avatar section: editable height/chest/waist/hip fields, "Use size preset" reset, From/To pose selects, and a blend slider at 0.45 between A-pose and T-pose; the 3D viewport shows the blended mannequin.*
+
+![Multi-format export dialog](assets/showcase/export-dialog.png)
+
+*Export dialog in 3D mode (`--mode 3d --ui-demo export-dialog --steps 20`). The Format selector offers triangle OBJ, retopo OBJ, glTF, GLB, frame sequences, and animation cache; the default shown is Binary glTF (.glb) with a destination path.*
+
+![Dragging a tack handle in the 2D view](assets/showcase/tack-drag.png)
+
+*Dragging a tack handle (`--mode 2d --ui-demo tack-drag --steps 4` on `examples/layered.muslin`). The skirt-front waist tack anchor is highlighted with a "dragging" label and the status bar reports the moved handle position; tack anchor, point target, and line endpoints are all draggable through the normal edit/undo path.*
+
+![Dragging a pleat handle in the 2D view](assets/showcase/pleat-drag.png)
+
+*Dragging a pleat handle (`--mode 2d --ui-demo pleat-drag --steps 4`). The first skirt-front pleat end handle is highlighted and moved; pleat start/end handles update width/depth through the same edit API.*
+
+### v0.4.0 design assistant: prompt to pattern to mesh
 
 ![Design assistant draft preview for a pleated midi skirt](assets/showcase/design-prompt-draft.png)
 
@@ -29,7 +51,7 @@ These are real images from the v0.4.0 app and renderer, not mockups. UI images c
 
 *Real wgpu render of the simulated prompt skirt from the accepted flow (`muslin render-3d .../result.json --png design-prompt-render.png --width 1200 --height 1500 --yaw 24 --pitch 8`), 1200 x 1500 on llvmpipe. The default fit loop ran baseline plus two retries (ease 148 -> 160 -> 172 mm); iteration 1 was kept at 74.3/100 (mean strain 2.14% against a 2% heuristic target), with zero body penetration and 100% coverage. The skirt sits at the calves and pools on the floor at 110 steps — a simple parametric block, not a tailored skirt.*
 
-### Sketch to pattern to mesh
+### v0.4.0 design assistant: sketch to pattern to mesh
 
 ![Traced sketch draft in the editor](assets/showcase/design-sketch-draft.png)
 
@@ -39,7 +61,7 @@ These are real images from the v0.4.0 app and renderer, not mockups. UI images c
 
 *Real wgpu render of the simulated sketch dress on the avatar from the accepted sketch flow, 1200 x 1500 on llvmpipe. The baseline scored 80.75/100 (mean strain 0.60%, coverage 95.8%, fit within target) and beat both 2%-longer retries (79.99). The mirrored outline wraps from the shoulders as a simple poncho-like block; tracing is geometric and does not draft a fitted dress.*
 
-### Preserved v0.3.0 scenes
+### Earlier scenes preserved
 
 ![Layered outfit in the editor](assets/showcase/layered-studio.png)
 
@@ -69,7 +91,20 @@ These are real images from the v0.4.0 app and renderer, not mockups. UI images c
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v0.4.0
+## What works in v0.5.0
+
+- **Editor depth** (all headless-testable):
+  - **Seam-length mismatch hints:** the 2D canvas shows both seam lengths and the signed difference for every mapped pair while editing, with a 2% warning tolerance; mismatched seams and sewing rows change colour, and the inspector lists all pair lengths and mismatches. Labels are hidden when the canvas is narrower than 700 px (studio split) to avoid overlap; full 2D mode shows them.
+  - **Custom avatar measurements and pose blending:** height, chest, waist, and hip in centimetres override the S/M/L preset, with a reset button; pose blending interpolates From/To poses with a 0.0-1.0 slider and readout. Both affect the wrap, collision body, and 3D mannequin.
+  - **Per-piece fabric overrides:** override the top-level fabric per piece in the physics inspector, CLI, MCP, or scene config; unknown piece ids are rejected.
+  - **Multi-format export:** the Export modal writes triangle OBJ, retopo OBJ, glTF, GLB, frame sequences, or animation cache using the same writers as CLI/MCP. Headless flags `--export-format` and `--export-out` make it testable without a display.
+  - **Drag-edited tacks and pleats:** tack anchor/target/line handles and pleat start/end handles draw on the 2D canvas and drag with the pointer, recording edits in undo/redo history.
+- **Solver hardening and evaluation:**
+  - **Implicit pressure:** `--pressure-mode implicit` applies an implicit CFL-capped normal-velocity update so high pressure on light fabric stays bounded; direct pressure remains the default and unchanged.
+  - **Wind fix:** backward-Euler wind drag keeps light silk stable at high wind; high-wind runaway and collision-grid overflow at extreme coordinates are fixed, and body collision ellipsoids are kept inside the wrap radius.
+  - **Regression scene pack:** 8 scenes in `examples/regression/` cover cotton T-shirt, layered wool T-pose, pleated skirt denim, high-wind silk, high-pressure organza implicit, stretchy knit with custom measurements/pose blend, fast/tight silk, and layered per-piece fabric. `muslin regression` checks determinism (FNV-1a 64 hash over nanometre-quantised final positions and counts) and stability bounds over repeated runs.
+  - **XPBD evaluated:** optional `--solver xpbd` with compliance and Lagrange multipliers; on the 8-scene pack it was deterministic and stable but about 10% slower overall with higher mean stretch on 6 of 8 scenes, so PBD stays the default (raw numbers in [docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+  - **Tunnelling/stress tests:** fast/tight silk wind and body-penetration checks, plus config parsing/validation tests.
 
 - **Design assistant** (`muslin-core::design`, `sketch`, `sewing`, `fit`, `patch`, `pipeline`):
   - **Prompt to pattern:** deterministic grammar with synonyms for garment type (T-shirt, shirt, dress A-line/fitted, skirt straight/A-line/pleated, trousers, hoodie, jacket, coat), length, fit, sleeves, neckline, collar, pleats, fabric, and colour. It prints what it understood (prompt/inferred/spec per field), assumptions, and unrecognised words; prompts without a supported garment are rejected. Structured garment specs can be passed instead through CLI `--spec` or MCP `design_from_spec`.
@@ -78,12 +113,12 @@ These are real images from the v0.4.0 app and renderer, not mockups. UI images c
   - **Validation and repair:** every draft, accepted pattern, and iteration candidate runs core validation; invalid pieces or references are dropped and recorded, never emitted.
   - **Simulate, critique, retry:** measures cloth strain (mean/max), body penetration and gap, same-piece collision pairs, stitch gap, ground contact, and silhouette coverage; scores 0-100; adjusts ease (0..420 mm) and length scale (0.75..1.35) with a recorded reason; default 2 retries (max 4), keeps the best score (ties keep the earlier run), and records every iteration. Fit scoring is a transparent heuristic, not a tailoring standard.
   - **End to end:** `muslin design-to-mesh` / MCP `simulate_design` + `export_mesh` / the editor panel produce validated pattern, simulation, report, SVG preview, triangle OBJ, retopo OBJ with UVs, glTF, and GLB (plus animation cache with frames).
-- **CLI, MCP, and editor parity:** `muslin design`, `muslin sketch`, `muslin sewing-proposal`, `muslin design-to-mesh`; 20 MCP tools (7 new design tools); editor Design assistant panel and headless `--design-prompt` / `--design-sketch` screenshot flags.
-- **All v0.3.0 features remain:** spatial-hash self-collision with layer ordering and cloth friction, eight fabric presets, wind/gusts, pressure, tacks, pleats, solver-driven internal lines/darts, avatar S/M/L and four poses, glTF/GLB/OBJ-frame/animation-cache/retopo+UV exports, layered showcase, and the physics inspector.
-- **Docs and examples:** [docs/AI.md](docs/AI.md) covers what the assistant does and cannot do, the grammar and spec values, sketch drawing, fit rules, data handling (nothing leaves the machine), and the offline/no-AI path; [examples/README.md](examples/README.md) documents prompt, sketch, and spec runs; four new showcase renders are in `assets/showcase/`.
-- **Tests:** prompt parsing for all garments/attributes, prompt rejection, validation/repair, SVG/PNG sketch tracing, sewing proposal and mismatches, full prompt and sketch pipelines with determinism, CLI preview/accept/reject/spec/sketch/full-flow tests, MCP draft/review/accept/simulate/export tests.
+- **CLI, MCP, and editor parity:** v0.5.0 adds `muslin regression`, simulate flags for measurements/pose blend/per-piece fabric/pressure mode/solver, MCP `run_regression` (21 tools total) and matching `run_simulation` arguments, and editor/headless controls. v0.4.0 design tools (`muslin design`, `sketch`, `sewing-proposal`, `design-to-mesh`, 7 MCP tools, Design assistant panel) remain.
+- **All v0.3.0 features remain:** spatial-hash self-collision with layer ordering and cloth friction, eight fabric presets, wind/gusts, pressure, tacks, pleats, solver-driven internal lines/darts, avatar S/M/L and four poses, glTF/GLB/OBJ-frame/animation-cache/retopo+UV exports, layered showcase, and the physics inspector (now extended by the v0.5.0 controls above).
+- **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
+- **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v0.4.0
+## What the assistant and UI cannot do in v0.5.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
 
@@ -92,11 +127,13 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **Sketch tracing is geometric and single-contour.** It does not interpret sleeves, darts, seams, pockets, or multiple pieces; PNG needs a plain background and one dark silhouette/outline; the back piece is a mirror.
 - **Sewing matching is a greedy label/side/length heuristic.** Arbitrary seam names are reported as unpaired, not guessed.
 - **Fit critique is a heuristic.** The score weights and thresholds are not validated fit standards, the loop changes only ease and length, and the collision metric is a particle-pair proxy. On the tested prompt skirt it stops at 74.3/100 because mean strain is 2.14% against a 2% target.
-- **Only the existing exports are in the app.** The app modal exports triangle OBJ; glTF, GLB, retopo, frame sequences, and animation cache are CLI/MCP only. The Design panel reviews a draft and relies on the canvas tools after **Edit first** for edits; there are no form editors for parsed spec fields.
-- **Wind direction in the app is an azimuth slider**; one fabric per simulation; pressure is all or selected piece; S/M/L and four poses only; tacks/pleats are entered by coordinates; no seam-length mismatch hints on manual seams, no multi-select, copy/paste, rulers, snapping, or dirty-state prompt.
+- **The Design panel reviews a draft and relies on the canvas tools after Edit first**; there are no form editors for parsed spec fields.
+- **Some physics controls remain narrower in the app than in the CLI/MCP:** wind direction is an azimuth slider (no vertical component or numeric vector), gust frequency is not in the UI, pressure piece selection is all or selected piece (not an arbitrary list), and frame exports use the frames captured by the app's simulation. Seam mismatch labels are hidden when the 2D canvas is narrower than 700 px; no multi-select, copy/paste, rulers, snapping, or dirty-state prompt.
+- **Implicit pressure is a CFL-capped velocity update**, not a closed-volume gas model. Direct pressure is still the default and can destabilise high pressure on light fabric.
+- **XPBD is an opt-in evaluation path** with one compliance mapping; PBD remains the default and is recommended. Regression hashes are deterministic on one machine/build, not a cross-architecture bit-equality guarantee. The fast/tight scene is a stress test, not continuous collision detection.
 - **Retopology is automatic pairing plus shelf-packed UVs**, not seam-aware unwrap or decimation; glTF has no materials/textures; colour is recorded in the pattern/report name, not painted on the mesh.
-- **Live window interaction was not manually tested** in the cloud VM because there is no display server, including the new Design assistant buttons. UI verification used the headless screenshot path with the real app code and tests.
-- Not yet a 60% clone of Marvelous Designer; solver hardening and editor depth are planned for v0.5.0.
+- **Live window interaction was not manually tested** in the cloud VM because there is no display server, including v0.5 pointer drag of tacks/pleats, modal clicks, and measurement/blend fields. UI verification used the headless screenshot path with the real app state and Rust tests of the drag/edit logic.
+- Not yet a 60% clone of Marvelous Designer; the 3D studio (material previews, selection overlays, orthographic toggle) is planned for v0.6.0.
 
 ## Quick start
 
@@ -110,7 +147,36 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v0.4.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.4.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, `examples/tshirt.muslin`, `examples/layered.muslin`, `examples/sketch-dress.svg`, `examples/sketch-dress.png`, and `examples/pleated-skirt.spec.json`.
+Release archives for v0.5.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.5.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+
+### Solver hardening and editor depth from the CLI (v0.5.0)
+
+```sh
+# Run the 8-scene regression pack twice per scene (deterministic hash + stability).
+./target/release/muslin regression --dir examples/regression --runs 2
+
+# Custom measurements, pose blend, implicit pressure, per-piece fabric, optional XPBD.
+./target/release/muslin simulate examples/tshirt.muslin --avatar --fabric organza \
+  --steps 40 --spacing 35 --iterations 8 --pressure 6000 --pressure-mode implicit \
+  --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 \
+  --pose-blend a-pose:t-pose:0.45 --summary measurements.json
+./target/release/muslin simulate examples/layered.muslin --avatar --steps 30 --spacing 40 \
+  --fabric wool --piece-fabric shirt_front=silk --piece-fabric shirt_back=silk \
+  --piece-fabric skirt_front=denim --piece-fabric skirt_back=denim --solver xpbd
+
+# Headless editor demos and multi-format export (no display server).
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 2d \
+  --ui-demo mismatch --steps 10 --screenshot seam-mismatch.png
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode studio \
+  --ui-demo measurements --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 \
+  --pose-blend a-pose:t-pose:0.45 --steps 20 --screenshot measurements.png
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 3d \
+  --ui-demo export-dialog --steps 20 --screenshot export-dialog.png
+./target/release/muslin-editor --pattern examples/tshirt.muslin --mode 2d --steps 8 \
+  --export-format glb --export-out editor.glb --screenshot export-state.png
+```
+
+Implicit pressure is a CFL-capped velocity update (not a closed-volume gas law); see [docs/DECISIONS.md](docs/DECISIONS.md#d-41-implicit-pressure-is-a-velocity-limited-cfl-cap-not-a-gas-law). PBD stays the default after the XPBD evaluation; raw per-scene timings are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ### Design from a prompt or sketch (v0.4.0)
 
@@ -202,40 +268,39 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools (20): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `export_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`.
+Tools (21): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `export_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
 ## Measured on this machine
 
-These are local numbers from small demos, not a benchmark or a cross-machine claim. Measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1. The v0.4.0 numbers use the **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`) and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed.
+These are local numbers from small runs, not a benchmark or a cross-machine claim. v0.5.0 numbers were measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **4 exposed vCPUs**, **7.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed.
 
-| Measurement (v0.4.0, release profile) | Result |
+| Measurement (v0.5.0, release profile) | Result |
 | --- | --- |
-| `design-to-mesh "pleated midi skirt in denim" --accept` (defaults: 3 runs, 7 files), 3 runs | 1484 / 1430 / 1488 ms |
-| `design-to-mesh --sketch examples/sketch-dress.png --accept` (defaults: 3 runs, 7 files), 3 runs | 414 / 431 / 414 ms |
-| `muslin-editor --screenshot ... --mode 2d --design-prompt ...` 1600 x 1000, 3 runs | 68 / 67 / 68 ms |
-| `render-3d` prompt skirt result 1200 x 1500 PNG on llvmpipe, 3 runs | 74 / 71 / 71 ms |
-| Prompt skirt fit loop (defaults) | iteration 0: 74.25; iteration 1: 74.32 (selected, ease 160 mm); iteration 2: 74.32 (rejected tie); `fit_ok` false (mean strain 2.14% > 2%) |
-| Prompt skirt result | 1188 particles, 2184 triangles, 2 pieces, 8 pleats, 2 sewing relations; penetration 0, collisions 0, coverage 100%, mean strain 2.14% / max 42.78%, stitch gap max 0.0 mm |
-| Sketch dress fit loop (defaults) | baseline 80.75 (selected, `fit_ok` true); retries length x1.02 score 79.99 and are rejected |
-| Sketch dress result | 342 particles, 566 triangles; mean strain 0.60% / max 20.52%, penetration 0, collisions 0, coverage 95.8% |
-| Determinism | 3 prompt runs byte-identical (`result.json` SHA-256 `948b9a36...f7bef03f`, `mesh.glb` `9dc87b06...1baf2ce`); 3 sketch runs byte-identical (`result.json` `22d35ad5...6e6ececa8`, `mesh.glb` `d00136c4...2c1886f`) |
-| Existing v0.3 scenes | still pass and are unchanged; see [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for v0.3.0 and older numbers |
+| `muslin regression --dir examples/regression --runs 2` (8 scenes x 2 runs, PBD default) | 2087.1 ms reported elapsed, 2091 ms wall; all 8 scenes deterministic and stable; no errors |
+| Same pack with XPBD in every scene (`--solver xpbd`) | 2295.5 ms reported elapsed, 2300 ms wall; all deterministic and stable; about 10% slower overall; higher mean stretch on 6 of 8 scenes |
+| PBD vs XPBD decision | Keep PBD as default; XPBD stays opt-in for evaluation (D-42) |
+| Organza T-shirt, 40 steps, 35 mm, 8 iterations, 6000 Pa, direct pressure | 127.9 ms solver time; final max speed 26,788 m/s; mean stretch 1071.7% (unstable stress run) |
+| Same with `--pressure-mode implicit` | 175.4 ms solver time; final max speed 5.065 m/s; mean stretch 7.875%; stays bounded (D-41) |
+| Regression hashes (PBD, 2 runs each, identical) | `tshirt_cotton` `376b9809fa963795`; `layered_wool_tpose` `ec42dcfd09ac9a2e`; `pleated_skirt_denim` `c1861c4645e1af7b`; `high_wind_silk` `b1af38f09170e0da`; `high_pressure_organza_implicit` `3493dfc297912c60`; `stretchy_knit_custom` `868a737a7c450e33`; `fast_tight_silk` `567b65a4150bf4cf`; `layered_piece_fabric` `6179f462cb030633` |
+| Editor headless glb export (8 steps) | wrote 134,232-byte GLB; frame export wrote `cloth_0000.obj` and `cloth_0001.obj` |
+| Showcase images | `seam-mismatch-hints.png` 444,370; `avatar-measurements-panel.png` 544,419; `export-dialog.png` 557,520; `tack-drag.png` 412,807; `pleat-drag.png` 415,452 bytes (release `muslin-editor`, llvmpipe) |
+| Existing v0.4.0 and v0.3.0 scenes | still pass; older numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
-The fit loop is a deterministic heuristic, not a tailoring standard; see [DECISIONS.md](docs/DECISIONS.md#d-39-fit-critique-and-retry-is-a-transparent-heuristic-over-solver-metrics-not-a-tailoring-standard). Full logs, output sizes, report timings, and older measurements are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+See [docs/DECISIONS.md](docs/DECISIONS.md) for D-41 to D-46 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for per-scene run times, commands, hashes, and caveats. No speedup over v0.4.0 is claimed because workloads differ, and windowed interaction is not measured.
 
 ## How it fits together
 
 ```text
-crates/muslin-core   pattern model, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/poses, fabrics, meshing, solver, OBJ/SVG/glTF/GLB/retopo/animation-cache export
+crates/muslin-core   pattern model, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D viewport renderer (avatar, cloth, floor, camera, PNG readback)
-crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas, 3D viewport, worker simulation, timeline, physics + design assistant inspector
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 20 tools, protocol tests
-crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, export, render, render-3d, pattern edits, batch, mcp
+crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints and drag handles, 3D viewport, worker simulation, timeline, physics/avatar/export + design assistant inspector
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 21 tools, protocol tests
+crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, export, render, render-3d, regression, pattern edits, batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
-examples/            ready-to-run pattern files (tshirt, layered, drape, panel), sample sketches (sketch-dress.svg/png), pleated-skirt.spec.json, batch script, MCP config, quickstart
-assets/showcase/     real app screenshots and wgpu viewport renders, including v0.4 design draft/render pairs
+examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
+assets/showcase/     real app screenshots and wgpu viewport renders, including v0.5 seam hints, measurements/pose blend, export dialog, tack/pleat drag
 scripts/             release packaging helpers
 ```
 
@@ -285,7 +350,7 @@ Dependencies are deliberately small: `serde`/`serde_json` for files, `spade` for
 }
 ```
 
-The snippet is abridged. The full schema, validation rules, mesh algorithm, solver equations, export formats, and v0.3.0/v0.4.0 additions are in [docs/SPEC.md](docs/SPEC.md).
+The snippet is abridged. The full schema, validation rules, mesh algorithm, solver equations, export formats, and v0.3.0/v0.4.0/v0.5.0 additions are in [docs/SPEC.md](docs/SPEC.md).
 
 ## Roadmap
 
@@ -293,15 +358,15 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v0.2.0**: desktop app, 2D pattern editor, 3D wgpu viewport, avatar mannequin and body collision, T-shirt example, sewing UI, timeline playback, headless 3D PNG rendering, real showcase images.
 - **Done, v0.3.0**: self-collision, cloth-to-cloth friction, layering, fabric presets, wind/gusts, pressure, tacks, pleats, solver-driven internal lines/darts, avatar S/M/L sizes and poses, glTF/GLB/OBJ frames/animation cache/retopo+UV export, CLI/MCP parity, layered showcase, headless UI for the new physics.
 - **Done, v0.4.0**: offline deterministic AI design workflow pulled forward from the old v0.7.0 slot — prompt/spec/sketch to validated pattern, automatic sewing proposal with mismatch report, editor Design assistant review panel, fit critique and ease/length retry loop with recorded iterations, one-command flow to retopo/UV and glTF/GLB/OBJ, 7 new MCP tools, `docs/AI.md`, sample sketch/spec, real showcase renders.
-- **Next, v0.5.0** (renumbered from old v0.4.0): solver hardening and editor depth — interactive seam-length mismatch hints, custom avatar measurements/poses, per-piece fabric overrides, drag-editing tacks/pleats, UI export for new formats, regression scene pack and XPBD comparison.
-- **v0.6.0** (was v0.5.0): material previews, selection overlays, orthographic toggle.
+- **Done, v0.5.0**: solver hardening and editor depth — live seam-length hints, custom measurements and pose blend, per-piece fabric overrides, drag-edited tacks/pleats, multi-format UI export, implicit pressure, regression scene pack with deterministic hashes, XPBD evaluation (PBD kept), wind/grid/collider fixes, headless flags and tests.
+- **Next, v0.6.0**: 3D studio — material previews, selection overlays, orthographic toggle.
 - **v0.7.0** (was v0.6.0): seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target.
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap).
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46.
 
 ## Decisions, brand, and status
 
-Cudic was offline during v0.1.0 through v0.4.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
+Cudic was offline during v0.1.0 through v0.5.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 - Design assistant, offline path, and limits: [docs/AI.md](docs/AI.md)

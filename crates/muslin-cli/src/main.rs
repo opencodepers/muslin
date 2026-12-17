@@ -59,7 +59,7 @@ fn run() -> Result<()> {
         Command::Simulate(args) => {
             let pattern = Pattern::load(&args.input)
                 .with_context(|| format!("loading pattern {}", args.input.display()))?;
-            let config = args.sim_config();
+            let config = args.sim_config().map_err(anyhow::Error::msg)?;
             config.validate()?;
             let outputs = ops::SimOutputs {
                 save_result: args.save_result.clone(),
@@ -622,6 +622,54 @@ fn run() -> Result<()> {
             writeln!(stdout, "Removed pleat '{}'", args.id)?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::Regression(args) => {
+            let report = muslin_core::run_regression_dir(&args.dir, args.runs)
+                .with_context(|| format!("running regression scenes in {}", args.dir.display()))?;
+            if let Some(path) = &args.out {
+                std::fs::write(path, report.to_json()?)
+                    .with_context(|| format!("writing regression report {}", path.display()))?;
+            }
+            if args.json {
+                writeln!(stdout, "{}", report.to_json()?)?;
+            } else {
+                writeln!(
+                    stdout,
+                    "Regression: {} scenes, {} run(s) each, {:.1} ms total",
+                    report.scenes.len(),
+                    report.runs_per_scene,
+                    report.total_elapsed_ms
+                )?;
+                for scene in &report.scenes {
+                    let mean_ms = if scene.run_ms.is_empty() {
+                        0.0
+                    } else {
+                        scene.run_ms.iter().sum::<f64>() / scene.run_ms.len() as f64
+                    };
+                    writeln!(
+                        stdout,
+                        "  {}: deterministic={} stable={} hash={} mean={:.1} ms particles={} max_speed={:.4} m/s",
+                        scene.name,
+                        scene.deterministic,
+                        scene.stable,
+                        scene.hash,
+                        mean_ms,
+                        scene.particle_count,
+                        scene.max_speed_m_s
+                    )?;
+                    if let Some(err) = &scene.error {
+                        writeln!(stdout, "    error: {err}")?;
+                    }
+                }
+                writeln!(
+                    stdout,
+                    "All deterministic: {} | All stable: {}",
+                    report.all_deterministic, report.all_stable
+                )?;
+            }
+            if !report.all_deterministic || !report.all_stable {
+                bail!("regression scenes were not all deterministic and stable");
             }
         }
         Command::Batch(args) => {

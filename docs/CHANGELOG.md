@@ -4,7 +4,47 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v0.4.0 (next planned slot is v0.5.0: solver hardening and editor depth).
+See [ROADMAP.md](ROADMAP.md) for planned work after v0.5.0 (next planned slot is v0.6.0: 3D studio).
+
+## [0.5.0] - 2026-12-17
+
+Solver hardening and editor depth release: live seam-length hints, custom measurements and pose blend, per-piece fabrics, drag-edited tacks and pleats, multi-format UI export, implicit pressure, an optional XPBD solver evaluated against PBD, and a deterministic regression scene pack.
+
+### Added
+
+- **Seam-length mismatch hints:** `muslin-core::sewing::seam_length_report(pattern, tolerance_percent)` returns each mapped pair's lengths and signed mismatch; the 2D editor draws live length/mismatch labels on the canvas (hidden when the canvas is narrower than 700 px), colours mismatched seams, lists pair lengths in the inspector, and warns on the sewing row when over 2%. `--ui-demo sewing|mismatch` renders the state headlessly; `mismatch` applies a real outline point edit via the edit API so the report shows a mismatch.
+- **Custom avatar measurements:** `AvatarMeasurements { height_cm, chest_cm, waist_cm, hip_cm }` with `for_size` defaults and validation; geometry derives height/chest/waist/hip scales and waist/hip collision ellipsoids inside the wrap radius. CLI `--height-cm --chest-cm --waist-cm --hip-cm`, MCP `avatar_measurements`, simulator scene config, and editor fields with a "Use size preset" reset.
+- **Pose blending:** `PoseBlend { from, to, t }` linearly blends arms, offset, and sitting state between any two of A-pose, T-pose, arms-down, sitting. CLI `--pose-blend FROM:TO:T`, MCP `pose_blend`, scene config, editor From/To/blend slider and readout.
+- **Per-piece fabric overrides:** `piece_fabrics: BTreeMap<String, FabricKind>` applies density/mass, stretch/shear/bend stiffness, friction, and drag per piece; unknown piece ids fail validation. CLI repeatable `--piece-fabric PIECE=FABRIC`, MCP `piece_fabrics`, scene config, editor rows.
+- **Multi-format editor export:** Export modal selects OBJ, retopo OBJ, glTF, GLB, frame sequences, or animation cache with a destination path, using the same core writers as CLI/MCP. Headless `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH`.
+- **Drag editing in 2D:** tack handles (anchor, point target, line endpoints) and pleat handles (start/end) draw on the canvas and drag with the pointer, updating the pattern through the normal edit/history path. Headless `--ui-demo tack-drag|pleat-drag`.
+- **Implicit pressure:** `PressureMode::{Direct, Implicit}`; implicit caps pressure-driven normal velocity change per substep with a CFL-style limit and stays stable on organza at 6000 Pa. Direct remains the default. CLI `--pressure-mode`, MCP `pressure_mode`, editor select, scene config.
+- **Optional XPBD solver:** `SolverKind::{Pbd, Xpbd}` with per-constraint compliance and Lagrange multipliers reset each substep. Evaluated on the 8-scene pack twice; both deterministic and stable, XPBD about 10% slower overall and higher mean stretch on 6 of 8 scenes, so PBD stays default. CLI `--solver`, MCP `solver`, editor select, scene config.
+- **Regression scene pack and runner:** `examples/regression/` with 8 `.scene.json` files (T-shirt cotton, layered wool T-pose, pleated skirt denim, high-wind silk, high-pressure organza implicit, stretchy knit custom pose, fast/tight silk, layered per-piece fabric). `muslin-core::regression` loads scenes (preset first then config overrides), runs each several times, computes an FNV-1a 64 hash over nanometre-quantised final positions and counts, checks stability bounds (finite, max abs coordinate <= 25 m, max speed <= 100 m/s, mean stretch < 0.5), and reports per-run timings. CLI `muslin regression --dir DIR --runs N [--json] [--out FILE]`; MCP `run_regression` (21 tools total).
+- **Editor headless flags:** `--height-cm --chest-cm --waist-cm --hip-cm`, `--pose-blend`, repeatable `--piece-fabric`, `--pressure-mode`, `--solver`, `--export-format --export-out`, `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag`. Screenshot rendering runs a warm-up egui pass so anchored modals and scroll-to-section requests settle in the captured frame.
+- **Solver hardening fixes:** wind drag is now a backward-Euler velocity update `v_new = (v + wind_drag * wind_velocity) / (1 + wind_drag)`, fixing high-wind runaway on silk; self-collision grid coordinates are clamped and neighbour indices saturate, fixing overflow at extreme coordinates; body collision ellipsoid radii are restored to smaller ratios inside the wrap radius, fixing the T-shirt initial-inside-body explosion.
+- **Examples and tests:** `examples/pleated-skirt.muslin` generated from the shipped spec; `examples/regression/` pack with README. Core tests for implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body check, seam report, regression determinism; CLI/MCP integration tests for measurements, pose blend, per-piece fabric, pressure mode, solver, and regression; app tests for export format parsing, tack/pleat handle drag edits, settings-to-config mapping, and all six exports.
+- **Showcase and docs:** real headless release-binary screenshots `assets/showcase/seam-mismatch-hints.png`, `avatar-measurements-panel.png`, `export-dialog.png`, `tack-drag.png`, `pleat-drag.png`; [docs/releases/v0.5.0.md](releases/v0.5.0.md); updated README, CLI, MCP, SPEC, ROADMAP, PERFORMANCE, DECISIONS (D-41..D-46), examples README.
+
+### Changed
+
+- Workspace and crate versions are 0.5.0; `Cargo.lock` updated; version pill and CLI/MCP versions are 0.5.0.
+- `SimConfig` adds `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver` (all defaulted); `SimulationSummary` reports `pressure_mode` and `solver`. Pattern and result schemas remain version 1 and older files still load.
+- CLI simulate gains custom measurements, pose blend, per-piece fabric, pressure mode, and solver flags; editor inspector gains seam pair lengths, custom measurement/pose blend controls, per-piece fabric rows, pressure mode/solver selects, and the multi-format Export modal.
+- Packaging scripts include `examples/pleated-skirt.muslin` and the regression scene pack; binary archives now ship the `examples/` folder contents.
+- Headless screenshot capture runs two egui passes (texture updates merged from both) so modals and scroll-to-section state are present in the saved frame.
+- PBD remains the default; no existing simulation defaults change.
+
+### Known limitations
+
+- Windowed pointer drag, modal clicks, and keyboard focus were not manually tested on a display in the cloud VM; verification used headless screenshots with real UI state and Rust tests of drag/edit logic.
+- Implicit pressure is a CFL-capped velocity update, not a closed-volume gas model; direct pressure is unchanged and still destabilises high pressure on light fabric.
+- XPBD is an evaluation option with one compliance mapping and is not recommended for general use.
+- Regression stability bounds are local sanity thresholds, and hashes are deterministic on one machine/build, not across CPU architectures bit-for-bit.
+- The fast/tight scene is a stress test, not continuous collision detection.
+- Seam mismatch labels are hidden below 700 px canvas width to avoid overlap; full 2D mode shows them.
+- Seam selection/editing still relies on seam line naming; wind in the app is azimuth-only; gust frequency is not in the UI; fabric presets remain tuned starting points; glTF has no materials/textures; macOS binaries are unsigned and unnotarised.
+
 
 ## [0.4.0] - 2026-12-17
 
@@ -170,7 +210,9 @@ First public release: a headless foundation. There is no GUI in this version.
 - Solver is PBD with distance constraints, not a validated engineering cloth model.
 - Cross-platform determinism is tested behaviorally, not as bit-identical floating-point output across CPU architectures.
 
-[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/opencodepers/muslin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/opencodepers/muslin/releases/tag/v0.5.0
+[0.4.0]: https://github.com/opencodepers/muslin/releases/tag/v0.4.0
 [0.3.0]: https://github.com/opencodepers/muslin/releases/tag/v0.3.0
 [0.2.0]: https://github.com/opencodepers/muslin/releases/tag/v0.2.0
 [0.1.0]: https://github.com/opencodepers/muslin/releases/tag/v0.1.0

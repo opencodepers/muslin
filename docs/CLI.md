@@ -1,4 +1,4 @@
-# Muslin CLI reference (v0.4.0)
+# Muslin CLI reference (v0.5.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -22,6 +22,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `sketch` | Trace an SVG or PNG sketch into a reviewed pattern draft (preview or `--accept`) |
 | `sewing-proposal` | Propose seams by labels/lengths with a mismatch report (preview or `--apply`) |
 | `design-to-mesh` | One-command flow: prompt/spec/sketch -> pattern -> sew -> fit loop -> retopo/UV -> exports |
+| `regression` | Run a directory of regression scenes several times and check deterministic hashes and stability |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
 | `export` | Write OBJ, retopologised OBJ, glTF, GLB, OBJ frames, or an animation cache from a saved result |
 | `render` | Write an SVG preview from a saved simulation result |
@@ -44,7 +45,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (20 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (21 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -56,17 +57,23 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
               [--width 1600] [--height 1000] [--yaw DEG --pitch DEG --distance M]
               [--pattern FILE] [--fabric NAME] [--wind-speed M/S] [--wind-gust M/S]
               [--wind-direction DEG] [--pressure PA] [--pressure-pieces a,b]
-              [--body-size s|m|l] [--body-pose a-pose|t-pose|arms-down|sitting]
+              [--pressure-mode direct|implicit] [--solver pbd|xpbd]
+              [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]
+              [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM]
+              [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]
+              [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH]
+              [--ui-demo sewing|measurements|export-dialog|tack-drag|pleat-drag]
               [--no-self-collision] [--layer-gap MM] [--steps N]
               [--design-prompt TEXT | --design-sketch FILE]
 ```
 
-- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes fabrics, wind, gust, wind azimuth, pressure (all pieces or selected piece only), layer gap, body size, body pose, piece layers, tacks, and pleats.
+- **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width) and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
 - **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--pattern` loads a specific pattern file.
-- **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
+- **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
+- **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, or sets an active tack/pleat drag handle.
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
 - The screenshot path runs the simulation synchronously before rendering the UI unless a design draft flag is used. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; a design draft screenshot takes about 70 ms. See [PERFORMANCE.md](PERFORMANCE.md).
-- **Not in the UI:** only triangle OBJ is exported from the app modal; glTF, GLB, retopo, frame exports, and the animation cache are CLI/MCP only. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Wind has no vertical component or numeric vector; gust frequency is fixed at the default; one fabric applies to all pieces; pressure supports all or selected piece only; avatar measurements are presets only.
+- **Not in the UI:** wind has no vertical component or numeric vector; gust frequency is fixed at the default; pressure piece selection supports all pieces or the selected piece only (not an arbitrary list); frame export uses the frames captured by the app's simulation. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Seam mismatch labels are hidden below 700 px canvas width. Live window pointer dragging is not covered by headless tests.
 
 ## `muslin new`
 
@@ -232,8 +239,16 @@ Runs the solver on the pattern and prints a summary. All outputs are optional. F
 | `--wind-gust-hz HZ` | 0.8 | Gust frequency; if 0 the gust is constant. |
 | `--pressure PA` | 0 | Pressure in pascals along cloth normals; positive inflates, negative deflates. On the avatar it pushes away from the torso axis; in flat layouts along +Y for positive pressure. |
 | `--pressure-pieces a,b` | all pieces | Comma-separated piece identifiers affected by pressure. |
+| `--pressure-mode direct\|implicit` | `direct` | Pressure integration mode. `implicit` applies a CFL-capped normal-velocity update for high pressure on light fabric; `direct` is the unchanged explicit mode. |
+| `--solver pbd\|xpbd` | `pbd` | Constraint solver variant. `xpbd` is an opt-in evaluation path; PBD remains recommended. |
 | `--body-size s\|m\|l` | `m` | Avatar body size preset. |
 | `--body-pose a-pose\|t-pose\|arms-down\|sitting` | `a-pose` | Avatar pose preset. |
+| `--height-cm CM` | from body size | Custom avatar height in centimetres, 120..=230. Other custom measurements fill from the body size preset when omitted. |
+| `--chest-cm CM` | from body size | Custom avatar chest circumference, 60..=170. |
+| `--waist-cm CM` | from body size | Custom avatar waist circumference, 45..=160. |
+| `--hip-cm CM` | from body size | Custom avatar hip circumference, 65..=180. |
+| `--pose-blend FROM:TO:T` | none | Blend two poses, for example `a-pose:t-pose:0.45`; overrides `--body-pose`. `T` is 0..=1. |
+| `--piece-fabric PIECE=FABRIC` | none | Per-piece fabric override, repeatable (for example `--piece-fabric shirt_front=silk`). Unknown piece ids are rejected. |
 | `--frames N` | 0 | Capture a frame every N steps (0 disables frame capture; 1 captures every step). Frame 0 is the initial state and the final step is always captured when N > 0. |
 | `--save-result PATH` | none | Write the full `SimulationResult` JSON, including captured frames and pattern positions. |
 | `--summary PATH` | none | Write the `SummaryReport` JSON: metrics, sewing stats, output paths, and timings. |
@@ -247,13 +262,13 @@ Runs the solver on the pattern and prints a summary. All outputs are optional. F
 
 `--save-result` is what `muslin export`, `muslin render`, and `muslin render-3d` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly. glTF/GLB output includes morph targets and a STEP weight animation when frames were captured; `--no-animation`, `--no-uvs`, and `--no-colors` are available on `export`.
 
-The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts (stretch, shear, bend, fold, stitch, tack), ground contact, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, physics line (fabric, self-collision, body size/pose, wind, pressure), measured local time, and output paths.
+The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts (stretch, shear, bend, fold, stitch, tack), ground contact, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, physics line (fabric, self-collision, body size/pose, custom measurements/pose blend when set, wind, pressure and mode, solver), measured local time, and output paths.
 
 The JSON summary report has this shape (fields abridged):
 
 ```json
 {
-  "muslin_version": "0.4.0",
+  "muslin_version": "0.5.0",
   "simulation": {
     "pattern_name": "Layered outfit",
     "particle_count": 1644,
@@ -263,6 +278,8 @@ The JSON summary report has this shape (fields abridged):
     "fold_constraint_count": 112,
     "shear_constraint_count": 1631,
     "pressure_pa": 25.0,
+    "pressure_mode": "direct",
+    "solver": "pbd",
     "wind_speed_m_s": 4.0,
     "body_size": "medium",
     "body_pose": "a_pose",
@@ -392,6 +409,23 @@ muslin add-tack layered.muslin --id extra-tack --piece skirt_front \
   --at=-240,300 --target-piece shirt_front --target-point=-240,300
 muslin remove-internal-line layered.muslin --piece shirt_front --line waist-dart
 ```
+
+## `muslin regression`
+
+```text
+muslin regression [--dir DIR] [--runs N] [--json] [--out FILE]
+```
+
+Runs every `*.scene.json` in `DIR` (default `examples/regression`) `N` times per scene (default 2). A scene file has `name`, optional `description`, `pattern` (relative to the scene file), and a partial `config` object; a `config.fabric` preset is applied first, then other fields override it. `body_size` uses `small`, `medium`, or `large`.
+
+Each scene reports whether all runs had the same deterministic hash (FNV-1a 64 over nanometre-quantised final positions and counts), whether every run was stable (finite positions, max absolute coordinate <= 25 m, final max speed <= 100 m/s, mean stretch error < 0.5), per-run wall times, hash, particle/triangle counts, and final bounds. The command exits nonzero if any scene is nondeterministic or unstable. `--json` prints the full report; `--out FILE` writes it to a file. The report shape is `RegressionReport { schema_version, muslin_version, runs_per_scene, all_deterministic, all_stable, total_elapsed_ms, scenes }`.
+
+```sh
+muslin regression --dir examples/regression --runs 2
+muslin regression --runs 2 --json --out regression.json
+```
+
+Instability fixes in v0.5.0: wind drag is now a backward-Euler update (stable at high wind on light fabric), self-collision grid coordinates clamp and saturate, and body collision ellipsoids stay inside the wrap radius. Results and timings are in [PERFORMANCE.md](PERFORMANCE.md); decisions are in [DECISIONS.md](DECISIONS.md) D-41 to D-43.
 
 ## `muslin mcp`
 
