@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Muslin social preview">
+  <title>Muslin - open-source 3D clothing design and cloth simulation</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#131A21"/>
+      <stop offset="0.55" stop-color="#0C1015"/>
+      <stop offset="1" stop-color="#07090C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="78%" cy="40%" r="52%">
+      <stop offset="0" stop-color="#D6A35C" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#D6A35C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D252E"/>
+      <stop offset="1" stop-color="#0B0E12"/>
+    </linearGradient>
+    <linearGradient id="cloth" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F1E9DA"/>
+      <stop offset="1" stop-color="#D8C3A5"/>
+    </linearGradient>
+    <clipPath id="card"><rect width="1280" height="640" rx="0"/></clipPath>
+    <clipPath id="art-clip"><rect x="720" y="0" width="560" height="640"/></clipPath>
+  </defs>
+  <g clip-path="url(#card)">
+    <rect width="1280" height="640" fill="url(#bg)"/>
+    <rect width="1280" height="640" fill="url(#glow)"/>
+
+    <!-- Drape line art on the right: a quiet nod to the solver output, not a screenshot. -->
+    <g clip-path="url(#art-clip)" fill="none" stroke-linecap="round">
+      <path d="M720 72 H1220 M720 132 H1220 M720 192 H1220 M720 252 H1220 M720 312 H1220 M720 372 H1220 M720 432 H1220 M720 492 H1220 M720 552 H1220" stroke="#24303B" stroke-width="1"/>
+      <path d="M742 0 L912 640 M832 0 L1002 640 M922 0 L1092 640 M1012 0 L1182 640 M1102 0 L1272 640" stroke="#1D2832" stroke-width="1"/>
+      <path d="M802 56 C802 250 862 462 1000 548 C1138 462 1198 250 1198 56" stroke="#D6A35C" stroke-width="12" stroke-opacity="0.82"/>
+      <path d="M858 56 C858 212 902 364 1000 430 C1098 364 1142 212 1142 56" stroke="#ECE7DF" stroke-width="9" stroke-opacity="0.72"/>
+      <path d="M912 56 C912 172 942 282 1000 326 C1058 282 1088 172 1088 56" stroke="#AABAC4" stroke-width="7" stroke-opacity="0.64"/>
+      <circle cx="802" cy="56" r="7" fill="#D6A35C"/>
+      <circle cx="1000" cy="548" r="6" fill="#D6A35C"/>
+      <circle cx="1198" cy="56" r="7" fill="#D6A35C"/>
+    </g>
+
+    <!-- Brand block -->
+    <g transform="translate(68 64) scale(0.5)">
+      <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#tile)" stroke="#2A333D" stroke-width="4"/>
+      <path d="M60 76 H196" fill="none" stroke="#D6A35C" stroke-width="7" stroke-linecap="round"/>
+      <circle cx="60" cy="76" r="6" fill="#D6A35C"/>
+      <circle cx="196" cy="76" r="6" fill="#D6A35C"/>
+      <path d="M73 82 C73 132 92 174 128 190 C164 174 183 132 183 82" fill="none" stroke="url(#cloth)" stroke-width="11" stroke-linecap="round"/>
+      <path d="M101 82 C101 117 112 145 128 157 C144 145 155 117 155 82" fill="none" stroke="#D6A35C" stroke-width="8" stroke-linecap="round"/>
+    </g>
+
+    <g font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif">
+      <text x="76" y="228" fill="#D6A35C" font-size="15" font-weight="600" letter-spacing="5.5">OPEN SOURCE / MIT</text>
+      <text x="70" y="348" fill="#ECE7DF" font-size="124" font-weight="600" letter-spacing="-5">muslin</text>
+      <text x="76" y="410" fill="#ECE7DF" font-size="30" font-weight="400">Open-source 3D clothing design</text>
+      <text x="76" y="448" fill="#ECE7DF" font-size="30" font-weight="400">and cloth simulation.</text>
+      <text x="76" y="512" fill="#9AA3AD" font-size="17" font-weight="400">Pattern drafting  /  Sewing  /  Draping  /  Export</text>
+      <line x1="76" y1="548" x2="620" y2="548" stroke="#2A333D" stroke-width="1.5"/>
+      <text x="76" y="584" fill="#D6A35C" font-size="16" font-weight="500" letter-spacing="1.2">v0.1.0 HEADLESS FOUNDATION</text>
+      <text x="620" y="584" fill="#7C8792" font-size="15" text-anchor="end">No GUI yet. Real code inside.</text>
+    </g>
+  </g>
+</svg>

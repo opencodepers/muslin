@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="200" viewBox="0 0 720 200" role="img" aria-label="Muslin wordmark">
+  <title>Muslin wordmark</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1A2129"/>
+      <stop offset="1" stop-color="#0B0E12"/>
+    </linearGradient>
+    <linearGradient id="cloth" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F1E9DA"/>
+      <stop offset="1" stop-color="#D8C3A5"/>
+    </linearGradient>
+  </defs>
+  <rect x="1.5" y="1.5" width="717" height="197" rx="36" fill="#0C1015" stroke="#222B34" stroke-width="3"/>
+  <g transform="translate(24 26) scale(0.578125)">
+    <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#tile)" stroke="#2A333D" stroke-width="4"/>
+    <path d="M60 76 H196" fill="none" stroke="#D6A35C" stroke-width="7" stroke-linecap="round"/>
+    <circle cx="60" cy="76" r="6" fill="#D6A35C"/>
+    <circle cx="196" cy="76" r="6" fill="#D6A35C"/>
+    <path d="M73 82 C73 132 92 174 128 190 C164 174 183 132 183 82" fill="none" stroke="url(#cloth)" stroke-width="11" stroke-linecap="round"/>
+    <path d="M101 82 C101 117 112 145 128 157 C144 145 155 117 155 82" fill="none" stroke="#D6A35C" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <text x="196" y="118" fill="#ECE7DF" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="92" font-weight="600" letter-spacing="-3">muslin</text>
+  <text x="202" y="154" fill="#9AA3AD" font-family="Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="500" letter-spacing="5.2">OPEN-SOURCE CLOTH STUDIO</text>
+</svg>
