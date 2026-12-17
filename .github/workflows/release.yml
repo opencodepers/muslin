@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag to attach assets to (for example v0.2.0)"
+        description: "Existing release tag to attach assets to (for example v0.3.0)"
         required: true
 
 permissions:
@@ -26,7 +26,7 @@ jobs:
           - os: ubuntu-24.04
             label: linux-x86_64
           - os: macos-15
-            label: macos
+            label: macos-arm64
           - os: windows-latest
             label: windows-x86_64
     steps:
@@ -91,9 +91,30 @@ jobs:
             dist/*.sha256
           if-no-files-found: error
 
+  source:
+    name: Source archive
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Build and attach source archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="muslin-${TAG}/" -o "dist/muslin-${TAG}-source.tar.gz" HEAD
+          cd dist
+          sha256sum "muslin-${TAG}-source.tar.gz" > "muslin-${TAG}-source.tar.gz.sha256"
+          cat "muslin-${TAG}-source.tar.gz.sha256"
+          gh release upload "$TAG" "muslin-${TAG}-source.tar.gz" "muslin-${TAG}-source.tar.gz.sha256" --clobber -R "$GITHUB_REPOSITORY"
+
   checksums:
     name: Combined SHA-256 checksums
-    needs: build
+    needs: [build, source]
     if: always()
     runs-on: ubuntu-latest
     steps:
