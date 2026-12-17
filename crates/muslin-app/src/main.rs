@@ -93,6 +93,10 @@ fn parse_args() -> Result<Args, String> {
                 )
             }
             "--pattern" => args.pattern = Some(PathBuf::from(next("--pattern")?)),
+            "--version" | "-V" => {
+                println!("muslin-editor {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
