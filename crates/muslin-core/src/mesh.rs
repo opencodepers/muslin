@@ -13,6 +13,7 @@ use crate::geom2d::{
 };
 use crate::math::Vec2;
 use crate::pattern::{BezierPath, Pattern, PatternPiece, PinTarget};
+use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;

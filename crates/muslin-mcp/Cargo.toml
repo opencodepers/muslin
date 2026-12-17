@@ -1,0 +1,16 @@
+[package]
+name = "muslin-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Model Context Protocol stdio server for Muslin."
+
+[lints]
+workspace = true
+
+[dependencies]
+muslin-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
