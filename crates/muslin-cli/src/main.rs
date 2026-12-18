@@ -692,6 +692,111 @@ fn run() -> Result<()> {
                 writeln!(stdout, "{line}")?;
             }
         }
+        Command::RemoveSewing(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_sewing(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Removed sewing '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::Validate(args) => {
+            let pattern = Pattern::load_lenient(&args.input)
+                .with_context(|| format!("reading pattern {}", args.input.display()))?;
+            let issues = muslin_core::validation_issues(&pattern);
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&issues)?)?;
+            } else if issues.is_empty() {
+                writeln!(stdout, "Valid pattern: {}", args.input.display())?;
+            } else {
+                writeln!(
+                    stdout,
+                    "{} validation issue(s) in {}:",
+                    issues.len(),
+                    args.input.display()
+                )?;
+                for issue in &issues {
+                    let piece = issue.piece_id.as_deref().unwrap_or("-");
+                    let segment = issue.segment_id.as_deref().unwrap_or("-");
+                    writeln!(
+                        stdout,
+                        "  piece={piece} segment={segment}: {}",
+                        issue.message
+                    )?;
+                }
+            }
+            if !issues.is_empty() {
+                bail!("pattern has {} validation issue(s)", issues.len());
+            }
+        }
+        Command::Library(args) => {
+            let default_dir = muslin_core::default_library_dir();
+            match args.command {
+                cli::LibraryCommand::List(list) => {
+                    let dir = list.dir.as_deref().unwrap_or(&default_dir);
+                    let entries = muslin_core::list_library(dir)?;
+                    if list.json {
+                        writeln!(stdout, "{}", serde_json::to_string_pretty(&entries)?)?;
+                    } else if entries.is_empty() {
+                        writeln!(stdout, "Library is empty: {}", dir.display())?;
+                    } else {
+                        writeln!(stdout, "{} pattern(s) in {}:", entries.len(), dir.display())?;
+                        for entry in &entries {
+                            writeln!(
+                                stdout,
+                                "  {}  \"{}\"  {} pieces  {} sewing  {} bytes",
+                                entry.file,
+                                entry.name,
+                                entry.piece_count,
+                                entry.sewing_count,
+                                entry.bytes
+                            )?;
+                        }
+                    }
+                }
+                cli::LibraryCommand::Save(save) => {
+                    let dir = save.dir.as_deref().unwrap_or(&default_dir);
+                    let pattern = Pattern::load(&save.input)
+                        .with_context(|| format!("loading pattern {}", save.input.display()))?;
+                    let entry = muslin_core::save_to_library(
+                        &pattern,
+                        dir,
+                        save.name.as_deref(),
+                        save.force,
+                    )?;
+                    writeln!(
+                        stdout,
+                        "Saved library pattern '{}' to {} ({} bytes)",
+                        entry.name, entry.path, entry.bytes
+                    )?;
+                }
+                cli::LibraryCommand::Open(open) => {
+                    let dir = open.dir.as_deref().unwrap_or(&default_dir);
+                    let pattern = muslin_core::load_from_library(dir, &open.name)?;
+                    if let Some(output) = &open.output {
+                        pattern.save(output)?;
+                        writeln!(
+                            stdout,
+                            "Opened library pattern '{}' and wrote {}",
+                            pattern.name,
+                            output.display()
+                        )?;
+                    } else {
+                        writeln!(stdout, "Opened library pattern '{}'", pattern.name)?;
+                    }
+                    let summary = pattern.summary()?;
+                    for line in ops::pattern_lines(&summary) {
+                        writeln!(stdout, "{line}")?;
+                    }
+                }
+                cli::LibraryCommand::Remove(remove) => {
+                    let dir = remove.dir.as_deref().unwrap_or(&default_dir);
+                    let path = muslin_core::remove_from_library(dir, &remove.name)?;
+                    writeln!(stdout, "Removed library pattern {}", path.display())?;
+                }
+            }
+        }
         Command::RemoveInternalLine(args) => {
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::remove_internal_line(pattern, &args.piece, &args.line)

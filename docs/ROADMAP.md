@@ -139,19 +139,21 @@ Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings
 - [x] Release v0.7.0: tag, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes/hashes, downloaded and verified with `sha256sum -c`, CI 3 OS green.
 - [x] Exit criteria: produce a game/DCC-usable mesh with UVs from a draped pattern and load it in a third-party tool. (Blender loaded GLB/OBJ; ASCII FBX is documented as unsupported by Blender.)
 
-## v1.0.0 - Target: solid 60% of Marvelous Designer's core loop
+## v1.0.0 - Target: solid 60% of Marvelous Designer's core loop (shipped 2026-12-18)
 
-"60%" will be judged against a written task matrix, not a feature count. The matrix must include, at minimum:
+"60%" is judged against the written task matrix in [MATRIX.md](MATRIX.md), not a feature count. Matrix result: 29 yes, 3 partial, 1 no (33 rows); the gap list names every partial and missing task with its closest workaround.
 
-- [ ] 2D pattern drafting: draw/edit pieces with Bezier curves, internal lines, darts, seam lines; save and reuse patterns.
-- [ ] Sewing: map seams, handle direction and length mismatch, tacks, pleats, sewing order.
-- [ ] Avatar: choose body measurements, pose, and fit garments on the body.
-- [ ] Cloth: believable stretch, bend, shear, friction, self-collision, layering, fabric presets, gravity/wind/pressure.
-- [ ] 3D studio: PBR viewport, materials, lighting, camera, timeline playback.
-- [ ] Output: retopology, UVs, OBJ/FBX/glTF export.
-- [ ] Automation: headless CLI and MCP coverage of the core loop.
-- [ ] Published gap list comparing the shipped workflow with Marvelous Designer at the same date; every unchecked gap named honestly.
-- [ ] A user who knows Marvelous Designer can complete the core pattern-to-garment loop in Muslin without editing JSON.
+- [x] 2D pattern drafting: draw/edit pieces with Bezier curves, internal lines, darts, seam lines; save and reuse patterns. (Darts are a straight internal line kind, marked partial in the matrix.)
+- [x] Sewing: map seams, handle direction and length mismatch, tacks, pleats, sewing order. (Sewing order is not implemented, marked no in the matrix with a workaround.)
+- [x] Avatar: choose body measurements, pose, and fit garments on the body. (Fit is measured and reported; automatic pattern resize is partial.)
+- [x] Cloth: believable stretch, bend, shear, friction, self-collision, layering, fabric presets, gravity/wind/pressure.
+- [x] 3D studio: PBR viewport, materials, lighting, camera, timeline playback.
+- [x] Output: retopology, UVs, OBJ/FBX/glTF export. (Retopology is quad pairing plus decimation/remesh, marked partial.)
+- [x] Automation: headless CLI and MCP coverage of the core loop. (MCP tool count 25.)
+- [x] Published gap list comparing the shipped workflow with Marvelous Designer at the same date; every unchecked gap named honestly.
+- [x] A user who knows Marvelous Designer can complete the core pattern-to-garment loop in Muslin without editing JSON. (Verified through CLI, batch, MCP, and the headless editor UI; live windowed interaction remains unverified in the cloud VM.)
+
+Closed in v1.0.0: piece deletion and validation errors highlighted in the UI with the offending piece/segment, dirty-state prompt, millimetre rulers and snapping on the pattern canvas, CLI `remove-sewing`/`remove-seam`/`remove-internal-line`/`remove-piece` and batch avatar/render3d parity, pattern library with save-as from the app, layer controls in the app, fit readout, FBX in the app export modal, and cubic handle dragging.
 
 ## Beyond 60% - Toward parity
 

@@ -475,3 +475,35 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 **Decision.** Make the calls locally and record them here (D-53 to D-57) instead of blocking. Keep all work offline and add no new services, network calls, or dependencies. Reuse the existing release workflow and packaging scripts: Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined `SHA256SUMS.txt`, notes with sizes and hashes, and post-publish download verification with `sha256sum -c`. Generate showcase images with the release binary and Blender 4.2.9 LTS on CPU, inspect them, and commit only the intended files. Never claim unmeasured speed or cross-machine performance.
 
 **Consequences.** These decisions are reviewable and reversible; Cudic can override any of them later. Open items (ASCII FBX rejected by Blender, no binary FBX/animation/textures, windowed editor interaction, hardware GPU performance) are listed in the release notes and [EXPORT.md](EXPORT.md).
+
+## D-58: Validation collects every issue and lenient load is editor-only
+
+**Context.** v1.0.0 requires validation errors highlighted in the UI with the offending piece and segment. `Pattern::validate` returned only the first error and rejected files with geometry issues, so the editor could not open a broken pattern to show what was wrong.
+
+**Decision.** Add `muslin-core::validation` with `ValidationIssue { message, piece_id, segment_id }` and `validation_issues(&Pattern)` that collects all issues. `Pattern::validate` returns the first issue as an error so existing callers and CLI/MCP validation keep the same behaviour. Add `Pattern::from_json_lenient` / `load_lenient` for the editor: structural JSON errors still fail, but geometry issues are kept so the editor can open the file, show the banner, and highlight the piece and segment. Opening a pattern with issues does not start a simulation.
+
+**Consequences.** CLI `validate` and MCP `validate_pattern` report every issue with piece and segment ids. The editor can open and repair a broken pattern. Lenient load is not used by `open` or simulation, so invalid patterns still fail there.
+
+## D-59: Pattern library is a flat folder with an environment override
+
+**Context.** v1.0.0 requires saving and reusing patterns from the app and CLI/MCP. A database or project format would add dependencies and migration work beyond the core loop.
+
+**Decision.** Add `muslin-core::library`: a flat folder of `<slug>.muslin` files, default `~/.muslin/patterns`, overridden by `MUSLIN_LIBRARY` or `--dir`. `list_library` skips unreadable files and returns name, file, path, piece count, sewing count, and bytes. `save_to_library` refuses to overwrite unless asked. `load_from_library` accepts display name, slug, or file name. Expose it through CLI `library`, MCP `pattern_library`, and the editor Pattern library and Save As modals.
+
+**Consequences.** Patterns are plain `.muslin` files that can be copied or versioned. There are no thumbnails, tags, folders, or block libraries; name collisions resolve by slug and require overwrite.
+
+## D-60: Editor core-loop UI choices and honest headless verification
+
+**Context.** The v1.0.0 checklist names piece deletion, validation highlighting, dirty-state prompt, mm rulers and snapping, and library/save-as in the app. The cloud VM has no display server, so live windowed interaction cannot be tested.
+
+**Decision.** Implement the UI in `muslin-app` with the existing Meridian look and Lucide icons only: validation banner with clickable issues and red piece/segment highlight (ring and alert icon for zero-length segments), dirty tracking with a Save/Discard/Cancel modal on New/Open/close, top/left mm rulers, 5 mm snap toggle (`N`) for point/handle/internal-line/tack/pleat drags, pattern library and Save As modals, piece rename/delete/layer controls, segment Line/Cubic toggle, cubic handle dragging, internal line delete, remove sewing, fit readout, FBX in the export modal, and `--ui-demo validation|library|save-as|dirty` states. Verify with Rust tests and headless screenshots on llvmpipe; mark windowed interaction unverified in the matrix, docs, and release notes.
+
+**Consequences.** The UI logic and rendered states are checked, but a human has not clicked through a live window in this environment. The matrix and release notes say so.
+
+## D-61: Core loop is verified through CLI, batch, MCP, and headless editor; matrix statuses are conservative
+
+**Context.** v1.0.0 asks for an end-to-end core-loop test or script, a task matrix filled from what the code does, and an honest gap list. There is pressure to overstate "60%".
+
+**Decision.** Add `crates/muslin-cli/tests/cli.rs::v10_core_loop_without_json_edits_works` covering CLI, batch, and MCP stdio; `scripts/core-loop.sh` with recorded output in `docs/CORE_LOOP.md`; and `docs/MATRIX.md` with 33 rows (29 yes, 3 partial, 1 no). Mark darts, fit, and retopology partial and sewing order no, with workarounds. Keep windowed interaction, hardware GPU performance, binary FBX, textures, manual UV editing, trim/hardware, and animation editing listed as caveats or gaps. Add no new services, network calls, or dependencies.
+
+**Consequences.** The matrix is a point-in-time judgement against Marvelous Designer's core loop, not a measured percentage. The gap list is the honest boundary of v1.0.0.

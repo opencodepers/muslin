@@ -4,7 +4,37 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v0.7.0 (next milestone is v1.0.0: the core-loop task matrix).
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.0.0.
+
+## [1.0.0] - 2026-12-18
+
+Core-loop release: the written task matrix and gap list, validation with offending piece/segment highlighting, dirty-state prompt, mm rulers and snapping, pattern library with save-as, layer controls, fit readout, CLI/batch/MCP parity for the full edit loop, and an end-to-end core-loop test and script.
+
+### Added
+
+- **Task matrix and gap list:** [MATRIX.md](MATRIX.md) with 33 rows (29 yes, 3 partial, 1 no), UI/CLI/MCP paths, evidence, Marvelous Designer comparison notes, and a plain gap list with workarounds.
+- **Validation (`muslin-core::validation`):** `ValidationIssue { message, piece_id, segment_id }` and `validation_issues(&Pattern)` collect every issue instead of stopping at the first. `Pattern::validate` delegates to the first issue. `Pattern::from_json_lenient` / `load_lenient` load a pattern with geometry issues so the editor can show them.
+- **Pattern library (`muslin-core::library`):** flat user library (default `~/.muslin/patterns`, override with `MUSLIN_LIBRARY`), `list_library`, `save_to_library`, `load_from_library`, `remove_from_library`, slugified file names, `LibraryEntry` metadata.
+- **Sewing removal (`muslin-core::edit::remove_sewing`).**
+- **CLI:** `validate [--json]`; `remove-sewing`; `library list|save|open|remove [--dir] [--json] [--force]`. Batch gains `validate`, `library`, and every pattern edit command (`add_piece`, `rename_piece`, `remove_piece`, `set_point`, `add_point`, `remove_point`, `set_segment`, `add_seam`, `remove_seam`, `add_internal_line`, `remove_internal_line`, `add_sewing`, `remove_sewing`, `set_layer`, `add_tack`, `remove_tack`, `add_pleat`, `remove_pleat`). Batch `simulate` gains `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`; batch `render3d` gains `no_avatar`/`no_floor` aliases.
+- **MCP:** new tools `remove_sewing`, `validate_pattern`, `pattern_library` (actions `list`, `save`, `open`, `remove`), 25 tools total. `run_simulation` returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` alongside `summary`.
+- **Editor:** dirty tracking with an unsaved-changes prompt (Save / Discard changes / Cancel) on New, Open, and window close; validation banner with clickable issues, red piece outline, red segment highlight (ring and alert icon for zero-length segments); millimetre rulers on the top and left of the 2D canvas; snap toggle (5 mm grid, `N` key) for point drags, cubic handles, internal line drags, and tack/pleat handles; pattern library modal and Save As modal with "Save to library"; piece delete button and Delete key; piece rename; layer −/+ controls; segment Line/Cubic toggle; cubic c1/c2 handle dragging; internal line list with delete; remove sewing button; fit readout (fit score, fit ok, body penetration, silhouette coverage); FBX in the export modal; version pill from the crate version; new `--ui-demo` states `validation`, `library`, `save-as`, `dirty`.
+- **Icons:** Lucide `library`, `magnet`, `triangle-alert`, `sparkles`.
+- **Tests and script:** `crates/muslin-cli/tests/cli.rs::v10_core_loop_without_json_edits_works` (CLI, batch, and MCP stdio core loop), `crates/muslin-mcp/tests/protocol.rs::v10_validate_library_and_remove_sewing_tools_work`, core tests for validation and library, and `scripts/core-loop.sh` with recorded output in [CORE_LOOP.md](CORE_LOOP.md).
+- **Docs:** [MATRIX.md](MATRIX.md), [CORE_LOOP.md](CORE_LOOP.md), updated README, SPEC section 17, CLI, MCP, ROADMAP, PERFORMANCE, DECISIONS D-58 to D-61, and [releases/v1.0.0.md](releases/v1.0.0.md).
+- **Showcase:** `assets/showcase/v10-core-loop-2d.png`, `v10-validation.png`, `v10-library.png`.
+
+### Changed
+
+- Workspace and crate versions are `1.0.0`. Pattern schema remains `1`; result schema remains `1`; v0.1-v0.7 patterns and results still load.
+- Opening a pattern with validation issues in the editor shows the issues instead of starting a failing simulation.
+- `muslin-editor --help` lists the new `--ui-demo` states and `MUSLIN_LIBRARY`.
+
+### Known limitations
+
+- Windowed interaction (live dragging, keyboard shortcuts, modal clicks) remains unverified in the cloud VM; verification used headless screenshots and Rust tests.
+- Darts are straight internal lines (partial); fit is measured but not auto-resized in the editor (partial); retopology is quad pairing plus decimation/remesh, not a true quad remesher (partial); sewing order is not implemented (no).
+- ASCII FBX only; no image textures; no manual UV editor; no trim/hardware; no animation editor. See [MATRIX.md](MATRIX.md) for the full gap list.
 
 ## [0.7.0] - 2026-12-17
 

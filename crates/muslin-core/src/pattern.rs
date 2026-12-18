@@ -415,6 +415,18 @@ impl Pattern {
         Ok(pattern)
     }
 
+    /// Parse a pattern from JSON text without validating it. Use
+    /// [`crate::validation::validation_issues`] to inspect the problems.
+    pub fn from_json_lenient(text: &str) -> Result<Self> {
+        Ok(serde_json::from_str(text)?)
+    }
+
+    /// Read and parse a pattern file without validating it.
+    pub fn load_lenient(path: &Path) -> Result<Self> {
+        let text = fs::read_to_string(path)?;
+        Self::from_json_lenient(&text)
+    }
+
     /// Serialise the pattern as pretty JSON with a trailing newline. This does not validate.
     pub fn to_json(&self) -> Result<String> {
         let mut text = serde_json::to_string_pretty(self)?;
@@ -470,216 +482,13 @@ impl Pattern {
 
     /// Validate the full pattern: identifiers, paths, seam chains, sewing references, and pins.
     pub fn validate(&self) -> Result<()> {
-        if self.schema_version != SCHEMA_VERSION {
-            return Err(MuslinError::InvalidPattern(format!(
-                "unsupported schema_version {} (expected {})",
-                self.schema_version, SCHEMA_VERSION
-            )));
+        match crate::validation::validation_issues(self)
+            .into_iter()
+            .next()
+        {
+            Some(issue) => Err(MuslinError::InvalidPattern(issue.message)),
+            None => Ok(()),
         }
-        if self.units != UNITS_MM {
-            return Err(MuslinError::InvalidPattern(format!(
-                "unsupported units '{}' (expected '{}')",
-                self.units, UNITS_MM
-            )));
-        }
-        if self.name.trim().is_empty() {
-            return Err(MuslinError::InvalidPattern(
-                "pattern name must not be empty".to_owned(),
-            ));
-        }
-        if self.pieces.is_empty() {
-            return Err(MuslinError::InvalidPattern(
-                "pattern must contain at least one piece".to_owned(),
-            ));
-        }
-
-        let mut piece_ids = BTreeSet::new();
-        for piece in &self.pieces {
-            if !piece_ids.insert(piece.id.as_str()) {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "duplicate piece id '{}'",
-                    piece.id
-                )));
-            }
-            piece.validate()?;
-        }
-
-        let mut sewing_ids = BTreeSet::new();
-        for sewing in &self.sewing {
-            if sewing.id.trim().is_empty() {
-                return Err(MuslinError::InvalidPattern(
-                    "sewing relation id must not be empty".to_owned(),
-                ));
-            }
-            if !sewing_ids.insert(sewing.id.as_str()) {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "duplicate sewing relation id '{}'",
-                    sewing.id
-                )));
-            }
-            for (label, seam_ref) in [("a", &sewing.a), ("b", &sewing.b)] {
-                let piece = self.piece(&seam_ref.piece).ok_or_else(|| {
-                    MuslinError::InvalidPattern(format!(
-                        "sewing '{}' references unknown piece '{}' in seam {}",
-                        sewing.id, seam_ref.piece, label
-                    ))
-                })?;
-                if piece.seam(&seam_ref.seam).is_none() {
-                    return Err(MuslinError::InvalidPattern(format!(
-                        "sewing '{}' references unknown seam '{}' on piece '{}'",
-                        sewing.id, seam_ref.seam, seam_ref.piece
-                    )));
-                }
-            }
-        }
-
-        let mut pin_ids = BTreeSet::new();
-        for pin in &self.pins {
-            if pin.id.trim().is_empty() {
-                return Err(MuslinError::InvalidPattern(
-                    "pin group id must not be empty".to_owned(),
-                ));
-            }
-            if !pin_ids.insert(pin.id.as_str()) {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "duplicate pin group id '{}'",
-                    pin.id
-                )));
-            }
-            let piece = self.piece(&pin.piece).ok_or_else(|| {
-                MuslinError::InvalidPattern(format!(
-                    "pin '{}' references unknown piece '{}'",
-                    pin.id, pin.piece
-                ))
-            })?;
-            match &pin.target {
-                PinTarget::Seam { seam } => {
-                    if piece.seam(seam).is_none() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "pin '{}' references unknown seam '{}' on piece '{}'",
-                            pin.id, seam, pin.piece
-                        )));
-                    }
-                }
-                PinTarget::Point { at } => {
-                    if !at.is_finite() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "pin '{}' has a non-finite point",
-                            pin.id
-                        )));
-                    }
-                }
-            }
-        }
-
-        let mut tack_ids = BTreeSet::new();
-        for tack in &self.tacks {
-            if tack.id.trim().is_empty() {
-                return Err(MuslinError::InvalidPattern(
-                    "tack id must not be empty".to_owned(),
-                ));
-            }
-            if !tack_ids.insert(tack.id.as_str()) {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "duplicate tack id '{}'",
-                    tack.id
-                )));
-            }
-            if self.piece(&tack.piece_a).is_none() {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "tack '{}' references unknown piece '{}'",
-                    tack.id, tack.piece_a
-                )));
-            }
-            if !tack.at_a.is_finite() {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "tack '{}' has a non-finite point on piece '{}'",
-                    tack.id, tack.piece_a
-                )));
-            }
-            match &tack.target {
-                TackTarget::Point { piece, at } => {
-                    if self.piece(piece).is_none() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "tack '{}' references unknown target piece '{}'",
-                            tack.id, piece
-                        )));
-                    }
-                    if !at.is_finite() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "tack '{}' has a non-finite target point",
-                            tack.id
-                        )));
-                    }
-                }
-                TackTarget::Line { piece, start, end } => {
-                    if self.piece(piece).is_none() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "tack '{}' references unknown target piece '{}'",
-                            tack.id, piece
-                        )));
-                    }
-                    if !start.is_finite() || !end.is_finite() {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "tack '{}' has a non-finite target line",
-                            tack.id
-                        )));
-                    }
-                    if start.distance(*end) <= 1e-6 {
-                        return Err(MuslinError::InvalidPattern(format!(
-                            "tack '{}' target line has zero length",
-                            tack.id
-                        )));
-                    }
-                }
-            }
-        }
-
-        let mut pleat_ids = BTreeSet::new();
-        for pleat in &self.pleats {
-            if pleat.id.trim().is_empty() {
-                return Err(MuslinError::InvalidPattern(
-                    "pleat id must not be empty".to_owned(),
-                ));
-            }
-            if !pleat_ids.insert(pleat.id.as_str()) {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "duplicate pleat id '{}'",
-                    pleat.id
-                )));
-            }
-            if self.piece(&pleat.piece).is_none() {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "pleat '{}' references unknown piece '{}'",
-                    pleat.id, pleat.piece
-                )));
-            }
-            if !pleat.start.is_finite() || !pleat.end.is_finite() {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "pleat '{}' has a non-finite line",
-                    pleat.id
-                )));
-            }
-            if pleat.start.distance(pleat.end) <= 1e-6 {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "pleat '{}' has a zero-length line",
-                    pleat.id
-                )));
-            }
-            if !pleat.width_mm.is_finite() || pleat.width_mm <= 0.0 || pleat.width_mm > 500.0 {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "pleat '{}' width_mm must be finite and in (0, 500]",
-                    pleat.id
-                )));
-            }
-            if !pleat.depth_mm.is_finite() || pleat.depth_mm <= 0.0 || pleat.depth_mm > 200.0 {
-                return Err(MuslinError::InvalidPattern(format!(
-                    "pleat '{}' depth_mm must be finite and in (0, 200]",
-                    pleat.id
-                )));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -689,7 +498,7 @@ impl PatternPiece {
         self.seam_lines.iter().find(|s| s.id == id)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.id.trim().is_empty() {
             return Err(MuslinError::InvalidPattern(
                 "piece id must not be empty".to_owned(),

@@ -25,6 +25,8 @@ const ICON_FILES: &[(&str, &str)] = &[
     ("hand", include_str!("../assets/icons/hand.svg")),
     ("info", include_str!("../assets/icons/info.svg")),
     ("layers", include_str!("../assets/icons/layers.svg")),
+    ("library", include_str!("../assets/icons/library.svg")),
+    ("magnet", include_str!("../assets/icons/magnet.svg")),
     ("maximize-2", include_str!("../assets/icons/maximize-2.svg")),
     ("minus", include_str!("../assets/icons/minus.svg")),
     (
@@ -48,7 +50,12 @@ const ICON_FILES: &[(&str, &str)] = &[
         "skip-forward",
         include_str!("../assets/icons/skip-forward.svg"),
     ),
+    ("sparkles", include_str!("../assets/icons/sparkles.svg")),
     ("spline", include_str!("../assets/icons/spline.svg")),
+    (
+        "triangle-alert",
+        include_str!("../assets/icons/triangle-alert.svg"),
+    ),
     ("trash-2", include_str!("../assets/icons/trash-2.svg")),
     ("undo-2", include_str!("../assets/icons/undo-2.svg")),
     ("x", include_str!("../assets/icons/x.svg")),

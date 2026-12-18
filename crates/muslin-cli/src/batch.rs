@@ -8,8 +8,13 @@ use crate::ops::{self, ExportRequest, SimOutputs};
 use anyhow::{anyhow, bail, Context, Result};
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    BodyPose, BodySize, FabricKind, GltfOptions, MeshProcessOptions, ObjOptions, Pattern,
-    RemeshMode, SimConfig, SimulationResult, TemplateKind, UvMethod,
+    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
+    rename_piece, set_outline_point, set_piece_layer, set_segment_kind, AvatarMeasurements,
+    BodyPose, BodySize, FabricKind, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
+    Pattern, Pleat, PointField, PoseBlend, PressureMode, RemeshMode, SeamRef, SegmentKind,
+    SewingRelation, SimConfig, SimulationResult, SolverKind, Tack, TackTarget, TemplateKind,
+    UvMethod, Vec2,
 };
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -143,6 +148,58 @@ fn parse_bool(key: &str, value: &str) -> Result<bool> {
     }
 }
 
+fn need<'a>(options: &'a BTreeMap<String, String>, key: &str) -> Result<&'a str> {
+    options
+        .get(key)
+        .map(String::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| anyhow!("missing required option '{key}'"))
+}
+
+fn parse_point(key: &str, value: &str) -> Result<Vec2> {
+    let parts: Vec<&str> = value.split(',').collect();
+    if parts.len() != 2 {
+        bail!("invalid value '{value}' for '{key}' (expected x,y)");
+    }
+    Ok(Vec2::new(
+        parse_value(&format!("{key}.x"), parts[0])?,
+        parse_value(&format!("{key}.y"), parts[1])?,
+    ))
+}
+
+fn parse_pose_blend(value: &str) -> Result<PoseBlend> {
+    let parts: Vec<&str> = value.split(':').collect();
+    if parts.len() != 3 {
+        bail!("invalid value '{value}' for 'pose_blend' (expected FROM:TO:T)");
+    }
+    let blend = PoseBlend {
+        from: parts[0]
+            .parse::<BodyPose>()
+            .map_err(|err| anyhow!(err.to_string()))?,
+        to: parts[1]
+            .parse::<BodyPose>()
+            .map_err(|err| anyhow!(err.to_string()))?,
+        t: parse_value("pose_blend.t", parts[2])?,
+    };
+    blend.validate()?;
+    Ok(blend)
+}
+
+fn parse_piece_fabrics(value: &str) -> Result<BTreeMap<String, FabricKind>> {
+    let mut map = BTreeMap::new();
+    for item in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let (piece, fabric) = item.split_once('=').ok_or_else(|| {
+            anyhow!("invalid piece_fabrics entry '{item}' (expected piece=fabric)")
+        })?;
+        let kind = fabric
+            .trim()
+            .parse::<FabricKind>()
+            .map_err(|err| anyhow!(err.to_string()))?;
+        map.insert(piece.trim().to_owned(), kind);
+    }
+    Ok(map)
+}
+
 fn ensure_allowed(options: &BTreeMap<String, String>, allowed: &[&str]) -> Result<()> {
     for key in options.keys() {
         if !allowed.contains(&key.as_str()) {
@@ -202,6 +259,30 @@ impl BatchState {
             "render" => self.render(&positional, &options),
             "render3d" => self.render3d(&positional, &options),
             "status" => self.status(&positional, &options),
+            "validate" => self.validate(&positional, &options),
+            "library" => self.library(&positional, &options),
+            "add_piece" | "add-piece" => self.add_piece(&positional, &options),
+            "rename_piece" | "rename-piece" => self.rename_piece(&positional, &options),
+            "remove_piece" | "remove-piece" => self.remove_piece(&positional, &options),
+            "set_point" | "set-point" => self.set_point(&positional, &options),
+            "add_point" | "add-point" => self.add_point(&positional, &options),
+            "remove_point" | "remove-point" => self.remove_point(&positional, &options),
+            "set_segment" | "set-segment" => self.set_segment(&positional, &options),
+            "add_seam" | "add-seam" => self.add_seam(&positional, &options),
+            "remove_seam" | "remove-seam" => self.remove_seam(&positional, &options),
+            "add_internal_line" | "add-internal-line" => {
+                self.add_internal_line(&positional, &options)
+            }
+            "remove_internal_line" | "remove-internal-line" => {
+                self.remove_internal_line(&positional, &options)
+            }
+            "add_sewing" | "add-sewing" => self.add_sewing(&positional, &options),
+            "remove_sewing" | "remove-sewing" => self.remove_sewing(&positional, &options),
+            "set_layer" | "set-layer" => self.set_layer(&positional, &options),
+            "add_tack" | "add-tack" => self.add_tack(&positional, &options),
+            "remove_tack" | "remove-tack" => self.remove_tack(&positional, &options),
+            "add_pleat" | "add-pleat" => self.add_pleat(&positional, &options),
+            "remove_pleat" | "remove-pleat" => self.remove_pleat(&positional, &options),
             other => bail!("unknown command '{other}'"),
         }
     }
@@ -329,6 +410,14 @@ impl BatchState {
                 "pressure_pieces",
                 "body_size",
                 "body_pose",
+                "height_cm",
+                "chest_cm",
+                "waist_cm",
+                "hip_cm",
+                "pose_blend",
+                "piece_fabrics",
+                "pressure_mode",
+                "solver",
                 "frames",
                 "save_result",
                 "summary",
@@ -438,6 +527,54 @@ impl BatchState {
             config.body_pose = value
                 .parse::<BodyPose>()
                 .map_err(|err| anyhow!(err.to_string()))?;
+        }
+        if ["height_cm", "chest_cm", "waist_cm", "hip_cm"]
+            .iter()
+            .any(|key| options.contains_key(*key))
+        {
+            let base = AvatarMeasurements::for_size(config.body_size);
+            let custom = AvatarMeasurements {
+                height_cm: match options.get("height_cm") {
+                    Some(value) => parse_value("height_cm", value)?,
+                    None => base.height_cm,
+                },
+                chest_cm: match options.get("chest_cm") {
+                    Some(value) => parse_value("chest_cm", value)?,
+                    None => base.chest_cm,
+                },
+                waist_cm: match options.get("waist_cm") {
+                    Some(value) => parse_value("waist_cm", value)?,
+                    None => base.waist_cm,
+                },
+                hip_cm: match options.get("hip_cm") {
+                    Some(value) => parse_value("hip_cm", value)?,
+                    None => base.hip_cm,
+                },
+            };
+            custom.validate()?;
+            config.avatar_measurements = Some(custom);
+        }
+        if let Some(value) = options.get("pose_blend") {
+            config.pose_blend = Some(parse_pose_blend(value)?);
+        }
+        if let Some(value) = options.get("piece_fabrics") {
+            config.piece_fabrics = parse_piece_fabrics(value)?;
+        }
+        if let Some(value) = options.get("pressure_mode") {
+            config.pressure_mode = match value.to_ascii_lowercase().as_str() {
+                "direct" | "explicit" => PressureMode::Direct,
+                "implicit" | "cfl" => PressureMode::Implicit,
+                other => bail!(
+                    "invalid value '{other}' for 'pressure_mode' (expected direct or implicit)"
+                ),
+            };
+        }
+        if let Some(value) = options.get("solver") {
+            config.solver = match value.to_ascii_lowercase().as_str() {
+                "pbd" => SolverKind::Pbd,
+                "xpbd" => SolverKind::Xpbd,
+                other => bail!("invalid value '{other}' for 'solver' (expected pbd or xpbd)"),
+            };
         }
         let frame_stride = match options.get("frames") {
             Some(value) => parse_value("frames", value)?,
@@ -613,6 +750,8 @@ impl BatchState {
                 "fov",
                 "avatar",
                 "floor",
+                "no_avatar",
+                "no_floor",
                 "camera_preset",
                 "ortho",
                 "fit",
@@ -660,14 +799,24 @@ impl BatchState {
             Some(value) => parse_value("fov", value)?,
             None => 30.0,
         };
-        let show_avatar = match options.get("avatar") {
+        let mut show_avatar = match options.get("avatar") {
             Some(value) => parse_bool("avatar", value)?,
             None => true,
         };
-        let show_floor = match options.get("floor") {
+        if let Some(value) = options.get("no_avatar") {
+            if parse_bool("no_avatar", value)? {
+                show_avatar = false;
+            }
+        }
+        let mut show_floor = match options.get("floor") {
             Some(value) => parse_bool("floor", value)?,
             None => true,
         };
+        if let Some(value) = options.get("no_floor") {
+            if parse_bool("no_floor", value)? {
+                show_floor = false;
+            }
+        }
         let mut camera = muslin_render::Camera {
             yaw_deg: yaw,
             pitch_deg: pitch,
@@ -816,6 +965,552 @@ impl BatchState {
             outcome.height,
             outcome.bytes
         )])
+    }
+
+    fn edit_current<F>(&mut self, edit: F) -> Result<()>
+    where
+        F: FnOnce(&mut Pattern) -> muslin_core::Result<()>,
+    {
+        let pattern = self
+            .pattern
+            .as_mut()
+            .ok_or_else(|| anyhow!("no pattern is loaded; run new or open first"))?;
+        edit(pattern).map_err(|err| anyhow!(err.to_string()))?;
+        self.last_result = None;
+        Ok(())
+    }
+
+    fn validate(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &[])?;
+        if !positional.is_empty() {
+            bail!("usage: validate");
+        }
+        let pattern = self
+            .pattern
+            .as_ref()
+            .ok_or_else(|| anyhow!("no pattern is loaded; run new or open first"))?;
+        let issues = muslin_core::validation_issues(pattern);
+        if issues.is_empty() {
+            return Ok(vec!["Pattern is valid".to_owned()]);
+        }
+        let lines: Vec<String> = issues
+            .iter()
+            .map(|issue| {
+                format!(
+                    "piece={} segment={}: {}",
+                    issue.piece_id.as_deref().unwrap_or("-"),
+                    issue.segment_id.as_deref().unwrap_or("-"),
+                    issue.message
+                )
+            })
+            .collect();
+        bail!("{} validation issue(s): {}", issues.len(), lines.join("; "))
+    }
+
+    fn library(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["action", "name", "path", "dir", "force"])?;
+        if !positional.is_empty() {
+            bail!("library takes key=value options only");
+        }
+        let default_dir = muslin_core::default_library_dir();
+        let dir = options.get("dir").map(PathBuf::from).unwrap_or(default_dir);
+        let action = options
+            .get("action")
+            .map(String::as_str)
+            .unwrap_or("list")
+            .to_ascii_lowercase();
+        match action.as_str() {
+            "list" => {
+                let entries = muslin_core::list_library(&dir)?;
+                if entries.is_empty() {
+                    return Ok(vec![format!("Library is empty: {}", dir.display())]);
+                }
+                let mut lines = vec![format!(
+                    "{} pattern(s) in {}:",
+                    entries.len(),
+                    dir.display()
+                )];
+                for entry in entries {
+                    lines.push(format!(
+                        "{}  \"{}\"  {} pieces  {} sewing  {} bytes",
+                        entry.file, entry.name, entry.piece_count, entry.sewing_count, entry.bytes
+                    ));
+                }
+                Ok(lines)
+            }
+            "save" => {
+                let path = options
+                    .get("path")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.source.clone().unwrap_or_default());
+                let pattern = if path.as_os_str().is_empty() {
+                    self.pattern
+                        .clone()
+                        .ok_or_else(|| anyhow!("no pattern is loaded; run new or open first"))?
+                } else {
+                    Pattern::load(&path)
+                        .with_context(|| format!("loading pattern {}", path.display()))?
+                };
+                let force = match options.get("force") {
+                    Some(value) => parse_bool("force", value)?,
+                    None => false,
+                };
+                let entry = muslin_core::save_to_library(
+                    &pattern,
+                    &dir,
+                    options.get("name").map(String::as_str),
+                    force,
+                )?;
+                Ok(vec![format!(
+                    "Saved library pattern '{}' to {} ({} bytes)",
+                    entry.name, entry.path, entry.bytes
+                )])
+            }
+            "open" => {
+                let name = need(options, "name")?;
+                let pattern = muslin_core::load_from_library(&dir, name)?;
+                let summary = pattern.summary()?;
+                let mut lines = vec![format!("Opened library pattern '{}'", pattern.name)];
+                lines.extend(ops::pattern_lines(&summary));
+                self.pattern = Some(pattern);
+                self.source = None;
+                self.last_result = None;
+                Ok(lines)
+            }
+            "remove" => {
+                let name = need(options, "name")?;
+                let path = muslin_core::remove_from_library(&dir, name)?;
+                Ok(vec![format!("Removed library pattern {}", path.display())])
+            }
+            other => {
+                bail!("unknown library action '{other}' (expected list, save, open, or remove)")
+            }
+        }
+    }
+
+    fn add_piece(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["id", "width", "height", "name", "x", "y"])?;
+        if !positional.is_empty() {
+            bail!("add_piece takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        let width = parse_value("width", need(options, "width")?)?;
+        let height = parse_value("height", need(options, "height")?)?;
+        let name = options.get("name").map(String::as_str);
+        let x = match options.get("x") {
+            Some(value) => parse_value("x", value)?,
+            None => 0.0,
+        };
+        let y = match options.get("y") {
+            Some(value) => parse_value("y", value)?,
+            None => 0.0,
+        };
+        self.edit_current(|pattern| {
+            muslin_core::templates::add_rectangular_panel(pattern, &id, name, width, height, x, y)
+        })?;
+        Ok(vec![format!("Added piece '{id}'")])
+    }
+
+    fn rename_piece(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "name"])?;
+        if !positional.is_empty() {
+            bail!("rename_piece takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let name = need(options, "name")?.to_owned();
+        self.edit_current(|pattern| rename_piece(pattern, &piece, &name))?;
+        Ok(vec![format!("Renamed piece '{piece}' to '{name}'")])
+    }
+
+    fn remove_piece(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece"])?;
+        if !positional.is_empty() {
+            bail!("remove_piece takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        self.edit_current(|pattern| remove_piece(pattern, &piece))?;
+        Ok(vec![format!("Removed piece '{piece}'")])
+    }
+
+    fn set_point(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "segment", "field", "x", "y"])?;
+        if !positional.is_empty() {
+            bail!("set_point takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let segment = options.get("segment").cloned();
+        let field = match need(options, "field")? {
+            "start" => PointField::Start,
+            "to" => PointField::To,
+            "c1" => PointField::C1,
+            "c2" => PointField::C2,
+            other => bail!("invalid value '{other}' for 'field' (expected start, to, c1, or c2)"),
+        };
+        let x = parse_value("x", need(options, "x")?)?;
+        let y = parse_value("y", need(options, "y")?)?;
+        self.edit_current(|pattern| {
+            set_outline_point(pattern, &piece, segment.as_deref(), field, Vec2::new(x, y))
+        })?;
+        Ok(vec![format!(
+            "Moved point on piece '{piece}' to ({x}, {y})"
+        )])
+    }
+
+    fn add_point(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "segment", "t"])?;
+        if !positional.is_empty() {
+            bail!("add_point takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let segment = need(options, "segment")?.to_owned();
+        let t = match options.get("t") {
+            Some(value) => parse_value("t", value)?,
+            None => 0.5,
+        };
+        let mut new_id = String::new();
+        self.edit_current(|pattern| {
+            new_id = add_point(pattern, &piece, &segment, t)?;
+            Ok(())
+        })?;
+        Ok(vec![format!(
+            "Added point on piece '{piece}' segment '{segment}' as '{new_id}'"
+        )])
+    }
+
+    fn remove_point(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "segment"])?;
+        if !positional.is_empty() {
+            bail!("remove_point takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let segment = need(options, "segment")?.to_owned();
+        self.edit_current(|pattern| remove_point(pattern, &piece, &segment))?;
+        Ok(vec![format!(
+            "Removed point at end of segment '{segment}' on piece '{piece}'"
+        )])
+    }
+
+    fn set_segment(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "segment", "kind"])?;
+        if !positional.is_empty() {
+            bail!("set_segment takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let segment = need(options, "segment")?.to_owned();
+        let kind = match need(options, "kind")? {
+            "line" => SegmentKind::Line,
+            "cubic" => SegmentKind::Cubic,
+            other => bail!("invalid value '{other}' for 'kind' (expected line or cubic)"),
+        };
+        self.edit_current(|pattern| set_segment_kind(pattern, &piece, &segment, kind))?;
+        Ok(vec![format!(
+            "Set segment '{segment}' on piece '{piece}' to {kind:?}"
+        )])
+    }
+
+    fn add_seam(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "id", "segments", "name"])?;
+        if !positional.is_empty() {
+            bail!("add_seam takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let id = need(options, "id")?.to_owned();
+        let segments: Vec<String> = need(options, "segments")?
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let name = options.get("name").cloned().unwrap_or_else(|| id.clone());
+        self.edit_current(|pattern| add_seam(pattern, &piece, &id, &name, segments))?;
+        Ok(vec![format!("Added seam '{id}' on piece '{piece}'")])
+    }
+
+    fn remove_seam(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "seam"])?;
+        if !positional.is_empty() {
+            bail!("remove_seam takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let seam = need(options, "seam")?.to_owned();
+        self.edit_current(|pattern| remove_seam(pattern, &piece, &seam))?;
+        Ok(vec![format!("Removed seam '{seam}' from piece '{piece}'")])
+    }
+
+    fn add_internal_line(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(
+            options,
+            &["piece", "id", "x1", "y1", "x2", "y2", "name", "kind"],
+        )?;
+        if !positional.is_empty() {
+            bail!("add_internal_line takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let id = need(options, "id")?.to_owned();
+        let name = options.get("name").cloned().unwrap_or_else(|| id.clone());
+        let kind = match options.get("kind").map(String::as_str).unwrap_or("guide") {
+            "guide" => InternalLineKind::Guide,
+            "dart" => InternalLineKind::Dart,
+            "grainline" => InternalLineKind::Grainline,
+            other => {
+                bail!("invalid value '{other}' for 'kind' (expected guide, dart, or grainline)")
+            }
+        };
+        let x1 = parse_value("x1", need(options, "x1")?)?;
+        let y1 = parse_value("y1", need(options, "y1")?)?;
+        let x2 = parse_value("x2", need(options, "x2")?)?;
+        let y2 = parse_value("y2", need(options, "y2")?)?;
+        self.edit_current(|pattern| {
+            add_internal_line(
+                pattern,
+                &piece,
+                &id,
+                &name,
+                kind,
+                Vec2::new(x1, y1),
+                Vec2::new(x2, y2),
+            )
+        })?;
+        Ok(vec![format!(
+            "Added internal line '{id}' on piece '{piece}'"
+        )])
+    }
+
+    fn remove_internal_line(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "line"])?;
+        if !positional.is_empty() {
+            bail!("remove_internal_line takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let line = need(options, "line")?.to_owned();
+        self.edit_current(|pattern| remove_internal_line(pattern, &piece, &line))?;
+        Ok(vec![format!(
+            "Removed internal line '{line}' from piece '{piece}'"
+        )])
+    }
+
+    fn add_sewing(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(
+            options,
+            &[
+                "id",
+                "name",
+                "piece_a",
+                "seam_a",
+                "piece_b",
+                "seam_b",
+                "reverse_b",
+            ],
+        )?;
+        if !positional.is_empty() {
+            bail!("add_sewing takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        let relation = SewingRelation {
+            name: options.get("name").cloned().unwrap_or_else(|| id.clone()),
+            id: id.clone(),
+            a: SeamRef {
+                piece: need(options, "piece_a")?.to_owned(),
+                seam: need(options, "seam_a")?.to_owned(),
+            },
+            b: SeamRef {
+                piece: need(options, "piece_b")?.to_owned(),
+                seam: need(options, "seam_b")?.to_owned(),
+            },
+            reverse_b: match options.get("reverse_b") {
+                Some(value) => parse_bool("reverse_b", value)?,
+                None => false,
+            },
+        };
+        self.edit_current(|pattern| add_sewing(pattern, relation.clone()).map(|_| ()))?;
+        Ok(vec![format!("Added sewing '{id}'")])
+    }
+
+    fn remove_sewing(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["id"])?;
+        if !positional.is_empty() {
+            bail!("remove_sewing takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        self.edit_current(|pattern| remove_sewing(pattern, &id))?;
+        Ok(vec![format!("Removed sewing '{id}'")])
+    }
+
+    fn set_layer(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "layer"])?;
+        if !positional.is_empty() {
+            bail!("set_layer takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let layer = parse_value("layer", need(options, "layer")?)?;
+        self.edit_current(|pattern| set_piece_layer(pattern, &piece, layer))?;
+        Ok(vec![format!("Set piece '{piece}' to layer {layer}")])
+    }
+
+    fn add_tack(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(
+            options,
+            &[
+                "id",
+                "name",
+                "piece",
+                "at",
+                "target_piece",
+                "target_point",
+                "line_start",
+                "line_end",
+            ],
+        )?;
+        if !positional.is_empty() {
+            bail!("add_tack takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        let piece_a = need(options, "piece")?.to_owned();
+        let at_a = parse_point("at", need(options, "at")?)?;
+        let target_piece = need(options, "target_piece")?.to_owned();
+        let target = if let Some(point) = options.get("target_point") {
+            TackTarget::Point {
+                piece: target_piece,
+                at: parse_point("target_point", point)?,
+            }
+        } else {
+            TackTarget::Line {
+                piece: target_piece,
+                start: parse_point("line_start", need(options, "line_start")?)?,
+                end: parse_point("line_end", need(options, "line_end")?)?,
+            }
+        };
+        let tack = Tack {
+            name: options.get("name").cloned().unwrap_or_else(|| id.clone()),
+            id: id.clone(),
+            piece_a,
+            at_a,
+            target,
+        };
+        self.edit_current(|pattern| add_tack(pattern, tack.clone()).map(|_| ()))?;
+        Ok(vec![format!("Added tack '{id}'")])
+    }
+
+    fn remove_tack(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["id"])?;
+        if !positional.is_empty() {
+            bail!("remove_tack takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        self.edit_current(|pattern| remove_tack(pattern, &id))?;
+        Ok(vec![format!("Removed tack '{id}'")])
+    }
+
+    fn add_pleat(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(
+            options,
+            &["id", "name", "piece", "start", "end", "width", "depth"],
+        )?;
+        if !positional.is_empty() {
+            bail!("add_pleat takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        let pleat = Pleat {
+            name: options.get("name").cloned().unwrap_or_else(|| id.clone()),
+            id: id.clone(),
+            piece: need(options, "piece")?.to_owned(),
+            start: parse_point("start", need(options, "start")?)?,
+            end: parse_point("end", need(options, "end")?)?,
+            width_mm: parse_value("width", need(options, "width")?)?,
+            depth_mm: parse_value("depth", need(options, "depth")?)?,
+        };
+        self.edit_current(|pattern| add_pleat(pattern, pleat.clone()).map(|_| ()))?;
+        Ok(vec![format!("Added pleat '{id}'")])
+    }
+
+    fn remove_pleat(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["id"])?;
+        if !positional.is_empty() {
+            bail!("remove_pleat takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        self.edit_current(|pattern| remove_pleat(pattern, &id))?;
+        Ok(vec![format!("Removed pleat '{id}'")])
     }
 
     fn status(

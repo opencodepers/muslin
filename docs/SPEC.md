@@ -634,3 +634,50 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - Decimation respects seams exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. Normal deviation is high at coarse targets.
 - glTF/GLB animation is omitted for decimated/remeshed exports.
 - Windowed editor interaction and hardware GPU performance remain unverified in this cloud VM; macOS binaries are unsigned and unnotarised.
+
+## 17. v1.0.0 core-loop additions
+
+### 17.1 Validation and lenient load (`muslin-core::validation`)
+
+- `ValidationIssue { message: String, piece_id: Option<String>, segment_id: Option<String> }` names the offending piece and outline segment when the issue is tied to geometry.
+- `validation_issues(&Pattern) -> Vec<ValidationIssue>` runs the same checks as `Pattern::validate` but collects every issue instead of returning the first. `Pattern::validate` returns the first issue as an error, so existing callers keep the same behaviour.
+- Checks cover schema/units, unique piece/seam/internal-line/sewing/tack/pleat ids, outline segment ids and finite points, zero-length outline segments, seam lines naming existing contiguous outline segments, sewing relations naming existing pieces/seams, pins, tacks, pleats, and layer ranges.
+- `Pattern::from_json_lenient` / `Pattern::load_lenient` parse a pattern and keep geometry issues that `validate` would reject (for example a zero-length segment) so the editor can open the file and highlight the issue. Structural JSON errors still fail.
+
+### 17.2 Pattern library (`muslin-core::library`)
+
+- Library folder: `MUSLIN_LIBRARY` environment variable, else `~/.muslin/patterns` (`default_library_dir`). A flat folder of `<slug>.muslin` files.
+- `slugify(name)` lowercases, replaces non-alphanumeric runs with `-`, and trims dashes; empty names fall back to `pattern`.
+- `list_library(dir) -> Vec<LibraryEntry>` reads every `.muslin` file, skips unreadable or invalid files, and returns `LibraryEntry { name, file, path, piece_count, sewing_count, bytes }` sorted by name.
+- `save_to_library(pattern, dir, name, overwrite) -> LibraryEntry` creates the folder, writes pretty JSON, and fails if the file exists unless `overwrite` is true. `load_from_library(dir, name)` accepts a display name, slug, or file name. `remove_from_library(dir, name)` deletes the file and returns its path.
+- CLI `library list|save|open|remove [--dir DIR] [--json] [--force]`; MCP `pattern_library` with actions `list`, `save`, `open`, `remove`; editor Pattern library modal and Save As "Save to library".
+
+### 17.3 Editor additions
+
+- **Dirty state:** the app tracks `dirty` on every pattern edit, undo/redo, and load/save. New, Open, and window close request a `ConfirmDiscard` modal with Save, Discard changes, and Cancel; Save opens the Save modal and continues the pending action after saving.
+- **Validation UI:** a validation banner lists every issue; clicking one selects the piece and segment. The offending piece outline draws in `DANGER`; the offending segment draws as a thick red line with an alert icon, or as a red ring and alert icon when the segment is zero length. Rejected edits set a transient issue naming the piece and segment.
+- **Rulers and snapping:** millimetre rulers run along the top (18 px) and left (36 px) of the 2D canvas with adaptive tick spacing. The magnet button (or `N`) toggles 5 mm snapping for point drags, cubic c1/c2 handles, internal line drags, and tack/pleat handles.
+- **Pattern library and Save As:** the Save modal has a destination path and a "Save to library" section; the Pattern library modal lists saved patterns with Open and Remove buttons and a Save current pattern field.
+- **Piece and segment controls:** piece rename, delete button and Delete key (blocked when only one piece remains), layer −/+ controls, segment Line/Cubic toggle, cubic c1/c2 handle dragging, internal line list with delete, remove sewing button, and FBX in the export modal.
+- **Fit readout:** after simulation, the inspector shows fit score, fit ok, body penetration, and silhouette coverage from `fit::critique`.
+- **Headless states:** `--ui-demo validation|library|save-as|dirty` set up the real UI state for screenshots; `MUSLIN_LIBRARY` overrides the library folder. Opening a pattern with validation issues does not start a failing simulation.
+
+### 17.4 CLI, batch, and MCP parity
+
+- CLI adds `validate [--json]`, `remove-sewing --id ID`, and `library list|save|open|remove [--dir DIR] [--json] [--force]`.
+- Batch adds `validate`, `library action=list|save|open|remove [name=...] [dir=...] [output=...] [force=true|false]`, and every pattern edit command: `add_piece`, `rename_piece`, `remove_piece`, `set_point`, `add_point`, `remove_point`, `set_segment`, `add_seam`, `remove_seam`, `add_internal_line`, `remove_internal_line`, `add_sewing`, `remove_sewing`, `set_layer`, `add_tack`, `remove_tack`, `add_pleat`, `remove_pleat` (underscore or hyphen names). Batch `simulate` adds `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`; batch `render3d` adds `no_avatar`/`no_floor` aliases.
+- MCP adds `remove_sewing`, `validate_pattern`, and `pattern_library` (25 tools total). `run_simulation` returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` alongside `summary`.
+- `muslin-core::edit::remove_sewing` removes a sewing relation by id and validates the result.
+
+### 17.5 Core-loop verification
+
+- `crates/muslin-cli/tests/cli.rs::v10_core_loop_without_json_edits_works` runs the full loop through CLI commands, a batch script, and 14 MCP stdio requests, asserting files, config values, materials, decimation counts, and library entries.
+- `crates/muslin-mcp/tests/protocol.rs::v10_validate_library_and_remove_sewing_tools_work` covers the new MCP tools and error cases.
+- `scripts/core-loop.sh` runs the loop with release binaries and the headless editor; recorded output is in [CORE_LOOP.md](CORE_LOOP.md).
+- [MATRIX.md](MATRIX.md) records the task matrix (29 yes, 3 partial, 1 no) and the gap list.
+
+### 17.6 Known limitations (v1.0.0)
+
+- Windowed interaction (live dragging, keyboard shortcuts, modal clicks, window resizing) is unverified in the cloud VM; verification used headless screenshots and Rust tests.
+- Darts are straight internal lines (partial); fit is measured but not auto-resized in the editor (partial); retopology is quad pairing plus decimation/remesh, not a true quad remesher (partial); sewing order is not implemented (no).
+- ASCII FBX only; no image textures; no manual UV editor; no trim/hardware; no animation editor; no imported avatars or full measurement tables; flat pattern library without thumbnails or block libraries.

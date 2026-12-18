@@ -1,6 +1,6 @@
 # Muslin MCP server (v0.7.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. It is rule-based and uses no network or API keys.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (22)
+## Tools (25)
 
 Every tool returns an MCP tool result:
 
@@ -69,7 +69,10 @@ Every tool returns an MCP tool result:
 | `add_panel` | `id`, `width_mm`, `height_mm`, `name?`, `x_mm?` (0), `y_mm?` (0) | `{ piece, pattern: PatternSummary }`. Adds a rectangle with seam lines `bottom`, `right`, `top`, `left` |
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below) | `{ piece, action, detail, pattern: PatternSummary }` |
 | `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false) | `{ sewing, pattern: PatternSummary }` |
-| `run_simulation` | solver options below | `{ pattern_name, summary, sewing, frames_captured, stale: false }` |
+| `remove_sewing` | `id` | `{ removed, pattern: PatternSummary }`; fails if the id is unknown |
+| `validate_pattern` | none | `{ valid, issue_count, issues: [{ message, piece_id, segment_id }] }` |
+| `pattern_library` | `action` (`list`, `save`, `open`, `remove`), `name?`, `dir?`, `overwrite?` (false) | `list`: `{ entries: [LibraryEntry] }`; `save`: `{ entry }` (saves the active pattern); `open`: `{ pattern, summary }` (loads it as the active pattern); `remove`: `{ path }` |
+| `run_simulation` | solver options below | `{ pattern_name, summary, avatar_measurements, pose_blend, piece_fabrics, sewing, frames_captured, stale: false }` |
 | `run_regression` | `dir?` (default `examples/regression`), `runs?` (integer >= 1, default 2) | `{ report, all_deterministic, all_stable }` where `report` is the full regression report |
 | `export_obj` | `path` | `{ path, format: "obj", units: "metres", vertices, triangles, bytes, stale }` |
 | `export_mesh` | `path`, `format` (`obj`, `retopo`, `fbx`, `gltf`, `glb`, `obj_frames`, `animation_cache`), `include_uvs?` (true), `include_animation?` (true), `include_colors?` (true), `include_materials?` (true), `uv_mode?` (`seam-aware`/`shelf`, default `seam-aware`), `decimate?` (integer >= 4), `remesh?` (`none`/`uniform`), `remesh_edge_mm?`, `frame_prefix?` (`"cloth"`) | `{ path, format, bytes, detail, stale }`; `detail` includes `uv_shelf`, `uv`, and `mesh` diagnostics; for `obj_frames`, `{ path, format: "obj_frames", files, bytes, stale }` |
@@ -119,7 +122,7 @@ All arguments are optional and override `SimConfig::default()`:
 | `piece_fabrics` | object mapping piece id to fabric enum (`cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`) | none | Per-piece fabric overrides; unknown piece ids fail validation. |
 | `frame_stride` | integer >= 0 | 0 | Capture a frame every N steps (0 disables; 1 captures every step). Frame 0 and the final step are included when enabled. |
 
-The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames.
+The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames. The response also returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` at the top level so callers can confirm the overrides that were applied.
 
 ### `edit_piece` actions
 
@@ -140,6 +143,12 @@ The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pos
 | `remove_tack` | `tack_id` | | Remove a tack. |
 | `add_pleat` | `pleat_id`, `start_x`, `start_y`, `end_x`, `end_y`, `width_mm`, `depth_mm` | `pleat_name` | Add a pleat fold line on `piece`. |
 | `remove_pleat` | `pleat_id` | | Remove a pleat. |
+
+### Notes on the v1.0.0 tools
+
+- **`validate_pattern`** runs `validation_issues` on the active pattern and returns every issue with `piece_id` and `segment_id` when the issue is tied to geometry. It does not fail on an invalid pattern; `valid: false` and the issue list are the result.
+- **`pattern_library`** uses the folder in `dir`, else `MUSLIN_LIBRARY`, else `~/.muslin/patterns`. `save` slugifies `name` (default: the active pattern name) to `<slug>.muslin` and fails if the file exists unless `overwrite` is true. `open` accepts a display name, slug, or file name and replaces the active pattern (the simulation becomes stale). `remove` deletes the file and returns its path.
+- **`remove_sewing`** removes a sewing relation by id and returns the updated pattern summary; an unknown id is a tool error.
 
 ### Design workflow tools
 

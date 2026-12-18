@@ -15,6 +15,7 @@ pub mod fbx;
 pub mod fit;
 pub mod geom2d;
 pub mod gltf;
+pub mod library;
 pub mod math;
 pub mod mesh;
 pub mod meshio;
@@ -28,6 +29,7 @@ pub mod sim;
 pub mod sketch;
 pub mod templates;
 pub mod uv;
+pub mod validation;
 
 pub use avatar::{
     inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for, mannequin,
@@ -44,9 +46,9 @@ pub use design::{
 };
 pub use edit::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_tack, rename_piece,
-    set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_tack, upsert_piece,
-    PointField, SegmentKind,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
+    rename_piece, set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_tack,
+    upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -60,6 +62,10 @@ pub use fabric::{FabricKind, FabricMaterial, FabricParams};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
 pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
+pub use library::{
+    default_library_dir, list_library, load_from_library, remove_from_library,
+    resolve_library_path, save_to_library, slugify, LibraryEntry, LIBRARY_ENV,
+};
 pub use math::{Vec2, Vec3};
 pub use mesh::{
     build_topology, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain, SewingMeshReport,
@@ -103,6 +109,7 @@ pub use uv::{
     compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
     UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,
 };
+pub use validation::{validation_issues, ValidationIssue};
 
 /// Version of the Muslin workspace that built this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

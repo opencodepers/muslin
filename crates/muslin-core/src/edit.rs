@@ -442,6 +442,20 @@ pub fn upsert_piece(pattern: &mut Pattern, piece: PatternPiece) -> Result<()> {
     })
 }
 
+/// Remove a sewing relation by identifier. Fails when the id is unknown.
+pub fn remove_sewing(pattern: &mut Pattern, sewing_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let before = candidate.sewing.len();
+        candidate.sewing.retain(|relation| relation.id != sewing_id);
+        if candidate.sewing.len() == before {
+            return Err(edit_error(format!(
+                "sewing relation '{sewing_id}' not found"
+            )));
+        }
+        Ok(())
+    })
+}
+
 /// Remove a piece and every sewing relation, pin, tack, and pleat that references it.
 ///
 /// Fails when the piece is unknown or when it is the last piece in the pattern.

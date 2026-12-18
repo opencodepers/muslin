@@ -10,12 +10,26 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/version-v0.7.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.7.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/version-v1.0.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.0.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v0.7.0 is the retopology, UVs, and export release.** Seam-aware UV unwrap with distortion minimisation and a padded atlas, seam/boundary-preserving QEM decimation and optional uniform remesh with before/after quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, and a verified Blender 4.2.9 load check. CLI, batch, MCP (22 tools), and the editor share the same core writers. The v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 offline design assistant, and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
+> **v1.0.0 is the core-loop release.** It ships a written task matrix and gap list ([docs/MATRIX.md](docs/MATRIX.md): 29 yes, 3 partial, 1 no), validation with offending piece/segment highlighting, an unsaved-changes prompt, millimetre rulers and snapping, a pattern library with save-as, layer controls, a fit readout, and full CLI/batch/MCP parity for the edit loop (MCP 25 tools). The core loop — draft, edit curves/seams/internal lines/pieces, sew, choose avatar measurements and pose, simulate, review fit, switch materials, render, retopo/decimate, export — runs without hand-editing JSON through the CLI, batch, MCP, and the headless editor UI; live windowed interaction is still unverified in the cloud VM. The v0.7.0 export work, v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 offline design assistant, and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
 ## Showcase
+
+### v1.0.0 Core loop
+
+![2D editor with mm rulers, snap toggle, seam hints, layer controls, and fit readout](assets/showcase/v10-core-loop-2d.png)
+
+*The 2D editor after the core-loop script (`muslin-editor --screenshot ... --mode 2d --pattern reopened.muslin`, 1600 x 1000, llvmpipe). Millimetre rulers run along the top and left; the magnet button toggles 5 mm snapping; the selected piece panel has rename, layer −/+, and delete; the inspector shows the fit readout and sewing list.*
+
+![Validation error highlighted on the offending piece and segment](assets/showcase/v10-validation.png)
+
+*A real zero-length segment edit (`--ui-demo validation`). The front piece outline turns red, the offending segment gets a red ring and alert icon, and the validation banner names `front · segment bottom`. Clicking an issue selects that piece and segment.*
+
+![Pattern library modal with saved patterns](assets/showcase/v10-library.png)
+
+*The pattern library modal (`MUSLIN_LIBRARY=... --ui-demo library`). Patterns saved by the CLI or the app appear with piece and sewing counts, with Open and Remove buttons; Save As can also save the current pattern to the library.*
 
 ### v0.7.0 Retopology, UVs, and export
 
@@ -133,7 +147,15 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v0.5.0
+## What works in v1.0.0
+
+- **Core loop without JSON:** draft a T-shirt from a template, edit curves, points, internal lines, seams, pieces, layers, tacks, pleats, and sewing, validate, save/open the pattern library, set avatar measurements and pose, simulate, review fit, switch materials, render, retopo/decimate, and export through the CLI, batch, MCP, and the headless editor UI. Run `./scripts/core-loop.sh`; recorded output is in [docs/CORE_LOOP.md](docs/CORE_LOOP.md).
+- **Task matrix and gap list:** [docs/MATRIX.md](docs/MATRIX.md) lists 33 core-loop tasks with status (29 yes, 3 partial, 1 no), UI/CLI/MCP paths, evidence, and Marvelous Designer comparison notes, plus a plain gap list with workarounds.
+- **Editor additions:** validation banner and red piece/segment highlight (ring and alert icon for zero-length segments), unsaved-changes prompt on New/Open/close, mm rulers and 5 mm snapping (`N`), pattern library and Save As with "Save to library", piece delete/rename/layer controls, segment Line/Cubic toggle, cubic handle dragging, internal line list with delete, remove sewing, fit readout (fit score, fit ok, body penetration, silhouette coverage), FBX in the export modal, and new `--ui-demo` states `validation`, `library`, `save-as`, `dirty`.
+- **CLI, batch, and MCP parity:** `validate`, `remove-sewing`, `library list|save|open|remove`; batch `validate`, `library`, and all pattern edit commands plus avatar measurements/pose blend/per-piece fabrics/pressure mode/solver and `no_avatar`/`no_floor`; MCP `remove_sewing`, `validate_pattern`, `pattern_library` (25 tools total).
+- **All v0.7.0 features remain:** seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export/import, per-fabric glTF materials, Blender 4.2.9 load check, and the v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 design assistant, and v0.3.0 physics.
+
+### v0.5.0 editor depth
 
 - **Editor depth** (all headless-testable):
   - **Seam-length mismatch hints:** the 2D canvas shows both seam lengths and the signed difference for every mapped pair while editing, with a 2% warning tolerance; mismatched seams and sewing rows change colour, and the inspector lists all pair lengths and mismatches. Labels are hidden when the canvas is narrower than 700 px (studio split) to avoid overlap; full 2D mode shows them.
@@ -160,7 +182,7 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 - **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
 - **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v0.6.0
+## What the assistant and UI cannot do in v1.0.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
 
@@ -180,7 +202,7 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **Seam-aware UVs reduce mean distortion on the test scenes**, but max stretch can be higher than the legacy shelf layout on one island; `--uv-mode shelf` remains available. Decimation preserves seam edges exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. glTF/GLB animation is omitted when decimation/remesh changes topology.
 - **Camera presets are fixed bookmarks** (front/back/side/three-quarter); user-saved bookmarks are not implemented. Fit uses the last simulation result's cloth bounds. Turntable output is a PNG frame sequence, not a video/GIF encoder. Overlays are render-only and not exported; collision points are sampled from the final result.
 - **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; verification used headless screenshots with real UI state and Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
-- Not yet a 60% clone of Marvelous Designer; the next milestone is the v1.0.0 core-loop task matrix in [docs/ROADMAP.md](docs/ROADMAP.md).
+- **Core-loop gaps:** darts are straight internal lines (partial), fit is measured but not auto-resized in the editor (partial), retopology is quad pairing plus decimation/remesh rather than a true quad remesher (partial), and sewing order is not implemented (no). The full list with workarounds is in [docs/MATRIX.md](docs/MATRIX.md).
 
 ## Quick start
 
@@ -194,7 +216,33 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v0.6.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v0.6.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v1.0.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.0.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+
+### Core loop from the CLI and headless editor (v1.0.0)
+
+```sh
+# Run the whole loop: draft, edit, validate, library save/open, avatar + pose,
+# simulate, retopo/decimate, render, batch, and headless editor states.
+./scripts/core-loop.sh /tmp/muslin-core-loop
+
+# Or drive it a step at a time.
+./target/release/muslin new tshirt.muslin --template tshirt --name "Core loop tee"
+./target/release/muslin set-segment tshirt.muslin --piece front --segment bottom --kind cubic
+./target/release/muslin set-point tshirt.muslin --piece front --segment bottom --field c1 --x=-320 --y 40
+./target/release/muslin validate tshirt.muslin
+./target/release/muslin library save tshirt.muslin --name "Core loop tee"
+./target/release/muslin library list
+./target/release/muslin simulate tshirt.muslin --avatar --steps 20 --spacing 60 --iterations 6 \
+  --height-cm 172 --chest-cm 92 --waist-cm 74 --hip-cm 98 --pose-blend a-pose:t-pose:0.2 \
+  --piece-fabric front=denim --piece-fabric back=knit-jersey --pressure 10 --pressure-mode implicit \
+  --save-result core.sim.json --obj core.obj --fbx core.fbx --glb core.glb --mesh-report core.report.json
+./target/release/muslin export core.sim.json --obj-retopo core.retopo.obj --decimate 150
+./target/release/muslin render-3d core.sim.json --png core.png --width 640 --height 800 \
+  --camera-preset three-quarter --fabric denim --lighting studio --background clean
+./target/release/muslin-editor --screenshot validation.png --mode 2d --pattern tshirt.muslin --ui-demo validation
+```
+
+Recorded output and the MCP path are in [docs/CORE_LOOP.md](docs/CORE_LOOP.md). The task matrix is in [docs/MATRIX.md](docs/MATRIX.md).
 
 ### Solver hardening and editor depth from the CLI (v0.5.0)
 
@@ -346,26 +394,28 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools (22): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
+Tools (25): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `remove_sewing`, `validate_pattern`, `pattern_library`, `run_simulation`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
 ## Measured on this machine
 
-These are local numbers from small runs, not a benchmark or a cross-machine claim. v0.6.0 numbers were measured on **2026-12-17** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **4 exposed vCPUs**, **7.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding.
+These are local numbers from small runs, not a benchmark or a cross-machine claim. v1.0.0 numbers were measured on **2026-12-18** on a **Freebuff cloud VM, host `w9cpnext4o`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an AMD Ryzen 7 3800X with **4 exposed vCPUs**, **7.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding.
 
-| Measurement (v0.6.0, release profile) | Result |
+| Measurement (v1.0.0, release profile) | Result |
 | --- | --- |
-| `muslin render-3d` 1400 x 1400, default studio look, no overlays | 145.9 ms median (runs 145.9, 162.3, 112.2 ms) |
-| `muslin render-3d` 900 x 900, all overlays, selected piece 0 | 118.4 ms median (runs 118.6, 111.7, 118.4 ms) |
-| `muslin render-3d` turntable, 12 frames at 700 x 700 | 303.9 ms median total (runs 360.6, 296.1, 303.9 ms; about 25.3 ms per frame including startup amortised) |
-| `muslin-editor --screenshot` studio 1600 x 1000, 30 steps (simulation-while-viewing) | 387.1 ms median (runs 403.2, 386.2, 387.1 ms) |
-| Same, 1 step baseline (startup + UI + viewport) | 175.5 ms median (runs 175.5, 159.4, 182.9 ms) |
-| `muslin simulate` 120 steps, 30 mm, 10 iterations, denim, avatar | 616.0 ms median (runs 616.0, 585.9, 643.5 ms) |
-| Showcase images | `studio-clean-render.png` 87,796; `studio-overlays.png` 138,469; `studio-panel.png` 452,942; material previews 65,017-93,384; turntable frames 62,572-78,516 bytes (release binaries, llvmpipe) |
-| Existing v0.5.0 and older scenes | still pass; older numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| `muslin validate` (T-shirt pattern) | 1.3 ms median (runs 1.3, 1.4, 1.2 ms) |
+| `muslin library save` / `list` / `open` | 1.4 / 1.2 / 1.4 ms median |
+| `muslin simulate` core-loop settings (20 steps, 60 mm, 6 iterations, custom measurements, pose blend, per-piece fabric, 10 Pa implicit, PBD, OBJ/FBX/GLB/report/SVG) | 30.8 ms median (runs 30.8, 30.8, 31.3 ms) |
+| `muslin export` retopo OBJ + decimate 150 + mesh report | 40.8 ms median (runs 40.3, 43.5, 40.8 ms) |
+| `muslin render-3d` 640 x 800, three-quarter, studio, clean, denim | 69.5 ms median (runs 66.0, 75.7, 69.5 ms) |
+| `muslin-editor --screenshot` 1600 x 1000, 2D validation state | 2101.2 ms median (runs 2032.4, 2119.3, 2101.2 ms; includes the default headless simulation before the UI) |
+| `muslin-editor --screenshot` 1600 x 1000, 2D library state | 1911.5 ms median (runs 1911.5, 1899.7, 1935.8 ms) |
+| `scripts/core-loop.sh` (full loop, 6 editor screenshots, 2 renders) | 13204.1 ms median (runs 13224.5, 13183.6 ms) |
+| Showcase images (v1.0.0) | `v10-core-loop-2d.png` 380,139; `v10-validation.png` 388,911; `v10-library.png` 423,087 bytes (release binaries, llvmpipe) |
+| Existing v0.7.0 and older scenes | still pass; older numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
-No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU. See [docs/DECISIONS.md](docs/DECISIONS.md) for D-47 to D-52 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for commands, all runs, showcase sizes, and caveats. No speedup over v0.5.0 is claimed because workloads differ.
+No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU. See [docs/DECISIONS.md](docs/DECISIONS.md) for D-58 to D-61 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for commands, all runs, showcase sizes, and caveats. No speedup over v0.7.0 is claimed because workloads differ.
 
 ## How it fits together
 
@@ -438,15 +488,18 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v0.5.0**: solver hardening and editor depth — live seam-length hints, custom measurements and pose blend, per-piece fabric overrides, drag-edited tacks/pleats, multi-format UI export, implicit pressure, regression scene pack with deterministic hashes, XPBD evaluation (PBD kept), wind/grid/collider fixes, headless flags and tests.
 - **Done, v0.6.0**: 3D studio — procedural fabric material previews, inspection overlays, camera presets with orthographic/focus/fit, studio lighting/background/floor presets, clean renders, turntable frames, measured performance, CLI/MCP/editor parity, real showcase images.
 - **Done, v0.7.0**: retopology, UVs, and export — seam-aware UV unwrap with distortion stats and padded atlas, seam/boundary-preserving QEM decimation and uniform remesh with quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, Blender 4.2.9 third-party load check, CLI/batch/MCP parity, real showcase images.
-- **Next, v1.0.0**: target 60% of Marvelous Designer's core loop against the written task matrix in [docs/ROADMAP.md](docs/ROADMAP.md).
+- **Done, v1.0.0**: core loop — task matrix and gap list (29 yes, 3 partial, 1 no), validation with piece/segment highlighting, dirty-state prompt, mm rulers and snapping, pattern library with save-as, layer controls, fit readout, CLI/batch/MCP parity for the full edit loop (MCP 25 tools), core-loop test and script, real showcase images.
+- **Next, beyond 60%**: advanced garment construction and block libraries, trim/hardware, rigging and animation export, collaboration and plugin surfaces, industry interchange, measured performance work. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57.
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57; v1.0.0 decisions are D-58 to D-61.
 
 ## Decisions, brand, and status
 
 Cudic was offline during v0.1.0 through v0.7.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+- Core-loop task matrix and gap list: [docs/MATRIX.md](docs/MATRIX.md)
+- Core-loop verification and recorded output: [docs/CORE_LOOP.md](docs/CORE_LOOP.md)
 - Export/import formats, UVs, decimation, and third-party check: [docs/EXPORT.md](docs/EXPORT.md)
 - Design assistant, offline path, and limits: [docs/AI.md](docs/AI.md)
 - Fabric values and honesty: [docs/FABRIC.md](docs/FABRIC.md)

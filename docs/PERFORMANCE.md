@@ -2,6 +2,99 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v1.0.0 measurements (2026-12-18)
+
+### Machine and build
+
+- **Date:** 2026-12-18
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 4 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor (`/proc/cpuinfo` model name)
+- **RAM:** 7.8 GiB total (`MemTotal` 8,126,620 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0f 2026-11-05)
+- **Build:** release profile (`cargo build --release --locked`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none; app UI renders use the headless `--screenshot` path
+
+### Workloads and commands
+
+```sh
+# Pattern created from the T-shirt template, front bottom segment set to cubic with c1 moved.
+./target/release/muslin new tshirt.muslin --template tshirt --name "Core loop tee"
+./target/release/muslin set-segment tshirt.muslin --piece front --segment bottom --kind cubic
+./target/release/muslin set-point tshirt.muslin --piece front --segment bottom --field c1 --x=-320 --y 40
+
+# Validation and library operations.
+./target/release/muslin validate tshirt.muslin
+./target/release/muslin library save tshirt.muslin --dir /tmp/muslin-perf/library --name "Core loop tee"
+./target/release/muslin library list --dir /tmp/muslin-perf/library
+./target/release/muslin library open "Core loop tee" --dir /tmp/muslin-perf/library --output opened.muslin
+
+# Core-loop simulation: custom measurements, pose blend, per-piece fabric, implicit pressure, PBD,
+# with OBJ/FBX/GLB/report/SVG outputs.
+./target/release/muslin simulate tshirt.muslin --avatar --steps 20 --spacing 60 --substeps 1 \
+  --iterations 6 --body-size m --body-pose a-pose --height-cm 172 --chest-cm 92 --waist-cm 74 \
+  --hip-cm 98 --pose-blend a-pose:t-pose:0.2 --piece-fabric front=denim \
+  --piece-fabric back=knit-jersey --pressure 10 --pressure-mode implicit --solver pbd \
+  --fabric cotton-poplin --save-result perf.sim.json --obj perf.obj --fbx perf.fbx --glb perf.glb \
+  --mesh-report perf.report.json --preview perf.svg
+
+# Retopo OBJ + decimate 150 + mesh report from the saved result.
+./target/release/muslin export core.sim.json --obj-retopo perf.retopo.obj --decimate 150 \
+  --mesh-report perf-dec.report.json
+
+# 3D studio render.
+./target/release/muslin render-3d core.sim.json --png perf.png --width 640 --height 800 \
+  --camera-preset three-quarter --fabric denim --lighting studio --background clean
+
+# Headless editor states (1600 x 1000).
+./target/release/muslin-editor --screenshot perf-editor.png --mode 2d \
+  --pattern tshirt.muslin --ui-demo validation
+MUSLIN_LIBRARY=/tmp/muslin-perf/library ./target/release/muslin-editor \
+  --screenshot perf-editor-lib.png --mode 2d --pattern tshirt.muslin --ui-demo library
+
+# Full core-loop script (CLI, batch, 2 renders, 6 editor screenshots).
+./scripts/core-loop.sh /tmp/muslin-perf/loop0
+```
+
+Each workload ran three times sequentially in the same VM session (the full script ran twice); wall time is measured around the whole process and includes startup, simulation where applicable, rendering, and PNG encoding. No CPU pinning was used. The editor runs include the default headless simulation before the UI state is applied.
+
+### Results (release profile, llvmpipe)
+
+| Workload | Runs (ms) | Median (ms) | Notes |
+| --- | --- | ---: | --- |
+| `muslin validate` | 1.3, 1.4, 1.2 | 1.3 | T-shirt pattern, 4 pieces, 10 sewing relations |
+| `muslin library save` | 1.4, 1.4, 1.4 | 1.4 | 15 KB pattern, overwrite enabled |
+| `muslin library list` | 1.2, 1.2, 1.3 | 1.2 | 2 entries |
+| `muslin library open` | 1.5, 1.4, 1.4 | 1.4 | writes `opened.muslin` |
+| `muslin simulate` core-loop settings | 30.8, 30.8, 31.3 | 30.8 | 293 particles, 452 triangles, 20 steps, 60 mm spacing, 6 iterations; writes result JSON, OBJ, FBX, GLB, report, SVG |
+| `muslin export` retopo OBJ + decimate 150 + report | 40.3, 43.5, 40.8 | 40.8 | 452 source triangles; output count in report |
+| `muslin render-3d` 640 x 800 | 66.0, 75.7, 69.5 | 69.5 | three-quarter, studio, clean, denim; 2.05 MB PNG |
+| `muslin-editor --screenshot` 1600 x 1000, 2D validation state | 2032.4, 2119.3, 2101.2 | 2101.2 | includes default headless simulation + UI + PNG encode |
+| `muslin-editor --screenshot` 1600 x 1000, 2D library state | 1911.5, 1899.7, 1935.8 | 1911.5 | includes default headless simulation + UI + PNG encode |
+| `scripts/core-loop.sh` full loop | 13224.5, 13183.6 | 13204.1 | 2 runs; 2 renders, 6 editor screenshots, CLI + batch + library |
+
+- The core-loop simulation is 20 steps at 60 mm spacing (293 particles); the v0.6.0 120-step 30 mm run (1410 particles) is not comparable, so no speedup is claimed.
+- The editor screenshot runs are dominated by the default headless simulation and UI startup, not by the new validation or library code; the CLI timings for `validate` and `library` show those operations are about 1-2 ms on this pattern.
+- No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU.
+
+### Showcase images generated for v1.0.0
+
+All three images were produced with the release `muslin-editor` binary on llvmpipe through the headless `--screenshot` path; none was edited or composited.
+
+| Asset | Size (bytes) | Dimensions | Command summary |
+| --- | ---: | --- | --- |
+| `assets/showcase/v10-core-loop-2d.png` | 380,139 | 1600 x 1000 | `muslin-editor --screenshot ... --mode 2d --pattern reopened.muslin` |
+| `assets/showcase/v10-validation.png` | 388,911 | 1600 x 1000 | same, `--ui-demo validation` |
+| `assets/showcase/v10-library.png` | 423,087 | 1600 x 1000 | same, `--ui-demo library` with `MUSLIN_LIBRARY` pointing at the core-loop library |
+
+### What this does not measure
+
+- Windowed frame rate, hardware GPU rendering, live pointer dragging, or manual clicks; the cloud VM has no display server.
+- Memory use, peak allocation, or startup time.
+- Larger patterns, finer spacing, or other decimation targets.
+- Cross-machine comparisons or speedups over v0.7.0; workloads differ.
+
 ## v0.6.0 measurements (2026-12-17)
 
 ### Machine and build

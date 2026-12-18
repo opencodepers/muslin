@@ -6,19 +6,25 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, PointerButton, Pos2,
     Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
-use muslin_core::export::{write_animation_cache, write_obj, write_obj_frames};
+use muslin_core::export::{
+    write_animation_cache, write_fbx_with_options, write_obj, write_obj_frames,
+};
+use muslin_core::fit::{critique, FitMetrics};
 use muslin_core::geom2d::{distance_point_to_segment, point_in_polygon, polygon_centroid};
 use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
 use muslin_core::retopo::write_retopo_obj;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_pleat,
-    remove_point, remove_seam, remove_tack, seam_length_report, set_outline_point, set_piece_layer,
-    set_pleat, set_tack, simulate_with_frames, sketch_to_draft, AvatarMeasurements, AvatarSpec,
-    BezierPath, BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind, PathSegment,
-    Pattern, PinTarget, Pleat, PointField, PoseBlend, PressureMode, SeamRef, SegmentGeometry,
-    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
-    TackTarget, TemplateKind, Vec2 as PVec2, Vec3,
+    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, default_library_dir,
+    list_library, load_from_library, remove_from_library, remove_internal_line, remove_piece,
+    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, rename_piece,
+    save_to_library, seam_length_report, set_outline_point, set_piece_layer, set_pleat,
+    set_segment_kind, set_tack, simulate_with_frames, sketch_to_draft, validation_issues,
+    AvatarMeasurements, AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft, FabricKind,
+    InternalLineKind, LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PointField,
+    PoseBlend, PressureMode, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig,
+    SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
+    ValidationIssue, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -112,12 +118,22 @@ enum ModalKind {
     ExportObj,
     AddTack,
     AddPleat,
+    Library,
+    ConfirmDiscard,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum PendingAction {
+    New(TemplateKind),
+    Open(String),
+    Quit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExportFormat {
     Obj,
     Retopo,
+    Fbx,
     Gltf,
     Glb,
     ObjFrames,
@@ -125,9 +141,10 @@ enum ExportFormat {
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 6] = [
+    const ALL: [ExportFormat; 7] = [
         ExportFormat::Obj,
         ExportFormat::Retopo,
+        ExportFormat::Fbx,
         ExportFormat::Gltf,
         ExportFormat::Glb,
         ExportFormat::ObjFrames,
@@ -138,6 +155,7 @@ impl ExportFormat {
         match self {
             ExportFormat::Obj => "OBJ mesh",
             ExportFormat::Retopo => "Retopo quad OBJ",
+            ExportFormat::Fbx => "ASCII FBX 7.4 (.fbx)",
             ExportFormat::Gltf => "glTF 2.0 (.gltf)",
             ExportFormat::Glb => "Binary glTF (.glb)",
             ExportFormat::ObjFrames => "OBJ frame sequence (folder)",
@@ -148,6 +166,7 @@ impl ExportFormat {
     fn hint(self) -> &'static str {
         match self {
             ExportFormat::Obj | ExportFormat::Retopo => "Destination .obj path",
+            ExportFormat::Fbx => "Destination .fbx path",
             ExportFormat::Gltf => "Destination .gltf path",
             ExportFormat::Glb => "Destination .glb path",
             ExportFormat::ObjFrames => "Destination folder for frame OBJ files",
@@ -158,6 +177,7 @@ impl ExportFormat {
     fn extension(self) -> &'static str {
         match self {
             ExportFormat::Obj | ExportFormat::Retopo => "obj",
+            ExportFormat::Fbx => "fbx",
             ExportFormat::Gltf => "gltf",
             ExportFormat::Glb => "glb",
             ExportFormat::ObjFrames => "frames",
@@ -173,12 +193,13 @@ impl std::str::FromStr for ExportFormat {
         match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
             "obj" => Ok(ExportFormat::Obj),
             "retopo" | "obj-retopo" => Ok(ExportFormat::Retopo),
+            "fbx" => Ok(ExportFormat::Fbx),
             "gltf" => Ok(ExportFormat::Gltf),
             "glb" => Ok(ExportFormat::Glb),
             "obj-frames" | "frames" => Ok(ExportFormat::ObjFrames),
             "animation-cache" | "cache" => Ok(ExportFormat::AnimationCache),
             other => Err(format!(
-                "unknown export format '{other}' (expected obj, retopo, gltf, glb, obj-frames, animation-cache)"
+                "unknown export format '{other}' (expected obj, retopo, fbx, gltf, glb, obj-frames, animation-cache)"
             )),
         }
     }
@@ -491,6 +512,19 @@ pub struct MuslinApp {
     design_draft: Option<DesignDraft>,
     design_previous: Option<Pattern>,
     design_error: Option<String>,
+    dirty: bool,
+    snap_enabled: bool,
+    snap_mm: f64,
+    validation_issues: Vec<ValidationIssue>,
+    validation_issue: Option<ValidationIssue>,
+    pending_action: Option<PendingAction>,
+    library_entries: Vec<LibraryEntry>,
+    library_dir: PathBuf,
+    library_name: String,
+    library_error: Option<String>,
+    piece_name_edit: String,
+    piece_name_for: Option<String>,
+    fit_metrics: Option<FitMetrics>,
 }
 
 impl MuslinApp {
@@ -594,6 +628,19 @@ impl MuslinApp {
             design_draft: None,
             design_previous: None,
             design_error: None,
+            dirty: false,
+            snap_enabled: true,
+            snap_mm: 5.0,
+            validation_issues: Vec::new(),
+            validation_issue: None,
+            pending_action: None,
+            library_entries: Vec::new(),
+            library_dir: default_library_dir(),
+            library_name: String::new(),
+            library_error: None,
+            piece_name_edit: String::new(),
+            piece_name_for: None,
+            fit_metrics: None,
         };
         if auto_start {
             app.start_simulation();
@@ -779,6 +826,7 @@ impl MuslinApp {
             FrameSelect::Last => frames.len() - 1,
         };
         self.frames = frames;
+        self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
         self.result = Some(result);
         self.sim_status = SimStatus::Done;
         self.sim_stale = false;
@@ -894,6 +942,49 @@ impl MuslinApp {
                     self.show_collision = true;
                     self.show_wireframe = true;
                     self.show_measurements = true;
+                }
+                "validation" => {
+                    // Make a real invalid edit through the pattern data: collapse the first
+                    // outline segment to zero length so the validator names the piece and segment.
+                    if let Some(piece) = self.pattern.pieces.first_mut() {
+                        let start = piece.outline.start;
+                        if let Some(segment) = piece.outline.segments.first_mut() {
+                            segment.geometry = SegmentGeometry::Line { to: start };
+                        }
+                    }
+                    self.selected_piece = Some(0);
+                    self.selected_vertex = self.pattern.pieces.first().and_then(|piece| {
+                        piece.outline.segments.first().map(|segment| VertexSel {
+                            piece: 0,
+                            segment: Some(segment.id.clone()),
+                            field: PointField::To,
+                        })
+                    });
+                    self.refresh_validation();
+                    self.sim_stale = self.result.is_some();
+                    self.status_message =
+                        "Validation issue highlighted on the offending piece and segment."
+                            .to_owned();
+                }
+                "library" => {
+                    self.library_dir = default_library_dir();
+                    self.library_name = self.pattern.name.clone();
+                    self.refresh_library();
+                    self.modal = Some(ModalKind::Library);
+                }
+                "save-as" => {
+                    self.modal = Some(ModalKind::Save);
+                    self.modal_path = self
+                        .pattern_path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_else(|| "my-pattern.muslin".to_owned());
+                    self.library_name = self.pattern.name.clone();
+                }
+                "dirty" => {
+                    self.dirty = true;
+                    self.pending_action = Some(PendingAction::New(TemplateKind::Tshirt));
+                    self.modal = Some(ModalKind::ConfirmDiscard);
                 }
                 _ => {}
             }
@@ -1493,7 +1584,9 @@ impl MuslinApp {
                         result.summary.stitch_gap_max_mm,
                         result.summary.stretch_error_mean_ratio * 100.0
                     );
-                    self.result = Some(*result);
+                    let result = *result;
+                    self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
+                    self.result = Some(result);
                     self.viewport_dirty = true;
                     clear_rx = true;
                 }
@@ -1556,8 +1649,213 @@ impl MuslinApp {
         if self.result.is_some() {
             self.sim_stale = true;
         }
+        self.dirty = true;
+        self.validation_issue = None;
+        self.refresh_validation();
         self.status_message = message.to_owned();
         self.viewport_dirty = true;
+    }
+
+    fn refresh_validation(&mut self) {
+        self.validation_issues = validation_issues(&self.pattern);
+    }
+
+    fn refresh_library(&mut self) {
+        match list_library(&self.library_dir) {
+            Ok(entries) => {
+                self.library_entries = entries;
+                self.library_error = None;
+            }
+            Err(err) => {
+                self.library_entries.clear();
+                self.library_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn snap_world(&self, point: PVec2) -> PVec2 {
+        if !self.snap_enabled || self.snap_mm <= 0.0 {
+            return point;
+        }
+        PVec2::new(
+            (point.x / self.snap_mm).round() * self.snap_mm,
+            (point.y / self.snap_mm).round() * self.snap_mm,
+        )
+    }
+
+    fn reject_edit(
+        &mut self,
+        message: String,
+        piece_id: Option<String>,
+        segment_id: Option<String>,
+    ) {
+        self.validation_issue = Some(ValidationIssue {
+            message: message.clone(),
+            piece_id,
+            segment_id,
+        });
+        self.status_message = message;
+    }
+
+    fn delete_selected_piece(&mut self) {
+        let Some(index) = self.selected_piece else {
+            self.status_message = "Select a piece to delete.".to_owned();
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let before = self.pattern.clone();
+        match remove_piece(&mut self.pattern, &piece_id) {
+            Ok(()) => {
+                self.selected_piece = Some(index.min(self.pattern.pieces.len().saturating_sub(1)));
+                self.selected_vertex = None;
+                self.selected_sewing = None;
+                self.on_pattern_edited(&format!("Deleted piece '{piece_id}'"));
+            }
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not delete piece '{piece_id}': {err}"),
+                    Some(piece_id),
+                    None,
+                );
+            }
+        }
+    }
+
+    fn remove_selected_sewing(&mut self) {
+        let Some(index) = self.selected_sewing else {
+            return;
+        };
+        let Some(relation) = self.pattern.sewing.get(index) else {
+            return;
+        };
+        let id = relation.id.clone();
+        let before = self.pattern.clone();
+        match remove_sewing(&mut self.pattern, &id) {
+            Ok(()) => {
+                self.selected_sewing = None;
+                self.on_pattern_edited(&format!("Removed sewing '{id}'"));
+            }
+            Err(err) => {
+                self.pattern = before;
+                self.status_message = format!("Could not remove sewing: {err}");
+            }
+        }
+    }
+
+    fn rename_selected_piece(&mut self) {
+        let Some(index) = self.selected_piece else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let name = self.piece_name_edit.trim().to_owned();
+        let before = self.pattern.clone();
+        match rename_piece(&mut self.pattern, &piece_id, &name) {
+            Ok(()) => self.on_pattern_edited(&format!("Renamed piece '{piece_id}' to '{name}'")),
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not rename piece: {err}"),
+                    Some(piece_id),
+                    None,
+                );
+            }
+        }
+    }
+
+    fn set_selected_piece_layer(&mut self, layer: i32) {
+        let Some(index) = self.selected_piece else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let before = self.pattern.clone();
+        match set_piece_layer(&mut self.pattern, &piece_id, layer) {
+            Ok(()) => self.on_pattern_edited(&format!("Set piece '{piece_id}' to layer {layer}")),
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(format!("Could not set layer: {err}"), Some(piece_id), None);
+            }
+        }
+    }
+
+    fn apply_segment_kind(&mut self, kind: SegmentKind) {
+        let Some(vertex) = self.selected_vertex.clone() else {
+            return;
+        };
+        let Some(segment_id) = vertex.segment.clone() else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(vertex.piece) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let before = self.pattern.clone();
+        match set_segment_kind(&mut self.pattern, &piece_id, &segment_id, kind) {
+            Ok(()) => self.on_pattern_edited(&format!(
+                "Set segment '{segment_id}' on '{piece_id}' to {kind:?}"
+            )),
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not change segment: {err}"),
+                    Some(piece_id),
+                    Some(segment_id),
+                );
+            }
+        }
+    }
+
+    fn remove_internal_line_from_selected(&mut self, line_id: &str) {
+        let Some(index) = self.selected_piece else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let before = self.pattern.clone();
+        match remove_internal_line(&mut self.pattern, &piece_id, line_id) {
+            Ok(()) => self.on_pattern_edited(&format!(
+                "Removed internal line '{line_id}' from '{piece_id}'"
+            )),
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not remove internal line: {err}"),
+                    Some(piece_id),
+                    None,
+                );
+            }
+        }
+    }
+
+    fn run_pending_action(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.pending_action.take() else {
+            return;
+        };
+        self.modal = None;
+        match action {
+            PendingAction::New(kind) => {
+                let pattern = create_pattern(kind, None);
+                self.pattern_path = None;
+                self.replace_pattern(pattern, !self.headless);
+                self.view.initialized = false;
+            }
+            PendingAction::Open(path) => self.open_path(&path),
+            PendingAction::Quit => {
+                self.dirty = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
     }
 
     fn undo(&mut self) {
@@ -1565,6 +1863,9 @@ impl MuslinApp {
             self.history_index -= 1;
             self.pattern = self.history[self.history_index].clone();
             self.sim_stale = self.result.is_some();
+            self.dirty = true;
+            self.validation_issue = None;
+            self.refresh_validation();
             self.selected_vertex = None;
             self.selected_sewing = None;
             self.selected_piece = self
@@ -1580,6 +1881,9 @@ impl MuslinApp {
             self.history_index += 1;
             self.pattern = self.history[self.history_index].clone();
             self.sim_stale = self.result.is_some();
+            self.dirty = true;
+            self.validation_issue = None;
+            self.refresh_validation();
             self.selected_vertex = None;
             self.selected_sewing = None;
             self.selected_piece = self
@@ -1605,6 +1909,10 @@ impl MuslinApp {
         self.playing = false;
         self.view.initialized = false;
         self.viewport_dirty = true;
+        self.dirty = false;
+        self.validation_issue = None;
+        self.fit_metrics = None;
+        self.refresh_validation();
         if let Some(cancel) = self.sim_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -1620,12 +1928,22 @@ impl MuslinApp {
             self.status_message = "Enter a pattern path to open.".to_owned();
             return;
         }
-        match Pattern::load(&path_buf) {
+        match Pattern::load_lenient(&path_buf) {
             Ok(pattern) => {
                 self.pattern_path = Some(path_buf.clone());
-                self.replace_pattern(pattern, !self.headless);
+                let can_sim = !self.headless && validation_issues(&pattern).is_empty();
+                self.replace_pattern(pattern, can_sim);
                 self.modal = None;
-                self.status_message = format!("Opened {}", path_buf.display());
+                self.pending_action = None;
+                if self.validation_issues.is_empty() {
+                    self.status_message = format!("Opened {}", path_buf.display());
+                } else {
+                    self.status_message = format!(
+                        "Opened {} with {} validation issue(s); fix the highlighted geometry",
+                        path_buf.display(),
+                        self.validation_issues.len()
+                    );
+                }
             }
             Err(err) => {
                 self.status_message = format!("Could not open pattern: {err}");
@@ -1642,11 +1960,66 @@ impl MuslinApp {
         match self.pattern.save(&path_buf) {
             Ok(()) => {
                 self.pattern_path = Some(path_buf.clone());
+                self.dirty = false;
                 self.modal = None;
                 self.status_message = format!("Saved {}", path_buf.display());
             }
             Err(err) => {
                 self.status_message = format!("Could not save pattern: {err}");
+            }
+        }
+    }
+
+    fn save_to_library_from_app(&mut self) {
+        let name = self.library_name.trim().to_owned();
+        let name = if name.is_empty() {
+            self.pattern.name.clone()
+        } else {
+            name
+        };
+        let dir = self.library_dir.clone();
+        match save_to_library(&self.pattern, &dir, Some(&name), true) {
+            Ok(entry) => {
+                self.status_message = format!("Saved '{}' to library {}", entry.name, entry.path);
+                self.library_error = None;
+                self.refresh_library();
+                self.modal = None;
+            }
+            Err(err) => {
+                self.library_error = Some(err.to_string());
+                self.status_message = format!("Could not save to library: {err}");
+            }
+        }
+    }
+
+    fn open_from_library(&mut self, name: &str) {
+        let dir = self.library_dir.clone();
+        match load_from_library(&dir, name) {
+            Ok(pattern) => {
+                self.pattern_path = None;
+                let can_sim = !self.headless && validation_issues(&pattern).is_empty();
+                self.replace_pattern(pattern, can_sim);
+                self.modal = None;
+                self.status_message = format!("Opened library pattern '{name}'");
+            }
+            Err(err) => {
+                self.library_error = Some(err.to_string());
+                self.status_message = format!("Could not open library pattern: {err}");
+            }
+        }
+    }
+
+    fn remove_from_library_in_app(&mut self, name: &str) {
+        let dir = self.library_dir.clone();
+        match remove_from_library(&dir, name) {
+            Ok(path) => {
+                self.status_message = format!("Removed library pattern {}", path.display());
+                self.library_error = None;
+                self.refresh_library();
+            }
+            Err(err) => {
+                self.library_error = Some(err.to_string());
+                self.status_message = format!("Could not remove library pattern: {err}");
             }
         }
     }
@@ -1661,6 +2034,8 @@ impl MuslinApp {
                 .map(|bytes| format!("Exported OBJ to {display} ({bytes} bytes)")),
             ExportFormat::Retopo => write_retopo_obj(result, path)
                 .map(|bytes| format!("Exported retopo OBJ to {display} ({bytes} bytes)")),
+            ExportFormat::Fbx => write_fbx_with_options(result, path, &ObjOptions::default())
+                .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
             ExportFormat::Gltf => write_gltf(result, path, &GltfOptions::default())
                 .map(|bytes| format!("Exported glTF to {display} ({bytes} bytes)")),
             ExportFormat::Glb => write_glb(result, path, &GltfOptions::default())
@@ -2024,6 +2399,13 @@ impl MuslinApp {
             ExportObj,
             AddTack,
             AddPleat,
+            LibraryOpen(String),
+            LibraryRemove(String),
+            LibrarySave,
+            SaveToLibrary,
+            ConfirmSave,
+            ConfirmDiscard,
+            ConfirmCancel,
         }
         let mut action = Action::None;
         let title = match kind {
@@ -2034,6 +2416,8 @@ impl MuslinApp {
             ModalKind::ExportObj => "Export",
             ModalKind::AddTack => "Add tack",
             ModalKind::AddPleat => "Add pleat",
+            ModalKind::Library => "Pattern library",
+            ModalKind::ConfirmDiscard => "Unsaved changes",
         };
         egui::Window::new(title)
             .collapsible(false)
@@ -2067,7 +2451,7 @@ impl MuslinApp {
                     ModalKind::Open | ModalKind::Save => {
                         let hint = match kind {
                             ModalKind::Open => "Pattern file path",
-                            ModalKind::Save => "Destination .muslin path",
+                            ModalKind::Save => "Save As: destination .muslin path",
                             _ => "",
                         };
                         ui.label(RichText::new(hint).color(MUTED));
@@ -2081,7 +2465,7 @@ impl MuslinApp {
                         ui.horizontal(|ui| {
                             let label = match kind {
                                 ModalKind::Open => "Open",
-                                ModalKind::Save => "Save",
+                                ModalKind::Save => "Save As",
                                 _ => "",
                             };
                             if action_button(ui, "check", label, true, true).clicked() {
@@ -2093,6 +2477,161 @@ impl MuslinApp {
                             }
                             if action_button(ui, "x", "Cancel", false, true).clicked() {
                                 action = Action::Close;
+                            }
+                        });
+                        if kind == ModalKind::Save {
+                            ui.add_space(10.0);
+                            ui.separator();
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new("Reuse: save to the pattern library")
+                                    .size(11.5)
+                                    .color(MUTED),
+                            );
+                            ui.add_space(2.0);
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.library_name)
+                                    .hint_text("Library name")
+                                    .desired_width(f32::INFINITY),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "Library folder: {}",
+                                    self.library_dir.display()
+                                ))
+                                .size(9.5)
+                                .color(FAINT),
+                            );
+                            ui.add_space(4.0);
+                            if action_button(ui, "library", "Save to library", false, true)
+                                .clicked()
+                            {
+                                action = Action::SaveToLibrary;
+                            }
+                        }
+                    }
+                    ModalKind::Library => {
+                        ui.label(
+                            RichText::new(format!(
+                                "Library folder: {}",
+                                self.library_dir.display()
+                            ))
+                            .size(10.5)
+                            .color(FAINT),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(RichText::new("Save current pattern").size(11.5).color(MUTED));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.library_name)
+                                    .hint_text("Library name")
+                                    .desired_width(240.0),
+                            );
+                            if action_button(ui, "library", "Save", false, true).clicked() {
+                                action = Action::LibrarySave;
+                            }
+                        });
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} saved pattern(s)",
+                                self.library_entries.len()
+                            ))
+                            .size(11.5)
+                            .color(MUTED),
+                        );
+                        if let Some(err) = &self.library_error {
+                            ui.label(RichText::new(err).size(10.5).color(DANGER));
+                        }
+                        if self.library_entries.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "No saved patterns yet. Save the current pattern to reuse it later.",
+                                )
+                                .size(11.0)
+                                .color(FAINT),
+                            );
+                        }
+                        let entries = self.library_entries.clone();
+                        egui::ScrollArea::vertical()
+                            .id_salt("library-scroll")
+                            .max_height(220.0)
+                            .show(ui, |ui| {
+                                for entry in &entries {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {} pieces · {} sewing",
+                                                entry.name, entry.piece_count, entry.sewing_count
+                                            ))
+                                            .size(11.0)
+                                            .color(TEXT),
+                                        );
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if icon_button(
+                                                    ui,
+                                                    "trash-2",
+                                                    "Remove from library",
+                                                    false,
+                                                    true,
+                                                )
+                                                .clicked()
+                                                {
+                                                    action =
+                                                        Action::LibraryRemove(entry.file.clone());
+                                                }
+                                                if action_button(
+                                                    ui,
+                                                    "folder-open",
+                                                    "Open",
+                                                    false,
+                                                    true,
+                                                )
+                                                .clicked()
+                                                {
+                                                    action =
+                                                        Action::LibraryOpen(entry.file.clone());
+                                                }
+                                            },
+                                        );
+                                    });
+                                }
+                            });
+                        ui.add_space(8.0);
+                        if action_button(ui, "x", "Close", false, true).clicked() {
+                            action = Action::Close;
+                        }
+                    }
+                    ModalKind::ConfirmDiscard => {
+                        ui.label(
+                            RichText::new(format!(
+                                "'{}' has unsaved changes.",
+                                self.pattern.name
+                            ))
+                            .size(12.0)
+                            .color(TEXT),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Save before you continue, discard the changes, or cancel.")
+                                .size(11.0)
+                                .color(MUTED),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "save", "Save", true, true).clicked() {
+                                action = Action::ConfirmSave;
+                            }
+                            if action_button(ui, "trash-2", "Discard changes", false, true).clicked()
+                            {
+                                action = Action::ConfirmDiscard;
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::ConfirmCancel;
                             }
                         });
                     }
@@ -2308,18 +2847,31 @@ impl MuslinApp {
             Action::Close => self.modal = None,
             Action::Open => {
                 let path = self.modal_path.clone();
-                self.open_path(&path);
+                if self.dirty {
+                    self.pending_action = Some(PendingAction::Open(path));
+                    self.modal = Some(ModalKind::ConfirmDiscard);
+                } else {
+                    self.open_path(&path);
+                }
             }
             Action::Save => {
                 let path = self.modal_path.clone();
                 self.save_path(&path);
+                if !self.dirty && self.pending_action.is_some() {
+                    self.run_pending_action(ctx);
+                }
             }
             Action::New(kind) => {
-                let pattern = create_pattern(kind, None);
-                self.pattern_path = None;
-                self.modal = None;
-                self.replace_pattern(pattern, !self.headless);
-                self.view.initialized = false;
+                if self.dirty {
+                    self.pending_action = Some(PendingAction::New(kind));
+                    self.modal = Some(ModalKind::ConfirmDiscard);
+                } else {
+                    let pattern = create_pattern(kind, None);
+                    self.pattern_path = None;
+                    self.modal = None;
+                    self.replace_pattern(pattern, !self.headless);
+                    self.view.initialized = false;
+                }
             }
             Action::AddSewing => self.add_sewing_from_form(),
             Action::ExportObj => {
@@ -2328,6 +2880,30 @@ impl MuslinApp {
             }
             Action::AddTack => self.add_tack_from_form(),
             Action::AddPleat => self.add_pleat_from_form(),
+            Action::LibraryOpen(name) => self.open_from_library(&name),
+            Action::LibraryRemove(name) => self.remove_from_library_in_app(&name),
+            Action::LibrarySave | Action::SaveToLibrary => self.save_to_library_from_app(),
+            Action::ConfirmSave => {
+                if let Some(path) = self.pattern_path.clone() {
+                    let path_str = path.display().to_string();
+                    self.save_path(&path_str);
+                    if !self.dirty {
+                        self.run_pending_action(ctx);
+                    }
+                } else {
+                    self.modal = Some(ModalKind::Save);
+                    self.modal_path = format!(
+                        "{}.muslin",
+                        self.pattern.name.to_lowercase().replace(' ', "-")
+                    );
+                    self.library_name = self.pattern.name.clone();
+                }
+            }
+            Action::ConfirmDiscard => self.run_pending_action(ctx),
+            Action::ConfirmCancel => {
+                self.pending_action = None;
+                self.modal = None;
+            }
         }
     }
 
@@ -2349,12 +2925,14 @@ impl MuslinApp {
                         draw_mark(ui.painter(), mark_rect.center(), 10.5);
                         ui.add_space(2.0);
                         ui.label(RichText::new("Muslin").size(15.0).strong().color(TEXT));
-                        pill(ui, "v0.6.0", MUTED);
+                        pill(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), MUTED);
                         ui.add_space(12.0);
                         ui.separator();
                         ui.add_space(12.0);
                         ui.label(RichText::new(&self.pattern.name).size(13.5).color(TEXT));
-                        if self.pattern_path.is_some() {
+                        if self.dirty {
+                            pill(ui, "unsaved", WARNING);
+                        } else if self.pattern_path.is_some() {
                             ui.label(RichText::new("saved").size(11.0).color(FAINT));
                         }
                         if self.design_draft.is_some() {
@@ -2414,13 +2992,23 @@ impl MuslinApp {
                                 self.undo();
                             }
                             ui.add_space(6.0);
-                            if icon_button(ui, "save", "Save pattern", false, true).clicked() {
+                            if icon_button(ui, "library", "Pattern library", false, true).clicked()
+                            {
+                                self.library_dir = default_library_dir();
+                                self.library_name = self.pattern.name.clone();
+                                self.refresh_library();
+                                self.modal = Some(ModalKind::Library);
+                            }
+                            if icon_button(ui, "save", "Save pattern (Save As)", false, true)
+                                .clicked()
+                            {
                                 self.modal = Some(ModalKind::Save);
                                 self.modal_path = self
                                     .pattern_path
                                     .as_ref()
                                     .map(|p| p.display().to_string())
                                     .unwrap_or_else(|| "examples/tshirt.muslin".to_owned());
+                                self.library_name = self.pattern.name.clone();
                             }
                             if icon_button(ui, "folder-open", "Open pattern", false, true).clicked()
                             {
@@ -2508,6 +3096,22 @@ impl MuslinApp {
                     if icon_button(ui, "maximize-2", "Fit pattern", false, true).clicked() {
                         self.view.initialized = false;
                     }
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(10.0);
+                    let snap_tip = if self.snap_enabled {
+                        "Snap to 5 mm grid: on (N)"
+                    } else {
+                        "Snap to 5 mm grid: off (N)"
+                    };
+                    if icon_button(ui, "magnet", snap_tip, self.snap_enabled, true).clicked() {
+                        self.snap_enabled = !self.snap_enabled;
+                        self.status_message = if self.snap_enabled {
+                            "Snap on: points and lines snap to 5 mm.".to_owned()
+                        } else {
+                            "Snap off: free placement.".to_owned()
+                        };
+                    }
                 });
             });
     }
@@ -2534,6 +3138,83 @@ impl MuslinApp {
 
     fn inspector_contents(&mut self, ui: &mut Ui) {
         self.design_panel(ui);
+        let selected_key = self
+            .selected_piece
+            .and_then(|index| self.pattern.pieces.get(index))
+            .map(|piece| piece.id.clone());
+        if self.piece_name_for != selected_key {
+            self.piece_name_for = selected_key;
+            self.piece_name_edit = self
+                .selected_piece
+                .and_then(|index| self.pattern.pieces.get(index))
+                .map(|piece| piece.name.clone())
+                .unwrap_or_default();
+        }
+        let issues: Vec<ValidationIssue> = self
+            .validation_issues
+            .iter()
+            .chain(self.validation_issue.iter())
+            .cloned()
+            .collect();
+        if !issues.is_empty() {
+            section_label(ui, "Validation");
+            let mut select: Option<(Option<String>, Option<String>)> = None;
+            egui::Frame::new()
+                .fill(alpha(DANGER, 26))
+                .stroke(Stroke::new(1.0_f32, DANGER))
+                .corner_radius(CornerRadius::same(8))
+                .inner_margin(egui::Margin::same(8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        draw_icon(
+                            ui.painter(),
+                            Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                            "triangle-alert",
+                            DANGER,
+                            1.5,
+                        );
+                        ui.add_space(18.0);
+                        ui.label(
+                            RichText::new(format!("{} validation issue(s)", issues.len()))
+                                .size(11.5)
+                                .color(DANGER),
+                        );
+                    });
+                    for issue in &issues {
+                        let piece = issue.piece_id.as_deref().unwrap_or("pattern");
+                        let segment = issue
+                            .segment_id
+                            .as_deref()
+                            .map(|id| format!(" · segment {id}"))
+                            .unwrap_or_default();
+                        let text = format!("{piece}{segment}: {}", issue.message);
+                        let response = ui.add(
+                            egui::Label::new(RichText::new(text).size(10.5).color(TEXT))
+                                .sense(Sense::click()),
+                        );
+                        if response.clicked() {
+                            select = Some((issue.piece_id.clone(), issue.segment_id.clone()));
+                        }
+                    }
+                });
+            if let Some((Some(piece_id), segment_id)) = select {
+                if let Some(index) = self
+                    .pattern
+                    .pieces
+                    .iter()
+                    .position(|piece| piece.id == piece_id)
+                {
+                    self.selected_piece = Some(index);
+                    self.selected_vertex = segment_id.map(|segment| VertexSel {
+                        piece: index,
+                        segment: Some(segment),
+                        field: PointField::To,
+                    });
+                    self.selected_sewing = None;
+                }
+            }
+            ui.add_space(10.0);
+        }
         section_label(ui, "Pieces");
         let pieces: Vec<(String, String, Color32, bool)> = self
             .pattern
@@ -2602,6 +3283,97 @@ impl MuslinApp {
             self.selected_piece = Some(index);
             self.selected_vertex = None;
             self.selected_sewing = None;
+        }
+        if let Some(index) = self.selected_piece {
+            if let Some(piece) = self.pattern.pieces.get(index) {
+                let piece_id = piece.id.clone();
+                let current_layer = piece.layer;
+                let can_delete = self.pattern.pieces.len() > 1;
+                let mut rename = false;
+                let mut delete = false;
+                let mut layer_delta: Option<i32> = None;
+                egui::Frame::new()
+                    .fill(SURFACE_2)
+                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("Selected piece · {piece_id}"))
+                                .size(10.5)
+                                .color(FAINT),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.piece_name_edit)
+                                    .desired_width(150.0),
+                            );
+                            if ui.small_button("Rename").clicked() {
+                                rename = true;
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Layer").size(10.5).color(MUTED));
+                            if ui.small_button("−").clicked() {
+                                layer_delta = Some(-1);
+                            }
+                            ui.label(
+                                RichText::new(format!("{current_layer}"))
+                                    .size(11.0)
+                                    .color(TEXT),
+                            );
+                            if ui.small_button("+").clicked() {
+                                layer_delta = Some(1);
+                            }
+                            ui.label(RichText::new("higher sits outside").size(9.5).color(FAINT));
+                        });
+                        ui.add_space(2.0);
+                        if action_button(ui, "trash-2", "Delete piece", false, can_delete).clicked()
+                        {
+                            delete = true;
+                        }
+                    });
+                if rename {
+                    self.rename_selected_piece();
+                }
+                if delete {
+                    self.delete_selected_piece();
+                }
+                if let Some(delta) = layer_delta {
+                    self.set_selected_piece_layer(current_layer + delta);
+                }
+            }
+        }
+        let segment_info = self.selected_vertex.as_ref().and_then(|vertex| {
+            let piece = self.pattern.pieces.get(vertex.piece)?;
+            let segment_id = vertex.segment.clone()?;
+            let segment = piece
+                .outline
+                .segments
+                .iter()
+                .find(|segment| segment.id == segment_id)?;
+            Some((
+                piece.id.clone(),
+                segment_id,
+                matches!(segment.geometry, SegmentGeometry::Cubic { .. }),
+            ))
+        });
+        if let Some((piece_id, segment_id, is_cubic)) = segment_info {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{piece_id} · {segment_id}"))
+                        .size(10.5)
+                        .color(MUTED),
+                );
+                if ui.selectable_label(!is_cubic, "Line").clicked() && is_cubic {
+                    self.apply_segment_kind(SegmentKind::Line);
+                }
+                if ui.selectable_label(is_cubic, "Cubic").clicked() && !is_cubic {
+                    self.apply_segment_kind(SegmentKind::Cubic);
+                }
+            });
         }
 
         ui.add_space(10.0);
@@ -2786,6 +3558,14 @@ impl MuslinApp {
                     "Sewing '{}': {}.{} to {}.{} (reverse_b: {})",
                     rel.name, rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam, rel.reverse_b
                 );
+            }
+        }
+        if let Some(index) = self.selected_sewing {
+            if let Some(rel) = self.pattern.sewing.get(index) {
+                let label = format!("Remove sewing '{}'", rel.name);
+                if action_button(ui, "trash-2", &label, false, true).clicked() {
+                    self.remove_selected_sewing();
+                }
             }
         }
 
@@ -3214,6 +3994,44 @@ impl MuslinApp {
                             .color(FAINT),
                     );
                 }
+                let internal_lines: Vec<(String, String)> = self
+                    .selected_piece
+                    .and_then(|index| self.pattern.pieces.get(index))
+                    .map(|piece| {
+                        piece
+                            .internal_lines
+                            .iter()
+                            .map(|line| (line.id.clone(), format!("{:?}", line.kind)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !internal_lines.is_empty() {
+                    ui.label(
+                        RichText::new(format!("{} internal lines", internal_lines.len()))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    let mut remove_line: Option<String> = None;
+                    for (id, kind) in &internal_lines {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{id} · {kind}"))
+                                    .size(10.5)
+                                    .color(MUTED),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_button(ui, "trash-2", "Remove internal line", false, true)
+                                    .clicked()
+                                {
+                                    remove_line = Some(id.clone());
+                                }
+                            });
+                        });
+                    }
+                    if let Some(id) = remove_line {
+                        self.remove_internal_line_from_selected(&id);
+                    }
+                }
                 let mut remove_tack_id: Option<String> = None;
                 let tacks: Vec<(String, String, String)> = self
                     .pattern
@@ -3566,6 +4384,28 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         section_label(ui, "Simulation");
+        let fit_rows: Vec<(String, String)> = self
+            .fit_metrics
+            .as_ref()
+            .map(|fit| {
+                vec![
+                    ("Fit score".to_owned(), format!("{:.0}/100", fit.fit_score)),
+                    ("Fit ok".to_owned(), format!("{}", fit.fit_ok)),
+                    (
+                        "Body penetration".to_owned(),
+                        format!(
+                            "{} ({:.1}%)",
+                            fit.body_penetration_count,
+                            fit.body_penetration_ratio * 100.0
+                        ),
+                    ),
+                    (
+                        "Silhouette coverage".to_owned(),
+                        format!("{:.0}%", fit.silhouette_coverage * 100.0),
+                    ),
+                ]
+            })
+            .unwrap_or_default();
         egui::Frame::new()
             .fill(SURFACE_2)
             .stroke(Stroke::new(1.0_f32, LINE))
@@ -3599,6 +4439,18 @@ impl MuslinApp {
                         ("Simulated time", format!("{:.2} s", s.simulated_time_s)),
                     ];
                     for (label, value) in rows {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(label).size(11.5).color(MUTED));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(value)
+                                        .font(FontId::new(11.5, FontFamily::Monospace))
+                                        .color(TEXT),
+                                );
+                            });
+                        });
+                    }
+                    for (label, value) in &fit_rows {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(label).size(11.5).color(MUTED));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4101,6 +4953,7 @@ impl MuslinApp {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, Color32::from_rgb(0x0E, 0x0E, 0x10));
         self.draw_grid(&painter, rect);
+        self.draw_rulers(&painter, rect);
         self.draw_pattern(&painter, rect);
         self.draw_seam_hints(&painter, rect);
         self.draw_tack_pleat_handles(&painter, rect);
@@ -4149,18 +5002,116 @@ impl MuslinApp {
         )
     }
 
-    fn draw_grid(&self, painter: &egui::Painter, rect: Rect) {
+    fn grid_step(&self) -> f64 {
         let zoom = self.view.zoom as f64;
         let target_px = 90.0_f64;
         let raw = target_px / zoom;
         let pow = 10.0_f64.powf(raw.log10().floor());
-        let step = if raw / pow < 2.0 {
+        if raw / pow < 2.0 {
             2.0 * pow
         } else if raw / pow < 5.0 {
             5.0 * pow
         } else {
             10.0 * pow
+        }
+    }
+
+    fn draw_rulers(&self, painter: &egui::Painter, rect: Rect) {
+        let step = self.grid_step();
+        let top_h = 18.0_f32;
+        let left_w = 36.0_f32;
+        let strip = alpha(BG, 232);
+        let top = Rect::from_min_size(rect.min, Vec2::new(rect.width(), top_h));
+        let left = Rect::from_min_size(
+            Pos2::new(rect.left(), rect.top() + top_h),
+            Vec2::new(left_w, rect.height() - top_h),
+        );
+        painter.rect_filled(top, 0.0, strip);
+        painter.rect_filled(left, 0.0, strip);
+        painter.line_segment(
+            [
+                Pos2::new(rect.left(), rect.top() + top_h),
+                Pos2::new(rect.right(), rect.top() + top_h),
+            ],
+            Stroke::new(1.0_f32, alpha(LINE_STRONG, 180)),
+        );
+        painter.line_segment(
+            [
+                Pos2::new(rect.left() + left_w, rect.top() + top_h),
+                Pos2::new(rect.left() + left_w, rect.bottom()),
+            ],
+            Stroke::new(1.0_f32, alpha(LINE_STRONG, 180)),
+        );
+        let min_world = self.screen_to_world(rect, rect.left_bottom());
+        let max_world = self.screen_to_world(rect, rect.right_top());
+        let label_every = if step * self.view.zoom as f64 >= 44.0 {
+            1
+        } else {
+            2
         };
+        let start_x = (min_world.x / step).floor() * step;
+        let mut x = start_x;
+        let mut index = 0_i64;
+        while x <= max_world.x {
+            let sx = self.world_to_screen(rect, PVec2::new(x, 0.0)).x;
+            if sx >= rect.left() + left_w {
+                painter.line_segment(
+                    [
+                        Pos2::new(sx, rect.top() + top_h - 5.0),
+                        Pos2::new(sx, rect.top() + top_h),
+                    ],
+                    Stroke::new(1.0_f32, alpha(MUTED, 200)),
+                );
+                if index.rem_euclid(label_every) == 0 {
+                    painter.text(
+                        Pos2::new(sx + 3.0, rect.top() + 2.0),
+                        Align2::LEFT_TOP,
+                        format!("{x:.0}"),
+                        FontId::new(8.5, FontFamily::Monospace),
+                        alpha(MUTED, 220),
+                    );
+                }
+            }
+            x += step;
+            index += 1;
+        }
+        let start_y = (min_world.y / step).floor() * step;
+        let mut y = start_y;
+        let mut index = 0_i64;
+        while y <= max_world.y {
+            let sy = self.world_to_screen(rect, PVec2::new(0.0, y)).y;
+            if sy >= rect.top() + top_h {
+                painter.line_segment(
+                    [
+                        Pos2::new(rect.left() + left_w - 5.0, sy),
+                        Pos2::new(rect.left() + left_w, sy),
+                    ],
+                    Stroke::new(1.0_f32, alpha(MUTED, 200)),
+                );
+                if index.rem_euclid(label_every) == 0 {
+                    painter.text(
+                        Pos2::new(rect.left() + 2.0, sy - 2.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("{y:.0}"),
+                        FontId::new(8.5, FontFamily::Monospace),
+                        alpha(MUTED, 220),
+                    );
+                }
+            }
+            y += step;
+            index += 1;
+        }
+        painter.text(
+            Pos2::new(rect.left() + left_w - 4.0, rect.top() + 2.0),
+            Align2::RIGHT_TOP,
+            "mm",
+            FontId::new(8.5, FontFamily::Monospace),
+            alpha(FAINT, 230),
+        );
+    }
+
+    fn draw_grid(&self, painter: &egui::Painter, rect: Rect) {
+        let step = self.grid_step();
         let min_world = self.screen_to_world(rect, rect.left_bottom());
         let max_world = self.screen_to_world(rect, rect.right_top());
         let start_x = (min_world.x / step).floor() * step;
@@ -4283,13 +5234,78 @@ impl MuslinApp {
             }
             // Outline.
             let selected = self.selected_piece == Some(index);
-            let outline_color = if selected { BRAND } else { LINE_STRONG };
-            let outline_width = if selected { 2.0_f32 } else { 1.4_f32 };
+            let piece_issues: Vec<&ValidationIssue> = self
+                .validation_issues
+                .iter()
+                .chain(self.validation_issue.iter())
+                .filter(|issue| issue.piece_id.as_deref() == Some(piece.id.as_str()))
+                .collect();
+            let outline_color = if !piece_issues.is_empty() {
+                DANGER
+            } else if selected {
+                BRAND
+            } else {
+                LINE_STRONG
+            };
+            let outline_width = if !piece_issues.is_empty() {
+                2.8_f32
+            } else if selected {
+                2.0_f32
+            } else {
+                1.4_f32
+            };
             if screen.len() >= 2 {
                 painter.add(Shape::line(
                     screen,
                     Stroke::new(outline_width, outline_color),
                 ));
+            }
+            for issue in &piece_issues {
+                let Some(segment_id) = issue.segment_id.as_deref() else {
+                    continue;
+                };
+                let Some(segment_index) = piece.outline.segment_index(segment_id) else {
+                    continue;
+                };
+                let start = piece
+                    .outline
+                    .segment_start(segment_index)
+                    .unwrap_or(piece.outline.start);
+                let pts: Vec<Pos2> =
+                    sample_segment(&piece.outline.segments[segment_index], start, 24)
+                        .iter()
+                        .map(|&point| self.world_to_screen(rect, point))
+                        .collect();
+                if pts.len() >= 2 {
+                    let span = pts
+                        .iter()
+                        .map(|p| p.distance(pts[0]))
+                        .fold(0.0_f32, f32::max);
+                    if span < 3.0 {
+                        // A zero-length segment has no line to draw: mark its point with a ring.
+                        painter.circle_stroke(pts[0], 11.0, Stroke::new(2.6_f32, DANGER));
+                        draw_icon(
+                            painter,
+                            Rect::from_center_size(
+                                pts[0] + Vec2::new(0.0, -20.0),
+                                Vec2::splat(18.0),
+                            ),
+                            "triangle-alert",
+                            DANGER,
+                            2.0,
+                        );
+                    } else {
+                        painter.add(Shape::line(pts.clone(), Stroke::new(4.2_f32, DANGER)));
+                        let mid = pts[pts.len() / 2];
+                        draw_icon(
+                            painter,
+                            Rect::from_center_size(mid + Vec2::new(0.0, -14.0), Vec2::splat(18.0)),
+                            "triangle-alert",
+                            DANGER,
+                            2.0,
+                        );
+                    }
+                }
             }
             // Piece name near centroid.
             if poly.len() >= 3 {
@@ -4892,8 +5908,9 @@ impl MuslinApp {
                         }
                     }
                     Tool::InternalLine | Tool::Dart | Tool::Grainline => {
-                        self.line_drag_start = Some(world);
-                        self.line_drag_preview = Some(world);
+                        let snapped = self.snap_world(world);
+                        self.line_drag_start = Some(snapped);
+                        self.line_drag_preview = Some(snapped);
                     }
                     _ => {}
                 }
@@ -4906,6 +5923,7 @@ impl MuslinApp {
                 if let Some(vertex) = self.drag_point.clone() {
                     if let Some(piece) = self.pattern.pieces.get(vertex.piece) {
                         let piece_id = piece.id.clone();
+                        let world = self.snap_world(world);
                         let result = set_outline_point(
                             &mut self.pattern,
                             &piece_id,
@@ -4930,6 +5948,7 @@ impl MuslinApp {
                         }
                     }
                 } else if let Some(handle) = self.drag_handle {
+                    let world = self.snap_world(world);
                     match self.update_handle_world(handle, world) {
                         Ok(message) => {
                             self.sim_stale = self.result.is_some();
@@ -4943,7 +5962,7 @@ impl MuslinApp {
                         }
                     }
                 } else if self.line_drag_start.is_some() {
-                    self.line_drag_preview = Some(world);
+                    self.line_drag_preview = Some(self.snap_world(world));
                 }
             }
         }
@@ -5119,6 +6138,8 @@ impl MuslinApp {
     }
 
     fn finish_internal_line(&mut self, start: PVec2, end: PVec2) {
+        let start = self.snap_world(start);
+        let end = self.snap_world(end);
         let Some(piece_idx) = self.selected_piece.or_else(|| self.hit_piece(start)) else {
             self.status_message = "Select a piece before drawing an internal line.".to_owned();
             return;
@@ -5183,6 +6204,23 @@ impl MuslinApp {
                             field: PointField::To,
                         },
                     ));
+                }
+                if let SegmentGeometry::Cubic { c1, c2, .. } = &segment.geometry {
+                    for (field, point) in [(PointField::C1, *c1), (PointField::C2, *c2)] {
+                        let screen = self.world_to_screen(self.last_rect(), point);
+                        let d = screen.distance(pos);
+                        if d <= tolerance && best.as_ref().is_none_or(|b| d < b.0) {
+                            best = Some((
+                                d,
+                                piece_idx,
+                                VertexSel {
+                                    piece: piece_idx,
+                                    segment: Some(segment.id.clone()),
+                                    field,
+                                },
+                            ));
+                        }
+                    }
                 }
             }
         }
@@ -5298,6 +6336,23 @@ impl MuslinApp {
         if let Some(tool) = key {
             self.tool = tool;
         }
+        let (delete, snap_toggle) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Delete),
+                i.key_pressed(egui::Key::N),
+            )
+        });
+        if delete {
+            self.delete_selected_piece();
+        }
+        if snap_toggle {
+            self.snap_enabled = !self.snap_enabled;
+            self.status_message = if self.snap_enabled {
+                "Snap on: points and lines snap to 5 mm.".to_owned()
+            } else {
+                "Snap off: free placement.".to_owned()
+            };
+        }
     }
 
     /// Draw and update the whole editor for one frame.
@@ -5305,6 +6360,12 @@ impl MuslinApp {
         self.poll_simulation(ctx);
         self.tick_playback(ctx);
         self.handle_shortcuts(ctx);
+        let close_requested = ctx.input(|i| i.viewport().close_requested());
+        if close_requested && self.dirty && self.pending_action != Some(PendingAction::Quit) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.pending_action = Some(PendingAction::Quit);
+            self.modal = Some(ModalKind::ConfirmDiscard);
+        }
         let central_width = ctx.screen_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
         self.draw_modal(ctx);
         self.draw_top_bar(ctx, central_width);

@@ -40,13 +40,16 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-internal-line` | Add a straight internal line (guide, dart, or grain line) |
 | `remove-internal-line` | Remove an internal line |
 | `add-sewing` | Sew two seam lines together |
+| `remove-sewing` | Remove a sewing relation by id |
+| `validate` | Validate a pattern file and list every issue with piece and segment ids (`--json` for JSON) |
+| `library` | List, save, open, or remove patterns in the user pattern library (`--dir` overrides the folder) |
 | `set-layer` | Set a piece's layer order (higher sits outside lower) |
 | `add-tack` | Pin a point on one piece to a point or line on another |
 | `remove-tack` | Remove a tack |
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (22 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (25 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -67,13 +70,14 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
               [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM]
               [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]
               [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH]
-              [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays]
+              [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty]
               [--no-self-collision] [--layer-gap MM] [--steps N]
               [--design-prompt TEXT | --design-sketch FILE]
 ```
 
 - **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes a Studio section (camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, turntable frames/render), plus fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. The 3D toolbar has six Lucide icon buttons (reset, fit, ortho, wireframe, avatar, floor). In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width), pin markers and a measurements readout draw on the canvas, and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
 - **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--camera-preset front|back|side|three-quarter` sets a framing preset; `--ortho`/`--perspective` toggles projection; `--fit` fits the camera to the garment bounds. `--lighting studio|dusk|neutral`, `--background studio|neutral|clean`, and `--floor-style grid|plain|none` set the studio look. `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N` set inspection overlays. `--turntable N --turntable-dir DIR --turntable-prefix PREFIX` writes N turntable frames. `--pattern` loads a specific pattern file.
+- **v1.0.0 editor additions:** dirty-state prompt on New/Open/close (Save / Discard changes / Cancel); validation banner with clickable issues and red piece/segment highlighting (ring and alert icon for zero-length segments); millimetre rulers on the top and left of the 2D canvas; magnet snap toggle (5 mm grid, `N` key); pattern library modal and Save As with "Save to library" (`MUSLIN_LIBRARY` overrides the library folder, default `~/.muslin/patterns`); piece rename, delete (button and Delete key), and layer −/+ controls; segment Line/Cubic toggle and cubic c1/c2 handle dragging; internal line list with delete; remove sewing button; fit readout (fit score, fit ok, body penetration, silhouette coverage); FBX in the export modal; version pill from the crate version. New `--ui-demo` states: `validation`, `library`, `save-as`, `dirty`.
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
 - **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), or enables all overlays with the front camera (`studio-overlays`).
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
@@ -435,6 +439,7 @@ These commands load a `.muslin` file, apply one validated edit, and write the pa
 | `add-internal-line` | `--piece ID --id ID --x1 X --y1 Y --x2 X --y2 Y` | Straight line. Optional `--name`, `--kind guide\|dart\|grainline` (default `guide`). |
 | `remove-internal-line` | `--piece ID --line ID` | Removes the internal line. |
 | `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`. |
+| `remove-sewing` | `--id ID` | Removes the sewing relation. |
 | `set-layer` | `--piece ID --layer N` | Layer order; higher numbers sit outside lower numbers (range -1000..=1000). |
 | `add-tack` | `--id ID --piece ID --at X,Y --target-piece ID` plus `--target-point X,Y` **or** `--line-start X,Y --line-end X,Y` | Pins a point on one piece to a point or line segment on another. Optional `--name`. |
 | `remove-tack` | `--id ID` | Removes the tack. |
@@ -463,6 +468,25 @@ muslin add-tack layered.muslin --id extra-tack --piece skirt_front \
   --at=-240,300 --target-piece shirt_front --target-point=-240,300
 muslin remove-internal-line layered.muslin --piece shirt_front --line waist-dart
 ```
+
+## `muslin validate`
+
+```text
+muslin validate <PATTERN.muslin> [--json]
+```
+
+Validates a pattern and prints either `Valid pattern: <path>` or every issue with its piece and segment ids. `--json` prints `{ "valid": bool, "issue_count": N, "issues": [{ "message", "piece_id", "segment_id" }] }`. Exits nonzero when the pattern has issues.
+
+## `muslin library`
+
+```text
+muslin library list   [--dir DIR] [--json]
+muslin library save   <PATTERN.muslin> [--name NAME] [--dir DIR] [--force] [--json]
+muslin library open   <NAME> [--dir DIR] [--output PATH] [--json]
+muslin library remove <NAME> [--dir DIR] [--json]
+```
+
+The library is a flat folder of `.muslin` files. `--dir` overrides the folder; otherwise `MUSLIN_LIBRARY` is used, else `~/.muslin/patterns`. Names are slugified to file names (`Core loop tee` -> `core-loop-tee.muslin`). `save` fails if the file exists unless `--force` is given. `open` accepts a display name, slug, or file name; without `--output` it prints the pattern summary. `remove` deletes the file.
 
 ## `muslin regression`
 
@@ -506,11 +530,31 @@ The runner stops at the first failing line. The error includes the line number a
 | `new` | `new <output> [template=drape\|panel\|tshirt\|layered] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
 | `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
 | `save` | `save <output.muslin>` | Saves the current pattern. |
-| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
+| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend=from:to:t`, `piece_fabrics=piece=fabric,piece=fabric`, `pressure_mode`, `solver`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
 | `export` | `export <result.json> <output> [format=obj\|retopo\|fbx\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false] [materials=true\|false] [uv_mode=seam-aware\|shelf] [decimate=N] [remesh=none\|uniform] [remesh_edge_mm=X] [mesh_report=path]` | Exports from a saved result. `format` defaults to `obj`. |
 | `import` | `import <input.obj\|.fbx\|.json> <output.json\|.obj\|.fbx> [format=json\|obj\|fbx]` | Imports and rewrites a mesh file. |
 | `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
-| `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]` | wgpu 3D studio render. Needs a Vulkan-capable adapter. |
+| `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [no_avatar=true] [no_floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]` | wgpu 3D studio render. Needs a Vulkan-capable adapter. `no_avatar`/`no_floor` are aliases for `avatar=false`/`floor=false`. |
+| `validate` | `validate` | Validates the current pattern and prints `Pattern is valid` or every issue with piece and segment ids. |
+| `library` | `library action=list\|save\|open\|remove [name="..."] [dir=DIR] [output=PATH] [force=true\|false]` | Pattern library operations. `save` uses the current pattern (or `source=PATH`); `open` loads a library pattern as the current pattern; `list` prints entries. |
+| `add_piece` | `add_piece id=ID width=MM height=MM [name="..."] [x=MM] [y=MM]` | Adds a rectangle with seam lines `bottom`, `right`, `top`, `left`. |
+| `rename_piece` | `rename_piece piece=ID name="..."` | Renames a piece. |
+| `remove_piece` | `remove_piece piece=ID` | Deletes a piece and references to it. |
+| `set_point` | `set_point piece=ID [segment=ID] field=start\|to\|c1\|c2 x=MM y=MM` | Moves an outline point. |
+| `add_point` | `add_point piece=ID segment=ID [t=0.5]` | Splits a segment and prints the new segment id. |
+| `remove_point` | `remove_point piece=ID segment=ID` | Removes the vertex at the end of the segment. |
+| `set_segment` | `set_segment piece=ID segment=ID kind=line\|cubic` | Converts segment geometry. |
+| `add_seam` | `add_seam piece=ID id=ID segment=ID[,ID...] [name="..."]` | Adds a seam line. |
+| `remove_seam` | `remove_seam piece=ID seam=ID` | Removes a seam line. |
+| `add_internal_line` | `add_internal_line piece=ID id=ID x1=MM y1=MM x2=MM y2=MM [name="..."] [kind=guide\|dart\|grainline]` | Adds a straight internal line. |
+| `remove_internal_line` | `remove_internal_line piece=ID line=ID` | Removes an internal line. |
+| `add_sewing` | `add_sewing id=ID piece_a=ID seam_a=ID piece_b=ID seam_b=ID [name="..."] [reverse_b=true\|false]` | Adds a sewing relation. |
+| `remove_sewing` | `remove_sewing id=ID` | Removes a sewing relation. |
+| `set_layer` | `set_layer piece=ID layer=N` | Sets layer order. |
+| `add_tack` | `add_tack id=ID piece=ID at=X,Y target_piece=ID target_point=X,Y` or `line_start=X,Y line_end=X,Y` | Adds a tack. |
+| `remove_tack` | `remove_tack id=ID` | Removes a tack. |
+| `add_pleat` | `add_pleat id=ID piece=ID start=X,Y end=X,Y width=MM depth=MM` | Adds a pleat. |
+| `remove_pleat` | `remove_pleat id=ID` | Removes a pleat. |
 | `status` | `status` | Prints the current pattern and last batch simulation (if any). |
 
 Unknown commands, unknown options, and positional arguments in the wrong place are errors. Booleans accept `true`/`false`, `1`/`0`, `yes`/`no` (case-insensitive).

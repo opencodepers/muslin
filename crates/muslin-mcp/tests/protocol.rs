@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.7.0");
+    assert_eq!(result["serverInfo"]["version"], "1.0.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "0.7.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.0.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "0.7.0");
+    assert_eq!(tools["server"]["version"], "1.0.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1238,5 +1238,97 @@ fn v07_fbx_decimate_materials_uv_modes_and_import_mesh_round_trip() {
         json!({ "path": fbx_path.to_string_lossy(), "format": "fbx", "uv_mode": "bogus" }),
     );
     assert!(bad.contains("unknown UV method"), "{bad}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v10_validate_library_and_remove_sewing_tools_work() {
+    let dir = temp_dir("v10-tools");
+    let lib = dir.join("library");
+    let lib_str = lib.display().to_string();
+    let mut server = McpServer::new();
+
+    let created = ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "MCP v10 tee" }),
+    );
+    assert_eq!(created["pattern"]["piece_count"], 4);
+
+    let edited = ok_tool(
+        &mut server,
+        2,
+        "edit_piece",
+        json!({ "piece": "front", "action": "set_segment_kind", "segment": "bottom", "kind": "cubic" }),
+    );
+    assert!(edited["detail"].as_str().unwrap().contains("Cubic"));
+
+    let added = ok_tool(
+        &mut server,
+        3,
+        "add_sewing",
+        json!({ "id": "extra", "piece_a": "front", "seam_a": "shoulder_right", "piece_b": "back", "seam_b": "shoulder_right" }),
+    );
+    assert_eq!(added["sewing"]["id"], "extra");
+    let removed = ok_tool(&mut server, 4, "remove_sewing", json!({ "id": "extra" }));
+    assert_eq!(removed["removed"], "extra");
+    assert_eq!(removed["pattern"]["sewing_count"], 10);
+    let missing = tool_error(&mut server, 5, "remove_sewing", json!({ "id": "extra" }));
+    assert!(missing.contains("not found"), "{missing}");
+
+    let valid = ok_tool(&mut server, 6, "validate_pattern", json!({}));
+    assert_eq!(valid["valid"], true);
+    assert_eq!(valid["issue_count"], 0);
+
+    let saved = ok_tool(
+        &mut server,
+        7,
+        "pattern_library",
+        json!({ "action": "save", "name": "MCP v10 tee", "dir": lib_str }),
+    );
+    assert_eq!(saved["entry"]["file"], "mcp-v10-tee");
+    let listed = ok_tool(
+        &mut server,
+        8,
+        "pattern_library",
+        json!({ "action": "list", "dir": lib_str }),
+    );
+    assert_eq!(listed["entries"].as_array().unwrap().len(), 1);
+    let opened = ok_tool(
+        &mut server,
+        9,
+        "pattern_library",
+        json!({ "action": "open", "name": "mcp-v10-tee", "dir": lib_str }),
+    );
+    assert_eq!(opened["pattern"]["name"], "MCP v10 tee");
+    let removed_lib = ok_tool(
+        &mut server,
+        10,
+        "pattern_library",
+        json!({ "action": "remove", "name": "mcp-v10-tee", "dir": lib_str }),
+    );
+    assert!(removed_lib["path"]
+        .as_str()
+        .unwrap()
+        .ends_with("mcp-v10-tee.muslin"));
+    let empty = ok_tool(
+        &mut server,
+        11,
+        "pattern_library",
+        json!({ "action": "list", "dir": lib_str }),
+    );
+    assert!(empty["entries"].as_array().unwrap().is_empty());
+    let bad_action = tool_error(
+        &mut server,
+        12,
+        "pattern_library",
+        json!({ "action": "bogus", "dir": lib_str }),
+    );
+    assert!(
+        bad_action.contains("unknown pattern_library action"),
+        "{bad_action}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }

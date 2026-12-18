@@ -71,6 +71,8 @@ pub enum Command {
     AddSewing(AddSewingArgs),
     /// Remove a seam line that is not used by sewing relations or pins.
     RemoveSeam(RemoveSeamArgs),
+    /// Remove a sewing relation by identifier.
+    RemoveSewing(RemoveSewingArgs),
     /// Remove an internal line (guide, dart, or grain line) from a piece.
     RemoveInternalLine(RemoveInternalLineArgs),
     /// Set the collision layer order of a piece. Higher layers sit outside lower layers.
@@ -93,6 +95,10 @@ pub enum Command {
     /// Run prompt or sketch -> pattern -> sew -> simulate -> critique/iterate -> retopo -> export in one flow.
     #[command(name = "design-to-mesh")]
     DesignToMesh(DesignToMeshArgs),
+    /// Validate a pattern file and list every problem with the piece and segment that caused it.
+    Validate(ValidateArgs),
+    /// List, save, open, or remove reusable patterns in the user pattern library.
+    Library(LibraryArgs),
     /// Run the regression scene pack twice and check deterministic hashes and stability.
     Regression(RegressionArgs),
     /// Run a scripted batch of Muslin commands.
@@ -1152,6 +1158,100 @@ pub struct RemoveSeamArgs {
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-sewing`.
+#[derive(Debug, Args)]
+pub struct RemoveSewingArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Sewing relation identifier to remove.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin validate`.
+#[derive(Debug, Args)]
+pub struct ValidateArgs {
+    /// Pattern file to validate.
+    pub input: PathBuf,
+    /// Print the issues as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin library`.
+#[derive(Debug, Args)]
+pub struct LibraryArgs {
+    /// Library action.
+    #[command(subcommand)]
+    pub command: LibraryCommand,
+}
+
+/// Library subcommands.
+#[derive(Debug, Subcommand)]
+pub enum LibraryCommand {
+    /// List saved patterns in the library.
+    List(LibraryListArgs),
+    /// Save a pattern file into the library.
+    Save(LibrarySaveArgs),
+    /// Open a library pattern, print its summary, and optionally write it to a path.
+    Open(LibraryOpenArgs),
+    /// Remove a pattern from the library.
+    Remove(LibraryRemoveArgs),
+}
+
+/// Arguments for `muslin library list`.
+#[derive(Debug, Args)]
+pub struct LibraryListArgs {
+    /// Library folder (default: MUSLIN_LIBRARY or ~/.muslin/patterns).
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
+    /// Print the entries as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin library save`.
+#[derive(Debug, Args)]
+pub struct LibrarySaveArgs {
+    /// Pattern file to save into the library.
+    pub input: PathBuf,
+    /// Library name (default: the pattern name in the file).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Library folder (default: MUSLIN_LIBRARY or ~/.muslin/patterns).
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
+    /// Overwrite an existing library pattern with the same name.
+    #[arg(long)]
+    pub force: bool,
+}
+
+/// Arguments for `muslin library open`.
+#[derive(Debug, Args)]
+pub struct LibraryOpenArgs {
+    /// Library name, slug, or file name.
+    pub name: String,
+    /// Write the pattern to this path instead of only printing its summary.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Library folder (default: MUSLIN_LIBRARY or ~/.muslin/patterns).
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
+}
+
+/// Arguments for `muslin library remove`.
+#[derive(Debug, Args)]
+pub struct LibraryRemoveArgs {
+    /// Library name, slug, or file name.
+    pub name: String,
+    /// Library folder (default: MUSLIN_LIBRARY or ~/.muslin/patterns).
+    #[arg(long)]
+    pub dir: Option<PathBuf>,
 }
 
 /// Arguments for `muslin remove-internal-line`.

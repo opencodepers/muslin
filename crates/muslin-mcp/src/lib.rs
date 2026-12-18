@@ -12,9 +12,9 @@ use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
     export_fbx_string, export_obj_document, import_mesh_file, mesh_document_summary,
     propose_sewing, propose_sewing_with_tolerance, remove_internal_line, remove_piece,
-    remove_pleat, remove_point, remove_seam, remove_tack, rename_piece, run_pipeline,
-    run_regression_dir, set_outline_point, set_piece_layer, set_segment_kind, simulate,
-    simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
+    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, rename_piece,
+    run_pipeline, run_regression_dir, set_outline_point, set_piece_layer, set_segment_kind,
+    simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
     write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj_with_options,
     AvatarMeasurements, BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource,
     DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
@@ -70,6 +70,9 @@ pub const TOOL_NAMES: &[&str] = &[
     "add_panel",
     "edit_piece",
     "add_sewing",
+    "remove_sewing",
+    "validate_pattern",
+    "pattern_library",
     "design_from_prompt",
     "design_from_spec",
     "design_from_sketch",
@@ -400,6 +403,107 @@ impl McpServer {
                 self.mark_simulation_stale();
                 Ok(json!({ "sewing": relation, "pattern": summary }))
             }
+            "remove_sewing" => {
+                let args: RemoveSewingArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                remove_sewing(pattern, &args.id)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "removed": args.id, "pattern": summary }))
+            }
+            "validate_pattern" => {
+                let _: NoArgs = parse_tool_args(name, arguments)?;
+                let pattern = self.require_pattern()?;
+                let issues = muslin_core::validation_issues(pattern);
+                Ok(json!({
+                    "valid": issues.is_empty(),
+                    "issue_count": issues.len(),
+                    "issues": issues
+                }))
+            }
+            "pattern_library" => {
+                let args: PatternLibraryArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "action", &args.action)?;
+                let default_dir = muslin_core::default_library_dir();
+                let dir = args
+                    .dir
+                    .as_deref()
+                    .map(Path::new)
+                    .unwrap_or(default_dir.as_path());
+                match args.action.as_str() {
+                    "list" => {
+                        let entries = muslin_core::list_library(dir)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({
+                            "action": "list",
+                            "dir": dir.display().to_string(),
+                            "entries": entries
+                        }))
+                    }
+                    "save" => {
+                        let pattern = match args.path.as_deref() {
+                            Some(path) => Pattern::load(Path::new(path))
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                            None => self.require_pattern()?.clone(),
+                        };
+                        let entry = muslin_core::save_to_library(
+                            &pattern,
+                            dir,
+                            args.name.as_deref(),
+                            args.force.unwrap_or(false),
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({ "action": "save", "entry": entry }))
+                    }
+                    "open" => {
+                        let name = args
+                            .name
+                            .as_deref()
+                            .filter(|value| !value.trim().is_empty())
+                            .ok_or_else(|| {
+                                ToolFailure::Tool(
+                                    "action 'open' requires 'name'".to_owned(),
+                                )
+                            })?;
+                        let pattern = muslin_core::load_from_library(dir, name)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let summary = pattern
+                            .summary()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        self.pattern = Some(pattern);
+                        self.draft = None;
+                        self.clear_simulation();
+                        Ok(json!({ "action": "open", "pattern": summary }))
+                    }
+                    "remove" => {
+                        let name = args
+                            .name
+                            .as_deref()
+                            .filter(|value| !value.trim().is_empty())
+                            .ok_or_else(|| {
+                                ToolFailure::Tool(
+                                    "action 'remove' requires 'name'".to_owned(),
+                                )
+                            })?;
+                        let path = muslin_core::remove_from_library(dir, name)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({
+                            "action": "remove",
+                            "path": path.display().to_string()
+                        }))
+                    }
+                    other => Err(ToolFailure::Tool(format!(
+                        "unknown pattern_library action '{other}' (expected list, save, open, or remove)"
+                    ))),
+                }
+            }
             "design_from_prompt" => {
                 let args: DesignPromptArgs = parse_tool_args(name, arguments)?;
                 require_non_empty(name, "prompt", &args.prompt)?;
@@ -728,6 +832,9 @@ impl McpServer {
                 let response = json!({
                     "pattern_name": result.pattern_name,
                     "summary": result.summary,
+                    "avatar_measurements": result.config.avatar_measurements,
+                    "pose_blend": result.config.pose_blend,
+                    "piece_fabrics": result.config.piece_fabrics,
                     "sewing": result.sewing,
                     "frames_captured": result.frames.len(),
                     "stale": false
@@ -1179,6 +1286,26 @@ struct OpenPatternArgs {
 #[serde(deny_unknown_fields)]
 struct SavePatternArgs {
     path: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveSewingArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PatternLibraryArgs {
+    action: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    dir: Option<String>,
+    #[serde(default)]
+    force: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1951,6 +2078,29 @@ pub fn tool_definitions() -> Vec<Value> {
                 "seam_b": { "type": "string", "description": "Seam line identifier on piece_b." },
                 "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." }
             }), &["id", "piece_a", "seam_a", "piece_b", "seam_b"])
+        }),
+        json!({
+            "name": "remove_sewing",
+            "description": "Remove a sewing relation by identifier. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Sewing relation identifier to remove." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "validate_pattern",
+            "description": "Validate the active pattern and return every problem with the piece and outline segment that caused it. Does not change the pattern or simulation.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "pattern_library",
+            "description": "List, save, open, or remove reusable patterns in the user pattern library (default folder: MUSLIN_LIBRARY or ~/.muslin/patterns). Opening a library pattern replaces the active pattern and clears the simulation.",
+            "inputSchema": object_schema(json!({
+                "action": { "type": "string", "enum": ["list", "save", "open", "remove"], "description": "Library action." },
+                "name": { "type": "string", "description": "Library name, slug, or file name (required for open and remove; optional override for save)." },
+                "path": { "type": "string", "description": "Pattern file to save (default: the active pattern)." },
+                "dir": { "type": "string", "description": "Library folder override." },
+                "force": { "type": "boolean", "default": false, "description": "Overwrite an existing library pattern on save." }
+            }), &["action"])
         }),
         json!({
             "name": "design_from_prompt",

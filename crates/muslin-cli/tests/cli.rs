@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.7.0");
+    assert_eq!(version.trim(), "muslin 1.0.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.7.0");
+    assert_eq!(summary["muslin_version"], "1.0.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.7.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.0.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.7.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.0.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.7.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.0.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        22
+        25
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "0.7.0");
+    assert_eq!(report["muslin_version"], "1.0.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 0.7.0 cloth mesh"));
+        .starts_with("# Muslin 1.0.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1444,7 +1444,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "0.7.0");
+    assert_eq!(report["muslin_version"], "1.0.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -1684,5 +1684,550 @@ fn v07_fbx_seam_uv_decimate_materials_and_mesh_import_round_trip() {
         ],
     );
     assert!(err.contains("uniform remesh needs"), "{err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v10_core_loop_without_json_edits_works() {
+    let dir = temp_dir("v10-core-loop");
+    let lib = dir.join("library");
+    let lib_str = lib.display().to_string();
+
+    // 1. Start from a built-in template and edit curves, points, seams, internal lines,
+    //    pieces, layers, tacks, pleats, and sewing through CLI commands only.
+    run_ok(
+        &dir,
+        &[
+            "new",
+            "tshirt.muslin",
+            "--template",
+            "tshirt",
+            "--name",
+            "Core loop tee",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-segment",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--segment",
+            "bottom",
+            "--kind",
+            "cubic",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-point",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--segment",
+            "bottom",
+            "--field",
+            "c1",
+            "--x=-320",
+            "--y",
+            "40",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-point",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--segment",
+            "bottom",
+            "--field",
+            "c2",
+            "--x=-160",
+            "--y",
+            "40",
+        ],
+    );
+    let added = run_ok(
+        &dir,
+        &[
+            "add-point",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--segment",
+            "side_right",
+            "--t",
+            "0.5",
+        ],
+    );
+    assert!(added.contains("side_right_1"), "{added}");
+    run_ok(
+        &dir,
+        &[
+            "remove-point",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--segment",
+            "side_right_1",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-internal-line",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "chest-guide",
+            "--x1=-400",
+            "--y1",
+            "300",
+            "--x2=-80",
+            "--y2",
+            "300",
+            "--kind",
+            "guide",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "remove-internal-line",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--line",
+            "chest-guide",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-seam",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "bottom-seam",
+            "--segment",
+            "bottom",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "remove-seam",
+            "tshirt.muslin",
+            "--piece",
+            "front",
+            "--seam",
+            "bottom-seam",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-piece",
+            "tshirt.muslin",
+            "--id",
+            "pocket",
+            "--name",
+            "Chest pocket",
+            "--width",
+            "120",
+            "--height",
+            "140",
+            "--x=-700",
+            "--y",
+            "0",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-layer",
+            "tshirt.muslin",
+            "--piece",
+            "pocket",
+            "--layer",
+            "1",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-tack",
+            "tshirt.muslin",
+            "--id",
+            "pocket-tack",
+            "--piece",
+            "pocket",
+            "--at=-640,70",
+            "--target-piece",
+            "front",
+            "--target-point=-640,70",
+        ],
+    );
+    run_ok(
+        &dir,
+        &["remove-tack", "tshirt.muslin", "--id", "pocket-tack"],
+    );
+    run_ok(
+        &dir,
+        &["remove-piece", "tshirt.muslin", "--piece", "pocket"],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-pleat",
+            "tshirt.muslin",
+            "--id",
+            "test-pleat",
+            "--piece",
+            "front",
+            "--start=-400,100",
+            "--end=-400,300",
+            "--width",
+            "40",
+            "--depth",
+            "10",
+        ],
+    );
+    run_ok(
+        &dir,
+        &["remove-pleat", "tshirt.muslin", "--id", "test-pleat"],
+    );
+    run_ok(
+        &dir,
+        &[
+            "add-sewing",
+            "tshirt.muslin",
+            "--id",
+            "extra",
+            "--piece-a",
+            "front",
+            "--seam-a",
+            "shoulder_right",
+            "--piece-b",
+            "back",
+            "--seam-b",
+            "shoulder_right",
+        ],
+    );
+    run_ok(&dir, &["remove-sewing", "tshirt.muslin", "--id", "extra"]);
+    let valid = run_ok(&dir, &["validate", "tshirt.muslin"]);
+    assert!(valid.contains("Valid pattern"), "{valid}");
+
+    // 2. Save to the pattern library and open it again.
+    let saved = run_ok(
+        &dir,
+        &[
+            "library",
+            "save",
+            "tshirt.muslin",
+            "--dir",
+            &lib_str,
+            "--name",
+            "Core loop tee",
+        ],
+    );
+    assert!(
+        saved.contains("Saved library pattern 'Core loop tee'"),
+        "{saved}"
+    );
+    let listed = run_ok(&dir, &["library", "list", "--dir", &lib_str, "--json"]);
+    let entries: Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(entries.as_array().unwrap().len(), 1);
+    assert_eq!(entries[0]["file"], "core-loop-tee");
+    assert_eq!(entries[0]["piece_count"], 4);
+    let opened = run_ok(
+        &dir,
+        &[
+            "library",
+            "open",
+            "Core loop tee",
+            "--dir",
+            &lib_str,
+            "--output",
+            "reopened.muslin",
+        ],
+    );
+    assert!(
+        opened.contains("Opened library pattern 'Core loop tee'"),
+        "{opened}"
+    );
+    assert!(dir.join("reopened.muslin").is_file());
+
+    // 3. Choose avatar measurements and pose, simulate, review fit, export.
+    let sim = run_ok(
+        &dir,
+        &[
+            "simulate",
+            "reopened.muslin",
+            "--avatar",
+            "--steps",
+            "20",
+            "--spacing",
+            "60",
+            "--substeps",
+            "1",
+            "--iterations",
+            "6",
+            "--body-size",
+            "m",
+            "--body-pose",
+            "a-pose",
+            "--height-cm",
+            "172",
+            "--chest-cm",
+            "92",
+            "--waist-cm",
+            "74",
+            "--hip-cm",
+            "98",
+            "--pose-blend",
+            "a-pose:t-pose:0.2",
+            "--piece-fabric",
+            "front=denim",
+            "--piece-fabric",
+            "back=knit-jersey",
+            "--pressure",
+            "10",
+            "--pressure-mode",
+            "implicit",
+            "--solver",
+            "pbd",
+            "--fabric",
+            "cotton-poplin",
+            "--save-result",
+            "core.sim.json",
+            "--obj",
+            "core.obj",
+            "--fbx",
+            "core.fbx",
+            "--glb",
+            "core.glb",
+            "--mesh-report",
+            "core.report.json",
+            "--preview",
+            "core.svg",
+        ],
+    );
+    assert!(sim.contains("Simulated 'Core loop tee'"), "{sim}");
+    for file in [
+        "core.sim.json",
+        "core.obj",
+        "core.fbx",
+        "core.glb",
+        "core.report.json",
+        "core.svg",
+    ] {
+        assert!(dir.join(file).is_file(), "missing {file}");
+    }
+    let sim_json: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("core.sim.json")).unwrap()).unwrap();
+    assert_eq!(
+        sim_json["config"]["avatar_measurements"]["height_cm"],
+        172.0
+    );
+    assert_eq!(sim_json["config"]["avatar_measurements"]["chest_cm"], 92.0);
+    assert_eq!(sim_json["config"]["avatar_measurements"]["waist_cm"], 74.0);
+    assert_eq!(sim_json["config"]["avatar_measurements"]["hip_cm"], 98.0);
+    assert_eq!(sim_json["config"]["pose_blend"]["t"], 0.2);
+    assert_eq!(sim_json["config"]["piece_fabrics"]["front"], "denim");
+    assert_eq!(sim_json["config"]["piece_fabrics"]["back"], "knit_jersey");
+    assert_eq!(sim_json["config"]["pressure_mode"], "implicit");
+    assert_eq!(sim_json["config"]["solver"], "pbd");
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("core.report.json")).unwrap()).unwrap();
+    assert_eq!(report["uv_shelf"]["method"], "shelf");
+    assert_eq!(report["uv"]["method"], "seam_aware");
+    assert!(
+        report["uv"]["stats"]["stretch_error_mean"]
+            .as_f64()
+            .unwrap()
+            >= 0.0
+    );
+    assert!(report["mesh"]["source_triangles"].as_u64().unwrap() > 0);
+    let fbx = fs::read_to_string(dir.join("core.fbx")).unwrap();
+    assert!(
+        fbx.contains("Material::fabric_denim"),
+        "per-piece fabric material in FBX"
+    );
+    assert!(
+        fbx.contains("Material::fabric_knit_jersey"),
+        "per-piece fabric material in FBX"
+    );
+
+    // 4. Retopology and decimation from the saved result.
+    let dec = run_ok(
+        &dir,
+        &[
+            "export",
+            "core.sim.json",
+            "--obj-retopo",
+            "core.retopo.obj",
+            "--decimate",
+            "150",
+            "--mesh-report",
+            "core-dec.report.json",
+        ],
+    );
+    assert!(dec.contains("Exported"), "{dec}");
+    let dec_report: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("core-dec.report.json")).unwrap())
+            .unwrap();
+    let out_tris = dec_report["mesh"]["output_triangles"].as_u64().unwrap();
+    assert!(
+        out_tris > 0 && out_tris <= 150,
+        "decimated triangles: {out_tris}"
+    );
+
+    // 5. Render the 3D studio view and a software preview.
+    let render = run_ok(
+        &dir,
+        &[
+            "render-3d",
+            "core.sim.json",
+            "--png",
+            "core.png",
+            "--width",
+            "320",
+            "--height",
+            "400",
+            "--camera-preset",
+            "three-quarter",
+            "--fabric",
+            "denim",
+            "--lighting",
+            "studio",
+            "--background",
+            "clean",
+        ],
+    );
+    assert!(render.contains("Rendered"), "{render}");
+    assert!(dir.join("core.png").is_file());
+
+    // 6. The same loop through a batch script, including batch avatar and render3d parity.
+    let script = format!(
+        "open tshirt.muslin\n\
+         set_segment piece=front segment=bottom kind=cubic\n\
+         set_point piece=front segment=bottom field=c1 x=-320 y=40\n\
+         add_internal_line piece=front id=batch-dart x1=-400 y1=200 x2=-400 y2=320 kind=dart\n\
+         remove_internal_line piece=front line=batch-dart\n\
+         add_piece id=pocket width=120 height=140 x=-700 y=0\n\
+         remove_piece piece=pocket\n\
+         validate\n\
+         library action=save name=\"Batch Tee\" dir={lib_str}\n\
+         library action=list dir={lib_str}\n\
+         simulate avatar=true steps=12 spacing=60 substeps=1 iterations=6 height_cm=172 chest_cm=92 waist_cm=74 hip_cm=98 pose_blend=a-pose:t-pose:0.2 piece_fabrics=front=denim,back=knit-jersey pressure=10 pressure_mode=implicit solver=pbd save_result=batch.sim.json obj=batch.obj fbx=batch.fbx glb=batch.glb\n\
+         render3d batch.sim.json batch.png width=320 height=400 no_avatar=true no_floor=true camera_preset=front\n"
+    );
+    fs::write(dir.join("core.batch"), &script).unwrap();
+    let batch = run_ok(&dir, &["batch", "core.batch"]);
+    assert!(batch.contains("Pattern is valid"), "{batch}");
+    assert!(
+        batch.contains("Saved library pattern 'Batch Tee'"),
+        "{batch}"
+    );
+    assert!(batch.contains("Simulated"), "{batch}");
+    assert!(batch.contains("Rendered"), "{batch}");
+    assert!(dir.join("batch.sim.json").is_file());
+    assert!(dir.join("batch.png").is_file());
+    assert!(dir.join("batch.fbx").is_file());
+
+    // 7. The same loop through the MCP server over stdio.
+    let requests = [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "cli-test", "version": "1.0" } } }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "create_pattern", "arguments": { "template": "tshirt", "name": "MCP core loop" } } }),
+        json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": { "name": "edit_piece", "arguments": { "piece": "front", "action": "set_segment_kind", "segment": "bottom", "kind": "cubic" } } }),
+        json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": { "name": "edit_piece", "arguments": { "piece": "front", "action": "set_point", "segment": "bottom", "field": "c1", "x": -320.0, "y": 40.0 } } }),
+        json!({ "jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": { "name": "edit_piece", "arguments": { "piece": "front", "action": "add_internal_line", "line_id": "mcp-dart", "line_kind": "dart", "start_x": -400.0, "start_y": 200.0, "end_x": -400.0, "end_y": 320.0 } } }),
+        json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "edit_piece", "arguments": { "piece": "front", "action": "remove_internal_line", "line_id": "mcp-dart" } } }),
+        json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": { "name": "validate_pattern", "arguments": {} } }),
+        json!({ "jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": { "name": "pattern_library", "arguments": { "action": "save", "name": "MCP Core Loop", "dir": lib_str } } }),
+        json!({ "jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": { "name": "pattern_library", "arguments": { "action": "list", "dir": lib_str } } }),
+        json!({ "jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": { "name": "pattern_library", "arguments": { "action": "open", "name": "MCP Core Loop", "dir": lib_str } } }),
+        json!({ "jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": { "name": "run_simulation", "arguments": { "avatar": true, "steps": 12, "spacing_mm": 60.0, "substeps": 1, "iterations": 6, "avatar_measurements": { "height_cm": 172.0, "chest_cm": 92.0, "waist_cm": 74.0, "hip_cm": 98.0 }, "pose_blend": { "from": "a_pose", "to": "t_pose", "t": 0.2 }, "piece_fabrics": { "front": "denim", "back": "knit_jersey" }, "pressure_pa": 10.0, "pressure_mode": "implicit", "solver": "pbd" } } }),
+        json!({ "jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": { "name": "export_mesh", "arguments": { "path": "mcp-core.glb", "format": "glb", "decimate": 150 } } }),
+        json!({ "jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": { "name": "render_preview", "arguments": { "path": "mcp-core.svg", "width": 640, "height": 480 } } }),
+    ];
+    let input = requests
+        .iter()
+        .map(|r| r.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    let mut child = Command::new(env!("CARGO_BIN_EXE_muslin"))
+        .current_dir(&dir)
+        .args(["mcp"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn muslin mcp");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "muslin mcp failed\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let responses: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each stdout line must be valid JSON"))
+        .collect();
+    assert_eq!(responses.len(), 14, "{stdout}");
+    assert_eq!(
+        responses[1]["result"]["tools"].as_array().unwrap().len(),
+        25
+    );
+    for (index, response) in responses.iter().enumerate().skip(2).take(12) {
+        assert_eq!(
+            response["result"]["isError"],
+            false,
+            "MCP request {} failed: {}",
+            index + 1,
+            response
+        );
+    }
+    assert_eq!(responses[7]["result"]["structuredContent"]["valid"], true);
+    let entries = responses[9]["result"]["structuredContent"]["entries"]
+        .as_array()
+        .unwrap();
+    assert_eq!(entries.len(), 3);
+    assert!(entries.iter().any(|entry| entry["file"] == "mcp-core-loop"));
+    assert_eq!(
+        responses[10]["result"]["structuredContent"]["pattern"]["name"],
+        "MCP Core Loop"
+    );
+    let sim_content = &responses[11]["result"]["structuredContent"];
+    assert_eq!(sim_content["summary"]["body_size"], "medium");
+    assert_eq!(sim_content["avatar_measurements"]["height_cm"], 172.0);
+    assert_eq!(sim_content["pose_blend"]["t"], 0.2);
+    assert_eq!(sim_content["piece_fabrics"]["front"], "denim");
+    assert_eq!(sim_content["piece_fabrics"]["back"], "knit_jersey");
+    assert!(
+        responses[12]["result"]["structuredContent"]["bytes"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(dir.join("mcp-core.glb").is_file());
+    assert!(dir.join("mcp-core.svg").is_file());
+
     let _ = fs::remove_dir_all(&dir);
 }
