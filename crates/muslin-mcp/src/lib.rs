@@ -5,19 +5,23 @@
 //! `muslin-core` crate as the CLI.
 
 use muslin_core::export::{
-    write_animation_cache, write_obj, write_obj_frames, write_preview_svg, PreviewOptions,
+    write_animation_cache, write_obj_frames, write_preview_svg, PreviewOptions,
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan, propose_sewing,
-    propose_sewing_with_tolerance, remove_internal_line, remove_piece, remove_pleat, remove_point,
-    remove_seam, remove_tack, rename_piece, run_pipeline, run_regression_dir, set_outline_point,
-    set_piece_layer, set_segment_kind, simulate, simulate_with_frames, sketch_to_draft, write_glb,
-    write_gltf, write_retopo_obj, AvatarMeasurements, BodyPose, BodySize, DesignDraft,
-    DesignFlowOptions, DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions,
-    InternalLineKind, Pattern, PatternSummary, Pleat, PointField, PoseBlend, PressureMode, Result,
-    SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind,
-    Tack, TackTarget, TemplateKind, ValidationReport, Vec2, Vec3, VERSION,
+    add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
+    export_fbx_string, export_obj_document, import_mesh_file, mesh_document_summary,
+    propose_sewing, propose_sewing_with_tolerance, remove_internal_line, remove_piece,
+    remove_pleat, remove_point, remove_seam, remove_tack, rename_piece, run_pipeline,
+    run_regression_dir, set_outline_point, set_piece_layer, set_segment_kind, simulate,
+    simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
+    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj_with_options,
+    AvatarMeasurements, BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource,
+    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
+    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PointField, PoseBlend,
+    PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation,
+    SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
+    UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -25,6 +29,23 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::Path;
+
+fn write_text_file(path: &Path, text: &str) -> Result<usize> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                muslin_core::MuslinError::Export(format!(
+                    "cannot create directory {}: {err}",
+                    parent.display()
+                ))
+            })?;
+        }
+    }
+    std::fs::write(path, text).map_err(|err| {
+        muslin_core::MuslinError::Export(format!("cannot write {}: {err}", path.display()))
+    })?;
+    Ok(text.len())
+}
 
 /// MCP server name reported during `initialize`.
 pub const SERVER_NAME: &str = "muslin";
@@ -59,6 +80,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "run_simulation",
     "export_obj",
     "export_mesh",
+    "import_mesh",
     "render_preview",
     "render_viewport",
     "run_regression",
@@ -747,31 +769,68 @@ impl McpServer {
                 let format = args.format.to_ascii_lowercase();
                 let result = self.require_result()?;
                 let path = Path::new(&args.path);
+                let uv_method = match args.uv_mode.as_deref() {
+                    Some(value) => {
+                        UvMethod::parse(value).map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    None => UvMethod::SeamAware,
+                };
+                let remesh = match args.remesh.as_deref() {
+                    Some(value) => RemeshMode::parse(value)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    None => RemeshMode::None,
+                };
+                let process = MeshProcessOptions {
+                    decimate_triangles: args.decimate,
+                    remesh,
+                    target_edge_mm: args.remesh_edge_mm,
+                };
+                process
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let obj_options = ObjOptions {
+                    uv_method,
+                    process: process.clone(),
+                };
                 let options = GltfOptions {
                     include_uvs: args.include_uvs.unwrap_or(true),
                     include_animation: args.include_animation.unwrap_or(true),
                     include_colors: args.include_colors.unwrap_or(true),
+                    include_materials: args.include_materials.unwrap_or(true),
+                    uv_method,
+                    process,
                 };
-                let (bytes, detail) = match format.as_str() {
+                let diagnostics = muslin_core::export_diagnostics(result, &obj_options)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let (bytes, mut detail) = match format.as_str() {
                     "obj" => (
-                        write_obj(result, path)
+                        write_obj_with_options(result, path, &obj_options)
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len()}),
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "uv_method": uv_method.to_string()}),
                     ),
                     "retopo" | "obj_retopo" => (
-                        write_retopo_obj(result, path)
+                        write_retopo_obj_with_options(
+                            result,
+                            path,
+                            &RetopoOptions { uv_method },
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        json!({"vertices": result.positions_m.len(), "source_triangles": result.triangles.len(), "uv_method": uv_method.to_string()}),
+                    ),
+                    "fbx" => (
+                        write_fbx_with_options(result, path, &obj_options)
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                        json!({"vertices": result.positions_m.len(), "source_triangles": result.triangles.len()}),
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "uv_method": uv_method.to_string()}),
                     ),
                     "gltf" => (
                         write_gltf(result, path, &options)
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation { result.frames.len() } else { 0 }}),
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation && options.process.is_identity() { result.frames.len() } else { 0 }, "uv_method": uv_method.to_string()}),
                     ),
                     "glb" => (
                         write_glb(result, path, &options)
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation { result.frames.len() } else { 0 }}),
+                        json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "frames": if options.include_animation && options.process.is_identity() { result.frames.len() } else { 0 }, "uv_method": uv_method.to_string()}),
                     ),
                     "obj_frames" | "frames" => {
                         let files = write_obj_frames(
@@ -797,10 +856,15 @@ impl McpServer {
                     }
                     other => {
                         return Err(ToolFailure::Tool(format!(
-                            "Invalid arguments for tool 'export_mesh': unknown format '{other}' (expected obj, retopo, gltf, glb, obj_frames, or animation_cache)"
+                            "Invalid arguments for tool 'export_mesh': unknown format '{other}' (expected obj, retopo, fbx, gltf, glb, obj_frames, or animation_cache)"
                         )))
                     }
                 };
+                if let Some(obj) = detail.as_object_mut() {
+                    obj.insert("uv_shelf".to_owned(), json!(diagnostics.uv_shelf));
+                    obj.insert("uv".to_owned(), json!(diagnostics.uv));
+                    obj.insert("mesh".to_owned(), json!(diagnostics.mesh));
+                }
                 Ok(json!({
                     "path": args.path,
                     "format": format,
@@ -808,6 +872,59 @@ impl McpServer {
                     "detail": detail,
                     "stale": self.simulation_stale
                 }))
+            }
+            "import_mesh" => {
+                let args: ImportMeshArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let document = import_mesh_file(Path::new(&args.path))
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = mesh_document_summary(&document);
+                let mut response = json!({
+                    "path": args.path,
+                    "document": summary,
+                });
+                if let Some(output) = &args.output {
+                    let out_path = Path::new(output);
+                    let format = match args.format.clone() {
+                        Some(value) => value.to_ascii_lowercase(),
+                        None => out_path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .unwrap_or("json")
+                            .to_ascii_lowercase(),
+                    };
+                    let normalised = match format.as_str() {
+                        "json" | "mesh-json" | "mesh_json" => "json",
+                        "obj" => "obj",
+                        "fbx" | "fbx_ascii" => "fbx",
+                        other => {
+                            return Err(ToolFailure::Tool(format!(
+                                "Invalid arguments for tool 'import_mesh': unknown output format '{other}' (expected json, obj, or fbx)"
+                            )))
+                        }
+                    };
+                    let written_bytes = match normalised {
+                        "json" => write_mesh_document_json(&document, out_path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        "obj" => {
+                            let text = export_obj_document(&document)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                            write_text_file(out_path, &text)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                        }
+                        "fbx" => {
+                            let text = export_fbx_string(&document, VERSION)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                            write_text_file(out_path, &text)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                        }
+                        _ => unreachable!(),
+                    };
+                    response["output"] = json!(output);
+                    response["output_format"] = json!(normalised);
+                    response["bytes"] = json!(written_bytes);
+                }
+                Ok(response)
             }
             "render_viewport" => {
                 let args: RenderViewportArgs = parse_tool_args(name, arguments)?;
@@ -1525,7 +1642,27 @@ struct ExportMeshArgs {
     #[serde(default)]
     include_colors: Option<bool>,
     #[serde(default)]
+    include_materials: Option<bool>,
+    #[serde(default)]
+    uv_mode: Option<String>,
+    #[serde(default)]
+    decimate: Option<usize>,
+    #[serde(default)]
+    remesh: Option<String>,
+    #[serde(default)]
+    remesh_edge_mm: Option<f64>,
+    #[serde(default)]
     frame_prefix: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportMeshArgs {
+    path: String,
+    #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
+    format: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1960,15 +2097,29 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "export_mesh",
-            "description": "Export the most recent simulation result in a chosen format: triangle OBJ, retopologised quad OBJ with UV layout, glTF 2.0 (base64 embedded buffer, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
+            "description": "Export the most recent simulation result in a chosen format: triangle OBJ with seam-aware UVs and fabric materials, retopologised quad OBJ with UV layout, ASCII FBX 7.4 mesh, glTF 2.0 (base64 embedded buffer, per-piece materials, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
             "inputSchema": object_schema(json!({
                 "path": { "type": "string", "description": "Destination file or directory for frames." },
-                "format": { "type": "string", "enum": ["obj", "retopo", "gltf", "glb", "obj_frames", "animation_cache"], "description": "Output format." },
+                "format": { "type": "string", "enum": ["obj", "retopo", "fbx", "gltf", "glb", "obj_frames", "animation_cache"], "description": "Output format." },
                 "include_uvs": { "type": "boolean", "default": true, "description": "Include UVs in glTF/GLB output." },
-                "include_animation": { "type": "boolean", "default": true, "description": "Include baked morph animation in glTF/GLB output." },
+                "include_animation": { "type": "boolean", "default": true, "description": "Include baked morph animation in glTF/GLB output; ignored when the mesh is decimated or remeshed." },
                 "include_colors": { "type": "boolean", "default": true, "description": "Include per-piece vertex colours in glTF/GLB output." },
+                "include_materials": { "type": "boolean", "default": true, "description": "Include per-fabric PBR materials with KHR_materials_sheen in glTF/GLB output." },
+                "uv_mode": { "type": "string", "enum": ["seam-aware", "shelf"], "default": "seam-aware", "description": "UV layout method: seam-aware unwrap or legacy shelf packing." },
+                "decimate": { "type": "integer", "minimum": 4, "description": "QEM edge-collapse decimation target triangle count; seam and boundary vertices are preserved." },
+                "remesh": { "type": "string", "enum": ["none", "uniform"], "default": "none", "description": "Optional uniform remesh pass; needs decimate or remesh_edge_mm." },
+                "remesh_edge_mm": { "type": "number", "minimum": 0.001, "description": "Target edge length in millimetres for uniform remesh." },
                 "frame_prefix": { "type": "string", "default": "cloth", "description": "File prefix for obj_frames output." }
             }), &["path", "format"])
+        }),
+        json!({
+            "name": "import_mesh",
+            "description": "Import a Wavefront OBJ or ASCII FBX 7.4 mesh file, validate counts, and return a mesh summary. Optionally rewrite it to a portable mesh JSON document, OBJ, or ASCII FBX so exported geometry round-trips.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Input .obj or .fbx mesh path." },
+                "output": { "type": "string", "description": "Optional output path (.json, .obj, or .fbx)." },
+                "format": { "type": "string", "enum": ["json", "obj", "fbx"], "description": "Output format; defaults to the output extension." }
+            }), &["path"])
         }),
         json!({
             "name": "render_preview",

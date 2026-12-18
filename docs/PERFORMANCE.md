@@ -575,3 +575,77 @@ The result JSON contains no timing values, so the deterministic physics result c
 - Accuracy against real fabric tests; the solver is a PBD geometric model, not a calibrated cloth engineering model.
 
 A different machine will produce different timings. If you add performance work, add a new dated section or document with the machine, command, raw runs, and build profile.
+
+## v0.7.0 measurements (2026-12-17)
+
+### Machine and build
+
+- **Date:** 2026-12-17
+- **Machine:** Freebuff cloud VM, host `w9cpnext4o`
+- **CPU (as exposed):** 4 vCPUs on an AMD Ryzen 7 3800X 8-Core Processor (`/proc/cpuinfo` model name)
+- **RAM:** 7.8 GiB total (`MemTotal` 8,126,620 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0f 2026-11-05)
+- **Build:** release profile (`cargo build --release --offline`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none
+
+### Workloads and commands
+
+All timings are wall-clock time around the whole process, measured with `date +%s%N` in bash, three runs each. The input is the T-shirt avatar result (`tshirt.muslin`, avatar, 40 steps, spacing 38 mm, 8 frames, denim body, knit-jersey sleeves; 648 vertices, 1,092 triangles).
+
+```sh
+# Simulate and write result JSON + OBJ + FBX + glTF + GLB + mesh report
+./target/release/muslin simulate /tmp/v07/show/tshirt.muslin --avatar --steps 40 \
+  --spacing 38 --frames 8 --fabric denim \
+  --piece-fabric sleeve_right=knit_jersey --piece-fabric sleeve_left=knit_jersey \
+  --save-result /tmp/v07/perf/sim.json --obj /tmp/v07/perf/sim.obj \
+  --fbx /tmp/v07/perf/sim.fbx --gltf /tmp/v07/perf/sim.gltf \
+  --glb /tmp/v07/perf/sim.glb --mesh-report /tmp/v07/perf/sim-report.json
+
+# Export all four mesh formats + diagnostics from the saved result (seam-aware UVs)
+./target/release/muslin export /tmp/v07/show/tshirt.sim.json \
+  --obj /tmp/v07/perf/a.obj --fbx /tmp/v07/perf/a.fbx \
+  --gltf /tmp/v07/perf/a.gltf --glb /tmp/v07/perf/a.glb \
+  --mesh-report /tmp/v07/perf/a.json
+
+# Same with QEM decimation to 250 triangles
+./target/release/muslin export /tmp/v07/show/tshirt.sim.json --decimate 250 \
+  --obj /tmp/v07/perf/d.obj --fbx /tmp/v07/perf/d.fbx \
+  --gltf /tmp/v07/perf/d.gltf --glb /tmp/v07/perf/d.glb \
+  --mesh-report /tmp/v07/perf/d.json
+
+# Same with decimation to 250 triangles and uniform remesh at 50 mm
+./target/release/muslin export /tmp/v07/show/tshirt.sim.json --decimate 250 \
+  --remesh uniform --remesh-edge-mm 50 \
+  --obj /tmp/v07/perf/r.obj --fbx /tmp/v07/perf/r.fbx \
+  --gltf /tmp/v07/perf/r.gltf --glb /tmp/v07/perf/r.glb \
+  --mesh-report /tmp/v07/perf/r.json
+
+# Import an exported OBJ and rewrite it as ASCII FBX
+./target/release/muslin import-mesh /tmp/v07/perf/a.obj --output /tmp/v07/perf/rt.fbx
+```
+
+### Results
+
+| Workload | Run 1 | Run 2 | Run 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Simulate + result JSON + OBJ/FBX/glTF/GLB + report | 131 ms | 135 ms | 132 ms | 132 ms |
+| Export OBJ + FBX + glTF + GLB + report (seam-aware UVs) | 30 ms | 31 ms | 30 ms | 30 ms |
+| Export all four + report, decimate to 250 triangles | 971 ms | 997 ms | 943 ms | 971 ms |
+| Export all four + report, decimate 250 + uniform remesh 50 mm | 916 ms | 943 ms | 1019 ms | 943 ms |
+| `import-mesh` OBJ -> ASCII FBX | 4 ms | 4 ms | 4 ms | 4 ms |
+
+Output sizes from the unprocessed export: OBJ 93,942 bytes, FBX 156,636 bytes, glTF 126,574 bytes, GLB 96,212 bytes, diagnostics JSON 2,020 bytes. Decimated export: OBJ 25,789 bytes, FBX 45,048 bytes, glTF 20,133 bytes, GLB 15,804 bytes, diagnostics JSON 2,070 bytes. Decimated + remeshed export: OBJ 34,439 bytes, FBX 59,039 bytes, glTF 25,590 bytes, GLB 19,896 bytes, diagnostics JSON 2,072 bytes.
+
+Measured quality from the same runs (see [EXPORT.md](EXPORT.md) for the full tables): seam-aware UVs have mean stretch 0.1464 and mean area error 0.1609 versus shelf 0.3084 and 0.2831; decimation to 250 triangles gives 250 triangles / 207 vertices, seam edges 132 kept, boundary edges 196 -> 156, mean edge 0.0425 -> 0.0871 m, area ratio 0.9658, normal deviation mean 26.64 degrees / p95 114.68 degrees.
+
+### What this does not measure
+
+- Memory use, peak allocation, or startup time.
+- Debug builds, other CPUs, other operating systems, or other Rust versions.
+- Larger patterns, finer spacing, or other decimation targets; the decimation timings are for one 1,092-triangle T-shirt result.
+- Blender import or render time; the Blender check is a functional load check, not a benchmark.
+- Hardware GPU rendering or windowed frame rate; the VM has no display server or hardware GPU.
+
+A different machine will produce different timings. These numbers are local wall times on the named machine, not a benchmark or a speedup claim.

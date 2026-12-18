@@ -4,7 +4,41 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v0.6.0 (next planned slot is v0.7.0: retopology, UVs, and export).
+See [ROADMAP.md](ROADMAP.md) for planned work after v0.7.0 (next milestone is v1.0.0: the core-loop task matrix).
+
+## [0.7.0] - 2026-12-17
+
+Retopology, UVs, and export release: seam-aware UV unwrap with distortion minimisation and a padded atlas, seam/boundary-preserving QEM decimation and optional uniform remesh with before/after quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, a verified Blender 4.2.9 third-party load check, and CLI/batch/MCP parity.
+
+### Added
+
+- **Seam-aware UV unwrap (`muslin-core::uv`):** `UvMethod::{SeamAware, Shelf}` (default `SeamAware`). UV islands are connected components after cutting seam edges, piece boundaries, and mesh boundaries. Each island is flattened with an LSCM-style least-squares conformal map (Jacobi-preconditioned conjugate gradient, two pinned boundary vertices, pattern-space initialisation); the conformal result is used only when mean stretch and mean area error are no worse than the pattern projection, otherwise the island falls back to the pattern projection, with a final planar projection as the guaranteed fallback. Islands are rescaled to equal 3D area and packed deterministically into one square atlas with 90-degree rotation and 3% padding. `UvDistortionStats` reports mean/max stretch and area error and `texel_scale`. The legacy shelf atlas remains available via `--uv-mode shelf` / `UvMethod::Shelf`.
+- **Export diagnostics:** `export_diagnostics` returns `uv_shelf` (before), `uv` (after), and `mesh` (processing report). CLI `--mesh-report PATH` writes it as JSON; MCP `export_mesh` returns it in `detail`.
+- **Decimation and uniform remesh (`muslin-core::decimate`):** `MeshProcessOptions { decimate_triangles, remesh: None|Uniform, target_edge_mm }`. QEM edge collapse with plane quadrics, link-condition and normal-flip checks, linear UV interpolation, seam vertices fixed (seam edges preserved exactly), boundary vertices collapsible only along boundary edges. Uniform remesh splits edges longer than 1.35L and collapses edges shorter than 0.70L. `MeshProcessReport` records source/output triangle and vertex counts, before/after mesh stats (boundary/seam edges, mean edge length, surface area, mean UV stretch/area error), mean and p95 normal deviation, area ratio, and `seam_preserved`/`boundary_preserved` flags. The triangle target is a goal, not guaranteed under seam/boundary constraints.
+- **FBX export and import (`muslin-core::fbx`):** ASCII FBX 7.4 writer and reader for the documented Muslin subset: `FBXHeaderExtension`, `GlobalSettings` (`UnitScaleFactor = 100`), one `Geometry` + `Model` per piece, normals (`ByPolygonVertex`, `Direct`), UVs (`ByPolygonVertex`, `IndexToDirect`), `LayerElementMaterial` (`AllSame`), Lambert `Material` blocks with `DiffuseColor`/`SpecularColor`, and `Connections`. Not supported: binary FBX, animation/takes, skinning, blend shapes, cameras, lights, textures, constraints, n-gons with holes, older FBX versions.
+- **OBJ and mesh JSON import (`muslin-core::meshio`):** `MeshDocument` (`muslin-mesh` v1, metres, Y up) with positions, normals, UVs, triangles, groups, and PBR material factors. `import_obj_string` reads `v`, `vt`, `vn`, `f` (triangles and convex polygons), `g`/`o`, and `usemtl`; `.mtl` files are not parsed. `import_mesh_file` accepts `.obj`, ASCII `.fbx`, and mesh `.json`. CLI `import-mesh`, batch `import`, MCP `import_mesh` (tool count 21 -> 22).
+- **glTF/GLB materials and per-piece primitives:** `GltfOptions` adds `include_materials` (default true), `uv_method`, and `process`. One primitive per piece with its own material: `fabric_<kind>` PBR factors (`baseColorFactor`, `metallicFactor = 0`, `roughnessFactor`, `doubleSided: true`) and `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor`); `extensionsUsed` lists `KHR_materials_sheen`. Factors only, no embedded textures. `--no-materials` / `include_materials: false` writes one neutral material. glTF/GLB animation is omitted when processing changes topology.
+- **OBJ export improvements:** OBJ now writes `vt`, `usemtl` fabric names, `v/vt/vn` faces, and a `# uv method:` header; retopo OBJ uses seam-aware UVs by default.
+- **CLI/batch/MCP parity:** CLI `simulate` and `export` add `--fbx`, `--uv-mode seam-aware|shelf`, `--decimate N`, `--remesh none|uniform`, `--remesh-edge-mm L`, `--mesh-report PATH`; `export` adds `--no-materials`; new command `import-mesh`. Batch adds `fbx=`, `uv_mode=`, `decimate=`, `remesh=`, `remesh_edge_mm=`, `mesh_report=`, `materials=`, `format=fbx`, and `import`. MCP `export_mesh` adds `format: "fbx"`, `include_materials`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, and returns `uv_shelf`/`uv`/`mesh` diagnostics; new tool `import_mesh` (22 tools total).
+- **Third-party load check:** Blender 4.2.9 LTS (build `a10f621e649a`, headless) loaded the T-shirt GLB and OBJ with 648 vertices, 1,092 triangles, `UVMap`, materials `fabric_denim` and `fabric_knit_jersey`, and (for GLB) 7 shape keys and the `cloth_baked_muslin_cloth` action; sheen inputs were populated. Blender rejected the ASCII FBX with `ASCII FBX files are not supported`. Full report in [EXPORT.md](EXPORT.md).
+- **Docs and showcase:** new [EXPORT.md](EXPORT.md) with format matrix, UV/decimation algorithms, measured stats, Blender check, and limits; SPEC section 16; updated README, CLI, MCP, ROADMAP, PERFORMANCE, DECISIONS (D-53..D-57), and [releases/v0.7.0.md](releases/v0.7.0.md). New showcase images in `assets/showcase/`: `v07-uv-checker.png`, `v07-wireframe-before-after.png`, `v07-blender-import.png`.
+- **Tests:** core tests for UV seam-aware vs shelf stats, decimation/remesh reports, FBX/OBJ/JSON round-trips, and glTF materials; CLI test for v0.7 export/import options; MCP test for FBX/decimation/materials/UV modes/import round-trip.
+
+### Changed
+
+- Workspace and crate versions are 0.7.0; `Cargo.lock` updated; CLI/MCP versions are 0.7.0.
+- Default UV layout for OBJ, retopo OBJ, FBX, glTF, and GLB is seam-aware; shelf remains selectable.
+- glTF/GLB now write one primitive per piece and per-fabric materials by default; `GltfOptions` is no longer `Copy`.
+- Pattern and result schemas remain version 1; older files still load.
+
+### Known limitations
+
+- glTF/GLB materials are factors only; no textures or image baking. OBJ has material names only (no `.mtl`); FBX has Lambert diffuse/specular factors only.
+- ASCII FBX is not accepted by Blender 4.2.9; binary FBX, FBX animation/skinning/textures, and general FBX files are not supported.
+- Seam-aware UVs lower mean distortion on the test scenes, but max stretch can be higher than shelf on one island; shelf remains available.
+- Decimation respects seams exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. Normal deviation is high at coarse targets.
+- glTF/GLB animation is omitted for decimated/remeshed exports.
+- Windowed editor interaction and hardware GPU performance remain unverified in this cloud VM; macOS binaries are unsigned and unnotarised.
 
 ## [0.6.0] - 2026-12-17
 

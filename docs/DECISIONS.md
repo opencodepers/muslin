@@ -435,3 +435,43 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 **Decision.** Make the calls locally and record them here (D-47 to D-52) instead of blocking. Keep all work offline and add no new services, network calls, or dependencies. Reuse the existing release workflow and packaging scripts: Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined `SHA256SUMS.txt`, notes with sizes and hashes, and post-publish download verification with `sha256sum -c`. Generate showcase images with the release binary on llvmpipe, inspect them, and commit only the intended files. Never claim unmeasured speed or cross-machine performance.
 
 **Consequences.** These decisions are reviewable and reversible; Cudic can override any of them later. Open manual QA items (windowed pointer/modal interaction, hardware GPU performance) are listed in the release notes and PERFORMANCE.md.
+
+## D-53: Seam-aware UV unwrap is the default; shelf stays available
+
+**Context.** v0.7.0 asks for seam-aware UV unwrap with distortion minimisation, islands cut along pieces/seams, a guaranteed fallback, padded atlas packing, and before/after distortion stats. The existing shelf atlas had to stay available or be replaced only if never worse on test scenes.
+
+**Decision.** Implement `muslin-core::uv` with `UvMethod::{SeamAware, Shelf}` and make `SeamAware` the default for OBJ, retopo OBJ, FBX, glTF, and GLB. Islands are connected components after cutting seam edges, piece boundaries, and mesh boundaries. Each island is flattened with an LSCM-style least-squares conformal solve (Jacobi-preconditioned conjugate gradient, two pinned boundary vertices, pattern-space initialisation). The conformal result is accepted only when both mean stretch error and mean area error are no worse than the pattern projection; otherwise the island falls back to the pattern projection, with a final planar projection as the guaranteed fallback. Islands are rescaled to equal 3D area and packed deterministically into one square atlas with 90-degree rotation and 3% padding. `export_diagnostics` reports shelf stats (before), selected stats (after), and mesh processing stats; `--mesh-report` writes them and MCP `export_mesh` returns them in `detail`.
+
+**Consequences.** On the T-shirt test scene seam-aware UVs lower mean stretch (0.3084 -> 0.1464) and mean area error (0.2831 -> 0.1609), but max stretch is higher (3.6432 -> 4.2336) and atlas coverage is lower (0.6830 -> 0.4337). The shelf atlas remains selectable with `--uv-mode shelf` / `UvMethod::Shelf`. The conformal solve is a local LSCM-style approximation, not a full ABF++ implementation; it is deterministic and has no external solver dependency.
+
+## D-54: Decimation preserves seams exactly and treats the triangle target as a goal
+
+**Context.** v0.7.0 asks for game-ready triangle budgets with seam/boundary-aware edge collapse, UV interpolation, optional uniform remesh, and documented quality measures.
+
+**Decision.** Implement `muslin-core::decimate` with QEM edge collapse using plane quadrics, link-condition and normal-flip checks, linear UV interpolation, seam vertices fixed (seam edges preserved exactly), and boundary vertices collapsible only along boundary edges. Uniform remesh splits edges longer than 1.35L and collapses edges shorter than 0.70L while keeping seam vertices fixed. `MeshProcessReport` records requested target, actual source/output triangle and vertex counts, boundary/seam edge counts, mean edge length, surface area, mean UV stretch/area error, mean and p95 normal deviation, area ratio, and `seam_preserved`/`boundary_preserved` flags. Processing applies to OBJ, retopo, FBX, glTF, and GLB; glTF/GLB animation is omitted when processing changes topology.
+
+**Consequences.** The requested triangle count is a goal, not a guarantee: seam and boundary constraints can leave more triangles than requested, and the report records the actual count. On the T-shirt scene, decimating to 250 triangles gives 250 triangles / 207 vertices, keeps all 132 seam edges, reduces boundary edges from 196 to 156 (`boundary_preserved: false`), and has high normal deviation at this coarse target (mean 26.64 degrees, p95 114.68 degrees). Per-frame OBJ and the JSON animation cache remain available for animation after decimation.
+
+## D-55: FBX is a documented ASCII 7.4 subset; OBJ and mesh JSON import complete the round-trip
+
+**Context.** v0.7.0 asks for FBX export and import with a documented honest approach, plus OBJ mesh import so exported geometry round-trips. No permissively licensed Rust FBX crate was available offline, and Blender 4.2.9 does not accept ASCII FBX.
+
+**Decision.** Implement ASCII FBX 7.4 writer and reader in `muslin-core::fbx` for the Muslin subset: `FBXHeaderExtension`, `GlobalSettings` (`UnitScaleFactor = 100`), one `Geometry` + `Model` per piece, normals (`ByPolygonVertex`, `Direct`), UVs (`ByPolygonVertex`, `IndexToDirect`), `LayerElementMaterial` (`AllSame`), Lambert `Material` blocks with `DiffuseColor`/`SpecularColor`, and `Connections`. Binary FBX, animation/takes, skinning, blend shapes, cameras, lights, textures, constraints, n-gons with holes, and older FBX versions are not supported. Add `MeshDocument` (`muslin-mesh` v1, metres, Y up) and `muslin-core::meshio` for OBJ import/export and mesh JSON; `import_mesh_file` accepts `.obj`, ASCII `.fbx`, and `.json`. Expose CLI `import-mesh`, batch `import`, and MCP `import_mesh` (22 tools).
+
+**Consequences.** Muslin's own FBX reader round-trips its FBX output, and OBJ/JSON round-trips are tested. Blender 4.2.9 rejects ASCII FBX with `ASCII FBX files are not supported`, so the third-party load check uses GLB and OBJ; this is documented in [EXPORT.md](EXPORT.md). OBJ `.mtl` files are not parsed; imported material names get neutral factors.
+
+## D-56: glTF/GLB materials are per-fabric PBR factors with sheen, no textures
+
+**Context.** v0.7.0 asks for PBR material parameters per fabric in glTF/GLB (base colour, roughness, metallic 0, sheen if supported) and either embedded textures or factors only, with each piece assigned its fabric material.
+
+**Decision.** Write one primitive per piece, each with its own material index. Materials are `fabric_<kind>` with `baseColorFactor`, `metallicFactor = 0`, `roughnessFactor`, `doubleSided: true`, and `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor`); `extensionsUsed` lists `KHR_materials_sheen`. No textures are embedded. `--no-materials` / `include_materials: false` writes one neutral material. Fabric factors come from `muslin-core::fabric` and match the studio material presets' intent.
+
+**Consequences.** Viewers that support `KHR_materials_sheen` show fabric sheen; viewers without it fall back to the base PBR factors. There are no texture images, UV-mapped patterns, or baked maps in glTF/GLB; the procedural WGSL patterns remain viewport-only. Blender 4.2.9 loaded the GLB with both fabric materials and populated sheen inputs.
+
+## D-57: Cudic was offline for v0.7.0; local decisions and release discipline
+
+**Context.** Cudic has been offline for months, including the v0.7.0 cycle. Product and engineering questions could not be sent for approval in real time.
+
+**Decision.** Make the calls locally and record them here (D-53 to D-57) instead of blocking. Keep all work offline and add no new services, network calls, or dependencies. Reuse the existing release workflow and packaging scripts: Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined `SHA256SUMS.txt`, notes with sizes and hashes, and post-publish download verification with `sha256sum -c`. Generate showcase images with the release binary and Blender 4.2.9 LTS on CPU, inspect them, and commit only the intended files. Never claim unmeasured speed or cross-machine performance.
+
+**Consequences.** These decisions are reviewable and reversible; Cudic can override any of them later. Open items (ASCII FBX rejected by Blender, no binary FBX/animation/textures, windowed editor interaction, hardware GPU performance) are listed in the release notes and [EXPORT.md](EXPORT.md).

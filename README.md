@@ -10,12 +10,26 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/version-v0.6.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.6.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v0.7.0"><img src="https://img.shields.io/badge/version-v0.7.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v0.7.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v0.6.0 is the 3D studio release.** The 3D viewport and headless renderer now have per-fabric material previews with generated procedural WGSL patterns (denim twill, knit rib, wool, leather grain, silk, organza weave, neoprene matte, plain weave), inspection overlays (selected piece highlight, seam lines, pins/tacks, collision points, wireframe, measurements readout), camera presets with orthographic/perspective, focus/reset and fit-to-garment, studio lighting/background/floor presets, clean showcase renders, and N-frame turntable output. CLI, MCP (21 tools), and the editor share the same options. The v0.5.0 solver hardening and editor depth, v0.4.0 offline design assistant, and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
+> **v0.7.0 is the retopology, UVs, and export release.** Seam-aware UV unwrap with distortion minimisation and a padded atlas, seam/boundary-preserving QEM decimation and optional uniform remesh with before/after quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, and a verified Blender 4.2.9 load check. CLI, batch, MCP (22 tools), and the editor share the same core writers. The v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 offline design assistant, and all older features remain. It is still offline and deterministic: no network, no API key, no cost per run.
 ## Showcase
+
+### v0.7.0 Retopology, UVs, and export
+
+![UV checker render of the exported T-shirt in Blender](assets/showcase/v07-uv-checker.png)
+
+*UV checker material on the exported `tshirt.glb` imported into Blender 4.2.9 LTS (Cycles CPU, 1100 x 1000). The checker follows the seam-aware UV atlas; islands are cut along piece boundaries and seams.*
+
+![Wireframe before and after decimation](assets/showcase/v07-wireframe-before-after.png)
+
+*Source mesh (1,092 triangles) and QEM-decimated mesh (250 triangles) with seam-aware UVs, rendered in Blender 4.2.9 LTS (1500 x 820). Seam edges are preserved; the decimation report records the quality change.*
+
+![Imported GLB with fabric materials in Blender](assets/showcase/v07-blender-import.png)
+
+*The exported `tshirt.glb` loaded in Blender 4.2.9 LTS with per-piece fabric materials (`fabric_denim` body, `fabric_knit_jersey` sleeves) and sheen inputs (Cycles CPU, 1100 x 1000). Blender rejected the ASCII FBX; see [docs/EXPORT.md](docs/EXPORT.md).*
 
 These are real images from the v0.6.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
 
@@ -161,10 +175,12 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **XPBD is an opt-in evaluation path** with one compliance mapping; PBD remains the default and is recommended. Regression hashes are deterministic on one machine/build, not a cross-architecture bit-equality guarantee. The fast/tight scene is a stress test, not continuous collision detection.
 - **Retopology is automatic pairing plus shelf-packed UVs**, not seam-aware unwrap or decimation; glTF has no materials/textures; colour is recorded in the pattern/report name, not painted on the mesh.
 - **Live window interaction was not manually tested** in the cloud VM because there is no display server, including v0.5 pointer drag of tacks/pleats, modal clicks, and measurement/blend fields. UI verification used the headless screenshot path with the real app state and Rust tests of the drag/edit logic.
-- **The 3D studio materials are procedural shader patterns**, not scan-accurate textures or measured BRDFs; there is no HDRI/image-based lighting, no external texture assets, and glTF/GLB export still has no materials or textures.
+- **The 3D studio materials are procedural shader patterns**, not scan-accurate textures or measured BRDFs; there is no HDRI/image-based lighting and no external texture assets. glTF/GLB export writes PBR factors and `KHR_materials_sheen` per fabric, not texture images; OBJ has material names only; FBX has Lambert diffuse/specular factors.
+- **FBX is ASCII 7.4 only.** Muslin writes and reads its documented ASCII subset (mesh, normals, UVs, per-piece groups, material factors); binary FBX, FBX animation/skinning/textures, and general FBX files are not supported. Blender 4.2.9 rejects ASCII FBX, so use glTF/GLB or OBJ for Blender.
+- **Seam-aware UVs reduce mean distortion on the test scenes**, but max stretch can be higher than the legacy shelf layout on one island; `--uv-mode shelf` remains available. Decimation preserves seam edges exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. glTF/GLB animation is omitted when decimation/remesh changes topology.
 - **Camera presets are fixed bookmarks** (front/back/side/three-quarter); user-saved bookmarks are not implemented. Fit uses the last simulation result's cloth bounds. Turntable output is a PNG frame sequence, not a video/GIF encoder. Overlays are render-only and not exported; collision points are sampled from the final result.
 - **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; verification used headless screenshots with real UI state and Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
-- Not yet a 60% clone of Marvelous Designer; the next planned slot is v0.7.0 (seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target).
+- Not yet a 60% clone of Marvelous Designer; the next milestone is the v1.0.0 core-loop task matrix in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 
@@ -330,7 +346,7 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools (21): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `export_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
+Tools (22): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `run_simulation`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
@@ -357,7 +373,7 @@ No FPS value is derived from these numbers. Windowed frame rate, live pointer in
 crates/muslin-core   pattern model, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
 crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/export + design assistant inspector
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 21 tools, protocol tests
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 22 tools, protocol tests
 crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, export, render, render-3d, regression, pattern edits, batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
@@ -421,15 +437,17 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v0.4.0**: offline deterministic AI design workflow pulled forward from the old v0.7.0 slot — prompt/spec/sketch to validated pattern, automatic sewing proposal with mismatch report, editor Design assistant review panel, fit critique and ease/length retry loop with recorded iterations, one-command flow to retopo/UV and glTF/GLB/OBJ, 7 new MCP tools, `docs/AI.md`, sample sketch/spec, real showcase renders.
 - **Done, v0.5.0**: solver hardening and editor depth — live seam-length hints, custom measurements and pose blend, per-piece fabric overrides, drag-edited tacks/pleats, multi-format UI export, implicit pressure, regression scene pack with deterministic hashes, XPBD evaluation (PBD kept), wind/grid/collider fixes, headless flags and tests.
 - **Done, v0.6.0**: 3D studio — procedural fabric material previews, inspection overlays, camera presets with orthographic/focus/fit, studio lighting/background/floor presets, clean renders, turntable frames, measured performance, CLI/MCP/editor parity, real showcase images.
-- **Next, v0.7.0** (was v0.6.0): seam-aware UV unwrap, FBX/import support, toward the 60% core-loop target.
+- **Done, v0.7.0**: retopology, UVs, and export — seam-aware UV unwrap with distortion stats and padded atlas, seam/boundary-preserving QEM decimation and uniform remesh with quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, Blender 4.2.9 third-party load check, CLI/batch/MCP parity, real showcase images.
+- **Next, v1.0.0**: target 60% of Marvelous Designer's core loop against the written task matrix in [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52.
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57.
 
 ## Decisions, brand, and status
 
-Cudic was offline during v0.1.0 through v0.6.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
+Cudic was offline during v0.1.0 through v0.7.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+- Export/import formats, UVs, decimation, and third-party check: [docs/EXPORT.md](docs/EXPORT.md)
 - Design assistant, offline path, and limits: [docs/AI.md](docs/AI.md)
 - Fabric values and honesty: [docs/FABRIC.md](docs/FABRIC.md)
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)

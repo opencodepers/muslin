@@ -5,7 +5,7 @@ mod cli;
 mod ops;
 
 use anyhow::{bail, Context, Result};
-use cli::{Cli, Command};
+use cli::{Cli, Command, MeshOutputArg};
 use muslin_core::Pattern;
 use muslin_mcp::McpServer;
 use std::io::Write;
@@ -93,6 +93,12 @@ fn run() -> Result<()> {
                 .with_context(|| format!("loading pattern {}", args.input.display()))?;
             let config = args.sim_config().map_err(anyhow::Error::msg)?;
             config.validate()?;
+            let process = muslin_core::MeshProcessOptions {
+                decimate_triangles: args.decimate,
+                remesh: args.remesh.into(),
+                target_edge_mm: args.remesh_edge_mm,
+            };
+            let uv_method: muslin_core::UvMethod = args.uv_mode.into();
             let outputs = ops::SimOutputs {
                 save_result: args.save_result.clone(),
                 summary: args.summary.clone(),
@@ -100,9 +106,23 @@ fn run() -> Result<()> {
                 obj_retopo: args.obj_retopo.clone(),
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
+                fbx: args.fbx.clone(),
+                obj_options: muslin_core::ObjOptions {
+                    uv_method,
+                    process: process.clone(),
+                },
+                gltf_options: muslin_core::GltfOptions {
+                    include_uvs: true,
+                    include_animation: true,
+                    include_colors: true,
+                    include_materials: true,
+                    uv_method,
+                    process,
+                },
                 obj_frames: args.obj_frames.clone(),
                 animation_cache: args.animation_cache.clone(),
                 preview: args.preview.clone(),
+                mesh_report: args.mesh_report.clone(),
                 frame_stride: args.frames,
             };
             let (_result, report) = ops::simulate_pattern(&pattern, &config, &outputs)?;
@@ -111,18 +131,33 @@ fn run() -> Result<()> {
             }
         }
         Command::Export(args) => {
+            let process = muslin_core::MeshProcessOptions {
+                decimate_triangles: args.decimate,
+                remesh: args.remesh.into(),
+                target_edge_mm: args.remesh_edge_mm,
+            };
+            let uv_method: muslin_core::UvMethod = args.uv_mode.into();
             let request = ops::ExportRequest {
                 obj: args.obj.clone(),
                 obj_retopo: args.obj_retopo.clone(),
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
+                fbx: args.fbx.clone(),
                 obj_frames_dir: args.obj_frames_dir.clone(),
                 frame_prefix: args.frame_prefix.clone(),
                 animation_cache: args.animation_cache.clone(),
+                mesh_report: args.mesh_report.clone(),
+                obj_options: muslin_core::ObjOptions {
+                    uv_method,
+                    process: process.clone(),
+                },
                 gltf_options: muslin_core::GltfOptions {
                     include_uvs: !args.no_uvs,
                     include_animation: !args.no_animation,
                     include_colors: !args.no_colors,
+                    include_materials: !args.no_materials,
+                    uv_method,
+                    process,
                 },
             };
             let outcome = ops::export_result_file_with(&args.input, &request)?;
@@ -143,6 +178,45 @@ fn run() -> Result<()> {
                 )?;
                 for (label, path, bytes) in &outcome.written {
                     writeln!(stdout, "  {label}: {path} ({bytes} bytes)")?;
+                }
+            }
+        }
+        Command::ImportMesh(args) => {
+            let format = args.format.map(|format| match format {
+                MeshOutputArg::Json => "json",
+                MeshOutputArg::Obj => "obj",
+                MeshOutputArg::Fbx => "fbx",
+            });
+            let outcome = ops::import_mesh_user_file(&args.input, args.output.as_deref(), format)?;
+            let summary = ops::import_mesh_summary(&outcome.document);
+            if args.json {
+                let mut value = summary;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("output".to_owned(), serde_json::json!(outcome.output));
+                    obj.insert(
+                        "output_format".to_owned(),
+                        serde_json::json!(outcome.format),
+                    );
+                    obj.insert("output_bytes".to_owned(), serde_json::json!(outcome.bytes));
+                }
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&value)?)?;
+            } else {
+                let stats = &outcome.document.stats;
+                writeln!(
+                    stdout,
+                    "Imported {}: {} vertices, {} triangles, {} groups, {} materials, UVs={}, normals={}",
+                    args.input.display(),
+                    stats.vertices,
+                    stats.triangles,
+                    stats.groups,
+                    stats.materials,
+                    stats.has_uvs,
+                    stats.has_normals
+                )?;
+                if let (Some(output), Some(format), Some(bytes)) =
+                    (&outcome.output, &outcome.format, outcome.bytes)
+                {
+                    writeln!(stdout, "  wrote {format}: {output} ({bytes} bytes)")?;
                 }
             }
         }

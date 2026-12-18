@@ -406,12 +406,14 @@ The legacy `friction`, `bend_stiffness`, `areal_density_g_m2`, `stretch_stiffnes
 
 ### 12.6 Export formats (`muslin-core::gltf`, `retopo`, `export`)
 
-- **Triangle OBJ:** unchanged format from v0.1.0: metres, Y up, smooth area-weighted normals, one `g` group per piece.
-- **OBJ per frame:** `write_obj_frames(result, dir, prefix)` writes `<prefix>_0000.obj`, ... using the same triangle OBJ layout with each frame's positions. Needs frames; errors if none were captured.
+- **Triangle OBJ:** metres, Y up, smooth area-weighted normals, one `g` group per piece, `vt` UVs from the selected layout (seam-aware by default), and `usemtl` fabric names. Faces use `v/vt/vn` indices. `ObjOptions { uv_method, process }` selects UV mode and optional decimation/remesh.
+- **OBJ per frame:** `write_obj_frames(result, dir, prefix)` writes `<prefix>_0000.obj`, ... using the same triangle OBJ layout with each frame's positions and seam-aware UVs. Needs frames; errors if none were captured. Frame export does not decimate.
 - **Animation cache (`muslin-animation-cache` v1):** JSON object with `format: "muslin-animation-cache"`, `version: 1`, `muslin_version`, `pattern_name`, `fps` (1/dt_s, i.e. 120 for default dt), `dt_s`, `units: "metres"`, `up_axis: "Y"`, `particle_count`, `triangles`, `pieces`, and `frames` (each `{ step, simulated_time_s, positions_m }` with positions as `[x, y, z]` triples in metres). It is a documented simple JSON cache chosen over Alembic because it is deterministic, human-inspectable, dependency-free, and headless-safe; see DECISIONS.md D-28.
-- **glTF 2.0 / GLB:** `GltfOptions { include_uvs, include_animation, include_colors }`, all true by default. The mesh primitive is triangle `TRIANGLES` with `POSITION`, `NORMAL`, `TEXCOORD_0` (shelf-packed retopo UVs when pattern positions exist), `COLOR_0` (per-piece vertex color), and one `TARGETS` morph target per captured frame storing position deltas when animation is included. Shared morph weights use a STEP-interpolated animation. `.gltf` embeds the binary buffer as a base64 data URI; `.glb` writes a standard 12-byte header, JSON chunk, and BIN chunk. No textures, materials, or skinning are written.
-- **Retopology OBJ:** `retopologize(result)` pairs adjacent triangles across interior edges inside each piece deterministically (choosing the next unused neighbour by sorted edge key), producing quads oriented consistently; triangles that cannot be paired stay triangles. Vertices and positions are unchanged (no decimation or smoothing). Normals are recomputed smooth area-weighted. UVs are a per-piece axis-aligned shelf packing of pattern-space positions into a square atlas in millimetres, normalized to [0, 1]. Output has `vt` and `vn` entries and faces with 3 or 4 vertex/texture/normal indices; the header records quad/triangle coverage. Limits: it does not unwrap seams, minimize distortion, decimate, smooth, or change seam structure; irregular boundaries and unmatched triangles remain triangles.
-- **CLI and MCP:** `simulate` has output flags for `--obj-retopo`, `--gltf`, `--glb`, `--obj-frames`, `--animation-cache`; `export` accepts the same formats with options; MCP adds `export_mesh` with formats `obj`, `retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`.
+- **glTF 2.0 / GLB:** `GltfOptions { include_uvs, include_animation, include_colors, include_materials, uv_method, process }`, all includes true and seam-aware/no processing by default. One primitive per piece with its own index buffer and fabric material; attributes `POSITION`, `NORMAL`, `TEXCOORD_0` (seam-aware or shelf layout when pattern positions exist), `COLOR_0` (per-piece vertex colour). Materials are PBR factors (`baseColorFactor`, `metallicFactor` 0, `roughnessFactor`) plus `KHR_materials_sheen` (`sheenColorFactor`, `sheenRoughnessFactor`); no textures. One `TARGETS` morph target per captured frame with STEP-interpolated weights when animation is included and the mesh is not decimated/remeshed; processed exports are static. `.gltf` embeds the binary buffer as a base64 data URI; `.glb` writes a standard 12-byte header, JSON chunk, and BIN chunk.
+- **Retopology OBJ:** `retopologize_with_options(result, RetopoOptions { uv_method })` pairs adjacent triangles across interior edges inside each piece deterministically, producing quads oriented consistently; leftover triangles stay triangles. Vertices and positions are unchanged (no decimation or smoothing). Normals are smooth area-weighted. UVs use the seam-aware layout by default (shelf remains available); the header records UV method and distortion stats. Output has `vt` and `vn` entries and faces with 3 or 4 vertex/texture/normal indices.
+- **Seam-aware UVs and mesh processing:** `muslin-core::uv` cuts islands along seam lines, piece boundaries, and mesh boundaries, flattens with an LSCM-style solve with pattern-projection fallback, uniformly rescales islands, and packs into one padded atlas. `muslin-core::decimate` provides seam/boundary-preserving QEM edge-collapse decimation and optional uniform remesh with UV interpolation. `export_diagnostics` reports shelf vs selected UV distortion and mesh quality before/after; `--mesh-report PATH` writes it as JSON. Details and measured numbers: [EXPORT.md](EXPORT.md).
+- **ASCII FBX 7.4 and mesh import:** `muslin-core::fbx` writes/reads ASCII FBX 7.4 with one Geometry/Model per piece, normals, UVs, and Lambert material factors (`UnitScaleFactor = 100`, metres). `muslin-core::meshio` defines `MeshDocument` (`muslin-mesh` v1) and imports/exports OBJ meshes (`v`, `vt`, `vn`, `f`, `g`/`o`, `usemtl`). `import-mesh` / MCP `import_mesh` accept OBJ, ASCII FBX, and mesh JSON and can rewrite them. Binary FBX, FBX animation/skinning/textures, and `.mtl` parsing are not supported; see [EXPORT.md](EXPORT.md).
+- **CLI and MCP:** `simulate` and `export` have `--obj`, `--obj-retopo`, `--fbx`, `--gltf`, `--glb`, `--obj-frames`, `--animation-cache`, `--uv-mode`, `--decimate`, `--remesh`, `--remesh-edge-mm`, and `--mesh-report`; `export` also has `--no-animation`, `--no-uvs`, `--no-colors`, `--no-materials`. MCP `export_mesh` supports formats `obj`, `retopo`, `fbx`, `gltf`, `glb`, `obj_frames`, `animation_cache` with the same options and returns UV/mesh diagnostics; MCP adds `import_mesh` (22 tools total).
 
 ### 12.7 CLI, batch, MCP, and app additions
 
@@ -582,3 +584,53 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - Turntable output is a PNG frame sequence, not a video/GIF encoder.
 - Overlays are render-only and not exported; collision points are sampled from the final result.
 - Performance numbers are from one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made. macOS binaries are unsigned and unnotarised.
+
+## 16. v0.7.0 retopology, UVs, and export additions
+
+### 16.1 Seam-aware UV unwrap (`muslin-core::uv`)
+
+- `UvMethod::{SeamAware, Shelf}` (default `SeamAware`); `compute_uv_layout(result, method)` returns `UvLayout { uvs, method, island_count, seam_cut_edges, boundary_cut_edges, atlas_padding, atlas_coverage, fallback_count, islands, stats }`.
+- Islands are connected triangle components after cutting seam edges (`result.seam_lines`), piece boundaries, and mesh boundaries. Each island is flattened with an LSCM-style least-squares conformal map solved by Jacobi-preconditioned conjugate gradient with two pinned boundary vertices, initialised from pattern-space coordinates. The conformal result is used only when both mean stretch error and mean area error are no worse than the pattern projection; otherwise the island falls back to the pattern projection, with a final planar projection as the guaranteed fallback.
+- Islands are uniformly rescaled so UV area equals 3D area, then packed deterministically into one square atlas with 90-degree rotation and padding of 3% of the square root of total area. The old shelf-packed layout remains available through `shelf_uv_layout` and `--uv-mode shelf`.
+- Distortion stats: per non-degenerate triangle, Jacobian singular values `s1 >= s2`; stretch error `|ln(s1/s2)|`; area error `|ln(s1*s2/g)|` with `g = sqrt(total UV area / total 3D area)`. `UvDistortionStats` reports mean/max stretch and area error and `texel_scale`.
+- `export_diagnostics(result, ObjOptions)` returns `ExportDiagnostics { uv_shelf, uv, mesh }`: shelf layout stats (before), selected layout stats (after), and the mesh processing report. `--mesh-report PATH` writes it as JSON; MCP `export_mesh` returns it in `detail`.
+
+### 16.2 Decimation and uniform remesh (`muslin-core::decimate`)
+
+- `MeshProcessOptions { decimate_triangles: Option<usize>, remesh: RemeshMode::{None, Uniform}, target_edge_mm: Option<f64> }`; `process_mesh(result, uvs, options)` returns `ProcessedMesh { positions_m, normals, uvs, triangles, triangle_pieces, vertex_pieces, report }`.
+- QEM edge collapse uses plane quadrics, chooses the collapse point along the edge to minimise the quadric, checks the link condition and normal flips, and interpolates UVs linearly. Seam vertices cannot collapse (seam edges preserved exactly); boundary vertices can collapse only along boundary edges. Uniform remesh splits edges longer than 1.35L and collapses edges shorter than 0.70L, keeping seam vertices fixed.
+- `MeshProcessReport` records method, requested target, source/output triangle and vertex counts, before/after `MeshStats` (boundary/seam edges, mean edge length, surface area, mean UV stretch/area error), mean and p95 vertex normal deviation in degrees, area ratio, and `seam_preserved`/`boundary_preserved` flags. The triangle target is a goal; seam/boundary constraints can leave more triangles, and the report records the actual count.
+- Decimation/remesh applies to OBJ, retopo, FBX, glTF, and GLB exports. glTF/GLB animation is omitted when processing changes topology; per-frame OBJ and the JSON animation cache remain available.
+
+### 16.3 FBX, OBJ mesh import, and mesh documents (`muslin-core::fbx`, `meshio`)
+
+- `MeshDocument` (`format: "muslin-mesh"`, `version: 1`, metres, Y up) stores positions, normals, UVs, triangles, per-triangle group/material indices, groups, PBR material factors, and stats. `mesh_document_from_processed` builds one group per piece and fabric materials from `piece_fabrics`/`fabric`.
+- `export_fbx_string` / `import_fbx_string` implement ASCII FBX 7.4 with `FBXHeaderExtension`, `GlobalSettings` (`UnitScaleFactor = 100`), one `Geometry` + `Model` per piece, `Vertices`, `PolygonVertexIndex`, `LayerElementNormal` (`ByPolygonVertex`, `Direct`), `LayerElementUV` (`ByPolygonVertex`, `IndexToDirect`), `LayerElementMaterial` (`AllSame`), Lambert `Material` blocks with `DiffuseColor`/`SpecularColor`, and `Connections`. The reader parses this ASCII subset and converts coordinates with `UnitScaleFactor / 100`. Not supported: binary FBX, animation/takes, skinning, blend shapes, cameras, lights, textures, constraints, n-gons with holes, FBX 6.x/7.3 or older.
+- `import_obj_string` accepts `v`, `vt`, `vn`, `f` (triangles and convex polygons fan-triangulated), `g`/`o`, and `usemtl`; it unifies vertices by position/UV/normal index, computes smooth normals when missing, and assigns neutral material factors to imported names. `.mtl` files are not parsed. `export_obj_document` writes the document as OBJ with `vt`, `vn`, groups, and `usemtl`.
+- `import_mesh_file` accepts `.obj`, `.fbx` (ASCII), and `.json` (`muslin-mesh` v1). `write_mesh_document_json` writes mesh JSON. CLI `import-mesh` and MCP `import_mesh` print a summary and optionally rewrite to mesh JSON, OBJ, or ASCII FBX.
+
+### 16.4 glTF/GLB materials and per-piece primitives
+
+- `GltfOptions` adds `include_materials: bool` (default true), `uv_method: UvMethod` (default seam-aware), and `process: MeshProcessOptions` (default none).
+- One primitive per piece, each with its own index buffer and material index. Materials are `fabric_<kind>` PBR factors: `baseColorFactor`, `metallicFactor = 0`, `roughnessFactor`, `doubleSided: true`, and `KHR_materials_sheen` with `sheenColorFactor`/`sheenRoughnessFactor`; `extensionsUsed` lists `KHR_materials_sheen`. No textures are embedded. `--no-materials` / `include_materials: false` writes one neutral material.
+- Morph targets and the STEP weight animation are written only when frames exist and `process` is identity; processed exports are static.
+
+### 16.5 Third-party load check
+
+- Blender 4.2.9 LTS (build `a10f621e649a`, headless) loaded the T-shirt GLB and OBJ with 648 vertices, 1,092 triangles, `UVMap`, materials `fabric_denim` and `fabric_knit_jersey`, and (for GLB) 7 shape keys and the `cloth_baked_muslin_cloth` action; sheen inputs were populated. Blender rejected the ASCII FBX with `ASCII FBX files are not supported`. Full details, format matrix, measured UV/mesh stats, and limits: [EXPORT.md](EXPORT.md).
+
+### 16.6 CLI, batch, MCP, and app parity
+
+- CLI `simulate` and `export` add `--fbx`, `--uv-mode seam-aware|shelf`, `--decimate N`, `--remesh none|uniform`, `--remesh-edge-mm L`, and `--mesh-report PATH`; `export` adds `--no-materials`. New command `import-mesh INPUT [--output PATH] [--format json|obj|fbx] [--json]`.
+- Batch adds `fbx=`, `uv_mode=`, `decimate=`, `remesh=`, `remesh_edge_mm=`, `mesh_report=`, `materials=`, `format=fbx`, and `import <input> <output> [format=json|obj|fbx]`.
+- MCP `export_mesh` adds `format: "fbx"`, `include_materials`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, and returns `uv_shelf`, `uv`, and `mesh` diagnostics in `detail`; new tool `import_mesh` (22 tools total).
+- The desktop app keeps its existing export formats and uses the new seam-aware UVs and glTF materials through the shared core writers.
+
+### 16.7 Known limitations (v0.7.0)
+
+- glTF/GLB materials are factors only; no textures or image baking. OBJ has material names only (no `.mtl`); FBX has Lambert diffuse/specular factors only.
+- ASCII FBX is not accepted by Blender 4.2.9; binary FBX, FBX animation/skinning/textures, and general FBX files are not supported.
+- Seam-aware UVs lower mean distortion on the test scenes, but max stretch can be higher than shelf on one island; shelf remains available.
+- Decimation respects seams exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. Normal deviation is high at coarse targets.
+- glTF/GLB animation is omitted for decimated/remeshed exports.
+- Windowed editor interaction and hardware GPU performance remain unverified in this cloud VM; macOS binaries are unsigned and unnotarised.

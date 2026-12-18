@@ -125,15 +125,19 @@ Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings
 - [x] Real showcase renders/screenshots generated with the release binary on llvmpipe, inspected, saved in `assets/showcase/`, and linked from README.
 - [x] Exit criteria: edit and simulate in the app, watch playback in a shaded 3D viewport, and save/reopen the project. (Window interaction verified through the headless UI path.)
 
-## v0.7.0 - Retopology, UVs, and export (partly shipped in v0.3.0)
+## v0.7.0 - Retopology, UVs, and export (shipped 2026-12-17)
 
 - [x] Quad-friendly retopology for simulation output: deterministic triangle pairing into quads, leftover triangles kept (shipped in v0.3.0; pairing-only, no decimation/smoothing).
 - [x] UV layout and export of OBJ with UVs/normals/groups: shelf-packed per-piece UV atlas from pattern positions (shipped in v0.3.0; not seam-aware unwrap).
 - [x] glTF 2.0, GLB, OBJ per frame, JSON animation cache, and CLI/MCP export tools (shipped in v0.3.0).
-- [ ] Seam-aware UV unwrap, distortion minimisation, remeshing, or decimation.
-- [ ] FBX export and import support (at least OBJ); material/texture support in glTF.
-- [ ] Load exported assets in at least one third-party DCC/game engine and document the result.
-- [ ] Exit criteria: produce a game/DCC-usable mesh with UVs from a draped pattern and load it in a third-party tool.
+- [x] Seam-aware UV unwrap with distortion minimisation (LSCM-style flatten with pattern-projection fallback, padded atlas, before/after stretch and area stats); shelf atlas kept via `--uv-mode shelf`. Used for OBJ, retopo OBJ, FBX, glTF, and GLB.
+- [x] Remeshing/decimation: seam/boundary-preserving QEM edge collapse with UV interpolation and optional uniform remesh; before/after triangle/vertex counts, edge length, area, UV stretch/area, normal deviation, and seam/boundary flags reported in `--mesh-report` and MCP `detail`.
+- [x] FBX export and import (documented ASCII FBX 7.4 subset: mesh, normals, UVs, per-piece objects, Lambert material factors) and OBJ/mesh JSON import so exported geometry round-trips; supported and unsupported FBX features documented in [EXPORT.md](EXPORT.md).
+- [x] Materials in glTF/GLB: per-fabric PBR factors (base colour, roughness, metallic 0, double-sided) with `KHR_materials_sheen`, one primitive per piece, each piece assigned its fabric material; factors only, no textures.
+- [x] Third-party load check: Blender 4.2.9 LTS loaded the T-shirt GLB and OBJ (counts, UVs, materials, morph targets/action for GLB); Blender rejected ASCII FBX. Recorded in [EXPORT.md](EXPORT.md).
+- [x] Tests, docs (EXPORT, SPEC, README, CLI, MCP, CHANGELOG, ROADMAP, PERFORMANCE, DECISIONS), showcase images (UV checker, wireframe before/after, Blender import), batch/CLI/MCP flags and tools; MCP tool count 22.
+- [x] Release v0.7.0: tag, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes/hashes, downloaded and verified with `sha256sum -c`, CI 3 OS green.
+- [x] Exit criteria: produce a game/DCC-usable mesh with UVs from a draped pattern and load it in a third-party tool. (Blender loaded GLB/OBJ; ASCII FBX is documented as unsupported by Blender.)
 
 ## v1.0.0 - Target: solid 60% of Marvelous Designer's core loop
 

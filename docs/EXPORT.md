@@ -1,0 +1,193 @@
+# Export and import
+
+This page documents what Muslin v0.7.0 writes and reads, how the seam-aware UV layout and mesh
+processing work, what was checked in a third-party tool, and the limits. All formats are offline,
+deterministic, and written by dependency-free Rust code in `muslin-core`.
+
+## Format matrix
+
+| Format | Export | Import | Units / axes | UVs | Normals | Groups / pieces | Materials | Animation |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Wavefront OBJ (triangle) | yes (`--obj`, `export_mesh format=obj`) | yes (`import-mesh`, `import_mesh`) | metres, Y up | seam-aware or shelf (`--uv-mode`) | smooth area-weighted | `g` per piece | `usemtl` fabric names (no `.mtl` file) | no |
+| Retopology OBJ (quads + leftover triangles) | yes (`--obj-retopo`) | yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth | `g` per piece | no `usemtl` | no |
+| ASCII FBX 7.4 | yes (`--fbx`, `export_mesh format=fbx`) | yes (Muslin ASCII subset) | metres, Y up; `UnitScaleFactor = 100` | per-polygon-vertex, `IndexToDirect` | per-polygon-vertex, `Direct` | one `Geometry` + `Model` per piece | Lambert `DiffuseColor` factors | no |
+| glTF 2.0 `.gltf` | yes (`--gltf`) | no | metres, Y up (glTF convention) | seam-aware or shelf | smooth | one primitive per piece | PBR factors + `KHR_materials_sheen` | morph targets + STEP weights when frames exist and mesh is not decimated/remeshed |
+| Binary glTF `.glb` | yes (`--glb`) | no | same as glTF | same as glTF | smooth | same as glTF | same as glTF | same as glTF |
+| OBJ per frame | yes (`--obj-frames`, `--obj-frames-dir`) | yes | metres, Y up | seam-aware | smooth | `g` per piece | `usemtl` names | one file per frame |
+| JSON animation cache | yes (`--animation-cache`) | no | metres, Y up | no | no | piece ranges | no | positions per frame |
+| Mesh JSON (`muslin-mesh` v1) | yes (`import-mesh --output x.json`) | yes (`import-mesh x.json`) | metres, Y up | yes | yes | groups + per-triangle group | PBR factors | no |
+
+`import-mesh` / MCP `import_mesh` accept `.obj`, `.fbx` (ASCII), and `.json` (`muslin-mesh` v1),
+print a validated summary, and can rewrite the mesh as mesh JSON, OBJ, or ASCII FBX. OBJ import
+accepts `v`, `vt`, `vn`, `f` (triangles and convex polygons, fan-triangulated), `g`/`o` groups,
+and `usemtl` names. It does not read `.mtl` files: imported material names get neutral default
+factors.
+
+## Seam-aware UV unwrap
+
+`muslin-core::uv` builds UV islands from the simulated mesh:
+
+1. Cut edges are seam edges from `result.seam_lines`, piece boundaries, and mesh boundaries.
+   Connected triangle components after cutting are the islands.
+2. Each island is flattened with an LSCM-style least-squares conformal map (normal equations
+   solved by Jacobi-preconditioned conjugate gradient, pinned at the farthest boundary vertex
+   pair), initialised from the pattern-space layout.
+3. The conformal result is kept only when both mean stretch error and mean area error are no
+   worse than the pattern-space projection; otherwise the island falls back to the pattern
+   projection. A final planar projection is the guaranteed fallback if an island cannot be
+   flattened.
+4. Each island is uniformly rescaled so UV area equals 3D area (uniform texel density), then
+   packed into one square atlas with 90-degree rotation allowed and padding of 3% of the square
+   root of total area. The packer is deterministic.
+
+Distortion is measured per non-degenerate triangle from the 2x2 Jacobian between the triangle's
+3D plane and UV space, with singular values `s1 >= s2`:
+
+- stretch error: `|ln(s1 / s2)|` (zero for a conformal map);
+- area error: `|ln(s1 * s2 / g)|`, where `g = sqrt(total UV area / total 3D area)`.
+
+The legacy shelf-packed atlas (`--uv-mode shelf`) remains available. The default is
+`--uv-mode seam-aware`. `--mesh-report PATH` writes JSON with `uv_shelf` (before), `uv`
+(selected), and `mesh` (before/after processing) statistics. MCP `export_mesh` returns the same
+diagnostics in `detail`.
+
+### Measured UV comparison (T-shirt on avatar, 648 vertices, 1,092 triangles)
+
+Command: `muslin simulate tshirt.muslin --avatar --steps 40 --spacing 38 --frames 8 --fabric denim --piece-fabric sleeve_right=knit_jersey --piece-fabric sleeve_left=knit_jersey --save-result tshirt.sim.json`, then `muslin export tshirt.sim.json --mesh-report uv-report.json --obj tshirt.obj`.
+
+| Metric | Shelf (before) | Seam-aware (after) |
+| --- | ---: | ---: |
+| Islands | 4 | 4 |
+| Seam edges cut | 0 | 132 |
+| Boundary edges cut | 0 | 196 |
+| Fallback islands | 4 | 0 |
+| Atlas coverage | 0.683 | 0.434 |
+| Atlas padding (UV units) | 0.0248 | 0.0198 |
+| Mean stretch error | 0.3084 | **0.1464** |
+| Max stretch error | 3.6432 | 4.2336 |
+| Mean area error | 0.2831 | **0.1609** |
+| Max area error | 3.7859 | **2.5612** |
+| Texel scale (UV per metre) | 0.9231 | 0.5689 |
+
+The seam-aware layout has lower mean stretch and mean/max area error on this scene. Max stretch
+is higher on one island, so the claim is "mean distortion is not worse on the test scenes", not
+"every triangle is better". The unit tests check that seam-aware mean stretch and mean area error
+are never worse than shelf on the test scenes (T-shirt, drape, panel) and that the layout is
+deterministic and valid.
+
+## Decimation and uniform remesh
+
+`muslin-core::decimate` provides optional mesh processing shared by OBJ, retopo, FBX, glTF, and
+GLB exports:
+
+- **QEM edge-collapse decimation** (`--decimate N`): plane quadrics, collapse point chosen along
+  the edge to minimise the combined quadric, link condition and normal-flip checks. Seam vertices
+  cannot collapse, so seam edges are preserved exactly. Boundary vertices can collapse only along
+  boundary edges, so the boundary stays a boundary but its edge count can decrease. UVs are
+  interpolated linearly with the collapse parameter.
+- **Uniform remesh** (`--remesh uniform` with `--remesh-edge-mm L` or `--decimate N`): splits
+  edges longer than 1.35L, collapses edges shorter than 0.70L, and keeps seam vertices fixed.
+  The target length is `L` or derived from the triangle target.
+- The triangle target is a goal, not a hard guarantee: seam and boundary constraints can stop
+  decimation above the requested count. The report always records the actual output count.
+- When decimation or remeshing changes topology, glTF/GLB export is static (no morph animation)
+  because captured frames no longer map to the output vertices. Use the JSON animation cache or
+  per-frame OBJ for motion in that case.
+
+### Measured mesh processing (same T-shirt scene)
+
+| Run | Method | Triangles | Vertices | Mean edge (m) | Surface area (m²) | Mean UV stretch | Mean UV area error | Mean / p95 normal deviation | Seam edges kept |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Source | none | 1,092 | 648 | 0.0425 | 0.7607 | 0.1464 | 0.1609 | 0° / 0° | 132 |
+| `--decimate 250` | `qem_decimate` | 250 | 207 | 0.0871 | 0.7347 | 0.2393 | 0.2206 | 26.6° / 114.7° | 132 |
+| `--decimate 250 --remesh uniform --remesh-edge-mm 50` | `uniform_remesh` | 359 | 265 | 0.0688 | 0.7127 | 0.2583 | 0.2064 | 22.6° / 108.4° | 132 |
+
+`seam_preserved` is true in both runs (132 seam edges before and after). `boundary_preserved` is
+false because boundary edges are simplified along the boundary (196 -> 156 and 196 -> 163); the
+boundary is not opened or moved off itself. Normal deviation is measured against the nearest
+source surface and is high on this coarse target; use a larger triangle budget for smoother
+silhouettes. The decimation run took 0.97 s wall time for all five outputs including the report
+on the machine named in [PERFORMANCE.md](PERFORMANCE.md).
+
+## Materials in glTF/GLB
+
+Each piece gets its fabric material from `SimConfig.piece_fabrics` (falling back to
+`SimConfig.fabric`). glTF writes one primitive per piece with its own index buffer and material
+index, so viewers show the fabric assignment. Materials are artist-facing PBR factors, not
+measured BRDFs:
+
+- `pbrMetallicRoughness.baseColorFactor`: fabric base colour (linear RGB + alpha 1);
+- `pbrMetallicRoughness.metallicFactor`: `0.0`;
+- `pbrMetallicRoughness.roughnessFactor`: fabric roughness;
+- `extensions.KHR_materials_sheen`: `sheenColorFactor` and `sheenRoughnessFactor`;
+- `extensionsUsed: ["KHR_materials_sheen"]` when materials are included;
+- `doubleSided: true`.
+
+No texture images are embedded or generated for glTF/GLB; materials are factors only. Use
+`--no-materials` (or MCP `include_materials: false`) to write a single neutral material. OBJ and
+FBX carry material names and base colour factors only (OBJ has no material factors without a
+`.mtl`; FBX writes Lambert `DiffuseColor`).
+
+## FBX support (ASCII 7.4)
+
+Muslin writes ASCII FBX 7.4 project text (`FBXVersion: 7400`) with:
+
+- `GlobalSettings` with Y up and `UnitScaleFactor = 100` (metres stored in an FBX centimetre
+  unit scale);
+- one `Geometry` and one `Model` per piece, so each piece is a separate object/group;
+- `Vertices`, `PolygonVertexIndex` (triangles with the last index encoded negative),
+  `LayerElementNormal` (`ByPolygonVertex`, `Direct`), `LayerElementUV` (`ByPolygonVertex`,
+  `IndexToDirect`), and `LayerElementMaterial` (`AllSame`);
+- one `Material` per fabric with `DiffuseColor` and `SpecularColor` factors;
+- `Connections` linking geometry to model, model to root, and material to model.
+
+Muslin's reader parses this ASCII subset (including `UnitScaleFactor` conversion to metres) and
+round-trips positions, normals, UVs, groups, and material names. It is not a general FBX SDK.
+
+Not supported: binary FBX, animation/takes, skinning/skeletons, blend shapes, cameras, lights,
+textures/embedded media, constraints, n-gons with holes, and FBX 6.x/7.3 or older. Blender 4.2.9
+does not import ASCII FBX at all (see below); use glTF/GLB or OBJ when importing into Blender.
+
+## Third-party load check
+
+Tool: **Blender 4.2.9 LTS** (build `a10f621e649a`, Linux x64 portable build, headless
+`blender -b --factory-startup`), run in the same cloud VM. Assets: the T-shirt on avatar scene
+above exported as `tshirt.glb`, `tshirt.obj`, and `tshirt.fbx` (648 vertices, 1,092 triangles,
+4 pieces, 6 captured frames, denim body + knit jersey sleeves).
+
+| Asset | Loaded? | Observed in Blender |
+| --- | --- | --- |
+| `tshirt.glb` | yes | 1 mesh object `muslin_cloth`, 648 vertices, 1,092 triangles, `UVMap` UV layer, materials `fabric_denim` and `fabric_knit_jersey`, 7 shape keys (Basis + 6 morph targets), action `cloth_baked_muslin_cloth` frame range 0..8. Principled BSDF sheen inputs were populated: denim sheen weight 1.0, roughness 0.7, tint `[0.35, 0.45, 0.6]`; knit jersey weight 1.0, roughness 0.65, tint `[0.7, 0.64, 0.58]`. |
+| `tshirt.obj` | yes | 1 mesh object `muslin_cloth`, 648 vertices, 1,092 triangles, `UVMap` UV layer, materials `fabric_denim` and `fabric_knit_jersey`. No animation (OBJ has none). |
+| `tshirt.fbx` | no | Blender 4.2.9 returns `Error: ASCII FBX files are not supported`. Muslin's own ASCII FBX reader round-trips the file; no binary FBX writer is implemented. |
+
+The GLB and OBJ both loaded with the expected triangle count, UVs, and per-fabric material
+assignment. Blender merged the per-piece glTF primitives into one object with two material
+slots, which is normal glTF import behaviour. The Blender import render is
+`assets/showcase/v07-blender-import.png`; the UV checker render is
+`assets/showcase/v07-uv-checker.png`; the wireframe before/after render is
+`assets/showcase/v07-wireframe-before-after.png`.
+
+## CLI, batch, and MCP options
+
+CLI `simulate` and `export` accept `--fbx PATH`, `--uv-mode seam-aware|shelf`, `--decimate N`,
+`--remesh none|uniform`, `--remesh-edge-mm L`, and `--mesh-report PATH`; `export` also accepts
+`--no-materials`. `muslin import-mesh INPUT [--output PATH] [--format json|obj|fbx] [--json]`
+imports OBJ, ASCII FBX, or mesh JSON. Batch adds `fbx=`, `uv_mode=`, `decimate=`, `remesh=`,
+`remesh_edge_mm=`, `mesh_report=`, `materials=`, `format=fbx`, and `import <in> <out>`.
+
+MCP `export_mesh` adds `format: "fbx"`, `include_materials`, `uv_mode`, `decimate`, `remesh`,
+and `remesh_edge_mm`; its `detail` includes `uv_shelf`, `uv`, and `mesh` diagnostics. MCP adds
+`import_mesh` (22 tools total).
+
+## Known limits
+
+- No texture baking or image export; glTF materials are factors only.
+- No binary FBX, FBX animation, or FBX textures; Blender cannot read the ASCII FBX.
+- OBJ import does not read `.mtl`; imported material factors are neutral defaults.
+- Decimation is not guaranteed to reach the requested triangle count when seams and boundaries
+  constrain collapses; check the report's `output_triangles`.
+- Seam-aware UVs reduce mean distortion on the test scenes but max stretch can be higher than
+  shelf on one island; shelf remains available with `--uv-mode shelf`.
+- glTF/GLB animation is morph-target based and is omitted when decimation/remesh changes the
+  topology.

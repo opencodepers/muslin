@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "0.6.0");
+    assert_eq!(result["serverInfo"]["version"], "0.7.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "0.6.0");
+    assert_eq!(regression["report"]["muslin_version"], "0.7.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "0.6.0");
+    assert_eq!(tools["server"]["version"], "0.7.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1159,5 +1159,84 @@ fn render_viewport_studio_options_and_turntable_flow() {
         json!({ "path": png_path.to_string_lossy(), "overlays": ["bogus"] }),
     );
     assert!(bad.contains("unknown overlay"), "{bad}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v07_fbx_decimate_materials_uv_modes_and_import_mesh_round_trip() {
+    let dir = temp_dir("v07-mcp");
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "drape" }),
+    );
+    ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({ "steps": 8, "spacing_mm": 60.0, "fabric": "denim" }),
+    );
+    let fbx_path = dir.join("cloth.fbx");
+    let exported = ok_tool(
+        &mut server,
+        3,
+        "export_mesh",
+        json!({
+            "path": fbx_path.to_string_lossy(),
+            "format": "fbx",
+            "uv_mode": "seam-aware",
+            "decimate": 24
+        }),
+    );
+    assert_eq!(exported["detail"]["uv_method"], "seam_aware");
+    let fbx = fs::read_to_string(&fbx_path).unwrap();
+    assert!(fbx.contains("FBXVersion: 7400"));
+    assert!(fbx.contains("LayerElementUV"));
+    assert!(fbx.contains("Material::fabric_denim"));
+
+    let gltf_path = dir.join("cloth.gltf");
+    ok_tool(
+        &mut server,
+        4,
+        "export_mesh",
+        json!({
+            "path": gltf_path.to_string_lossy(),
+            "format": "gltf",
+            "decimate": 24,
+            "include_materials": true
+        }),
+    );
+    let gltf: Value = serde_json::from_str(&fs::read_to_string(&gltf_path).unwrap()).unwrap();
+    assert!(gltf.get("animations").is_none());
+    assert!(gltf["materials"][0]["extensions"]["KHR_materials_sheen"].is_object());
+    assert_eq!(gltf["extensionsUsed"][0], "KHR_materials_sheen");
+
+    let imported_path = dir.join("imported.json");
+    let imported = ok_tool(
+        &mut server,
+        5,
+        "import_mesh",
+        json!({
+            "path": fbx_path.to_string_lossy(),
+            "output": imported_path.to_string_lossy()
+        }),
+    );
+    assert_eq!(imported["output_format"], "json");
+    assert_eq!(imported["document"]["source_format"], "fbx_ascii");
+    assert!(imported["document"]["triangles"].as_u64().unwrap() > 0);
+    assert!(
+        imported["document"]["uvs"].as_bool().unwrap(),
+        "import must keep UVs"
+    );
+    assert!(imported_path.is_file());
+    let bad = tool_error(
+        &mut server,
+        6,
+        "export_mesh",
+        json!({ "path": fbx_path.to_string_lossy(), "format": "fbx", "uv_mode": "bogus" }),
+    );
+    assert!(bad.contains("unknown UV method"), "{bad}");
     let _ = fs::remove_dir_all(&dir);
 }

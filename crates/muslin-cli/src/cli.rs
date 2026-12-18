@@ -37,9 +37,13 @@ pub enum Command {
     Open(OpenArgs),
     /// Run the cloth solver headlessly and optionally write outputs.
     Simulate(SimulateArgs),
-    /// Export a saved simulation result to OBJ, retopologised OBJ, glTF, GLB, OBJ frames,
+    /// Export a saved simulation result to OBJ, FBX, retopologised OBJ, glTF, GLB, OBJ frames,
     /// or an animation cache.
     Export(ExportArgs),
+    /// Import an OBJ or ASCII FBX mesh, print a summary, and optionally rewrite it as mesh JSON,
+    /// OBJ, or ASCII FBX.
+    #[command(name = "import-mesh")]
+    ImportMesh(ImportMeshArgs),
     /// Render a software SVG preview from a saved simulation result.
     Render(RenderArgs),
     /// Render the 3D viewport (avatar and cloth) to a PNG headlessly with wgpu.
@@ -169,6 +173,47 @@ impl From<FabricArg> for muslin_core::FabricKind {
             FabricArg::Neoprene => muslin_core::FabricKind::Neoprene,
         }
     }
+}
+
+/// UV layout mode accepted by `--uv-mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum UvModeArg {
+    #[value(name = "seam-aware", alias = "seam_aware", alias = "seam")]
+    SeamAware,
+    Shelf,
+}
+
+impl From<UvModeArg> for muslin_core::UvMethod {
+    fn from(value: UvModeArg) -> Self {
+        match value {
+            UvModeArg::SeamAware => muslin_core::UvMethod::SeamAware,
+            UvModeArg::Shelf => muslin_core::UvMethod::Shelf,
+        }
+    }
+}
+
+/// Remesh mode accepted by `--remesh`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum RemeshArg {
+    None,
+    Uniform,
+}
+
+impl From<RemeshArg> for muslin_core::RemeshMode {
+    fn from(value: RemeshArg) -> Self {
+        match value {
+            RemeshArg::None => muslin_core::RemeshMode::None,
+            RemeshArg::Uniform => muslin_core::RemeshMode::Uniform,
+        }
+    }
+}
+
+/// Output format for `muslin import-mesh --format`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum MeshOutputArg {
+    Json,
+    Obj,
+    Fbx,
 }
 
 /// Camera preset accepted by `muslin render-3d --camera-preset`.
@@ -448,6 +493,21 @@ pub struct SimulateArgs {
     /// Write a binary glTF (.glb) file (requires --frames for animation).
     #[arg(long)]
     pub glb: Option<PathBuf>,
+    /// Write an ASCII FBX 7.4 mesh file.
+    #[arg(long)]
+    pub fbx: Option<PathBuf>,
+    /// UV layout method for OBJ, retopo, FBX, glTF, and GLB outputs.
+    #[arg(long, value_enum, default_value = "seam-aware")]
+    pub uv_mode: UvModeArg,
+    /// QEM edge-collapse decimation target triangle count (seam/boundary preserving).
+    #[arg(long)]
+    pub decimate: Option<usize>,
+    /// Optional uniform remesh pass (requires --decimate or --remesh-edge-mm).
+    #[arg(long, value_enum, default_value = "none")]
+    pub remesh: RemeshArg,
+    /// Target edge length in millimetres for uniform remesh.
+    #[arg(long)]
+    pub remesh_edge_mm: Option<f64>,
     /// Write one OBJ per captured frame into this directory.
     #[arg(long)]
     pub obj_frames: Option<PathBuf>,
@@ -457,6 +517,9 @@ pub struct SimulateArgs {
     /// Write a software SVG preview.
     #[arg(long)]
     pub preview: Option<PathBuf>,
+    /// Write a JSON export diagnostics report (UV distortion before/after and mesh quality).
+    #[arg(long)]
+    pub mesh_report: Option<PathBuf>,
 }
 
 impl SimulateArgs {
@@ -652,6 +715,21 @@ pub struct ExportArgs {
     /// Output binary glTF (.glb) path.
     #[arg(long)]
     pub glb: Option<PathBuf>,
+    /// Output ASCII FBX 7.4 mesh path.
+    #[arg(long)]
+    pub fbx: Option<PathBuf>,
+    /// UV layout method for OBJ, retopo, FBX, glTF, and GLB outputs.
+    #[arg(long, value_enum, default_value = "seam-aware")]
+    pub uv_mode: UvModeArg,
+    /// QEM edge-collapse decimation target triangle count (seam/boundary preserving).
+    #[arg(long)]
+    pub decimate: Option<usize>,
+    /// Optional uniform remesh pass (requires --decimate or --remesh-edge-mm).
+    #[arg(long, value_enum, default_value = "none")]
+    pub remesh: RemeshArg,
+    /// Target edge length in millimetres for uniform remesh.
+    #[arg(long)]
+    pub remesh_edge_mm: Option<f64>,
     /// Directory for per-frame OBJ files (requires a result saved with --frames).
     #[arg(long)]
     pub obj_frames_dir: Option<PathBuf>,
@@ -670,6 +748,28 @@ pub struct ExportArgs {
     /// Omit per-piece vertex colours from glTF/GLB output.
     #[arg(long)]
     pub no_colors: bool,
+    /// Omit per-fabric PBR materials from glTF/GLB output.
+    #[arg(long)]
+    pub no_materials: bool,
+    /// Write a JSON export diagnostics report (UV distortion before/after and mesh quality).
+    #[arg(long)]
+    pub mesh_report: Option<PathBuf>,
+}
+
+/// Arguments for `muslin import-mesh`.
+#[derive(Debug, Args)]
+pub struct ImportMeshArgs {
+    /// Input mesh file (.obj or ASCII .fbx).
+    pub input: PathBuf,
+    /// Optional output path (.json mesh document, .obj, or .fbx).
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Output format (default: infer from output extension).
+    #[arg(long, value_enum)]
+    pub format: Option<MeshOutputArg>,
+    /// Print the summary as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `muslin render`.

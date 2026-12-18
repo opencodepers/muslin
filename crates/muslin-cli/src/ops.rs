@@ -2,15 +2,17 @@
 
 use anyhow::{bail, Context, Result};
 use muslin_core::export::{
-    write_animation_cache, write_obj, write_obj_frames, write_preview_svg, PreviewOptions,
+    write_animation_cache, write_obj_frames, write_preview_svg, PreviewOptions,
 };
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    run_pipeline, simulate, simulate_with_frames, sketch_to_draft, write_glb, write_gltf,
-    write_retopo_obj, DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource,
-    DesignUnderstanding, FitReport, GarmentSpec, GltfOptions, Pattern, PatternSummary,
-    SewingMeshReport, SewingPlan, SimConfig, SimulationResult, SimulationSummary, SketchOptions,
-    TemplateKind, VERSION,
+    export_fbx_string, export_obj_document, import_mesh_file, mesh_document_summary, run_pipeline,
+    simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
+    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj,
+    write_retopo_obj_with_options, DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource,
+    DesignUnderstanding, FitReport, GarmentSpec, GltfOptions, MeshDocument, ObjOptions, Pattern,
+    PatternSummary, RetopoOptions, SewingMeshReport, SewingPlan, SimConfig, SimulationResult,
+    SimulationSummary, SketchOptions, TemplateKind, VERSION,
 };
 use serde::Serialize;
 use std::fs;
@@ -32,12 +34,20 @@ pub struct SimOutputs {
     pub gltf: Option<PathBuf>,
     /// Path for the binary glTF export.
     pub glb: Option<PathBuf>,
+    /// Path for the ASCII FBX export.
+    pub fbx: Option<PathBuf>,
+    /// UV and mesh-processing options for OBJ/FBX outputs.
+    pub obj_options: ObjOptions,
+    /// Options for glTF/GLB outputs.
+    pub gltf_options: GltfOptions,
     /// Directory for per-frame OBJ files.
     pub obj_frames: Option<PathBuf>,
     /// Path for the JSON animation cache.
     pub animation_cache: Option<PathBuf>,
     /// Path for the software SVG preview.
     pub preview: Option<PathBuf>,
+    /// Path for the JSON export diagnostics report.
+    pub mesh_report: Option<PathBuf>,
     /// Frame capture stride; 0 disables frame capture.
     pub frame_stride: usize,
 }
@@ -63,6 +73,9 @@ pub struct Outputs {
     /// GLB path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glb: Option<String>,
+    /// FBX path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fbx: Option<String>,
     /// Per-frame OBJ directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obj_frames: Option<String>,
@@ -72,6 +85,9 @@ pub struct Outputs {
     /// SVG preview path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    /// Export diagnostics report path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh_report: Option<String>,
 }
 
 impl Outputs {
@@ -86,12 +102,17 @@ impl Outputs {
             obj_retopo: outputs.obj_retopo.as_ref().map(|p| p.display().to_string()),
             gltf: outputs.gltf.as_ref().map(|p| p.display().to_string()),
             glb: outputs.glb.as_ref().map(|p| p.display().to_string()),
+            fbx: outputs.fbx.as_ref().map(|p| p.display().to_string()),
             obj_frames: outputs.obj_frames.as_ref().map(|p| p.display().to_string()),
             animation_cache: outputs
                 .animation_cache
                 .as_ref()
                 .map(|p| p.display().to_string()),
             preview: outputs.preview.as_ref().map(|p| p.display().to_string()),
+            mesh_report: outputs
+                .mesh_report
+                .as_ref()
+                .map(|p| p.display().to_string()),
         }
     }
 }
@@ -151,6 +172,8 @@ pub fn simulate_pattern(
     outputs: &SimOutputs,
 ) -> Result<(SimulationResult, SummaryReport)> {
     config.validate()?;
+    outputs.obj_options.process.validate()?;
+    outputs.gltf_options.process.validate()?;
     let started = Instant::now();
 
     let sim_started = Instant::now();
@@ -162,18 +185,26 @@ pub fn simulate_pattern(
     let simulation_ms = elapsed_ms(sim_started.elapsed());
 
     if let Some(path) = &outputs.obj {
-        write_obj(&result, path).with_context(|| format!("writing OBJ to {}", path.display()))?;
+        write_obj_with_options(&result, path, &outputs.obj_options)
+            .with_context(|| format!("writing OBJ to {}", path.display()))?;
     }
     if let Some(path) = &outputs.obj_retopo {
-        write_retopo_obj(&result, path)
+        let options = RetopoOptions {
+            uv_method: outputs.obj_options.uv_method,
+        };
+        write_retopo_obj_with_options(&result, path, &options)
             .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;
     }
+    if let Some(path) = &outputs.fbx {
+        write_fbx_with_options(&result, path, &outputs.obj_options)
+            .with_context(|| format!("writing FBX to {}", path.display()))?;
+    }
     if let Some(path) = &outputs.gltf {
-        write_gltf(&result, path, &GltfOptions::default())
+        write_gltf(&result, path, &outputs.gltf_options)
             .with_context(|| format!("writing glTF to {}", path.display()))?;
     }
     if let Some(path) = &outputs.glb {
-        write_glb(&result, path, &GltfOptions::default())
+        write_glb(&result, path, &outputs.gltf_options)
             .with_context(|| format!("writing GLB to {}", path.display()))?;
     }
     if let Some(directory) = &outputs.obj_frames {
@@ -187,6 +218,10 @@ pub fn simulate_pattern(
     if let Some(path) = &outputs.preview {
         write_preview_svg(&result, path, &PreviewOptions::default())
             .with_context(|| format!("writing preview to {}", path.display()))?;
+    }
+    if let Some(path) = &outputs.mesh_report {
+        write_export_diagnostics(&result, &outputs.obj_options, path)
+            .with_context(|| format!("writing mesh report to {}", path.display()))?;
     }
     if let Some(path) = &outputs.save_result {
         result
@@ -235,12 +270,18 @@ pub struct ExportRequest {
     pub gltf: Option<PathBuf>,
     /// GLB path.
     pub glb: Option<PathBuf>,
+    /// FBX path.
+    pub fbx: Option<PathBuf>,
     /// Per-frame OBJ output directory.
     pub obj_frames_dir: Option<PathBuf>,
     /// Prefix for per-frame OBJ files.
     pub frame_prefix: String,
     /// Animation cache path.
     pub animation_cache: Option<PathBuf>,
+    /// JSON export diagnostics report path.
+    pub mesh_report: Option<PathBuf>,
+    /// UV and mesh-processing options for OBJ/retopo/FBX outputs.
+    pub obj_options: ObjOptions,
     /// glTF/GLB options.
     pub gltf_options: GltfOptions,
 }
@@ -252,13 +293,16 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
     let mut bytes = 0usize;
     let mut written = Vec::new();
     if let Some(path) = &request.obj {
-        let count = write_obj(&result, path)
+        let count = write_obj_with_options(&result, path, &request.obj_options)
             .with_context(|| format!("writing OBJ to {}", path.display()))?;
         bytes += count;
         written.push(("OBJ".to_owned(), path.display().to_string(), count));
     }
     if let Some(path) = &request.obj_retopo {
-        let count = write_retopo_obj(&result, path)
+        let options = RetopoOptions {
+            uv_method: request.obj_options.uv_method,
+        };
+        let count = write_retopo_obj_with_options(&result, path, &options)
             .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;
         bytes += count;
         written.push((
@@ -266,6 +310,12 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
             path.display().to_string(),
             count,
         ));
+    }
+    if let Some(path) = &request.fbx {
+        let count = write_fbx_with_options(&result, path, &request.obj_options)
+            .with_context(|| format!("writing FBX to {}", path.display()))?;
+        bytes += count;
+        written.push(("FBX".to_owned(), path.display().to_string(), count));
     }
     if let Some(path) = &request.gltf {
         let count = write_gltf(&result, path, &request.gltf_options)
@@ -300,8 +350,14 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
             count,
         ));
     }
+    if let Some(path) = &request.mesh_report {
+        let count = write_export_diagnostics(&result, &request.obj_options, path)
+            .with_context(|| format!("writing mesh report to {}", path.display()))?;
+        bytes += count;
+        written.push(("mesh report".to_owned(), path.display().to_string(), count));
+    }
     if written.is_empty() {
-        bail!("export needs at least one output: --obj, --obj-retopo, --gltf, --glb, --obj-frames-dir or --animation-cache");
+        bail!("export needs at least one output: --obj, --obj-retopo, --fbx, --gltf, --glb, --obj-frames-dir or --animation-cache");
     }
     Ok(ExportOutcome {
         vertices: result.positions_m.len(),
@@ -309,6 +365,112 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
         bytes,
         written,
     })
+}
+
+/// Write the JSON export diagnostics report and return bytes written.
+fn write_export_diagnostics(
+    result: &SimulationResult,
+    options: &ObjOptions,
+    path: &Path,
+) -> Result<usize> {
+    let diagnostics = muslin_core::export_diagnostics(result, options)?;
+    let mut text =
+        serde_json::to_string_pretty(&diagnostics).context("encoding export diagnostics")?;
+    text.push('\n');
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("creating directory {}", parent.display()))?;
+        }
+    }
+    fs::write(path, &text).with_context(|| format!("writing {}", path.display()))?;
+    Ok(text.len())
+}
+
+/// Summary and optional rewritten output from importing a mesh file.
+#[derive(Clone, Debug)]
+pub struct ImportMeshOutcome {
+    /// Imported mesh document.
+    pub document: MeshDocument,
+    /// Written output path, if any.
+    pub output: Option<String>,
+    /// Written output format (`json`, `obj`, or `fbx`), if any.
+    pub format: Option<String>,
+    /// Bytes written, if any.
+    pub bytes: Option<usize>,
+}
+
+/// Import an OBJ or ASCII FBX mesh and optionally rewrite it as mesh JSON, OBJ, or FBX.
+pub fn import_mesh_user_file(
+    input: &Path,
+    output: Option<&Path>,
+    format: Option<&str>,
+) -> Result<ImportMeshOutcome> {
+    let document =
+        import_mesh_file(input).with_context(|| format!("importing mesh {}", input.display()))?;
+    let mut outcome = ImportMeshOutcome {
+        document,
+        output: None,
+        format: None,
+        bytes: None,
+    };
+    if let Some(out_path) = output {
+        let chosen = match format {
+            Some(value) => value.to_ascii_lowercase(),
+            None => out_path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("json")
+                .to_ascii_lowercase(),
+        };
+        let normalised = match chosen.as_str() {
+            "json" | "mesh-json" | "mesh_json" => "json",
+            "obj" => "obj",
+            "fbx" | "fbx_ascii" => "fbx",
+            other => bail!("unknown mesh output format '{other}' (expected json, obj, or fbx)"),
+        };
+        let (text, bytes) = match normalised {
+            "json" => {
+                let bytes = write_mesh_document_json(&outcome.document, out_path)
+                    .with_context(|| format!("writing mesh JSON to {}", out_path.display()))?;
+                return Ok({
+                    outcome.output = Some(out_path.display().to_string());
+                    outcome.format = Some(normalised.to_owned());
+                    outcome.bytes = Some(bytes);
+                    outcome
+                });
+            }
+            "obj" => (
+                export_obj_document(&outcome.document)
+                    .with_context(|| format!("writing OBJ to {}", out_path.display()))?,
+                0usize,
+            ),
+            "fbx" => (
+                export_fbx_string(&outcome.document, VERSION)
+                    .with_context(|| format!("writing FBX to {}", out_path.display()))?,
+                0usize,
+            ),
+            _ => unreachable!(),
+        };
+        let _ = bytes;
+        if let Some(parent) = out_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+        }
+        fs::write(out_path, &text)
+            .with_context(|| format!("writing mesh to {}", out_path.display()))?;
+        outcome.output = Some(out_path.display().to_string());
+        outcome.format = Some(normalised.to_owned());
+        outcome.bytes = Some(text.len());
+    }
+    Ok(outcome)
+}
+
+/// JSON summary of an imported mesh document.
+pub fn import_mesh_summary(document: &MeshDocument) -> serde_json::Value {
+    mesh_document_summary(document)
 }
 
 /// Metrics from rendering a saved result.

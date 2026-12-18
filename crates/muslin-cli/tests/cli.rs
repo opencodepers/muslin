@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 0.6.0");
+    assert_eq!(version.trim(), "muslin 0.7.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "0.6.0");
+    assert_eq!(summary["muslin_version"], "0.7.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 0.6.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 0.7.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v0.6.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v0.7.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.6.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "0.7.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        21
+        22
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "0.6.0");
+    assert_eq!(report["muslin_version"], "0.7.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 0.6.0 cloth mesh"));
+        .starts_with("# Muslin 0.7.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1444,7 +1444,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "0.6.0");
+    assert_eq!(report["muslin_version"], "0.7.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -1570,5 +1570,119 @@ fn v06_studio_render_options_and_turntable_work() {
         err.contains("camera-preset") || err.contains("invalid value"),
         "{err}"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v07_fbx_seam_uv_decimate_materials_and_mesh_import_round_trip() {
+    let dir = temp_dir("v07-mesh");
+    run_ok(&dir, &["new", "drape.muslin"]);
+    let sim = run_ok(
+        &dir,
+        &[
+            "simulate",
+            "drape.muslin",
+            "--steps",
+            "8",
+            "--spacing",
+            "60",
+            "--fabric",
+            "denim",
+            "--uv-mode",
+            "seam-aware",
+            "--decimate",
+            "24",
+            "--save-result",
+            "drape.sim.json",
+            "--obj",
+            "drape.obj",
+            "--obj-retopo",
+            "drape.retopo.obj",
+            "--fbx",
+            "drape.fbx",
+            "--gltf",
+            "drape.gltf",
+            "--glb",
+            "drape.glb",
+        ],
+    );
+    assert!(sim.contains("Simulated 'Two-panel drape'"), "{sim}");
+    let fbx = fs::read_to_string(dir.join("drape.fbx")).unwrap();
+    assert!(fbx.starts_with("; FBX 7.4.0 project file"));
+    assert!(fbx.contains("Geometry::front"));
+    assert!(fbx.contains("LayerElementUV"));
+    assert!(fbx.contains("Material::fabric_denim"));
+    let obj = fs::read_to_string(dir.join("drape.obj")).unwrap();
+    assert!(obj.contains("# uv method: seam_aware"));
+    assert!(obj.contains("vt "));
+    assert!(obj.contains("usemtl fabric_denim"));
+    let gltf: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("drape.gltf")).unwrap()).unwrap();
+    assert!(
+        gltf.get("animations").is_none(),
+        "decimated export is static"
+    );
+    assert!(!gltf["materials"].as_array().unwrap().is_empty());
+    assert_eq!(
+        gltf["materials"][0]["pbrMetallicRoughness"]["metallicFactor"],
+        0.0
+    );
+    assert!(gltf["materials"][0]["extensions"]["KHR_materials_sheen"].is_object());
+    assert_eq!(gltf["extensionsUsed"][0], "KHR_materials_sheen");
+
+    let imported_json = run_ok(
+        &dir,
+        &[
+            "import-mesh",
+            "drape.fbx",
+            "--output",
+            "imported.json",
+            "--json",
+        ],
+    );
+    let summary: Value = serde_json::from_str(&imported_json).unwrap();
+    assert_eq!(summary["source_format"], "fbx_ascii");
+    assert_eq!(summary["output_format"], "json");
+    assert!(summary["triangles"].as_u64().unwrap() > 0);
+    assert!(
+        summary["uvs"].as_bool().unwrap(),
+        "FBX import must keep UVs"
+    );
+    assert!(summary["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m == "fabric_denim"));
+    assert!(dir.join("imported.json").is_file());
+
+    let converted = run_ok(
+        &dir,
+        &["import-mesh", "drape.obj", "--output", "from-obj.fbx"],
+    );
+    assert!(converted.contains("Imported drape.obj"));
+    assert!(fs::read_to_string(dir.join("from-obj.fbx"))
+        .unwrap()
+        .contains("FBXVersion: 7400"));
+    let round = run_ok(
+        &dir,
+        &["import-mesh", "from-obj.fbx", "--output", "round.obj"],
+    );
+    assert!(round.contains("wrote obj"));
+    assert!(fs::read_to_string(dir.join("round.obj"))
+        .unwrap()
+        .contains("usemtl fabric_denim"));
+
+    let err = run_err(
+        &dir,
+        &[
+            "simulate",
+            "drape.muslin",
+            "--steps",
+            "2",
+            "--remesh",
+            "uniform",
+        ],
+    );
+    assert!(err.contains("uniform remesh needs"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }

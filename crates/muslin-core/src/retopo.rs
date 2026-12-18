@@ -1,19 +1,27 @@
-//! Retopology: pair simulated triangles into quads where possible and build a shelf-packed UV
-//! layout from pattern-space positions.
+//! Retopology: pair simulated triangles into quads where possible and build a seam-aware UV
+//! layout by default (the old shelf-packed layout stays available through
+//! [`UvMethod::Shelf`]).
 //!
 //! Limits: the algorithm pairs triangles that share an interior edge inside one piece. On the
 //! structured cloth grids built by Muslin almost every triangle pairs into a quad; irregular
 //! edges, seams, and unmatched triangles stay triangles. It does not decimate, smooth, or change
-//! vertex positions. UVs are a simple per-piece bounding-box shelf packing, not a seam-aware or
-//! distortion-minimised unwrap.
+//! vertex positions; see `decimate` for QEM decimation and uniform remeshing.
 
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
 use crate::sim::SimulationResult;
+use crate::uv::{compute_uv_layout, UvDistortionStats, UvLayout, UvMethod};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+
+/// Options for retopology and UV layout.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RetopoOptions {
+    /// UV layout method; defaults to seam-aware unwrapping.
+    pub uv_method: UvMethod,
+}
 
 /// Result of the retopology pass.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,8 +30,14 @@ pub struct RetopoMesh {
     pub positions_m: Vec<Vec3>,
     /// Smooth area-weighted vertex normals.
     pub normals: Vec<Vec3>,
-    /// Per-vertex texture coordinates in [0, 1], shelf-packed per piece.
+    /// Per-vertex texture coordinates in [0, 1] from the selected UV layout.
     pub uvs: Vec<[f64; 2]>,
+    /// UV layout method that produced `uvs`.
+    pub uv_method: UvMethod,
+    /// Complete UV layout including islands and distortion statistics.
+    pub uv_layout: UvLayout,
+    /// Distortion statistics for the UV layout.
+    pub uv_stats: UvDistortionStats,
     /// Quad faces (counter-clockwise vertex indices).
     pub quads: Vec<[u32; 4]>,
     /// Piece index for each quad.
@@ -36,7 +50,8 @@ pub struct RetopoMesh {
     pub source_triangle_count: usize,
     /// Number of source triangles paired into quads.
     pub paired_triangle_count: usize,
-    /// Side length of the square UV atlas in pattern millimetres.
+    /// Approximate side length of the square UV atlas in millimetres, derived from surface area
+    /// and atlas coverage.
     pub uv_atlas_size_mm: f64,
 }
 
@@ -106,6 +121,7 @@ fn third_vertex(face: &[u32; 3], a: u32, b: u32) -> Option<u32> {
     face.iter().find(|&&v| v != a && v != b).copied()
 }
 
+#[allow(dead_code)]
 fn shelf_pack_uvs(result: &SimulationResult) -> Result<(Vec<[f64; 2]>, f64)> {
     let count = result.positions_m.len();
     if result.pattern_positions_mm.len() != count {
@@ -188,15 +204,34 @@ fn shelf_pack_uvs(result: &SimulationResult) -> Result<(Vec<[f64; 2]>, f64)> {
     Ok((uvs, side))
 }
 
-/// Retopologise a simulation result: pair adjacent triangles into quads and build UVs.
+/// Retopologise a simulation result with the default options (seam-aware UV layout).
+pub fn retopologize(result: &SimulationResult) -> Result<RetopoMesh> {
+    retopologize_with_options(result, &RetopoOptions::default())
+}
+
+/// Retopologise a simulation result: pair adjacent triangles into quads and build UVs with the
+/// selected layout method.
 ///
 /// The pairing is deterministic: interior edges are visited in sorted vertex-index order and
 /// each triangle is used at most once. The source triangles are not modified.
-pub fn retopologize(result: &SimulationResult) -> Result<RetopoMesh> {
+pub fn retopologize_with_options(
+    result: &SimulationResult,
+    options: &RetopoOptions,
+) -> Result<RetopoMesh> {
     result.validate()?;
     let positions = result.positions_m.clone();
     let normals = smooth_normals(result);
-    let (uvs, uv_atlas_size_mm) = shelf_pack_uvs(result)?;
+    let uv_layout = compute_uv_layout(result, options.uv_method)?;
+    let uvs = uv_layout.uvs.clone();
+    let uv_stats = uv_layout.stats.clone();
+    let mut surface_area = 0.0;
+    for triangle in &result.triangles {
+        let a = result.positions_m[triangle[0] as usize];
+        let b = result.positions_m[triangle[1] as usize];
+        let c = result.positions_m[triangle[2] as usize];
+        surface_area += 0.5 * (b - a).cross(c - a).length();
+    }
+    let uv_atlas_size_mm = (surface_area / uv_layout.atlas_coverage.max(1e-6)).sqrt() * 1000.0;
 
     let triangle_count = result.triangles.len();
     let piece_of = |triangle_index: usize| piece_index_for_triangle(result, triangle_index);
@@ -274,6 +309,9 @@ pub fn retopologize(result: &SimulationResult) -> Result<RetopoMesh> {
         positions_m: positions,
         normals,
         uvs,
+        uv_method: options.uv_method,
+        uv_layout,
+        uv_stats,
         quads,
         quad_pieces,
         triangles,
@@ -285,10 +323,18 @@ pub fn retopologize(result: &SimulationResult) -> Result<RetopoMesh> {
 }
 
 /// Build a Wavefront OBJ string from the retopologised mesh: quads where possible, leftover
-/// triangles, UV coordinates, normals, and one group per piece.
+/// triangles, seam-aware UV coordinates, normals, and one group per piece.
 pub fn retopo_obj_string(result: &SimulationResult) -> Result<String> {
+    retopo_obj_string_with_options(result, &RetopoOptions::default())
+}
+
+/// Build a retopologised OBJ string with explicit options.
+pub fn retopo_obj_string_with_options(
+    result: &SimulationResult,
+    options: &RetopoOptions,
+) -> Result<String> {
     result.validate()?;
-    let mesh = retopologize(result)?;
+    let mesh = retopologize_with_options(result, options)?;
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -297,6 +343,12 @@ pub fn retopo_obj_string(result: &SimulationResult) -> Result<String> {
     );
     let _ = writeln!(out, "# pattern: {}", result.pattern_name);
     let _ = writeln!(out, "# units: metres, Y up, UV atlas: 0..1");
+    let _ = writeln!(out, "# uv method: {}", mesh.uv_method);
+    let _ = writeln!(
+        out,
+        "# uv stretch error mean: {:.6}, area error mean: {:.6}",
+        mesh.uv_stats.stretch_error_mean, mesh.uv_stats.area_error_mean
+    );
     let _ = writeln!(out, "# vertices: {}", mesh.positions_m.len());
     let _ = writeln!(out, "# quads: {}", mesh.quads.len());
     let _ = writeln!(out, "# leftover triangles: {}", mesh.triangles.len());
@@ -337,7 +389,16 @@ pub fn retopo_obj_string(result: &SimulationResult) -> Result<String> {
 
 /// Write a retopologised quad OBJ file and return the number of bytes written.
 pub fn write_retopo_obj(result: &SimulationResult, path: &Path) -> Result<usize> {
-    let text = retopo_obj_string(result)?;
+    write_retopo_obj_with_options(result, path, &RetopoOptions::default())
+}
+
+/// Write a retopologised quad OBJ file with explicit options.
+pub fn write_retopo_obj_with_options(
+    result: &SimulationResult,
+    path: &Path,
+    options: &RetopoOptions,
+) -> Result<usize> {
+    let text = retopo_obj_string_with_options(result, options)?;
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             fs::create_dir_all(parent)?;

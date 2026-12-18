@@ -1,13 +1,15 @@
 //! Batch script runner.
 //!
 //! One command per line, whitespace separated, with quoted values and `#` comments.
-//! Commands: `new`, `open`, `save`, `simulate`, `export`, `render`, `render3d`, `status`.
+//! Commands: `new`, `open`, `save`, `simulate`, `export`, `import`, `render`, `render3d`,
+//! `status`.
 
 use crate::ops::{self, ExportRequest, SimOutputs};
 use anyhow::{anyhow, bail, Context, Result};
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    BodyPose, BodySize, FabricKind, GltfOptions, Pattern, SimConfig, SimulationResult, TemplateKind,
+    BodyPose, BodySize, FabricKind, GltfOptions, MeshProcessOptions, ObjOptions, Pattern,
+    RemeshMode, SimConfig, SimulationResult, TemplateKind, UvMethod,
 };
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -158,6 +160,35 @@ fn take_path(options: &BTreeMap<String, String>, key: &str) -> Result<Option<Pat
     }
 }
 
+fn parse_uv_method(options: &BTreeMap<String, String>) -> Result<UvMethod> {
+    match options.get("uv_mode") {
+        Some(value) => UvMethod::parse(value).map_err(|err| anyhow!(err.to_string())),
+        None => Ok(UvMethod::SeamAware),
+    }
+}
+
+fn parse_process_options(options: &BTreeMap<String, String>) -> Result<MeshProcessOptions> {
+    let decimate_triangles = match options.get("decimate") {
+        Some(value) => Some(parse_value("decimate", value)?),
+        None => None,
+    };
+    let remesh = match options.get("remesh") {
+        Some(value) => RemeshMode::parse(value).map_err(|err| anyhow!(err.to_string()))?,
+        None => RemeshMode::None,
+    };
+    let target_edge_mm = match options.get("remesh_edge_mm") {
+        Some(value) => Some(parse_value("remesh_edge_mm", value)?),
+        None => None,
+    };
+    let process = MeshProcessOptions {
+        decimate_triangles,
+        remesh,
+        target_edge_mm,
+    };
+    process.validate().map_err(|err| anyhow!(err.to_string()))?;
+    Ok(process)
+}
+
 impl BatchState {
     fn execute(&mut self, command: &str, args: &[String]) -> Result<Vec<String>> {
         let (positional, options) = split_args(args);
@@ -167,6 +198,7 @@ impl BatchState {
             "save" => self.save_pattern(&positional, &options),
             "simulate" => self.simulate(&positional, &options),
             "export" => self.export(&positional, &options),
+            "import" | "import_mesh" => self.import_mesh(&positional, &options),
             "render" => self.render(&positional, &options),
             "render3d" => self.render3d(&positional, &options),
             "status" => self.status(&positional, &options),
@@ -304,9 +336,15 @@ impl BatchState {
                 "obj_retopo",
                 "gltf",
                 "glb",
+                "fbx",
+                "uv_mode",
+                "decimate",
+                "remesh",
+                "remesh_edge_mm",
                 "obj_frames",
                 "animation_cache",
                 "preview",
+                "mesh_report",
             ],
         )?;
         let pattern = self
@@ -406,6 +444,8 @@ impl BatchState {
             None => 0,
         };
         config.validate()?;
+        let process = parse_process_options(options)?;
+        let uv_method = parse_uv_method(options)?;
         let outputs = SimOutputs {
             save_result: take_path(options, "save_result")?,
             summary: take_path(options, "summary")?,
@@ -413,9 +453,23 @@ impl BatchState {
             obj_retopo: take_path(options, "obj_retopo")?,
             gltf: take_path(options, "gltf")?,
             glb: take_path(options, "glb")?,
+            fbx: take_path(options, "fbx")?,
+            obj_options: ObjOptions {
+                uv_method,
+                process: process.clone(),
+            },
+            gltf_options: GltfOptions {
+                include_uvs: true,
+                include_animation: true,
+                include_colors: true,
+                include_materials: true,
+                uv_method,
+                process,
+            },
             obj_frames: take_path(options, "obj_frames")?,
             animation_cache: take_path(options, "animation_cache")?,
             preview: take_path(options, "preview")?,
+            mesh_report: take_path(options, "mesh_report")?,
             frame_stride,
         };
         let (result, report) = ops::simulate_pattern(pattern, &config, &outputs)?;
@@ -429,9 +483,23 @@ impl BatchState {
         positional: &[&str],
         options: &BTreeMap<String, String>,
     ) -> Result<Vec<String>> {
-        ensure_allowed(options, &["format", "animation", "uvs", "colors"])?;
+        ensure_allowed(
+            options,
+            &[
+                "format",
+                "animation",
+                "uvs",
+                "colors",
+                "materials",
+                "uv_mode",
+                "decimate",
+                "remesh",
+                "remesh_edge_mm",
+                "mesh_report",
+            ],
+        )?;
         if positional.len() != 2 {
-            bail!("usage: export <result.sim.json> <output> [format=obj|retopo|gltf|glb] [animation=true] [uvs=true] [colors=true]");
+            bail!("usage: export <result.sim.json> <output> [format=obj|retopo|fbx|gltf|glb] [animation=true] [uvs=true] [colors=true] [materials=true] [uv_mode=seam-aware|shelf] [decimate=N] [remesh=none|uniform] [remesh_edge_mm=X] [mesh_report=path]");
         }
         let input = PathBuf::from(positional[0]);
         let output = PathBuf::from(positional[1]);
@@ -452,27 +520,42 @@ impl BatchState {
             Some(value) => parse_bool("colors", value)?,
             None => true,
         };
+        let materials = match options.get("materials") {
+            Some(value) => parse_bool("materials", value)?,
+            None => true,
+        };
+        let process = parse_process_options(options)?;
+        let uv_method = parse_uv_method(options)?;
         let gltf_options = GltfOptions {
             include_uvs: uvs,
             include_animation: animation,
             include_colors: colors,
+            include_materials: materials,
+            uv_method,
+            process: process.clone(),
         };
         let mut request = ExportRequest {
             obj: None,
             obj_retopo: None,
             gltf: None,
             glb: None,
+            fbx: None,
             obj_frames_dir: None,
             frame_prefix: "cloth".to_owned(),
             animation_cache: None,
+            mesh_report: take_path(options, "mesh_report")?,
+            obj_options: ObjOptions { uv_method, process },
             gltf_options,
         };
         match format.as_str() {
             "obj" => request.obj = Some(output.clone()),
             "retopo" => request.obj_retopo = Some(output.clone()),
+            "fbx" => request.fbx = Some(output.clone()),
             "gltf" => request.gltf = Some(output.clone()),
             "glb" => request.glb = Some(output.clone()),
-            other => bail!("unknown export format '{other}' (expected obj, retopo, gltf, or glb)"),
+            other => {
+                bail!("unknown export format '{other}' (expected obj, retopo, fbx, gltf, or glb)")
+            }
         }
         let outcome = ops::export_result_file_with(&input, &request)?;
         Ok(vec![format!(
@@ -481,6 +564,35 @@ impl BatchState {
             outcome.vertices,
             outcome.triangles,
             outcome.bytes
+        )])
+    }
+
+    fn import_mesh(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["format"])?;
+        if positional.len() != 2 {
+            bail!("usage: import <input.obj|.fbx> <output.json|.obj|.fbx> [format=json|obj|fbx]");
+        }
+        let input = PathBuf::from(positional[0]);
+        let output = PathBuf::from(positional[1]);
+        let outcome = ops::import_mesh_user_file(
+            &input,
+            Some(&output),
+            options.get("format").map(String::as_str),
+        )?;
+        let stats = &outcome.document.stats;
+        Ok(vec![format!(
+            "Imported {} ({} vertices, {} triangles, {} groups, {} materials) -> {} ({})",
+            input.display(),
+            stats.vertices,
+            stats.triangles,
+            stats.groups,
+            stats.materials,
+            output.display(),
+            outcome.bytes.unwrap_or(0)
         )])
     }
 

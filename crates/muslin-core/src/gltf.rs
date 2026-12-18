@@ -1,30 +1,44 @@
-//! glTF 2.0 and GLB exporter with UVs, per-piece vertex colours, and baked morph-target
+//! glTF 2.0 and GLB exporter with seam-aware UVs, per-piece primitives with fabric PBR
+//! materials (`KHR_materials_sheen`), optional decimation/remesh, and baked morph-target
 //! animation from captured simulation frames.
 //!
 //! The writer is dependency-free apart from `serde_json` for the JSON document. `.gltf` files
 //! embed their binary buffer as a base64 data URI so they are a single portable file. `.glb`
 //! files store the same JSON and binary buffer in a standard binary container. Animation is
 //! baked as one morph target per captured frame with STEP weight keys, so no runtime solver or
-//! skinning rig is required in the viewer.
+//! skinning rig is required in the viewer. When decimation or remeshing changes topology, the
+//! export is static (no morph animation) because the source frames no longer map to the output
+//! vertices; use the JSON animation cache or per-frame OBJ for motion in that case.
+//!
+//! Materials are artist-facing PBR factors, not measured BRDFs: base colour, roughness, metallic
+//! 0, and sheen colour/roughness. No texture images are embedded.
 
+use crate::decimate::{process_mesh, MeshProcessOptions};
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
-use crate::retopo::retopologize;
-use crate::retopo::smooth_normals;
 use crate::sim::SimulationResult;
+use crate::uv::{compute_uv_layout, UvMethod};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 /// Options for glTF/GLB export.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GltfOptions {
-    /// Include the shelf-packed UV layout when pattern positions are available.
+    /// Include the UV layout when pattern positions are available.
     pub include_uvs: bool,
-    /// Include baked morph-target animation when the result has captured frames.
+    /// Include baked morph-target animation when the result has captured frames and the mesh is
+    /// not decimated/remeshed.
     pub include_animation: bool,
     /// Include per-piece vertex colours (`COLOR_0`).
     pub include_colors: bool,
+    /// Include per-fabric PBR materials with `KHR_materials_sheen`.
+    pub include_materials: bool,
+    /// UV layout method; defaults to seam-aware unwrapping.
+    pub uv_method: UvMethod,
+    /// Optional decimation and uniform remesh applied to the exported mesh.
+    pub process: MeshProcessOptions,
 }
 
 impl Default for GltfOptions {
@@ -33,6 +47,9 @@ impl Default for GltfOptions {
             include_uvs: true,
             include_animation: true,
             include_colors: true,
+            include_materials: true,
+            uv_method: UvMethod::SeamAware,
+            process: MeshProcessOptions::default(),
         }
     }
 }
@@ -134,19 +151,56 @@ impl GltfBuilder {
     }
 }
 
+fn build_material_json(material: &crate::fabric::FabricMaterial) -> Value {
+    json!({
+        "name": material.name,
+        "doubleSided": true,
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [
+                material.base_color[0],
+                material.base_color[1],
+                material.base_color[2],
+                1.0
+            ],
+            "metallicFactor": material.metallic,
+            "roughnessFactor": material.roughness,
+        },
+        "extensions": {
+            "KHR_materials_sheen": {
+                "sheenColorFactor": material.sheen_color,
+                "sheenRoughnessFactor": material.sheen_roughness,
+            }
+        }
+    })
+}
+
 fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(Value, Vec<u8>)> {
     result.validate()?;
-    let vertex_count = result.positions_m.len();
-    let usage = u32::try_from(vertex_count)
-        .map_err(|_| MuslinError::Export("too many vertices for glTF indices".to_owned()))?;
-    let normals = smooth_normals(result);
-    let uvs = if options.include_uvs && !result.pattern_positions_mm.is_empty() {
-        Some(retopologize(result)?.uvs)
+    options.process.validate()?;
+    let source_vertex_count = result.positions_m.len();
+    let layout_uvs = if options.include_uvs && !result.pattern_positions_mm.is_empty() {
+        Some(compute_uv_layout(result, options.uv_method)?.uvs)
     } else {
         None
     };
-    let frames = if options.include_animation {
-        &result.frames
+    let process_uvs = layout_uvs
+        .clone()
+        .unwrap_or_else(|| vec![[0.0, 0.0]; source_vertex_count]);
+    let processed = process_mesh(result, &process_uvs, &options.process)?;
+    let positions = processed.positions_m;
+    let normals = processed.normals;
+    let triangles = processed.triangles;
+    let triangle_pieces = processed.triangle_pieces;
+    let vertex_pieces = processed.vertex_pieces;
+    let uvs = layout_uvs.map(|_| processed.uvs);
+    let vertex_count = positions.len();
+    let usage = u32::try_from(vertex_count)
+        .map_err(|_| MuslinError::Export("too many vertices for glTF indices".to_owned()))?;
+
+    // Decimation/remesh changes vertex positions and topology, so baked frame deltas no longer
+    // match; processed exports are static.
+    let frames = if options.include_animation && options.process.is_identity() {
+        &result.frames[..]
     } else {
         &[][..]
     };
@@ -158,8 +212,57 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         }
     }
 
+    // Fabric materials, one per fabric kind used by the pieces.
+    let mut materials: Vec<Value> = Vec::new();
+    let mut material_lookup: BTreeMap<String, usize> = BTreeMap::new();
+    let mut piece_materials = Vec::with_capacity(result.pieces.len());
+    let mut sheen_used = false;
+    if options.include_materials {
+        for piece in &result.pieces {
+            let kind = result
+                .config
+                .piece_fabrics
+                .get(&piece.id)
+                .copied()
+                .unwrap_or(result.config.fabric);
+            let fabric_material = kind.material();
+            let index = if let Some(&existing) = material_lookup.get(&fabric_material.name) {
+                existing
+            } else {
+                let idx = materials.len();
+                materials.push(build_material_json(&fabric_material));
+                material_lookup.insert(fabric_material.name.clone(), idx);
+                sheen_used = true;
+                idx
+            };
+            piece_materials.push(index);
+        }
+    } else {
+        materials.push(json!({
+            "name": "muslin_cloth",
+            "doubleSided": true,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.85,
+            }
+        }));
+        piece_materials.resize(result.pieces.len(), 0);
+    }
+    if materials.is_empty() {
+        materials.push(json!({
+            "name": "default",
+            "doubleSided": true,
+            "pbrMetallicRoughness": {
+                "baseColorFactor": [0.72, 0.66, 0.58, 1.0],
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.8,
+            }
+        }));
+    }
+
     let mut builder = GltfBuilder::new();
-    let position_accessor = builder.push_vec3(&result.positions_m, Some(34962));
+    let position_accessor = builder.push_vec3(&positions, Some(34962));
     let normal_accessor = builder.push_vec3(&normals, Some(34962));
 
     let mut attributes = json!({
@@ -192,17 +295,10 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
     }
 
     if options.include_colors {
-        let mut colors = vec![[0.72f32, 0.26, 0.20, 1.0]; vertex_count];
-        for (piece_index, piece) in result.pieces.iter().enumerate() {
-            let color = PIECE_COLORS[piece_index % PIECE_COLORS.len()];
-            for slot in colors
-                .iter_mut()
-                .take(piece.particle_range[1].min(vertex_count))
-                .skip(piece.particle_range[0])
-            {
-                *slot = color;
-            }
-        }
+        let colors: Vec<[f32; 4]> = vertex_pieces
+            .iter()
+            .map(|&p| PIECE_COLORS[p % PIECE_COLORS.len()])
+            .collect();
         let mut data = Vec::with_capacity(vertex_count * 16);
         for color in &colors {
             for &value in color {
@@ -214,37 +310,9 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         attributes["COLOR_0"] = json!(accessor);
     }
 
-    // Indices: keep counter-clockwise winding from the solver.
-    let mut indices = Vec::with_capacity(result.triangles.len() * 3);
-    for triangle in &result.triangles {
-        for &index in triangle {
-            if index >= usage {
-                return Err(MuslinError::Export(
-                    "cannot export glTF: triangle index is out of range".to_owned(),
-                ));
-            }
-            indices.push(index);
-        }
-    }
-    let mut index_data = Vec::with_capacity(indices.len() * 4);
-    for index in &indices {
-        index_data.extend_from_slice(&index.to_le_bytes());
-    }
-    let index_view = builder.push_view(&index_data, Some(34963));
-    let index_accessor =
-        builder.push_accessor(index_view, 5125, indices.len(), "SCALAR", None, None);
-
-    let mut primitive = json!({
-        "attributes": attributes,
-        "indices": index_accessor,
-        "material": 0,
-        "mode": 4,
-    });
-
-    let mut target_count = 0usize;
-    if !frames.is_empty() {
-        target_count = frames.len();
-        let mut targets = Vec::with_capacity(target_count);
+    let target_count = frames.len();
+    let mut target_accessors: Vec<usize> = Vec::with_capacity(target_count);
+    if target_count > 0 {
         for frame in frames {
             let displacement: Vec<Vec3> = frame
                 .positions_m
@@ -252,15 +320,67 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
                 .zip(&result.positions_m)
                 .map(|(p, base)| *p - *base)
                 .collect();
-            let accessor = builder.push_vec3(&displacement, None);
-            targets.push(json!({ "POSITION": accessor }));
+            target_accessors.push(builder.push_vec3(&displacement, None));
         }
-        primitive["targets"] = json!(targets);
+    }
+
+    // One primitive per piece, each with its own index buffer and fabric material.
+    let piece_count = result.pieces.len().max(1);
+    let mut primitives: Vec<Value> = Vec::new();
+    for piece_index in 0..piece_count {
+        let mut indices: Vec<u32> = Vec::new();
+        for (ti, tri) in triangles.iter().enumerate() {
+            if triangle_pieces.get(ti).copied().unwrap_or(0) != piece_index {
+                continue;
+            }
+            for &index in tri {
+                if index >= usage {
+                    return Err(MuslinError::Export(
+                        "cannot export glTF: triangle index is out of range".to_owned(),
+                    ));
+                }
+                indices.push(index);
+            }
+        }
+        if indices.is_empty() {
+            continue;
+        }
+        let mut index_data = Vec::with_capacity(indices.len() * 4);
+        for index in &indices {
+            index_data.extend_from_slice(&index.to_le_bytes());
+        }
+        let index_view = builder.push_view(&index_data, Some(34963));
+        let index_accessor =
+            builder.push_accessor(index_view, 5125, indices.len(), "SCALAR", None, None);
+        let material = piece_materials
+            .get(piece_index)
+            .copied()
+            .unwrap_or(0)
+            .min(materials.len().saturating_sub(1));
+        let mut primitive = json!({
+            "attributes": attributes,
+            "indices": index_accessor,
+            "material": material,
+            "mode": 4,
+        });
+        if target_count > 0 {
+            let targets: Vec<Value> = target_accessors
+                .iter()
+                .map(|&accessor| json!({ "POSITION": accessor }))
+                .collect();
+            primitive["targets"] = json!(targets);
+        }
+        primitives.push(primitive);
+    }
+    if primitives.is_empty() {
+        return Err(MuslinError::Export(
+            "cannot export glTF: no triangles for any piece".to_owned(),
+        ));
     }
 
     let mut mesh = json!({
         "name": "muslin_cloth",
-        "primitives": [primitive],
+        "primitives": primitives,
     });
     if target_count > 0 {
         mesh["weights"] = json!(vec![0.0f32; target_count]);
@@ -275,21 +395,16 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         "scenes": [{"name": "Muslin", "nodes": [0]}],
         "nodes": [{"name": "muslin_cloth", "mesh": 0}],
         "meshes": [mesh],
-        "materials": [{
-            "name": "muslin_cloth",
-            "doubleSided": true,
-            "pbrMetallicRoughness": {
-                "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                "metallicFactor": 0.0,
-                "roughnessFactor": 0.85,
-            },
-        }],
+        "materials": materials,
         "accessors": builder.accessors,
         "bufferViews": builder.views,
         "buffers": [{
             "byteLength": builder.bin.len(),
         }],
     });
+    if sheen_used {
+        root["extensionsUsed"] = json!(["KHR_materials_sheen"]);
+    }
 
     if target_count > 0 {
         let mut times_data = Vec::with_capacity(frames.len() * 4);
@@ -439,6 +554,8 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decimate::RemeshMode;
+    use crate::fabric::FabricKind;
     use crate::sim::{simulate, simulate_with_frames, SimConfig};
     use crate::templates::{create_pattern, TemplateKind};
 
@@ -452,8 +569,20 @@ mod tests {
         simulate_with_frames(&pattern, &config, 2, |_| {}).unwrap()
     }
 
+    fn primitive_index_total(doc: &Value) -> usize {
+        doc["meshes"][0]["primitives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let accessor = p["indices"].as_u64().unwrap() as usize;
+                doc["accessors"][accessor]["count"].as_u64().unwrap() as usize
+            })
+            .sum()
+    }
+
     #[test]
-    fn gltf_json_has_mesh_uvs_colours_and_morph_animation() {
+    fn gltf_json_has_per_piece_primitives_materials_uvs_colours_and_morph_animation() {
         let result = framed_result();
         assert_eq!(result.frames.len(), 4);
         let text = export_gltf_string(&result, &GltfOptions::default()).unwrap();
@@ -468,17 +597,26 @@ mod tests {
         assert!(attrs["NORMAL"].is_number());
         assert!(attrs["TEXCOORD_0"].is_number());
         assert!(attrs["COLOR_0"].is_number());
+        assert_eq!(doc["meshes"][0]["primitives"].as_array().unwrap().len(), 1);
+        assert!(doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"].is_array());
+        assert_eq!(
+            doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"],
+            0.0
+        );
+        assert!(doc["materials"][0]["extensions"]["KHR_materials_sheen"].is_object());
+        assert_eq!(doc["extensionsUsed"][0], "KHR_materials_sheen");
+        let target_count = result.frames.len();
         let targets = doc["meshes"][0]["primitives"][0]["targets"]
             .as_array()
             .unwrap();
-        assert_eq!(targets.len(), result.frames.len());
+        assert_eq!(targets.len(), target_count);
         let animation = &doc["animations"][0];
         assert_eq!(animation["channels"][0]["target"]["path"], "weights");
         let output_accessor = animation["samplers"][0]["output"].as_u64().unwrap() as usize;
         let output = &doc["accessors"][output_accessor];
         assert_eq!(
             output["count"].as_u64().unwrap() as usize,
-            result.frames.len() * result.frames.len()
+            result.frames.len() * target_count
         );
         let position_accessor = attrs["POSITION"].as_u64().unwrap() as usize;
         assert_eq!(
@@ -487,12 +625,59 @@ mod tests {
                 .unwrap() as usize,
             result.positions_m.len()
         );
-        let index_count = doc["accessors"][doc["meshes"][0]["primitives"][0]["indices"]
-            .as_u64()
-            .unwrap() as usize]["count"]
-            .as_u64()
-            .unwrap() as usize;
-        assert_eq!(index_count, result.triangles.len() * 3);
+        assert_eq!(primitive_index_total(&doc), result.triangles.len() * 3);
+    }
+
+    #[test]
+    fn drape_uses_one_primitive_and_fabric_material_per_piece() {
+        let pattern = create_pattern(TemplateKind::Drape, None);
+        let mut config = SimConfig {
+            steps: 4,
+            spacing_mm: 55.0,
+            fabric: FabricKind::Denim,
+            ..SimConfig::default()
+        };
+        // Assign a second fabric to the back piece.
+        config
+            .piece_fabrics
+            .insert("back".to_owned(), FabricKind::Silk);
+        let result = simulate(&pattern, &config).unwrap();
+        let text = export_gltf_string(&result, &GltfOptions::default()).unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        let primitives = doc["meshes"][0]["primitives"].as_array().unwrap();
+        assert_eq!(primitives.len(), 2);
+        assert_eq!(doc["materials"].as_array().unwrap().len(), 2);
+        let names: Vec<&str> = doc["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"fabric_denim"));
+        assert!(names.contains(&"fabric_silk"));
+        assert_ne!(primitives[0]["material"], primitives[1]["material"]);
+    }
+
+    #[test]
+    fn decimated_gltf_is_static_and_reports_fewer_indices() {
+        let result = framed_result();
+        let options = GltfOptions {
+            process: MeshProcessOptions {
+                decimate_triangles: Some(20),
+                remesh: RemeshMode::None,
+                target_edge_mm: None,
+            },
+            ..GltfOptions::default()
+        };
+        let text = export_gltf_string(&result, &options).unwrap();
+        let doc: Value = serde_json::from_str(&text).unwrap();
+        assert!(doc.get("animations").is_none());
+        let indices = primitive_index_total(&doc);
+        // Seam and boundary preservation can stop decimation above the requested budget; the
+        // output must still be smaller than the source mesh.
+        assert!(indices < result.triangles.len() * 3, "indices {indices}");
+        assert!(indices > 0);
+        assert!(doc["meshes"][0]["primitives"][0].get("targets").is_none());
     }
 
     #[test]

@@ -5,16 +5,19 @@
 //! the headless renderer, and the desktop editor.
 
 pub mod avatar;
+pub mod decimate;
 pub mod design;
 pub mod edit;
 pub mod error;
 pub mod export;
 pub mod fabric;
+pub mod fbx;
 pub mod fit;
 pub mod geom2d;
 pub mod gltf;
 pub mod math;
 pub mod mesh;
+pub mod meshio;
 pub mod patch;
 pub mod pattern;
 pub mod pipeline;
@@ -24,11 +27,15 @@ pub mod sewing;
 pub mod sim;
 pub mod sketch;
 pub mod templates;
+pub mod uv;
 
 pub use avatar::{
     inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for, mannequin,
     mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
     BodyPrimitive, BodySize, PoseBlend,
+};
+pub use decimate::{
+    process_mesh, MeshProcessOptions, MeshProcessReport, MeshStats, ProcessedMesh, RemeshMode,
 };
 pub use design::{
     build_from_spec, parse_prompt, BuiltDesign, Collar, DesignDraft, DesignSource,
@@ -43,16 +50,25 @@ pub use edit::{
 };
 pub use error::{MuslinError, Result};
 pub use export::{
-    export_animation_cache, export_animation_cache_json, export_obj_frame_string,
-    write_animation_cache, write_obj_frames, AnimationCache,
+    export_animation_cache, export_animation_cache_json, export_diagnostics,
+    export_fbx_with_options, export_obj_frame_string, export_obj_string, export_obj_with_options,
+    render_preview_svg, write_animation_cache, write_fbx_with_options, write_obj, write_obj_frames,
+    write_obj_with_options, write_preview_svg, AnimationCache, ExportDiagnostics, ObjOptions,
+    PreviewOptions, UvLayoutSummary,
 };
-pub use fabric::{FabricKind, FabricParams};
+pub use fabric::{FabricKind, FabricMaterial, FabricParams};
+pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
 pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
 pub use math::{Vec2, Vec3};
 pub use mesh::{
     build_topology, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain, SewingMeshReport,
     TackPair, TackTargetPair,
+};
+pub use meshio::{
+    document_usage, export_obj_document, import_mesh_file, import_obj_string,
+    mesh_document_from_processed, mesh_document_summary, write_mesh_document_json, MeshDocument,
+    MeshDocumentStats, MeshMaterial,
 };
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
@@ -68,7 +84,10 @@ pub use regression::{
     load_scene, result_hash, run_regression_dir, scene_config, RegressionReport, RegressionScene,
     RegressionSceneResult, REGRESSION_SCHEMA_VERSION,
 };
-pub use retopo::{retopo_obj_string, retopologize, write_retopo_obj, RetopoMesh};
+pub use retopo::{
+    retopo_obj_string, retopo_obj_string_with_options, retopologize, retopologize_with_options,
+    write_retopo_obj, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
+};
 pub use sewing::{
     apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, seam_length_report,
     LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
@@ -80,6 +99,10 @@ pub use sim::{
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
+pub use uv::{
+    compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
+    UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,
+};
 
 /// Version of the Muslin workspace that built this crate.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

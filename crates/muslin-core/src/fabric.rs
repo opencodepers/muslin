@@ -172,6 +172,52 @@ impl FabricKind {
     }
 }
 
+/// PBR material factors exported for a fabric (glTF/GLB and FBX).
+///
+/// These are artist-facing factors tuned to match the 3D studio material previews, not measured
+/// BRDF values. `metallic` is always 0 because these are dielectric fabrics. `sheen_color` and
+/// `sheen_roughness` map to glTF `KHR_materials_sheen`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FabricMaterial {
+    /// Stable material name, `fabric_<kind>`.
+    pub name: String,
+    /// Linear base colour RGB.
+    pub base_color: [f32; 3],
+    /// Roughness in [0, 1].
+    pub roughness: f32,
+    /// Metallic factor (0 for all fabrics).
+    pub metallic: f32,
+    /// Sheen colour RGB for `KHR_materials_sheen`.
+    pub sheen_color: [f32; 3],
+    /// Sheen roughness in [0, 1].
+    pub sheen_roughness: f32,
+}
+
+impl FabricKind {
+    /// Exported PBR material factors for this fabric.
+    pub fn material(self) -> FabricMaterial {
+        let (base_color, roughness, sheen_color, sheen_roughness) = match self {
+            Self::CottonPoplin => ([0.87, 0.82, 0.74], 0.82, [0.55, 0.50, 0.42], 0.55),
+            Self::Denim => ([0.19, 0.29, 0.43], 0.88, [0.35, 0.45, 0.60], 0.70),
+            Self::Silk => ([0.72, 0.30, 0.36], 0.35, [0.95, 0.60, 0.62], 0.25),
+            Self::KnitJersey => ([0.56, 0.50, 0.45], 0.92, [0.70, 0.64, 0.58], 0.65),
+            Self::Wool => ([0.42, 0.35, 0.30], 0.95, [0.55, 0.48, 0.40], 0.80),
+            Self::Leather => ([0.23, 0.16, 0.12], 0.48, [0.32, 0.25, 0.20], 0.45),
+            Self::Organza => ([0.92, 0.88, 0.92], 0.55, [1.00, 0.95, 1.00], 0.35),
+            Self::Neoprene => ([0.12, 0.13, 0.15], 0.78, [0.18, 0.19, 0.22], 0.60),
+        };
+        FabricMaterial {
+            name: format!("fabric_{}", self.as_str()),
+            base_color,
+            roughness,
+            metallic: 0.0,
+            sheen_color,
+            sheen_roughness,
+        }
+    }
+}
+
 impl fmt::Display for FabricKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())

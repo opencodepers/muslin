@@ -3,12 +3,91 @@
 //! The SVG preview is an orthographic projection with flat Lambert shading. It is a headless
 //! preview generated from real simulation output, not a screenshot of a GUI.
 
+use crate::decimate::{process_mesh, MeshProcessOptions};
 use crate::error::{MuslinError, Result};
+use crate::fbx::export_fbx_string;
 use crate::math::Vec3;
+use crate::meshio::{mesh_document_from_processed, MeshDocument, MeshMaterial};
 use crate::sim::{SimulationFrame, SimulationResult};
+use crate::uv::{compute_uv_layout, shelf_uv_layout, UvDistortionStats, UvLayout, UvMethod};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+
+/// Compact summary of a UV layout for export reports.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UvLayoutSummary {
+    /// Layout method.
+    pub method: UvMethod,
+    /// Number of UV islands.
+    pub island_count: usize,
+    /// Number of seam edges cut.
+    pub seam_cut_edges: usize,
+    /// Number of boundary edges cut.
+    pub boundary_cut_edges: usize,
+    /// Padding between islands in UV units.
+    pub atlas_padding: f64,
+    /// Fraction of the square atlas covered by islands.
+    pub atlas_coverage: f64,
+    /// Number of islands that used the fallback projection.
+    pub fallback_count: usize,
+    /// Distortion statistics.
+    pub stats: UvDistortionStats,
+}
+
+impl From<&UvLayout> for UvLayoutSummary {
+    fn from(layout: &UvLayout) -> Self {
+        Self {
+            method: layout.method,
+            island_count: layout.island_count,
+            seam_cut_edges: layout.seam_cut_edges,
+            boundary_cut_edges: layout.boundary_cut_edges,
+            atlas_padding: layout.atlas_padding,
+            atlas_coverage: layout.atlas_coverage,
+            fallback_count: layout.fallback_count,
+            stats: layout.stats.clone(),
+        }
+    }
+}
+
+/// UV distortion and mesh-quality report for an export configuration. `uv_shelf` is the legacy
+/// shelf layout (before), `uv` is the selected layout (after), and `mesh` carries triangle counts
+/// and quality before/after decimation/remesh.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ExportDiagnostics {
+    /// Legacy shelf-packed layout statistics.
+    pub uv_shelf: UvLayoutSummary,
+    /// Selected UV layout statistics.
+    pub uv: UvLayoutSummary,
+    /// Mesh processing report before/after.
+    pub mesh: crate::decimate::MeshProcessReport,
+}
+
+/// Compute UV and mesh-processing diagnostics without writing files.
+pub fn export_diagnostics(
+    result: &SimulationResult,
+    options: &ObjOptions,
+) -> Result<ExportDiagnostics> {
+    result.validate()?;
+    options.process.validate()?;
+    let shelf = shelf_uv_layout(result)?;
+    let selected = compute_uv_layout(result, options.uv_method)?;
+    let processed = process_mesh(result, &selected.uvs, &options.process)?;
+    Ok(ExportDiagnostics {
+        uv_shelf: UvLayoutSummary::from(&shelf),
+        uv: UvLayoutSummary::from(&selected),
+        mesh: processed.report,
+    })
+}
+
+/// Options for mesh OBJ/FBX export.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ObjOptions {
+    /// UV layout method; defaults to seam-aware unwrapping.
+    pub uv_method: UvMethod,
+    /// Optional decimation and uniform remesh applied to the exported mesh.
+    pub process: MeshProcessOptions,
+}
 
 /// Options for the software SVG preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,18 +119,83 @@ impl PreviewOptions {
     }
 }
 
-/// Build a Wavefront OBJ string from a simulation result.
+/// Build a Wavefront OBJ string from a simulation result with seam-aware UVs and fabric
+/// materials.
 ///
-/// Positions are in metres, Y is up, vertex normals are area-weighted and smooth, and faces are
-/// grouped by piece in counter-clockwise order.
+/// Positions are in metres, Y is up, vertex normals are area-weighted and smooth, UVs come from
+/// the seam-aware layout, and faces are grouped by piece with a `usemtl` material per fabric.
 pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
-    export_obj_positions_string(result, &result.positions_m, None)
+    export_obj_with_options(result, &ObjOptions::default())
+}
+
+/// Build a Wavefront OBJ string with explicit UV and mesh-processing options.
+pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) -> Result<String> {
+    result.validate()?;
+    options.process.validate()?;
+    let layout = compute_uv_layout(result, options.uv_method)?;
+    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    write_obj_document(result, &doc, options.uv_method, None)
+}
+
+fn write_obj_document(
+    result: &SimulationResult,
+    doc: &MeshDocument,
+    uv_method: UvMethod,
+    frame_note: Option<&str>,
+) -> Result<String> {
+    doc.validate()?;
+    let mut out = String::new();
+    let _ = writeln!(out, "# Muslin {} cloth mesh", result.muslin_version);
+    let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    if let Some(note) = frame_note {
+        let _ = writeln!(out, "# frame: {note}");
+    }
+    let _ = writeln!(out, "# units: metres, Y up");
+    let _ = writeln!(out, "# uv method: {uv_method}");
+    let _ = writeln!(out, "# vertices: {}", doc.positions_m.len());
+    let _ = writeln!(out, "# triangles: {}", doc.triangles.len());
+    let _ = writeln!(out, "o muslin_cloth");
+    for p in &doc.positions_m {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+    }
+    for uv in &doc.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], uv[1]);
+    }
+    for n in &doc.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
+    }
+    for (group_index, group_name) in doc.groups.iter().enumerate() {
+        let _ = writeln!(out, "g {}", sanitize_obj_name(group_name));
+        let mut last_material: Option<usize> = None;
+        for (ti, tri) in doc.triangles.iter().enumerate() {
+            if doc.triangle_groups.get(ti).copied().unwrap_or(0) != group_index {
+                continue;
+            }
+            let material = doc.triangle_materials.get(ti).copied().unwrap_or(0);
+            if last_material != Some(material) {
+                let name = doc
+                    .materials
+                    .get(material)
+                    .map(|m| m.name.as_str())
+                    .unwrap_or("default");
+                let _ = writeln!(out, "usemtl {name}");
+                last_material = Some(material);
+            }
+            let a = tri[0] as usize + 1;
+            let b = tri[1] as usize + 1;
+            let c = tri[2] as usize + 1;
+            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+        }
+    }
+    Ok(out)
 }
 
 fn export_obj_positions_string(
     result: &SimulationResult,
     positions: &[Vec3],
     frame_note: Option<&str>,
+    uv_method: UvMethod,
 ) -> Result<String> {
     result.validate()?;
     if positions.len() != result.positions_m.len() {
@@ -60,7 +204,7 @@ fn export_obj_positions_string(
         ));
     }
     let vertex_count = positions.len();
-
+    let layout = compute_uv_layout(result, uv_method)?;
     let mut normals = vec![Vec3::zero(); vertex_count];
     for triangle in &result.triangles {
         let a = triangle[0] as usize;
@@ -79,33 +223,80 @@ fn export_obj_positions_string(
             Vec3::up()
         };
     }
-
-    let mut out = String::new();
-    let _ = writeln!(out, "# Muslin {} cloth mesh", result.muslin_version);
-    let _ = writeln!(out, "# pattern: {}", result.pattern_name);
-    if let Some(note) = frame_note {
-        let _ = writeln!(out, "# frame: {note}");
-    }
-    let _ = writeln!(out, "# units: metres, Y up");
-    let _ = writeln!(out, "# vertices: {vertex_count}");
-    let _ = writeln!(out, "# triangles: {}", result.triangles.len());
-    let _ = writeln!(out, "o muslin_cloth");
-    for point in positions {
-        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", point.x, point.y, point.z);
-    }
-    for normal in &normals {
-        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", normal.x, normal.y, normal.z);
-    }
+    let groups: Vec<String> = result
+        .pieces
+        .iter()
+        .map(|piece| sanitize_obj_name(&piece.id))
+        .collect();
+    let mut materials: Vec<MeshMaterial> = Vec::new();
+    let mut material_index: std::collections::BTreeMap<String, usize> =
+        std::collections::BTreeMap::new();
+    let mut piece_material = Vec::with_capacity(result.pieces.len());
     for piece in &result.pieces {
-        let _ = writeln!(out, "g {}", sanitize_obj_name(&piece.id));
-        for triangle in &result.triangles[piece.triangle_range[0]..piece.triangle_range[1]] {
-            let a = triangle[0] as usize + 1;
-            let b = triangle[1] as usize + 1;
-            let c = triangle[2] as usize + 1;
-            let _ = writeln!(out, "f {a}//{a} {b}//{b} {c}//{c}");
-        }
+        let kind = result
+            .config
+            .piece_fabrics
+            .get(&piece.id)
+            .copied()
+            .unwrap_or(result.config.fabric);
+        let fabric_material = kind.material();
+        let entry = material_index
+            .entry(fabric_material.name.clone())
+            .or_insert_with(|| {
+                let idx = materials.len();
+                materials.push(MeshMaterial::from(&fabric_material));
+                idx
+            });
+        piece_material.push(*entry);
     }
-    Ok(out)
+    let mut triangle_groups = Vec::with_capacity(result.triangles.len());
+    let mut triangle_materials = Vec::with_capacity(result.triangles.len());
+    for (ti, _) in result.triangles.iter().enumerate() {
+        let mut owner = 0usize;
+        for (piece_index, piece) in result.pieces.iter().enumerate() {
+            if ti >= piece.triangle_range[0] && ti < piece.triangle_range[1] {
+                owner = piece_index;
+                break;
+            }
+        }
+        triangle_groups.push(owner);
+        triangle_materials.push(piece_material.get(owner).copied().unwrap_or(0));
+    }
+    let doc = MeshDocument::new(
+        "muslin-simulation",
+        positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
+        normals.iter().map(|n| [n.x, n.y, n.z]).collect(),
+        layout.uvs,
+        result.triangles.clone(),
+        triangle_groups,
+        triangle_materials,
+        groups,
+        materials,
+        true,
+        true,
+    );
+    write_obj_document(result, &doc, uv_method, frame_note)
+}
+
+/// Build an ASCII FBX string for a simulation result with seam-aware UVs, fabric materials, and
+/// optional decimation/remesh.
+pub fn export_fbx_with_options(result: &SimulationResult, options: &ObjOptions) -> Result<String> {
+    result.validate()?;
+    options.process.validate()?;
+    let layout = compute_uv_layout(result, options.uv_method)?;
+    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    export_fbx_string(&doc, &result.muslin_version)
+}
+
+/// Write an ASCII FBX file and return the number of bytes written.
+pub fn write_fbx_with_options(
+    result: &SimulationResult,
+    path: &Path,
+    options: &ObjOptions,
+) -> Result<usize> {
+    let text = export_fbx_with_options(result, options)?;
+    write_text(path, &text)
 }
 
 /// Build an OBJ string for one captured animation frame. `frame_index` indexes
@@ -122,7 +313,7 @@ pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) ->
         "{} time {:.4} s step {}",
         frame_index, frame.simulated_time_s, frame.step
     );
-    export_obj_positions_string(result, &frame.positions_m, Some(&note))
+    export_obj_positions_string(result, &frame.positions_m, Some(&note), UvMethod::SeamAware)
 }
 
 /// Write one OBJ file per captured frame into `directory`, named `{prefix}_0000.obj` onward.
@@ -223,6 +414,16 @@ pub fn write_animation_cache(result: &SimulationResult, path: &Path) -> Result<u
 /// Write an OBJ file and return the number of bytes written.
 pub fn write_obj(result: &SimulationResult, path: &Path) -> Result<usize> {
     let text = export_obj_string(result)?;
+    write_text(path, &text)
+}
+
+/// Write an OBJ file with explicit UV and mesh-processing options.
+pub fn write_obj_with_options(
+    result: &SimulationResult,
+    path: &Path,
+    options: &ObjOptions,
+) -> Result<usize> {
+    let text = export_obj_with_options(result, options)?;
     write_text(path, &text)
 }
 
@@ -585,7 +786,7 @@ mod tests {
     }
 
     fn obj_index(token: &str) -> usize {
-        token.split("//").next().unwrap().parse::<usize>().unwrap()
+        token.split('/').next().unwrap().parse::<usize>().unwrap()
     }
 
     #[test]
@@ -602,15 +803,24 @@ mod tests {
         assert_eq!(face_lines.len(), result.triangles.len());
         assert_eq!(groups, vec!["g front", "g back"]);
         assert!(obj.contains("# units: metres, Y up"));
+        assert!(obj.contains("# uv method: seam_aware"));
         assert!(obj.contains("o muslin_cloth"));
+        assert!(obj.contains("vt "));
+        assert!(obj.contains("usemtl fabric_"));
+        let uv_count = obj.lines().filter(|l| l.starts_with("vt ")).count();
+        assert_eq!(uv_count, vertex_count);
 
         for line in &face_lines {
             let parts: Vec<&str> = line.split_whitespace().collect();
             assert_eq!(parts.len(), 4);
             for token in &parts[1..] {
+                let fields: Vec<&str> = token.split('/').collect();
+                assert_eq!(fields.len(), 3);
                 let index = obj_index(token);
                 assert!((1..=vertex_count).contains(&index), "bad index {token}");
-                let normal_index = token.split("//").nth(1).unwrap().parse::<usize>().unwrap();
+                let uv_index = fields[1].parse::<usize>().unwrap();
+                let normal_index = fields[2].parse::<usize>().unwrap();
+                assert!((1..=uv_count).contains(&uv_index));
                 assert!((1..=normal_count).contains(&normal_index));
             }
         }
@@ -722,5 +932,31 @@ mod tests {
 
         let plain = small_drape();
         assert!(export_animation_cache_json(&plain).is_err());
+    }
+
+    #[test]
+    fn obj_round_trips_through_mesh_import_and_fbx_export() {
+        let result = small_drape();
+        let obj = export_obj_string(&result).unwrap();
+        let doc = crate::meshio::import_obj_string(&obj).unwrap();
+        assert_eq!(doc.stats.triangles, result.triangles.len());
+        assert_eq!(doc.groups, vec!["front", "back"]);
+        assert!(doc.stats.has_uvs && doc.stats.has_normals);
+        let fbx = export_fbx_with_options(&result, &ObjOptions::default()).unwrap();
+        let fbx_doc = crate::fbx::import_fbx_string(&fbx).unwrap();
+        assert_eq!(fbx_doc.stats.triangles, result.triangles.len());
+        assert_eq!(fbx_doc.groups, vec!["front", "back"]);
+        let decimated = ObjOptions {
+            process: MeshProcessOptions {
+                decimate_triangles: Some(20),
+                remesh: crate::decimate::RemeshMode::None,
+                target_edge_mm: None,
+            },
+            ..ObjOptions::default()
+        };
+        let small_fbx = export_fbx_with_options(&result, &decimated).unwrap();
+        let small_doc = crate::fbx::import_fbx_string(&small_fbx).unwrap();
+        assert!(small_doc.stats.triangles < result.triangles.len());
+        assert!(small_doc.stats.triangles > 0);
     }
 }

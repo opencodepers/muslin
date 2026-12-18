@@ -1,4 +1,4 @@
-# Muslin CLI reference (v0.5.0)
+# Muslin CLI reference (v0.7.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -24,7 +24,8 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `design-to-mesh` | One-command flow: prompt/spec/sketch -> pattern -> sew -> fit loop -> retopo/UV -> exports |
 | `regression` | Run a directory of regression scenes several times and check deterministic hashes and stability |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
-| `export` | Write OBJ, retopologised OBJ, glTF, GLB, OBJ frames, or an animation cache from a saved result |
+| `export` | Write OBJ, retopologised OBJ, FBX, glTF, GLB, OBJ frames, or an animation cache from a saved result |
+| `import-mesh` | Import an OBJ, ASCII FBX, or mesh JSON file, print a summary, and optionally rewrite it |
 | `render` | Write an SVG preview from a saved simulation result |
 | `render-3d` | Render the 3D viewport (avatar and cloth) to a PNG headlessly with wgpu |
 | `add-piece` | Add a rectangular piece to a pattern file |
@@ -45,7 +46,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (21 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (22 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -260,11 +261,17 @@ Runs the solver on the pattern and prints a summary. All outputs are optional. F
 | `--obj-retopo PATH` | none | Write the retopologised quad OBJ with UV layout. |
 | `--gltf PATH` | none | Write glTF 2.0 with an embedded base64 buffer. Requires `--frames` for baked animation; still valid without frames (static mesh). |
 | `--glb PATH` | none | Write binary glTF (`.glb`). Requires `--frames` for baked animation; still valid without frames (static mesh). |
+| `--fbx PATH` | none | Write an ASCII FBX 7.4 mesh (one object per piece, normals, UVs, material factors). |
+| `--uv-mode seam-aware\|shelf` | `seam-aware` | UV layout for OBJ, retopo, FBX, glTF, and GLB outputs. |
+| `--decimate N` | none | QEM edge-collapse decimation target triangle count (seam/boundary preserving). |
+| `--remesh none\|uniform` | `none` | Optional uniform remesh pass; needs `--decimate` or `--remesh-edge-mm`. |
+| `--remesh-edge-mm L` | none | Target edge length in millimetres for uniform remesh. |
+| `--mesh-report PATH` | none | Write JSON export diagnostics: shelf vs selected UV distortion and mesh quality before/after. |
 | `--obj-frames DIR` | none | Write one OBJ per captured frame into this directory (`cloth_0000.obj`, ...). Needs `--frames`. |
 | `--animation-cache PATH` | none | Write the documented JSON animation cache. Needs `--frames`. |
 | `--preview PATH` | none | Write the 1200 x 800 software SVG preview. |
 
-`--save-result` is what `muslin export`, `muslin render`, and `muslin render-3d` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly. glTF/GLB output includes morph targets and a STEP weight animation when frames were captured; `--no-animation`, `--no-uvs`, and `--no-colors` are available on `export`.
+`--save-result` is what `muslin export`, `muslin render`, and `muslin render-3d` consume. If you only need OBJ or SVG, `--obj` and `--preview` write them directly. glTF/GLB output includes morph targets and a STEP weight animation when frames were captured and the mesh is not decimated/remeshed; `--no-animation`, `--no-uvs`, `--no-colors`, and `--no-materials` are available on `export`. OBJ/FBX/glTF/GLB use seam-aware UVs by default; `--uv-mode shelf` selects the legacy shelf atlas.
 
 The console summary prints particle and triangle counts, fabric mass, step settings, constraint counts (stretch, shear, bend, fold, stitch, tack), ground contact, mean drop, bounds, stretch error, stitch gap, final speed, kinetic energy, physics line (fabric, self-collision, body size/pose, custom measurements/pose blend when set, wind, pressure and mode, solver), measured local time, and output paths.
 
@@ -308,23 +315,39 @@ The JSON summary report has this shape (fields abridged):
 ## `muslin export`
 
 ```text
-muslin export <RESULT.json> [--obj PATH] [--obj-retopo PATH] [--gltf PATH] [--glb PATH]
-              [--obj-frames-dir DIR] [--frame-prefix cloth] [--animation-cache PATH]
-              [--no-animation] [--no-uvs] [--no-colors]
+muslin export <RESULT.json> [--obj PATH] [--obj-retopo PATH] [--fbx PATH]
+              [--gltf PATH] [--glb PATH] [--obj-frames-dir DIR] [--frame-prefix cloth]
+              [--animation-cache PATH] [--uv-mode seam-aware|shelf] [--decimate N]
+              [--remesh none|uniform] [--remesh-edge-mm L] [--mesh-report PATH]
+              [--no-animation] [--no-uvs] [--no-colors] [--no-materials]
 ```
 
-Loads a result saved by `simulate --save-result`, validates it, and writes one or more outputs. At least one output flag is required. Exporting from a saved result gives byte-identical output to the matching `simulate` output for the same result.
+Loads a result saved by `simulate --save-result`, validates it, and writes one or more outputs. At least one output flag is required. Exporting from a saved result gives byte-identical output to the matching `simulate` output for the same result and options.
 
 | Option | Description |
 | --- | --- |
-| `--obj PATH` | Triangle Wavefront OBJ (metres, Y up, smooth normals, one `g` group per piece). |
-| `--obj-retopo PATH` | Retopologised quad OBJ with UVs (shelf-packed per-piece atlas from pattern positions; leftover triangles kept). |
-| `--gltf PATH` | glTF 2.0 `.gltf` with embedded binary buffer, normals, per-piece colors, UVs, and baked morph-target animation when result frames exist. |
+| `--obj PATH` | Triangle Wavefront OBJ (metres, Y up, smooth normals, seam-aware UVs, `usemtl` fabric names, one `g` group per piece). |
+| `--obj-retopo PATH` | Retopologised quad OBJ with seam-aware UVs (leftover triangles kept). |
+| `--fbx PATH` | ASCII FBX 7.4 mesh (one object per piece, normals, UVs, Lambert material factors). |
+| `--gltf PATH` | glTF 2.0 `.gltf` with embedded binary buffer, normals, per-piece colors, seam-aware UVs, per-piece fabric PBR materials with `KHR_materials_sheen`, and baked morph-target animation when result frames exist and the mesh is not processed. |
 | `--glb PATH` | Binary `.glb` version of the same glTF asset. |
 | `--obj-frames-dir DIR` | One OBJ per captured frame, named `<prefix>_0000.obj`, `<prefix>_0001.obj`, ... Needs a result saved with frames. |
 | `--frame-prefix PREFIX` | Prefix for per-frame OBJ names (default `cloth`). |
 | `--animation-cache PATH` | JSON animation cache (`muslin-animation-cache` v1). Needs frames. |
-| `--no-animation`, `--no-uvs`, `--no-colors` | Omit those parts from glTF/GLB output. |
+| `--uv-mode seam-aware\|shelf` | UV layout method (default `seam-aware`). |
+| `--decimate N` | QEM edge-collapse decimation target triangle count. |
+| `--remesh none\|uniform` | Optional uniform remesh pass; needs `--decimate` or `--remesh-edge-mm`. |
+| `--remesh-edge-mm L` | Target edge length in millimetres for uniform remesh. |
+| `--mesh-report PATH` | Write JSON diagnostics: `uv_shelf`, `uv`, and `mesh` before/after quality. |
+| `--no-animation`, `--no-uvs`, `--no-colors`, `--no-materials` | Omit those parts from glTF/GLB output. |
+
+## `muslin import-mesh`
+
+```text
+muslin import-mesh <INPUT.obj|.fbx|.json> [--output PATH] [--format json|obj|fbx] [--json]
+```
+
+Imports a Wavefront OBJ, ASCII FBX 7.4, or `muslin-mesh` JSON file, validates it, and prints vertex/triangle/group/material/UV/normal counts. With `--output`, rewrites it as mesh JSON, OBJ, or ASCII FBX (format inferred from the output extension unless `--format` is given). `--json` prints the summary as JSON. OBJ import reads `v`, `vt`, `vn`, `f` (triangles and convex polygons), `g`/`o`, and `usemtl`; `.mtl` files are not parsed. See [EXPORT.md](EXPORT.md) for the format matrix and FBX limits.
 
 ## `muslin render`
 
@@ -483,8 +506,9 @@ The runner stops at the first failing line. The error includes the line number a
 | `new` | `new <output> [template=drape\|panel\|tshirt\|layered] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
 | `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
 | `save` | `save <output.muslin>` | Saves the current pattern. |
-| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
-| `export` | `export <result.json> <output> [format=obj\|retopo\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false]` | Exports from a saved result. `format` defaults to `obj`. |
+| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
+| `export` | `export <result.json> <output> [format=obj\|retopo\|fbx\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false] [materials=true\|false] [uv_mode=seam-aware\|shelf] [decimate=N] [remesh=none\|uniform] [remesh_edge_mm=X] [mesh_report=path]` | Exports from a saved result. `format` defaults to `obj`. |
+| `import` | `import <input.obj\|.fbx\|.json> <output.json\|.obj\|.fbx> [format=json\|obj\|fbx]` | Imports and rewrites a mesh file. |
 | `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
 | `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]` | wgpu 3D studio render. Needs a Vulkan-capable adapter. |
 | `status` | `status` | Prints the current pattern and last batch simulation (if any). |
