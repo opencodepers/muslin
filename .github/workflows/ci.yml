@@ -71,3 +71,9 @@ jobs:
           test -s "${RUNNER_TEMP}/muslin-tshirt.png"
           cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor.png" --width 800 --height 600 --mode studio
           test -s "${RUNNER_TEMP}/muslin-editor.png"
+          cargo run --quiet --locked -p muslin-cli -- validate "${RUNNER_TEMP}/muslin-tshirt.muslin"
+          cargo run --quiet --locked -p muslin-cli -- library save "${RUNNER_TEMP}/muslin-tshirt.muslin" --dir "${RUNNER_TEMP}/muslin-library" --name "CI tee"
+          MUSLIN_LIBRARY="${RUNNER_TEMP}/muslin-library" cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor-library.png" --width 800 --height 600 --mode 2d --pattern "${RUNNER_TEMP}/muslin-tshirt.muslin" --ui-demo library
+          test -s "${RUNNER_TEMP}/muslin-editor-library.png"
+          cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor-validation.png" --width 800 --height 600 --mode 2d --pattern "${RUNNER_TEMP}/muslin-tshirt.muslin" --ui-demo validation
+          test -s "${RUNNER_TEMP}/muslin-editor-validation.png"
