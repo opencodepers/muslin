@@ -43,10 +43,13 @@ pub fn tokenize(line: &str) -> std::result::Result<Vec<String>, String> {
             if c == q {
                 quote = None;
             } else if c == '\\' && q == '"' {
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                } else {
-                    return Err("backslash at end of line".to_owned());
+                match chars.peek().copied() {
+                    Some(next) if next == '"' || next == '\\' => {
+                        chars.next();
+                        current.push(next);
+                    }
+                    Some(_) => current.push('\\'),
+                    None => return Err("backslash at end of line".to_owned()),
                 }
             } else {
                 current.push(c);
@@ -60,12 +63,17 @@ pub fn tokenize(line: &str) -> std::result::Result<Vec<String>, String> {
                 in_token = true;
             }
             '\\' => {
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                    in_token = true;
-                } else {
-                    return Err("backslash at end of line".to_owned());
+                match chars.peek().copied() {
+                    Some(next)
+                        if next.is_whitespace() || matches!(next, '"' | '\'' | '#' | '\\') =>
+                    {
+                        chars.next();
+                        current.push(next);
+                    }
+                    Some(_) => current.push('\\'),
+                    None => return Err("backslash at end of line".to_owned()),
                 }
+                in_token = true;
             }
             c if c.is_whitespace() => {
                 if in_token {
@@ -1579,6 +1587,14 @@ mod tests {
         assert_eq!(
             tokenize(r#"open a\ b.muslin"#).unwrap(),
             vec!["open", "a b.muslin"]
+        );
+        assert_eq!(
+            tokenize(r"library action=save dir=C:\Users\me\patterns").unwrap(),
+            vec!["library", "action=save", r"dir=C:\Users\me\patterns"]
+        );
+        assert_eq!(
+            tokenize(r#"library action=save dir="C:\Users\me\my patterns""#).unwrap(),
+            vec!["library", "action=save", r"dir=C:\Users\me\my patterns"]
         );
     }
 
