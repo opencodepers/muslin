@@ -4,7 +4,38 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.1.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.2.0.
+
+## [1.2.0] - 2026-12-20
+
+GitHub Primer UI release: the editor now uses GitHub Primer as its single UI standard, with real `@primer/primitives` light and dark tokens, real `@primer/octicons` SVG icons, a working System/Light/Dark theme setting, and real windowed captures in both modes under Xvfb with llvmpipe. This is a UI release: solver, pattern/result schemas, CLI, batch, and MCP behaviour are unchanged (27 MCP tools); the core-loop matrix stays at 31 yes, 2 partial, 0 no.
+
+### Added
+
+- **Primer theme module (`crates/muslin-app/src/primer.rs`):** real values from `@primer/primitives` 11.10.1 for light and dark palettes (`fgColor-*`, `bgColor-*`, `borderColor-*`, `control-bgColor-*`, `control-checked-bgColor-*`, `button-primary-*`, `button-danger-*`, `focus-outlineColor`, `selection-bgColor`, `overlay-backdrop-bgColor`, `shadow-resting-*`), the Primer type scale, verbatim `FONT_STACK_SANS`/`FONT_STACK_MONO` strings, 4 px spacing scale (`SPACE_XXS`..`SPACE_XL`), radii (`RADIUS_SMALL` 3, `RADIUS_DEFAULT` 6, `RADIUS_LARGE` 12), control sizes (`CONTROL_SMALL` 28, `CONTROL_MEDIUM` 32, `CONTROL_LARGE` 40), and `BORDER_DEFAULT` 1. Semantic accessors (`bg()`, `surface()`, `text()`, `muted()`, `brand()`, `success()`, `warning()`, `danger()`, `info()`, `line()`, `line_strong()`) read the active palette at runtime.
+- **Primer visuals and components:** egui visuals derived from Primer tokens (light and dark), and custom widgets `icon_button` (32 x 32, 16 px octicon, 6 px radius, tooltip), `action_button`/primary/danger buttons, `checkbox` (16 px box with real octicon check), `slider` (accent range and ringed thumb), `segmented` control, status `pill`, `section_label`, and `draw_mark`.
+- **Theme selection:** `ThemeMode::{System, Light, Dark}`; System follows the OS theme and falls back to light. Settings → Theme segmented control applies immediately and saves to `~/.muslin/ui-theme` (`System`, `light`, `dark`); preference loads at startup. CLI `muslin-editor --theme system|light|dark` overrides for one run (window or `--screenshot`) without saving. New headless states `--ui-demo settings` and `--ui-demo physics`.
+- **Octicons:** replaced the Lucide set with 38 unmodified `@primer/octicons` 19.44.0 SVG files in `crates/muslin-app/assets/octicons/`. `crates/muslin-app/src/icons.rs` parses the real SVG path data (all commands, even-odd fill), rasterises once per `(context, icon)` to a 64 x 64 supersampled alpha texture cached per UI thread, and tints it with the active foreground role. Old UI aliases map to real octicon names (for example `save` → `file-check-16`, `magnet` → `table-16`, `spline` → `graph-16`, `layers` → `stack-16`, `rotate-3d` → `sync-16`, `library` → `book-16`). Layer −/+ controls and all icon buttons use octicons; no typed glyph or emoji is used for a UI icon.
+- **Screenshots and showcase:** `assets/showcase/v12-primer-light.png` and `v12-primer-dark.png` (1440 x 900) are real windowed captures of `muslin-editor` running under Xvfb with llvmpipe in both modes; `v12-primer-2d-light.png`, `v12-primer-settings-dark.png`, `v12-primer-library.png`, `v12-primer-export-light.png` (1600 x 1000) come from the headless screenshot path.
+- **Tests:** primer unit tests for theme resolution (System/Light/Dark with OS dark/light/unknown), saved-preference parsing, and light/dark body-text contrast ratios (at least 4.5:1) alongside the existing app tests.
+
+### Changed
+
+- **Editor restyle:** every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal uses Primer tokens and components: top bar and file actions, 2D pattern canvas grid/rulers/chips/seam labels, 3D viewport toolbar/pills/overlay hint, left tool rail, design assistant, pieces/layers/selected piece, sewing list, fit readout, timeline, status bar, export modal, pattern library, Save As, validation banner, dirty prompt, confirm dialogs, and settings. Modals are opaque Primer cards with dimmed backdrop, 12 px radius, header close octicon, and `.fade_in(false)`. Layout sizes: top bar 48, tool rail 48, inspector 320, timeline 48, status bar 32; UI text minimum 12 px; control radii 6 px.
+- **Seam hints:** label background width is measured with the real monospace layout instead of an estimated character width, vertical stagger uses 5 levels, and labels are clamped inside the canvas, so long seam labels no longer clip at the canvas edge in 2D mode.
+- Workspace and crate versions are `1.2.0`; `Cargo.lock` and CLI/MCP version expectations updated. Pattern schema stays `1`; result schema stays `1`.
+- `--help` lists `--theme system|light|dark` and the new `--ui-demo settings`/`physics` states.
+
+### Removed
+
+- Meridian `crates/muslin-app/src/theme.rs` and the old Lucide `crates/muslin-app/assets/icons/` set; replaced by `primer.rs` and `assets/octicons/`.
+
+### Known limitations
+
+- Windowed rendering in both themes is verified by real Xvfb captures, but live pointer dragging, keyboard shortcuts, modal clicks, and clicking the Settings theme control were not manually tested in this VM; verification used headless screenshots with real app state, Rust tests, and real window capture.
+- egui cannot query OS font stacks, so bundled Inter and JetBrains Mono stand in for Primer's Mona Sans/system sans and monospace stacks. The 3D viewport scene, SVG software preview, and `render-3d` output keep their existing studio/preview look; surrounding chrome and overlays follow the theme.
+- No functional changes: the matrix remains 31 yes, 2 partial, 0 no (darts and retopology partial), MCP remains 27 tools, and the CLI commands are unchanged except the editor's `--theme` flag.
+- Windowed frame rate and hardware GPU performance remain unmeasured; all timings are from llvmpipe on the named VM.
 
 ## [1.1.0] - 2026-12-20
 

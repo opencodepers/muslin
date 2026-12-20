@@ -1,13 +1,13 @@
-# Muslin v1.1.0 task matrix
+# Muslin v1.2.0 task matrix
 
-This matrix judges Muslin v1.1.0 against the core loop a Marvelous Designer user does to make a garment. It is written from what the code and tests actually do, not from a feature count. "60%" is a judgement against these rows, not a measured percentage.
+This matrix judges Muslin v1.2.0 against the core loop a Marvelous Designer user does to make a garment. It is written from what the code and tests actually do, not from a feature count. "60%" is a judgement against these rows, not a measured percentage.
 
 - **Status:** `yes` = the task is done end to end in the shipped tools; `partial` = a real but limited version is shipped; `no` = not shipped.
 - **How it is done:** UI path in `muslin-editor`, CLI command in `muslin`, MCP tool in `muslin mcp`.
 - **Evidence:** test, script, or doc that shows the behaviour.
 - **Marvelous Designer note:** what MD does for the same task, and where Muslin differs.
 
-Counts: **31 yes, 2 partial, 0 no** (33 rows). The gap list follows the table. v1.1.0 closed sewing order (`no` -> `yes`) and fit auto-resize (`partial` -> `yes`).
+Counts: **31 yes, 2 partial, 0 no** (33 rows). The gap list follows the table. v1.1.0 closed sewing order (`no` -> `yes`) and fit auto-resize (`partial` -> `yes`). v1.2.0 is the GitHub Primer UI release and changes no row status: every UI path in this matrix now uses the Primer light/dark components, Octicons, and theme setting described in [BRAND.md](BRAND.md).
 
 ## 2D drafting
 
@@ -74,8 +74,8 @@ Counts: **31 yes, 2 partial, 0 no** (33 rows). The gap list follows the table. v
 | --- | --- | --- | --- | --- |
 | Headless CLI | yes | `muslin` covers new/open, all pattern edits, validate, library, set-sewing-stage, simulate (including staged sewing), auto-fit, export, import-mesh, render, render-3d, regression, batch, mcp. | `crates/muslin-cli/tests/cli.rs` (14 integration tests); `docs/CLI.md`; `scripts/core-loop.sh` | MD has a GUI-first workflow with limited scripting. Muslin's CLI covers the full core loop headlessly. |
 | MCP coverage | yes | `muslin mcp` exposes 27 tools: state, pattern create/open/save/get, add_panel, edit_piece (all edits), add/remove sewing, set_sewing_stage, validate_pattern, pattern_library, design workflow tools, auto_fit_pattern, simulation, export/import, preview/viewport render, regression. | `crates/muslin-mcp/tests/protocol.rs` (14 tests); `docs/MCP.md` | MD has no built-in MCP server. Muslin's MCP server shares the same core as the CLI. |
-| Complete the core loop without hand-editing JSON | yes | Draft from template, edit curves/seams/internal lines/pieces/layers/tacks/pleats/sewing, set sewing stages, validate, save/open library, set avatar measurements and pose, simulate, review fit and auto-fit, switch materials, render, retopo/decimate, export — through CLI, batch, MCP, and the headless editor UI. | `crates/muslin-cli/tests/cli.rs::v10_core_loop_without_json_edits_works`; `crates/muslin-cli/tests/cli.rs::v11_sewing_order_and_auto_fit_work`; `scripts/core-loop.sh`; `docs/CORE_LOOP.md`; `assets/showcase/v10-*.png`; `assets/showcase/v11-*.png` | MD is a desktop GUI. Muslin can do the loop from the app UI (headless screenshots verified) and from CLI/MCP; live windowed interaction was not tested in this cloud VM (no display server). |
-| Published gap list | yes | This document. | `docs/MATRIX.md`; `docs/ROADMAP.md`; `docs/releases/v1.1.0.md` | MD's feature set is much larger; this list names every partial and missing core-loop task plainly. |
+| Complete the core loop without hand-editing JSON | yes | Draft from template, edit curves/seams/internal lines/pieces/layers/tacks/pleats/sewing, set sewing stages, validate, save/open library, set avatar measurements and pose, simulate, review fit and auto-fit, switch materials, render, retopo/decimate, export — through CLI, batch, MCP, and the headless editor UI. | `crates/muslin-cli/tests/cli.rs::v10_core_loop_without_json_edits_works`; `crates/muslin-cli/tests/cli.rs::v11_sewing_order_and_auto_fit_work`; `scripts/core-loop.sh`; `docs/CORE_LOOP.md`; `assets/showcase/v10-*.png`; `assets/showcase/v11-*.png` | MD is a desktop GUI. Muslin can do the loop from the app UI (headless screenshots verified, and the running window captured under Xvfb in v1.2.0) and from CLI/MCP; live pointer interaction was not tested in this cloud VM. |
+| Published gap list | yes | This document. | `docs/MATRIX.md`; `docs/ROADMAP.md`; `docs/releases/v1.2.0.md` | MD's feature set is much larger; this list names every partial and missing core-loop task plainly. |
 
 ## Gap list
 
@@ -84,11 +84,11 @@ Every `partial` and `no` row, with the closest workaround:
 1. **Darts (partial).** Muslin has a straight `dart` internal line that adds fold constraints. It cannot rotate, transfer, or shape darts, and dart legs are not edited separately. **Workaround:** add the dart line where the fold should sit, or add two guide lines for the dart legs and use pleats/tacks for intake.
 2. **Retopology (partial).** Retopo OBJ pairs triangles into quads, and QEM decimation/uniform remesh are available, but there is no true quad remesher or edge-loop retopology, and the decimation triangle target is not guaranteed under seam/boundary constraints. **Workaround:** export retopo OBJ or decimate with `--decimate`/`--remesh`, then clean up in Blender or another DCC tool.
 
-There are no `no` rows in v1.1.0.
+There are no `no` rows in v1.2.0.
 
 ## Caveats and unverified items
 
-- **Windowed interaction is unverified.** The cloud VM has no display server. UI states were rendered through the app's headless `--screenshot` path (real egui UI, offscreen wgpu on llvmpipe), and the edit/save/library/validation/sewing-stage/auto-fit logic is covered by Rust tests. Live mouse dragging, keyboard shortcuts, modal clicks, the Stage −/+ buttons, the Auto-fit button, and window resizing were not manually tested.
+- **Windowed rendering is verified; live interaction is unverified.** v1.2.0 captured the running editor window in both light and dark mode under Xvfb with llvmpipe (`assets/showcase/v12-primer-light.png`, `v12-primer-dark.png`; recipe in [PERFORMANCE.md](PERFORMANCE.md#xvfb-window-captures-for-v120)). UI states were also rendered through the app's headless `--screenshot` path (real egui UI, offscreen wgpu on llvmpipe), and the edit/save/library/validation/sewing-stage/auto-fit/theme logic is covered by Rust tests. Live mouse dragging, keyboard shortcuts, modal clicks, the Stage −/+ buttons, the Auto-fit button, clicking the Settings theme control in a live session, and window resizing were not manually tested.
 - **Auto-fit is uniform resizing, not tailoring.** The fit loop widens every piece around X = 0 and scales length about Y = 0 (or the pattern's minimum Y when it starts near zero), keeping the highest heuristic fit score. It cannot move one point, transfer a dart, or show fit pressure maps; patterns not centred near X = 0 may widen unevenly.
 - **Staged sewing uses computed steps.** Stage k activates at `1 + ceil(ramp * k / (max_stage + 1))`; there is no exact per-relation frame control and a sewn stage is never removed again.
 - **Hardware GPU performance is unmeasured.** All renders and timings use llvmpipe on CPU; see [PERFORMANCE.md](PERFORMANCE.md).

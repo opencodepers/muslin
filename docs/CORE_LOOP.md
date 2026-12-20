@@ -1,6 +1,6 @@
-# Core loop verification (v1.1.0)
+# Core loop verification (v1.1.0 loop, re-verified in v1.2.0)
 
-This page records the end-to-end core loop run for v1.1.0. The loop drafts a garment, edits curves, seams, internal lines, pieces, layers, tacks, pleats, and sewing, sets sewing stages, validates it, saves it to the pattern library, opens it again, sets avatar measurements and pose, simulates with staged sewing, reviews fit and auto-fits the pattern, retopologises and decimates, renders, and exports — without editing JSON by hand.
+This page records the end-to-end core loop run for v1.1.0. v1.2.0 is a UI-only release: the same `scripts/core-loop.sh` loop was rerun on the release binary on the same VM and completed with exit 0 (median 9653 ms over three runs); the headless editor screenshots it writes now show the GitHub Primer light/dark UI. The loop drafts a garment, edits curves, seams, internal lines, pieces, layers, tacks, pleats, and sewing, sets sewing stages, validates it, saves it to the pattern library, opens it again, sets avatar measurements and pose, simulates with staged sewing, reviews fit and auto-fits the pattern, retopologises and decimates, renders, and exports — without editing JSON by hand.
 
 It is covered in three ways:
 

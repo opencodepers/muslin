@@ -2,7 +2,7 @@
 //! offscreen egui-wgpu render target, so showcase images come from the app without a display.
 
 use crate::app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
-use crate::theme;
+use crate::primer::{self, ThemeMode};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use muslin_render::write_png;
 use std::path::Path;
@@ -17,14 +17,16 @@ pub fn render_screenshot(
     camera: Option<muslin_render::Camera>,
     pattern_path: Option<std::path::PathBuf>,
     headless_settings: &HeadlessSettings,
+    theme_mode: ThemeMode,
 ) -> Result<(), String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
         return Err("screenshot dimensions must be between 1 and 4096".to_owned());
     }
     let ctx = egui::Context::default();
-    theme::setup(&ctx);
+    primer::setup(&ctx, theme_mode);
     ctx.set_pixels_per_point(1.0);
     let mut app = MuslinApp::new(pattern_path, false);
+    app.set_theme_mode(theme_mode);
     app.prepare_headless(width, height, mode, frame_select, headless_settings)?;
     if let Some(mut camera) = camera {
         if let Some(preset) = headless_settings.camera_preset {
@@ -130,9 +132,9 @@ pub fn render_screenshot(
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 0.043,
-                        g: 0.043,
-                        b: 0.047,
+                        r: primer::bg().r() as f64 / 255.0,
+                        g: primer::bg().g() as f64 / 255.0,
+                        b: primer::bg().b() as f64 / 255.0,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,

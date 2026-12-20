@@ -1,92 +1,306 @@
-//! Inline Lucide icons drawn as vector strokes with egui.
+//! GitHub Primer Octicons rendered from the real `@primer/octicons` 19.44.0 SVG paths.
 //!
-//! The SVG files in `assets/icons/` are unmodified Lucide icons (ISC licence). We parse their
-//! simple SVG geometry at runtime and stroke it with the painter, so icons stay crisp at any
-//! DPI and no font glyphs or emoji are used in the interface.
+//! The SVG files in `assets/octicons/` are unmodified files from `@primer/octicons` (MIT).
+//! Each icon is filled (not stroked): we flatten its path data, rasterise it once per
+//! context with an even-odd scanline coverage rasteriser (4x4 supersampling) and cache the
+//! resulting white-alpha texture. The painter tints that texture with the active Primer
+//! foreground role, so icons stay crisp in light and dark mode without glyphs or emoji.
 
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+use eframe::egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-const ICON_FILES: &[(&str, &str)] = &[
-    ("box", include_str!("../assets/icons/box.svg")),
-    ("check", include_str!("../assets/icons/check.svg")),
+/// (UI alias, real octicon file stem, unmodified SVG source).
+const ICON_FILES: &[(&str, &str, &str)] = &[
+    (
+        "box",
+        "package-16",
+        include_str!("../assets/octicons/package-16.svg"),
+    ),
+    (
+        "check",
+        "check-16",
+        include_str!("../assets/octicons/check-16.svg"),
+    ),
     (
         "chevron-down",
-        include_str!("../assets/icons/chevron-down.svg"),
+        "chevron-down-16",
+        include_str!("../assets/octicons/chevron-down-16.svg"),
     ),
-    ("circle-dot", include_str!("../assets/icons/circle-dot.svg")),
-    ("download", include_str!("../assets/icons/download.svg")),
-    ("eye", include_str!("../assets/icons/eye.svg")),
-    ("eye-off", include_str!("../assets/icons/eye-off.svg")),
-    ("file-plus", include_str!("../assets/icons/file-plus.svg")),
+    (
+        "circle-dot",
+        "dot-fill-16",
+        include_str!("../assets/octicons/dot-fill-16.svg"),
+    ),
+    (
+        "download",
+        "download-16",
+        include_str!("../assets/octicons/download-16.svg"),
+    ),
+    (
+        "eye",
+        "eye-16",
+        include_str!("../assets/octicons/eye-16.svg"),
+    ),
+    (
+        "eye-off",
+        "eye-closed-16",
+        include_str!("../assets/octicons/eye-closed-16.svg"),
+    ),
+    (
+        "file-plus",
+        "file-added-16",
+        include_str!("../assets/octicons/file-added-16.svg"),
+    ),
     (
         "folder-open",
-        include_str!("../assets/icons/folder-open.svg"),
+        "file-directory-open-fill-16",
+        include_str!("../assets/octicons/file-directory-open-fill-16.svg"),
     ),
-    ("hand", include_str!("../assets/icons/hand.svg")),
-    ("info", include_str!("../assets/icons/info.svg")),
-    ("layers", include_str!("../assets/icons/layers.svg")),
-    ("library", include_str!("../assets/icons/library.svg")),
-    ("magnet", include_str!("../assets/icons/magnet.svg")),
-    ("maximize-2", include_str!("../assets/icons/maximize-2.svg")),
-    ("minus", include_str!("../assets/icons/minus.svg")),
+    (
+        "hand",
+        "arrow-both-16",
+        include_str!("../assets/octicons/arrow-both-16.svg"),
+    ),
+    (
+        "info",
+        "info-16",
+        include_str!("../assets/octicons/info-16.svg"),
+    ),
+    (
+        "layers",
+        "stack-16",
+        include_str!("../assets/octicons/stack-16.svg"),
+    ),
+    (
+        "library",
+        "book-16",
+        include_str!("../assets/octicons/book-16.svg"),
+    ),
+    (
+        "magnet",
+        "table-16",
+        include_str!("../assets/octicons/table-16.svg"),
+    ),
+    (
+        "maximize-2",
+        "screen-full-16",
+        include_str!("../assets/octicons/screen-full-16.svg"),
+    ),
+    (
+        "minus",
+        "dash-16",
+        include_str!("../assets/octicons/dash-16.svg"),
+    ),
     (
         "mouse-pointer-2",
-        include_str!("../assets/icons/mouse-pointer-2.svg"),
+        "cursor-16",
+        include_str!("../assets/octicons/cursor-16.svg"),
     ),
-    ("move", include_str!("../assets/icons/move.svg")),
-    ("pause", include_str!("../assets/icons/pause.svg")),
-    ("pen-line", include_str!("../assets/icons/pen-line.svg")),
-    ("play", include_str!("../assets/icons/play.svg")),
-    ("plus", include_str!("../assets/icons/plus.svg")),
-    ("redo-2", include_str!("../assets/icons/redo-2.svg")),
-    ("rotate-3d", include_str!("../assets/icons/rotate-3d.svg")),
-    ("rotate-ccw", include_str!("../assets/icons/rotate-ccw.svg")),
-    ("ruler", include_str!("../assets/icons/ruler.svg")),
-    ("save", include_str!("../assets/icons/save.svg")),
-    ("scissors", include_str!("../assets/icons/scissors.svg")),
-    ("settings", include_str!("../assets/icons/settings.svg")),
-    ("skip-back", include_str!("../assets/icons/skip-back.svg")),
+    (
+        "move",
+        "arrow-switch-16",
+        include_str!("../assets/octicons/arrow-switch-16.svg"),
+    ),
+    (
+        "pause",
+        "pause-16",
+        include_str!("../assets/octicons/pause-16.svg"),
+    ),
+    (
+        "pen-line",
+        "pencil-16",
+        include_str!("../assets/octicons/pencil-16.svg"),
+    ),
+    (
+        "play",
+        "play-16",
+        include_str!("../assets/octicons/play-16.svg"),
+    ),
+    (
+        "plus",
+        "plus-16",
+        include_str!("../assets/octicons/plus-16.svg"),
+    ),
+    (
+        "redo-2",
+        "redo-16",
+        include_str!("../assets/octicons/redo-16.svg"),
+    ),
+    (
+        "rotate-3d",
+        "sync-16",
+        include_str!("../assets/octicons/sync-16.svg"),
+    ),
+    (
+        "rotate-ccw",
+        "sync-16",
+        include_str!("../assets/octicons/sync-16.svg"),
+    ),
+    (
+        "ruler",
+        "triangle-16",
+        include_str!("../assets/octicons/triangle-16.svg"),
+    ),
+    (
+        "save",
+        "file-check-16",
+        include_str!("../assets/octicons/file-check-16.svg"),
+    ),
+    (
+        "scissors",
+        "git-merge-16",
+        include_str!("../assets/octicons/git-merge-16.svg"),
+    ),
+    (
+        "settings",
+        "gear-16",
+        include_str!("../assets/octicons/gear-16.svg"),
+    ),
+    (
+        "skip-back",
+        "chevron-left-16",
+        include_str!("../assets/octicons/chevron-left-16.svg"),
+    ),
     (
         "skip-forward",
-        include_str!("../assets/icons/skip-forward.svg"),
+        "chevron-right-16",
+        include_str!("../assets/octicons/chevron-right-16.svg"),
     ),
-    ("sparkles", include_str!("../assets/icons/sparkles.svg")),
-    ("spline", include_str!("../assets/icons/spline.svg")),
+    (
+        "sparkles",
+        "sparkles-fill-16",
+        include_str!("../assets/octicons/sparkles-fill-16.svg"),
+    ),
+    (
+        "spline",
+        "graph-16",
+        include_str!("../assets/octicons/graph-16.svg"),
+    ),
     (
         "triangle-alert",
-        include_str!("../assets/icons/triangle-alert.svg"),
+        "alert-16",
+        include_str!("../assets/octicons/alert-16.svg"),
     ),
-    ("trash-2", include_str!("../assets/icons/trash-2.svg")),
-    ("undo-2", include_str!("../assets/icons/undo-2.svg")),
-    ("x", include_str!("../assets/icons/x.svg")),
-    ("zoom-in", include_str!("../assets/icons/zoom-in.svg")),
-    ("zoom-out", include_str!("../assets/icons/zoom-out.svg")),
+    (
+        "trash-2",
+        "trash-16",
+        include_str!("../assets/octicons/trash-16.svg"),
+    ),
+    (
+        "undo-2",
+        "undo-16",
+        include_str!("../assets/octicons/undo-16.svg"),
+    ),
+    ("x", "x-16", include_str!("../assets/octicons/x-16.svg")),
+    (
+        "zoom-in",
+        "zoom-in-16",
+        include_str!("../assets/octicons/zoom-in-16.svg"),
+    ),
+    (
+        "zoom-out",
+        "zoom-out-16",
+        include_str!("../assets/octicons/zoom-out-16.svg"),
+    ),
 ];
 
-/// Draw a Lucide icon centred in `rect`.
-pub fn draw_icon(painter: &Painter, rect: Rect, name: &str, color: Color32, stroke_px: f32) {
-    let Some((_, svg)) = ICON_FILES.iter().find(|(key, _)| *key == name) else {
+thread_local! {
+    static ICON_CACHE: RefCell<HashMap<(usize, &'static str), TextureHandle>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Draw a real Octicon centred in `rect`, tinted with `color`. `stroke_px` is kept for
+/// call-site compatibility and is ignored because Octicons are filled shapes.
+pub fn draw_icon(painter: &Painter, rect: Rect, name: &str, color: Color32, _stroke_px: f32) {
+    let Some((_, octicon, svg)) = ICON_FILES.iter().find(|(alias, _, _)| *alias == name) else {
         return;
     };
     let size = rect.width().min(rect.height());
     if size <= 1.0 {
         return;
     }
-    let scale = size / 24.0;
-    let center = rect.center();
-    let map =
-        |x: f32, y: f32| Pos2::new(center.x + (x - 12.0) * scale, center.y + (y - 12.0) * scale);
-    let stroke = Stroke::new(stroke_px.max(1.0), color);
-    for polyline in parse_svg(svg) {
-        if polyline.len() < 2 {
-            continue;
+    let ctx = painter.ctx();
+    let key = (ctx as *const _ as usize, *octicon);
+    let texture_id = ICON_CACHE.with(|cache| {
+        if let Some(handle) = cache.borrow().get(&key) {
+            return Some(handle.id());
         }
-        let points: Vec<Pos2> = polyline.iter().map(|&(x, y)| map(x, y)).collect();
-        painter.add(Shape::line(points.clone(), stroke));
-        // Round caps at the ends, matching Lucide's stroke-linecap="round".
-        let radius = stroke.width * 0.5;
-        painter.circle_filled(points[0], radius, color);
-        painter.circle_filled(*points.last().unwrap(), radius, color);
+        let image = rasterize(svg, 64);
+        let handle = ctx.load_texture(format!("octicon-{octicon}"), image, TextureOptions::LINEAR);
+        let id = handle.id();
+        cache.borrow_mut().insert(key, handle);
+        Some(id)
+    });
+    let Some(texture_id) = texture_id else {
+        return;
+    };
+    painter.image(
+        texture_id,
+        rect,
+        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+        color,
+    );
+}
+
+/// Rasterise an octicon SVG into a white, premultiplied-alpha image with even-odd fill.
+fn rasterize(svg: &str, px: usize) -> ColorImage {
+    let subpaths = parse_svg(svg);
+    let scale = px as f32 / 16.0;
+    let ss: usize = 4;
+    let w = px * ss;
+    let mut coverage = vec![0.0_f32; px * px];
+    let mut row = vec![0.0_f32; w];
+    for sy in 0..w {
+        let y = (sy as f32 + 0.5) / (ss as f32 * scale);
+        row.fill(0.0);
+        let mut xs: Vec<f32> = Vec::new();
+        for path in &subpaths {
+            if path.len() < 2 {
+                continue;
+            }
+            let n = path.len();
+            for i in 0..n {
+                let a = path[i];
+                let b = path[(i + 1) % n];
+                if (a.1 <= y) != (b.1 <= y) {
+                    let t = (y - a.1) / (b.1 - a.1);
+                    xs.push(a.0 + t * (b.0 - a.0));
+                }
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let mut i = 0;
+        while i + 1 < xs.len() {
+            let x0 = xs[i] * scale * ss as f32;
+            let x1 = xs[i + 1] * scale * ss as f32;
+            let c0 = x0.floor().max(0.0) as usize;
+            let c1 = (x1.ceil().max(0.0) as usize).min(w);
+            for cell in row.iter_mut().take(c1).skip(c0) {
+                *cell += 1.0;
+            }
+            i += 2;
+        }
+        let py = sy / ss;
+        for px_i in 0..px {
+            let mut sum = 0.0;
+            for k in 0..ss {
+                sum += row[px_i * ss + k];
+            }
+            coverage[py * px + px_i] += sum;
+        }
+    }
+    let total = (ss * ss) as f32;
+    let pixels = coverage
+        .into_iter()
+        .map(|value| {
+            let alpha = ((value / total) * 255.0).round().clamp(0.0, 255.0) as u8;
+            Color32::from_white_alpha(alpha)
+        })
+        .collect();
+    ColorImage {
+        size: [px, px],
+        pixels,
     }
 }
 

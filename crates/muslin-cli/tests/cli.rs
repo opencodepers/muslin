@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 1.1.0");
+    assert_eq!(version.trim(), "muslin 1.2.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "1.1.0");
+    assert_eq!(summary["muslin_version"], "1.2.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 1.1.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.2.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v1.1.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.2.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,7 +406,7 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.1.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.2.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "1.1.0");
+    assert_eq!(report["muslin_version"], "1.2.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 1.1.0 cloth mesh"));
+        .starts_with("# Muslin 1.2.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1444,7 +1444,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "1.1.0");
+    assert_eq!(report["muslin_version"], "1.2.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);

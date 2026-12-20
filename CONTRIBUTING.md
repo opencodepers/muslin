@@ -8,7 +8,7 @@ Muslin is an open-source (MIT) project for 3D clothing design and cloth simulati
 - Keep the MIT license. By contributing, you agree that your contribution is licensed under MIT.
 - Do not claim unmeasured performance. If you report a speed or memory number, give the command, the machine, and the raw measurements.
 - Do not describe features that do not exist yet. Update [docs/ROADMAP.md](docs/ROADMAP.md), [docs/CHANGELOG.md](docs/CHANGELOG.md), and [docs/SPEC.md](docs/SPEC.md) when behavior changes.
-- Follow the brand rules in [docs/BRAND.md](docs/BRAND.md). Use Lucide icons for UI work, never emoji or glyph icons.
+- Follow the brand rules in [docs/BRAND.md](docs/BRAND.md). Use GitHub Primer tokens and [docs/BRAND.md](docs/BRAND.md) component rules for UI work; icons are real Octicons from `crates/muslin-app/assets/octicons/`, never emoji or typed glyph icons. Both light and dark mode must stay legible.
 - Be direct and civil in issues and reviews. Attack the code, not the person.
 
 ## Development setup

@@ -2,6 +2,71 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v1.2.0 measurements (2026-12-20)
+
+### Machine and build
+
+- **Date:** 2026-12-20
+- **Machine:** Freebuff cloud VM, host `67qoucsytw` (same host as v1.1.0)
+- **CPU (as exposed):** 2 vCPUs on an Intel Xeon E-2386G CPU @ 3.50 GHz (`lscpu` model name)
+- **RAM:** 3.8 GiB total (`MemTotal` 4,004,696 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25)
+- **Build:** release profile (`cargo build --release --locked -p muslin-cli -p muslin-app`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** headless `--screenshot` path for timings; a real Xvfb virtual display (1440 x 900) for the windowed captures
+
+v1.2.0 changes the UI layer only. The host is the same as v1.1.0, so these are standalone numbers from this build; no speedup is claimed, and the small differences from v1.1.0 are within run-to-run variation.
+
+### Workloads and commands
+
+```sh
+# Three runs each; wall time with date +%s%N around the whole process.
+./target/release/muslin-editor --screenshot /tmp/perf-light-$i.png --theme light \
+  --width 1600 --height 1000 --ui-demo studio
+./target/release/muslin-editor --screenshot /tmp/perf-dark-$i.png --theme dark \
+  --width 1600 --height 1000 --ui-demo studio
+bash scripts/core-loop.sh /tmp/muslin-core-loop/perf-$i
+```
+
+Each screenshot run includes the default headless simulation before the UI, egui layout with the Primer widgets and Octicon texture cache, offscreen wgpu rendering, and PNG encoding. The core-loop script runs the full CLI/batch/editor loop with 8 editor screenshots and 2 renders.
+
+### Results
+
+| Workload | Median | Runs |
+| --- | ---: | --- |
+| `muslin-editor --screenshot` 1600 x 1000, studio, `--theme light` | 1470 ms | 1450, 1478, 1470 ms |
+| `muslin-editor --screenshot` 1600 x 1000, studio, `--theme dark` | 1512 ms | 1512, 1495, 1532 ms |
+| `scripts/core-loop.sh` (full loop, 8 editor screenshots, 2 renders) | 9653 ms | 9755, 9653, 9600 ms |
+
+### Xvfb window captures for v1.2.0
+
+The cloud VM had no running display server, so earlier releases only used the offscreen screenshot path. For v1.2.0 a real window was opened on a virtual X11 display and captured in both themes.
+
+- The VM's packaged `Xvfb` looks for `/usr/bin/xkbcomp`, which is not present at that path in this sysroot. A copy at `/tmp/Xvfb` was binary-patched to use `/tmp/bin/xkbcomp` instead, with `xkbcomp` copied there from the sysroot.
+- Virtual display: `Xvfb :98 -screen 0 1440x900x24 -nolisten tcp -xkbdir $SYS/usr/share/X11/xkb` (a private display number; no other processes were touched).
+- Environment: `DISPLAY=:98`, `WGPU_BACKEND=vulkan`, `VK_ICD_FILENAMES=$HOME/sysroot/lvp_icd.json` (llvmpipe), `XKB_CONFIG_ROOT=$SYS/usr/share/X11/xkb`, `XDG_RUNTIME_DIR=/tmp/xdg-muslin`.
+- Each theme: `./target/release/muslin-editor --theme light|dark` was started as a normal window, given 20 s to open, settle, and simulate, then the 1440 x 900 root window was read with an X11 `XGetImage` call (32 bpp BGRA) and written to PNG. The app was stopped between themes.
+- Result: `assets/showcase/v12-primer-light.png` (350,011 bytes) and `assets/showcase/v12-primer-dark.png` (351,273 bytes), both 1440 x 900, captured 2026-12-20. Both were inspected: the full window, top bar, rail, inspector, 2D canvas, 3D viewport, timeline, and status bar render in the selected Primer theme with the llvmpipe adapter string visible in the viewport.
+- This is a rendering verification, not a timing benchmark. No FPS value is derived and no windowed interaction was clicked through.
+
+### Showcase images generated for v1.2.0
+
+| Asset | Size (bytes) | Dimensions | Source / command summary |
+| --- | ---: | --- | --- |
+| `assets/showcase/v12-primer-light.png` | 350,011 | 1440 x 900 | Real window under Xvfb + llvmpipe, `--theme light` |
+| `assets/showcase/v12-primer-dark.png` | 351,273 | 1440 x 900 | Real window under Xvfb + llvmpipe, `--theme dark` |
+| `assets/showcase/v12-primer-2d-light.png` | 390,781 | 1600 x 1000 | Headless `--mode 2d --ui-demo measurements --theme light` |
+| `assets/showcase/v12-primer-settings-dark.png` | 542,319 | 1600 x 1000 | Headless `--mode studio --ui-demo settings --theme dark` |
+| `assets/showcase/v12-primer-library.png` | 528,215 | 1600 x 1000 | Headless `--mode studio --ui-demo library --theme light` |
+| `assets/showcase/v12-primer-export-light.png` | 494,127 | 1600 x 1000 | Headless `--mode 3d --ui-demo export-dialog --theme light` |
+
+### What this does not measure
+
+- Windowed frame rate, live pointer interaction, keyboard shortcuts, modal clicks, clicking the Settings theme control, and window resizing were not measured or manually tested; windowed rendering was verified only by the Xvfb captures above.
+- Hardware GPU rendering is unmeasured; every run here is llvmpipe on CPU.
+- The 3D viewport scene renderer, SVG software preview, and older CLI/MCP solver workloads were not changed in v1.2.0; their earlier numbers remain below.
+
 ## v1.1.0 measurements (2026-12-20)
 
 ### Machine and build

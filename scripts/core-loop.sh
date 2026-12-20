@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the Muslin v1.1.0 core loop end to end without editing JSON by hand.
+# Run the Muslin core loop end to end without editing JSON by hand.
 # Draft a T-shirt from a template, edit curves/seams/internal lines/sewing, set sewing stages,
 # save it to the pattern library, open it again, set avatar measurements and pose, simulate
 # with staged sewing, review fit and auto-fit the pattern, retopo/decimate, render, and drive

@@ -170,6 +170,23 @@ Closed the two highest-value open rows in the [MATRIX.md](MATRIX.md) gap list. M
 
 Decisions D-62 to D-64 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.1.0.md](releases/v1.1.0.md).
 
+## v1.2.0 - GitHub Primer UI (shipped 2026-12-20)
+
+Cudic changed the UI standard for every core app and internal tool to GitHub Primer (`@primer/react`, `@primer/primitives`, `@primer/octicons`). Marketing websites are excluded. Muslin is a native Rust/egui app, so Primer is ported into `muslin-app` rather than embedded. This is a UI release; the core-loop matrix stays at 31 yes, 2 partial, 0 no.
+
+- [x] `primer` theme module with real `@primer/primitives` 11.10.1 light and dark colour roles, foreground/background/border/accent/success/attention/danger tokens, Primer type scale, verbatim system font stack constants, 4 px spacing scale, radii, and control sizes.
+- [x] Runtime theme switching with semantic accessors; both palettes legible (contrast checked in tests); the whole UI repaints when the theme changes.
+- [x] Restyle every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal: top bar, 2D canvas chrome, 3D viewport chrome, tool rail, sewing list, layers/piece panel, fit readout, design assistant, export modal, library modal, Save As, validation banner, dirty prompt, settings, timeline, and status bar.
+- [x] Working light/dark toggle: System follows the OS by default, System/Light/Dark segmented control in Settings applies immediately and saves to `~/.muslin/ui-theme`, startup loads it, and `muslin-editor --theme system|light|dark` overrides for one run.
+- [x] Replace Lucide icons with real `@primer/octicons` 19.44.0 SVG paths (38 unmodified files, cached rasterisation, theme tint); no typed glyphs or emoji as UI icons.
+- [x] New headless demo states `settings` and `physics`; seam hint chips measured and clamped so long labels do not clip in 2D mode.
+- [x] Real screenshots in both modes captured from the running window under Xvfb with llvmpipe, inspected and fixed (modal opacity, seam label clipping, control legibility), plus headless 2D/settings/library/export states in `assets/showcase/v12-*`.
+- [x] Docs and brand guide rewritten for the Primer standard: README, BRAND, CHANGELOG, ROADMAP, MATRIX, SPEC section 19, CLI, MCP, PERFORMANCE (Xvfb recipe and v1.2.0 numbers), DECISIONS D-65 to D-67, release notes.
+- [x] Tests: primer theme resolution, preference parsing, and contrast tests; full workspace suite, fmt, and clippy clean; CI 3 OS green.
+- [x] Release v1.2.0: tag, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes/hashes, downloaded and verified with `sha256sum -c`; unpacked Linux binaries ran `scripts/core-loop.sh`.
+
+Decisions D-65 to D-67 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.2.0.md](releases/v1.2.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [ ] Advanced garment construction and block libraries.

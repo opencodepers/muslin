@@ -10,12 +10,38 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/version-v1.1.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.1.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/version-v1.2.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.2.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v1.1.0 is the sewing order and auto-fit release.** It closes the two highest-value rows in the [docs/MATRIX.md](docs/MATRIX.md) gap list (now **31 yes, 2 partial, 0 no**; darts and retopology remain partial): **sewing stages** that activate in sequence during simulation (editor Stage field, row labels and Stage −/+ controls, CLI `add-sewing --stage` / `set-sewing-stage` / `simulate --sewing-ramp-steps`, MCP `set_sewing_stage`), and **Auto-fit pattern** for any pattern (editor button with worker and undo, CLI `auto-fit`, MCP `auto_fit_pattern`), reusing the critique/retry loop to widen ease and scale length and keep the best fit score. MCP now has 27 tools. The v1.0.0 core-loop work (validation highlighting, unsaved-changes prompt, mm rulers and snapping, pattern library, fit readout), the v0.7.0 export work, v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 offline design assistant, and all older features remain. The core loop still runs without hand-editing JSON through the CLI, batch, MCP, and the headless editor UI; live windowed interaction is still unverified in the cloud VM. It is still offline and deterministic: no network, no API key, no cost per run.
+> **v1.2.0 is the GitHub Primer UI release.** Muslin now follows GitHub Primer across the whole editor: real `@primer/primitives` 11.10.1 colour roles, type scale, 4 px spacing, radii, and control sizes in both **light and dark** modes, ported into `crates/muslin-app/src/primer.rs`; every panel, toolbar, menu, input, list, table, tab, toggle, slider, dialog, and modal restyled to Primer components; icons replaced with real `@primer/octicons` 19.44.0 SVG paths (38 files, no typed glyphs or emoji in UI). Light/dark follows the system by default, with a working **Settings → Theme** segmented control (`System` / `Light` / `Dark`, saved to `~/.muslin/ui-theme`) and CLI `--theme system|light|dark`. v1.2.0 is a UI release: no solver, CLI, batch, or MCP behaviour changes, and MCP keeps 27 tools. The first real **windowed** screenshots of the editor in both modes were captured from the running app under **Xvfb with llvmpipe**; all earlier features remain, the matrix stays **31 yes, 2 partial, 0 no**, and the loop is still offline and deterministic with no network, API key, or cost per run.
 ## Showcase
+
+### v1.2.0 GitHub Primer UI
+
+![Muslin editor in GitHub Primer light mode, captured from the live window under Xvfb](assets/showcase/v12-primer-light.png)
+
+*Real windowed capture of `muslin-editor --theme light` under Xvfb with llvmpipe software Vulkan (1440 x 900, root-window XGetImage, no compositing). Primer light chrome surrounds the 2D pattern canvas and 3D avatar viewport; the top bar, tool rail, inspector, timeline, and status bar all use Primer tokens.*
+
+![Muslin editor in GitHub Primer dark mode, captured from the live window under Xvfb](assets/showcase/v12-primer-dark.png)
+
+*Real windowed capture of `muslin-editor --theme dark` under Xvfb with llvmpipe (1440 x 900). Dark Primer roles apply to every panel, icon, list row, input, pill, and button; both window captures come from the running app, not the offscreen screenshot path.*
+
+![2D pattern editor in light mode with all seam hints visible](assets/showcase/v12-primer-2d-light.png)
+
+*2D pattern view in Primer light mode (`--mode 2d --ui-demo measurements --theme light`, 1600 x 1000, llvmpipe headless path). Seam-length hint chips use measured width so labels stay inside the canvas; the selected piece, points, curves, grain lines, and inspector metrics use Primer colours and controls.*
+
+![Theme setting in the inspector in dark mode](assets/showcase/v12-primer-settings-dark.png)
+
+*Settings → Theme in Primer dark mode (`--ui-demo settings --theme dark`). The segmented control offers System, Light, and Dark; the default follows the operating system, and a user pick is saved to `~/.muslin/ui-theme` and applied immediately.*
+
+![Pattern library modal in light mode](assets/showcase/v12-primer-library.png)
+
+*Pattern library modal in Primer light mode (`--ui-demo library --theme light`). Modals use an opaque raised Primer card with a 12 px radius, 1 px border, header close octicon, and Primer buttons; the canvas behind is dimmed.*
+
+![Export modal in light mode](assets/showcase/v12-primer-export-light.png)
+
+*Export modal in Primer light mode (`--mode 3d --ui-demo export-dialog --theme light`). Format select, destination input, primary Export button, and Cancel button follow Primer default, primary, and input components.*
 
 ### v1.1.0 Sewing order and auto-fit
 
@@ -157,8 +183,9 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v1.1.0
+## What works in v1.2.0
 
+- **GitHub Primer UI (v1.2.0):** `crates/muslin-app/src/primer.rs` carries the real `@primer/primitives` 11.10.1 light and dark palettes, type scale, 4 px spacing scale, radii, control sizes, Primer visuals for egui built-ins, and custom Primer widgets (icon button, action/primary/danger button, checkbox with octicon check, slider, segmented control, status pill, section label, mark). Every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal is restyled: top bar and file actions, 2D pattern canvas chrome and seam labels, 3D viewport toolbar and overlays, left tool rail, sewing list, layers and piece panel, fit readout, design assistant, export modal, pattern library, Save As, validation banner, dirty prompt, settings, timeline, and status bar. The Theme setting follows the system by default and offers System/Light/Dark in Settings; CLI `--theme system|light|dark` overrides for one run. Icons are 38 unmodified `@primer/octicons` 19.44.0 SVGs in `crates/muslin-app/assets/octicons/`, parsed from their real paths and rasterised to cached alpha textures tinted with the active theme. New `--ui-demo settings` and `--ui-demo physics` states capture the theme control and the lower inspector. Real windowed captures in both modes are in the showcase above.
 - **Sewing order:** every sewing relation has a stage (0 = sewn first, up to 999). Stage 0 is held from step 1; stage k starts at step `1 + ceil(ramp * k / (max_stage + 1))`, where `ramp` is the step count or `--sewing-ramp-steps`. Editor: Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ controls for the selected relation. CLI: `add-sewing --stage N`, `set-sewing-stage --id ID --stage N`, `simulate --sewing-ramp-steps N`. MCP: `add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`. Batch: `add_sewing ... stage=N`, `set_sewing_stage`, `simulate ... sewing_ramp_steps=N`. All-zero stages keep v1.0.0 behaviour bit-identical; the summary records `sewing_max_stage` and `sewing_ramp_steps`.
 - **Auto-fit for any pattern:** the editor **Auto-fit pattern** button runs the fit loop in a worker (baseline plus up to 2 candidates, keeps the best fit score, applies the best pattern through undo, refreshes fit metrics and reports the kept iteration and score). CLI `auto-fit` writes the best pattern, result, and fit report; MCP `auto_fit_pattern` commits the best pattern and result. Width ease is uniform about X = 0 and length scales about the Y origin; pins, tacks, internal lines, and pleats transform with the pattern. It is uniform resizing, not point-level tailoring, and uses the same heuristic fit score as the design flow.
 - **Core loop without JSON:** draft a T-shirt from a template, edit curves, points, internal lines, seams, pieces, layers, tacks, pleats, and sewing, set sewing stages, validate, save/open the pattern library, set avatar measurements and pose, simulate with staged sewing, review fit, auto-fit, switch materials, render, retopo/decimate, and export through the CLI, batch, MCP, and the headless editor UI. Run `./scripts/core-loop.sh`; recorded output is in [docs/CORE_LOOP.md](docs/CORE_LOOP.md).
@@ -194,7 +221,7 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 - **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
 - **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v1.1.0
+## What the assistant and UI cannot do in v1.2.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
 
@@ -208,13 +235,14 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **Implicit pressure is a CFL-capped velocity update**, not a closed-volume gas model. Direct pressure is still the default and can destabilise high pressure on light fabric.
 - **XPBD is an opt-in evaluation path** with one compliance mapping; PBD remains the default and is recommended. Regression hashes are deterministic on one machine/build, not a cross-architecture bit-equality guarantee. The fast/tight scene is a stress test, not continuous collision detection.
 - **Retopology is automatic triangle pairing into quads**, not a true quad remesher; seam-aware UVs, QEM decimation, and uniform remesh are available at export, and glTF/GLB carry per-fabric PBR factors and sheen but no textures.
-- **Live window interaction was not manually tested** in the cloud VM because there is no display server, including v0.5 pointer drag of tacks/pleats, modal clicks, and measurement/blend fields. UI verification used the headless screenshot path with the real app state and Rust tests of the drag/edit logic.
+- **Windowed rendering is verified; live pointer interaction is not.** v1.2.0 captured the running editor window in both themes under Xvfb on llvmpipe, which proves the window opens, renders the full UI, and switches themes. A human has not clicked through pointer drags, keyboard shortcuts, modal clicks, or the Settings theme control in a live session; those paths are verified by headless screenshots with real app state, unit tests of the theme/pure logic, and the existing edit tests. Settings persistence uses `~/.muslin/ui-theme` and was not tested through a real click in this VM.
+- **Primer is a native port, with font stand-ins.** Primer React cannot be embedded in egui, so egui built-ins are styled through Primer visuals and the key components are custom widgets. egui cannot query OS font stacks; bundled Inter and JetBrains Mono stand in for Primer's Mona Sans/system sans and monospace stacks. The 3D viewport scene keeps the renderer's studio lighting and background in both themes; surrounding chrome, overlays, and canvas switch with the theme. The SVG software preview and 3D studio render output are not restyled.
 - **The 3D studio materials are procedural shader patterns**, not scan-accurate textures or measured BRDFs; there is no HDRI/image-based lighting and no external texture assets. glTF/GLB export writes PBR factors and `KHR_materials_sheen` per fabric, not texture images; OBJ has material names only; FBX has Lambert diffuse/specular factors.
 - **FBX is ASCII 7.4 only.** Muslin writes and reads its documented ASCII subset (mesh, normals, UVs, per-piece groups, material factors); binary FBX, FBX animation/skinning/textures, and general FBX files are not supported. Blender 4.2.9 rejects ASCII FBX, so use glTF/GLB or OBJ for Blender.
 - **Seam-aware UVs reduce mean distortion on the test scenes**, but max stretch can be higher than the legacy shelf layout on one island; `--uv-mode shelf` remains available. Decimation preserves seam edges exactly and keeps boundaries as boundaries, but boundary edge count can decrease and the requested triangle target is not guaranteed under seam/boundary constraints. glTF/GLB animation is omitted when decimation/remesh changes topology.
 - **Camera presets are fixed bookmarks** (front/back/side/three-quarter); user-saved bookmarks are not implemented. Fit uses the last simulation result's cloth bounds. Turntable output is a PNG frame sequence, not a video/GIF encoder. Overlays are render-only and not exported; collision points are sampled from the final result.
-- **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; verification used headless screenshots with real UI state and Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
-- **Core-loop gaps:** darts are straight internal lines (partial) and retopology is quad pairing plus decimation/remesh rather than a true quad remesher (partial); there are no `no` rows left. **Auto-fit is uniform resizing**, not point-level tailoring: it scales width ease about X = 0 and length about the Y origin, cannot move one point, transfer a dart, or show fit pressure maps, and its score is the same heuristic as v0.4.0. **Sewing stages** activate at computed step fractions: no exact per-relation frame, and a sewn stage is never released. Windowed interaction with the new Stage −/+ and Auto-fit controls was not tested in the cloud VM. The full list with workarounds is in [docs/MATRIX.md](docs/MATRIX.md).
+- **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; v1.2.0 verified windowed rendering under Xvfb, and interaction verification used headless screenshots with real UI state plus Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
+- **Core-loop gaps:** darts are straight internal lines (partial) and retopology is quad pairing plus decimation/remesh rather than a true quad remesher (partial); there are no `no` rows left. **Auto-fit is uniform resizing**, not point-level tailoring: it scales width ease about X = 0 and length about the Y origin, cannot move one point, transfer a dart, or show fit pressure maps, and its score is the same heuristic as v0.4.0. **Sewing stages** activate at computed step fractions: no exact per-relation frame, and a sewn stage is never released. Live pointer interaction with the Stage −/+ and Auto-fit controls was not tested in the cloud VM; window rendering was verified under Xvfb in v1.2.0. The full list with workarounds is in [docs/MATRIX.md](docs/MATRIX.md).
 
 ## Quick start
 
@@ -228,7 +256,21 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v1.1.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.1.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v1.2.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.2.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+
+### Primer UI and theme selection (v1.2.0)
+
+```sh
+# Choose a theme for one run; omit --theme to follow the OS, or use the saved Settings pick.
+./target/release/muslin-editor --theme light
+./target/release/muslin-editor --theme dark
+./target/release/muslin-editor --screenshot dark.png --theme dark --width 1600 --height 1000 --ui-demo settings
+
+# The saved preference lives in ~/.muslin/ui-theme (System, light, or dark).
+# Settings -> Theme is a System / Light / Dark segmented control that applies immediately.
+```
+
+The token tables and component rules are in [docs/BRAND.md](docs/BRAND.md); the Xvfb capture recipe and new timings are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md); decisions D-65 to D-67 are in [docs/DECISIONS.md](docs/DECISIONS.md).
 
 ### Sewing order and auto-fit from the CLI and editor (v1.1.0)
 
@@ -436,23 +478,18 @@ The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-0
 
 ## Measured on this machine
 
-These are local numbers from small runs, not a benchmark or a cross-machine claim. v1.1.0 numbers were measured on **2026-12-20** on a **Freebuff cloud VM, host `67qoucsytw`** (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an Intel Xeon E-2386G with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (LLVM 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding. This VM differs from the v1.0.0 machine (`w9cpnext4o`), so these are standalone numbers and no speedup is claimed; v1.0.0 numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+These are local numbers from small runs, not a benchmark or a cross-machine claim. v1.2.0 numbers were measured on **2026-12-20** on the same **Freebuff cloud VM, host `67qoucsytw`** as v1.1.0 (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an Intel Xeon E-2386G with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (llvmpipe 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding. v1.1.0 was measured on the same VM before the UI port, so the small differences are recorded as standalone numbers with no speedup claim; earlier numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
-| Measurement (v1.1.0, release profile) | Result |
+| Measurement (v1.2.0, release profile) | Result |
 | --- | --- |
-| `muslin validate` (T-shirt pattern) | 1.2 ms median (runs 1.3, 1.2, 1.1 ms) |
-| `muslin set-sewing-stage` (write copy) | 1.7 ms median (runs 1.6, 2.3, 1.7 ms) |
-| `muslin auto-fit` (12 steps, 80 mm, 1 retry, pattern + result + report) | 7.9 ms median (runs 7.8, 7.9, 7.9 ms) |
-| `muslin simulate` core-loop settings with `--sewing-ramp-steps 18` (20 steps, 60 mm, 6 iterations, measurements, pose blend, per-piece fabric, 10 Pa implicit, PBD, OBJ/FBX/GLB/report/SVG) | 17.6 ms median (runs 17.2, 17.6, 18.6 ms) |
-| `muslin export` retopo OBJ + decimate 150 + mesh report | 28.6 ms median (runs 28.7, 28.4, 28.6 ms) |
-| `muslin render-3d` 640 x 800, three-quarter, studio, clean, denim | 63.6 ms median (runs 67.8, 63.6, 62.2 ms) |
-| `muslin-editor --screenshot` 1600 x 1000, 2D validation state | 1493.9 ms median (runs 1493.9, 1417.6, 1570.3 ms; includes the default headless simulation before the UI) |
-| `muslin-editor --screenshot` 1600 x 1000, studio auto-fit demo (`--ui-demo auto-fit --steps 30`) | 689.2 ms median (runs 680.3, 691.2, 689.2 ms) |
-| `scripts/core-loop.sh` (full loop, 8 editor screenshots, 2 renders) | 9890.0 ms median (runs 9996.0, 9890.0, 9817.3 ms) |
-| Showcase images (v1.1.0) | `v11-sewing-order.png` 385,103; `v11-auto-fit.png` 626,285 bytes (release binaries, llvmpipe) |
-| Existing v1.0.0 and older behaviour | still passes; v1.0.0 numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
+| `muslin-editor --screenshot` 1600 x 1000, studio, `--theme light` (default headless simulation included) | 1470 ms median (runs 1450, 1478, 1470 ms) |
+| `muslin-editor --screenshot` 1600 x 1000, studio, `--theme dark` (default headless simulation included) | 1512 ms median (runs 1512, 1495, 1532 ms) |
+| `scripts/core-loop.sh` (full loop, 8 editor screenshots, 2 renders) | 9653 ms median (runs 9755, 9653, 9600 ms) |
+| Xvfb window capture, 1440 x 900 | Both modes captured from the live window; no frame-rate claim is made |
+| Showcase images (v1.2.0) | `v12-primer-light.png` 350,011; `v12-primer-dark.png` 351,273; `v12-primer-2d-light.png` 390,781; `v12-primer-settings-dark.png` 542,319; `v12-primer-library.png` 528,215; `v12-primer-export-light.png` 494,127 bytes |
+| Existing v1.1.0, v1.0.0, and older behaviour | still passes; v1.1.0 numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 
-No FPS value is derived from these numbers. Windowed frame rate, live pointer interaction, and hardware GPU rendering were not measured because the VM has no display server or GPU. See [docs/DECISIONS.md](docs/DECISIONS.md) for D-62 to D-64 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for commands, all runs, showcase sizes, and caveats.
+No FPS value is derived from these numbers. Windowed frame rate and hardware GPU rendering were not measured; windowed captures under Xvfb prove the window renders in both modes but are not a timing benchmark. See [docs/DECISIONS.md](docs/DECISIONS.md) for D-65 to D-67 and [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for commands, all runs, the Xvfb recipe, showcase sizes, and caveats.
 
 ## How it fits together
 
@@ -464,7 +501,7 @@ crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 27 tools, protocol 
 crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, pattern edits (including set-sewing-stage), batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
-assets/showcase/     real app screenshots and wgpu studio renders, including v0.6 material previews, clean render, overlays, turntable frames, Studio panel, and v0.5 editor depth images
+assets/showcase/     real app screenshots and wgpu studio renders, including v1.2.0 Primer light/dark window captures and UI states, v0.6 material previews, clean render, overlays, turntable frames, Studio panel, and v0.5 editor depth images
 scripts/             release packaging helpers
 ```
 
@@ -527,13 +564,14 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v0.7.0**: retopology, UVs, and export — seam-aware UV unwrap with distortion stats and padded atlas, seam/boundary-preserving QEM decimation and uniform remesh with quality reports, ASCII FBX 7.4 export/import, OBJ and mesh JSON import, per-fabric PBR materials with `KHR_materials_sheen` in glTF/GLB, Blender 4.2.9 third-party load check, CLI/batch/MCP parity, real showcase images.
 - **Done, v1.0.0**: core loop — task matrix and gap list (29 yes, 3 partial, 1 no), validation with piece/segment highlighting, dirty-state prompt, mm rulers and snapping, pattern library with save-as, layer controls, fit readout, CLI/batch/MCP parity for the full edit loop (MCP 25 tools), core-loop test and script, real showcase images.
 - **Done, v1.1.0**: sewing order — sewing relation stages (0..=999) with staged activation in PBD/XPBD, editor Stage field/rows/controls, CLI/batch/MCP parity; auto-fit any pattern — `auto_fit_pattern` reuses the critique/retry loop, editor Auto-fit button with worker and undo, CLI `auto-fit`, MCP `auto_fit_pattern`; matrix 31 yes, 2 partial, 0 no (gap list: darts, retopology); MCP 27 tools; measured v1.1.0 run; real showcase images.
+- **Done, v1.2.0**: GitHub Primer UI — real `@primer/primitives` 11.10.1 light/dark tokens, type scale, 4 px spacing, radii, and control sizes ported to `primer.rs`; every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal restyled; 38 real `@primer/octicons` 19.44.0 SVG icons; System/Light/Dark theme setting saved to `~/.muslin/ui-theme` plus CLI `--theme`; real Xvfb + llvmpipe window captures in both modes; brand/UI docs rewritten; matrix unchanged at 31 yes, 2 partial, 0 no.
 - **Next, beyond 60%**: advanced garment construction and block libraries, trim/hardware, rigging and animation export, collaboration and plugin surfaces, industry interchange, measured performance work. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57; v1.0.0 decisions are D-58 to D-61; v1.1.0 decisions are D-62 to D-64.
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57; v1.0.0 decisions are D-58 to D-61; v1.1.0 decisions are D-62 to D-64; v1.2.0 decisions are D-65 to D-67.
 
 ## Decisions, brand, and status
 
-Cudic was offline during v0.1.0 through v0.7.0, so product and engineering choices were made locally and recorded in [docs/DECISIONS.md](docs/DECISIONS.md). The Meridian v1.1 design system and Lucide-only icon rule are reconciled in [docs/BRAND.md](docs/BRAND.md).
+Choices made without Cudic are recorded in [docs/DECISIONS.md](docs/DECISIONS.md). Since v1.2.0 the interface follows GitHub Primer (light and dark) with real `@primer/primitives` tokens and `@primer/octicons` icons, as documented in [docs/BRAND.md](docs/BRAND.md). The earlier Meridian v1.1 guide was replaced by the Primer port (D-65).
 
 - Changes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
 - Core-loop task matrix and gap list: [docs/MATRIX.md](docs/MATRIX.md)

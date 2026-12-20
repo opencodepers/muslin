@@ -2,8 +2,8 @@
 
 mod app;
 mod icons;
+mod primer;
 mod screenshot;
-mod theme;
 
 use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;
@@ -11,6 +11,7 @@ use muslin_core::{
     AvatarMeasurements, BodyPose, BodySize, FabricKind, PoseBlend, PressureMode, SolverKind,
 };
 use muslin_render::{BackgroundStyle, Camera, CameraPreset, FloorStyle, LightingPreset};
+use primer::ThemeMode;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,6 +24,7 @@ struct Args {
     frame: FrameSelect,
     camera: Option<Camera>,
     headless: HeadlessSettings,
+    theme: Option<ThemeMode>,
 }
 
 fn parse_view_mode(value: &str) -> ViewMode {
@@ -51,6 +53,7 @@ fn parse_args() -> Result<Args, String> {
         frame: FrameSelect::Last,
         camera: None,
         headless: HeadlessSettings::default(),
+        theme: None,
     };
     let mut no_self_collision = false;
     let mut yaw: Option<f32> = None;
@@ -258,6 +261,12 @@ fn parse_args() -> Result<Args, String> {
             "--ui-demo" => {
                 args.headless.ui_demo = Some(next("--ui-demo")?);
             }
+            "--theme" => {
+                let value = next("--theme")?;
+                args.theme = Some(ThemeMode::parse(&value).ok_or_else(|| {
+                    format!("--theme must be system, light or dark, got '{value}'")
+                })?);
+            }
             "--camera-preset" => {
                 let value = next("--camera-preset")?;
                 args.headless.camera_preset = Some(
@@ -353,7 +362,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit] [--lighting studio|dusk|neutral] [--background studio|neutral|clean] [--floor-style grid|plain|none]\n      [--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none] [--selected-piece N] [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit] [--lighting studio|dusk|neutral] [--background studio|neutral|clean] [--floor-style grid|plain|none]\n      [--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none] [--selected-piece N] [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics]\n      [--theme system|light|dark]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed).\n      Set MUSLIN_LIBRARY to override the pattern library folder (default ~/.muslin/patterns)."
                 );
                 std::process::exit(0);
@@ -415,6 +424,7 @@ fn main() -> ExitCode {
             args.camera,
             args.pattern,
             &args.headless,
+            args.theme.unwrap_or_else(primer::load_theme_preference),
         ) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
@@ -432,12 +442,14 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let initial = args.pattern;
+    let theme_mode = args.theme.unwrap_or_else(primer::load_theme_preference);
     let result = eframe::run_native(
         "Muslin",
         options,
         Box::new(move |cc| {
-            theme::setup(&cc.egui_ctx);
-            let app = MuslinApp::new(initial.clone(), true);
+            primer::setup(&cc.egui_ctx, theme_mode);
+            let mut app = MuslinApp::new(initial.clone(), true);
+            app.set_theme_mode(theme_mode);
             Ok(Box::new(app))
         }),
     );

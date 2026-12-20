@@ -1,6 +1,6 @@
-# Muslin v1.1.0 specification
+# Muslin v1.2.0 specification
 
-Status: **implemented sewing order and auto-fit release**, 2026-12-20. Sections 1-10 describe the v0.1.0 foundation, section 11 describes the v0.2.0 additions, section 12 describes the v0.3.0 additions, section 13 describes the v0.4.0 additions, section 14 describes the v0.5.0 additions, section 15 describes the v0.6.0 additions, section 16 describes the v0.7.0 additions, section 17 describes the v1.0.0 additions, and section 18 describes the v1.1.0 additions. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
+Status: **implemented GitHub Primer UI release**, 2026-12-20. Sections 1-10 describe the v0.1.0 foundation, section 11 describes the v0.2.0 additions, section 12 describes the v0.3.0 additions, section 13 describes the v0.4.0 additions, section 14 describes the v0.5.0 additions, section 15 describes the v0.6.0 additions, section 16 describes the v0.7.0 additions, section 17 describes the v1.0.0 additions, section 18 describes the v1.1.0 additions, and section 19 describes the v1.2.0 UI additions. Where the code and this document disagree, the code is wrong for the release and the docs must be fixed.
 
 ## 1. Scope
 
@@ -283,7 +283,7 @@ The CLI and MCP server are defined in [CLI.md](CLI.md) and [MCP.md](MCP.md). Bot
 - The app opens with the built-in T-shirt template and starts the simulation in a worker thread on startup. Simulation runs in `std::thread` with an `mpsc` channel and a cancel flag; frames are captured through `simulate_with_frames` for timeline playback.
 - 2D view: pan/zoom, grid, piece and vertex selection, point dragging, add/remove point, segment line/cubic conversion, seam toggle, internal guide/dart/grainline drawing, rectangle piece creation, sewing relation creation, undo/redo.
 - 3D view: orbit camera, avatar toggle, floor toggle, shaded cloth, timeline play/pause/frame-step/scrub.
-- UI tokens follow Meridian v1.1 (see [BRAND.md](BRAND.md)); icons are Lucide SVGs parsed and stroked in code; Inter and JetBrains Mono are bundled under the SIL OFL.
+- UI tokens followed Meridian v1.1 in v0.2.0-v1.1.0; since v1.2.0 they follow GitHub Primer light/dark (section 19, [BRAND.md](BRAND.md)); icons are now Octicon SVGs parsed and rasterised in code; Inter and JetBrains Mono are bundled under the SIL OFL as font stand-ins.
 
 ### 11.2 3D viewport renderer (`muslin-render`)
 
@@ -563,7 +563,7 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 
 - `LightingPreset::{Studio, Dusk, Neutral}` (analytic key/fill/rim plus ambient, no HDRI/IBL), `BackgroundStyle::{Studio, Neutral, Clean}`, and `FloorStyle::{Grid, Plain, None}`. A clean render uses `clean` background, `plain` or `none` floor, and no overlays.
 - Turntable rendering takes `N` frames (1..=240) around the garment at a fixed elevation and writes `PREFIX_000.png` ... deterministically. CLI `--turntable N --turntable-dir DIR --turntable-prefix PREFIX`; editor and MCP equivalents; batch `turntable=...`, `turntable_dir=...`, `turntable_prefix=...`. Output is a PNG frame sequence, not a video encoder.
-- App Studio inspector section exposes camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable frame count/render controls. The 3D toolbar has six Lucide icons (reset, fit, ortho, wireframe, avatar, floor); no glyphs or emoji.
+- App Studio inspector section exposes camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable frame count/render controls. The 3D toolbar has six Octicon icons (reset, fit, ortho, wireframe, avatar, floor); no glyphs or emoji.
 
 ### 15.5 CLI, MCP, and editor parity
 
@@ -708,3 +708,26 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - CLI test `v11_sewing_order_and_auto_fit_work` covers `add-sewing --stage`, `set-sewing-stage`, staged `simulate` summary fields, `auto-fit` outputs, and the batch equivalents. MCP test `v11_sewing_stage_and_auto_fit_tools_work` covers `add_sewing` stage, `set_sewing_stage`, `auto_fit_pattern`, `run_simulation` `sewing_ramp_steps`, and state after auto-fit.
 - [MATRIX.md](MATRIX.md) is now 31 yes, 2 partial, 0 no (33 rows); the gap list has darts and retopology only. Sewing order and fit moved to `yes`.
 - Limitations: stages activate at computed step fractions, not exact per-relation frames, and sewn stages are never released; auto-fit resizes uniformly around X = 0 and the Y origin, and does not move individual points, transfer darts, or show fit pressure maps; windowed interaction (Stage −/+ buttons, Auto-fit button) is still unverified in the cloud VM.
+
+## 19. v1.2.0 GitHub Primer UI additions
+
+### 19.1 Primer tokens and theme (`muslin-app::primer`)
+
+- `crates/muslin-app/src/primer.rs` ports GitHub Primer into the native egui editor. Token values come from `@primer/primitives` 11.10.1: `fgColor-*`, `bgColor-*`, `borderColor-*`, `control-bgColor-*`, `control-checked-bgColor-*`, `button-primary-*`, `button-danger-*`, `focus-outlineColor`, `selection-bgColor`, `overlay-backdrop-bgColor`, and `shadow-resting-*` for both light and dark palettes (`LIGHT`, `DARK`).
+- Type scale constants follow Primer `text-*` at a 16 px root: `TEXT_CAPTION` / `TEXT_BODY_SMALL` 12, `TEXT_BODY_MEDIUM` 14, `TEXT_BODY_LARGE` / `TEXT_TITLE_SMALL` 16, `TEXT_TITLE_MEDIUM` / `TEXT_SUBTITLE` 20, `TEXT_TITLE_LARGE` 32, `TEXT_DISPLAY` 40, `TEXT_CODE_BLOCK` 13. `FONT_STACK_SANS` and `FONT_STACK_MONO` keep Primer's stack strings verbatim; bundled Inter and JetBrains Mono (SIL OFL) stand in at runtime because egui cannot query OS font stacks.
+- Spacing constants `SPACE_XXS` 2, `SPACE_XS` 4, `SPACE_SM` 8, `SPACE_MD` 12, `SPACE_LG` 16, `SPACE_XL` 24 follow Primer's 4 px scale. Radii: `RADIUS_SMALL` 3, `RADIUS_DEFAULT` 6, `RADIUS_LARGE` 12, `RADIUS_FULL` pill. Control sizes: `CONTROL_SMALL` 28, `CONTROL_MEDIUM` 32, `CONTROL_LARGE` 40; `BORDER_DEFAULT` 1 px.
+- Semantic accessors (`bg()`, `surface()`, `surface_2()`, `surface_3()`, `line()`, `line_strong()`, `text()`, `muted()`, `faint()`, `brand()`, `on_brand()`, `success()`, `warning()`, `danger()`, `info()`) read the active palette through a runtime `AtomicBool`; `primer::apply` resolves the mode and OS theme, rebuilds egui `Visuals` (window, panel, widget, selection, text cursor, widgets, popup shadow), and `primer::setup` installs fonts and applies once.
+- `ThemeMode::{System, Light, Dark}`. `System` follows `ctx.system_theme()` and falls back to light when the OS reports nothing. A user pick persists to `~/.muslin/ui-theme` (`System`, `light`, or `dark`); parsing ignores case and whitespace and falls back to `System` on missing or unknown values. CLI `--theme system|light|dark` overrides the mode for one window or screenshot run without saving.
+- Primer widgets: `icon_button` (32 x 32, 16 px octicon, 6 px radius, tooltip), `action_button`, `danger_button`, primary button paint with hover/active/border roles, `checkbox` (16 px box, 3 px radius, octicon check), `slider` (Primer track, accent fill, round ringed thumb), `segmented` (used for Theme), `pill`, `section_label`, and `draw_mark`. Settings adds a Theme section with the segmented `System`/`Light`/`Dark` control; `--ui-demo settings` and `--ui-demo physics` capture the settings and lower-inspector states.
+- Every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal uses Primer tokens and components. Layout: top bar 48 px, tool rail 48 px, inspector 320 px, timeline 48 px, status bar 32 px. Modals are opaque Primer cards with a dimmed backdrop, 12 px radius, 1 px border, header close octicon, and no fade-in animation. Seam hint chip widths are measured with the real layout and clamped inside the canvas.
+
+### 19.2 Octicons (`muslin-app::icons`)
+
+- `crates/muslin-app/assets/octicons/` holds 38 unmodified `@primer/octicons` 19.44.0 SVG files (MIT). `icons.rs` parses their real SVG path data (M/m, L/l, H/h, V/v, C/c, S/s, Q/q, T/t, A/a, Z/z; even-odd scanline fill), rasterises once per `(context, icon)` to a 64 x 64 alpha texture with 4 x 4 supersampling, caches it in a thread-local map, and tints it with the active theme foreground through `painter.image`. Old UI aliases map to real octicon names (for example `save` → `file-check-16`, `magnet` → `table-16`, `spline` → `graph-16`, `layers` → `stack-16`, `rotate-3d` → `sync-16`, `library` → `book-16`). Layer −/+ controls are octicon icon buttons; no typed glyph or emoji is used for a UI icon.
+
+### 19.3 Tests, screenshots, and limitations (v1.2.0)
+
+- Unit tests in `primer.rs`: theme mode resolution for System/Light/Dark under OS dark, OS light, and unknown OS preference; saved-preference parsing; body-text contrast at least 4.5:1 for `text()` on `bg()` and `surface()`, `muted()` on `bg()` and `surface()`, and `on_brand()` on all emphasis fills in both palettes.
+- Real windowed captures: `muslin-editor --theme light` and `--theme dark` were run under Xvfb on llvmpipe and captured from the root window (`assets/showcase/v12-primer-light.png`, `v12-primer-dark.png`, 1440 x 900). Headless screenshots cover 2D light, settings dark, library light, and export light.
+- v1.2.0 changes the UI only: pattern schema `1`, result schema `1`, solver, CLI commands (except editor `--theme`), batch, and MCP tools (27) are unchanged; the matrix stays 31 yes, 2 partial, 0 no.
+- Limitations: live pointer/keyboard/modal interaction and clicking the Settings control were not manually tested in this VM; window rendering was captured under Xvfb. Inter and JetBrains Mono stand in for Primer's font stack. The 3D viewport scene, SVG software preview, and `render-3d` output keep their existing look. Windowed frame rate and hardware GPU performance remain unmeasured.
