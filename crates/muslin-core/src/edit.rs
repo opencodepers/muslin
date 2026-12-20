@@ -442,6 +442,23 @@ pub fn upsert_piece(pattern: &mut Pattern, piece: PatternPiece) -> Result<()> {
     })
 }
 
+/// Set the sewing stage of a relation. Stage 0 is sewn first; higher stages are sewn later
+/// during a staged simulation.
+pub fn set_sewing_stage(pattern: &mut Pattern, sewing_id: &str, stage: u32) -> Result<()> {
+    if stage > 999 {
+        return Err(edit_error("sewing stage must be at most 999"));
+    }
+    apply_edit(pattern, |candidate| {
+        let relation = candidate
+            .sewing
+            .iter_mut()
+            .find(|relation| relation.id == sewing_id)
+            .ok_or_else(|| edit_error(format!("sewing relation '{sewing_id}' not found")))?;
+        relation.stage = stage;
+        Ok(())
+    })
+}
+
 /// Remove a sewing relation by identifier. Fails when the id is unknown.
 pub fn remove_sewing(pattern: &mut Pattern, sewing_id: &str) -> Result<()> {
     apply_edit(pattern, |candidate| {
@@ -757,6 +774,20 @@ mod tests {
         assert_eq!(pattern.pleats.len(), 1);
         remove_pleat(&mut pattern, "pleat-1").unwrap();
         assert!(pattern.pleats.is_empty());
+        pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn set_sewing_stage_validates_and_updates() {
+        let mut pattern = create_pattern(TemplateKind::Drape, None);
+        set_sewing_stage(&mut pattern, "centre-seam", 2).unwrap();
+        assert_eq!(pattern.sewing[0].stage, 2);
+        assert_eq!(pattern.summary().unwrap().sewing_stage_count, 1);
+        let err = set_sewing_stage(&mut pattern, "missing", 1).unwrap_err();
+        assert!(err.to_string().contains("not found"), "{err}");
+        let err = set_sewing_stage(&mut pattern, "centre-seam", 1000).unwrap_err();
+        assert!(err.to_string().contains("at most 999"), "{err}");
+        assert_eq!(pattern.sewing[0].stage, 2);
         pattern.validate().unwrap();
     }
 }

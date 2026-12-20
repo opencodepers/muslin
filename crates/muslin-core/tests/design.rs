@@ -208,6 +208,7 @@ fn prompt_drafts_validate_for_every_garment_and_repair_bad_specs() {
             seam: "seam".to_owned(),
         },
         reverse_b: false,
+        stage: 0,
     });
     assert!(pattern.validate().is_err());
     let repairs = repair_and_validate(&mut pattern).unwrap();

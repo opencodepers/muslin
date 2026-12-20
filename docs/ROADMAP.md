@@ -155,6 +155,21 @@ Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings
 
 Closed in v1.0.0: piece deletion and validation errors highlighted in the UI with the offending piece/segment, dirty-state prompt, millimetre rulers and snapping on the pattern canvas, CLI `remove-sewing`/`remove-seam`/`remove-internal-line`/`remove-piece` and batch avatar/render3d parity, pattern library with save-as from the app, layer controls in the app, fit readout, FBX in the app export modal, and cubic handle dragging.
 
+## v1.1.0 - Sewing order and auto-fit (shipped 2026-12-20)
+
+Closed the two highest-value open rows in the [MATRIX.md](MATRIX.md) gap list. Matrix result: 31 yes, 2 partial, 0 no (33 rows); darts and retopology remain partial.
+
+- [x] Sewing order: `SewingRelation.stage` (0..=999, default 0), validation, `set_sewing_stage`, per-stitch stage in the mesh, and staged activation in the PBD/XPBD loops (`1 + ceil(ramp * k / (max_stage + 1))`, `--sewing-ramp-steps`); all-zero stages keep v1.0.0 behaviour bit-identical.
+- [x] Automatic fit resize for any pattern: `auto_fit_pattern` reuses the critique/retry loop (baseline plus up to 4 candidates, default 2), resizes width ease about X = 0 and length about Y = 0, transforms pins/tacks/internal lines/pleats, forces the avatar on, and keeps the best fit score.
+- [x] Editor: stage field in the Add sewing modal, `stage N` on sewing rows, Stage −/+ controls for the selected relation, **Auto-fit pattern** button with worker and undo, fit readout update, and `--ui-demo auto-fit`.
+- [x] CLI/batch: `set-sewing-stage`, `auto-fit`, `add-sewing --stage`, `simulate --sewing-ramp-steps`; batch `set_sewing_stage`, `add_sewing stage=`, `simulate sewing_ramp_steps=`.
+- [x] MCP: `set_sewing_stage`, `auto_fit_pattern`, `add_sewing` `stage`, `run_simulation` `sewing_ramp_steps` (27 tools total).
+- [x] Tests: core tests for staged sewing, stage editing, and the auto-fit loop; CLI `v11_sewing_order_and_auto_fit_work`; MCP `v11_sewing_stage_and_auto_fit_tools_work`; full suite, fmt, and clippy clean; CI 3 OS green.
+- [x] Docs and showcase: MATRIX (31 yes, 2 partial, 0 no), SPEC section 18, CLI, MCP, CORE_LOOP, PERFORMANCE (v1.1.0 measured run on named machine), DECISIONS D-62 to D-64, README, CHANGELOG, release notes; `assets/showcase/v11-sewing-order.png` and `v11-auto-fit.png`.
+- [x] Release v1.1.0: tag, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes/hashes, downloaded and verified with `sha256sum -c`; unpacked Linux binaries ran `scripts/core-loop.sh`.
+
+Decisions D-62 to D-64 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.1.0.md](releases/v1.1.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [ ] Advanced garment construction and block libraries.

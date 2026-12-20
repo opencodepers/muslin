@@ -657,17 +657,112 @@ fn run() -> Result<()> {
                     seam: args.seam_b.clone(),
                 },
                 reverse_b: args.reverse_b,
+                stage: args.stage,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_sewing(pattern, relation.clone()).map(|_| ())
             })?;
             writeln!(
                 stdout,
-                "Added sewing '{}': {}.{} -> {}.{}",
-                args.id, args.piece_a, args.seam_a, args.piece_b, args.seam_b
+                "Added sewing '{}': {}.{} -> {}.{} (stage {})",
+                args.id, args.piece_a, args.seam_a, args.piece_b, args.seam_b, args.stage
             )?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetSewingStage(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_sewing_stage(pattern, &args.id, args.stage)
+            })?;
+            writeln!(stdout, "Set sewing '{}' to stage {}", args.id, args.stage)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::AutoFit(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            let mut options = muslin_core::AutoFitOptions {
+                max_iterations: args.max_iterations,
+                ..muslin_core::AutoFitOptions::default()
+            };
+            if let Some(value) = args.steps {
+                options.sim.steps = value;
+            }
+            if let Some(value) = args.spacing {
+                options.sim.spacing_mm = value;
+            }
+            if let Some(value) = args.substeps {
+                options.sim.substeps = value;
+            }
+            if let Some(value) = args.iterations {
+                options.sim.iterations = value;
+            }
+            if let Some(fabric) = args.fabric {
+                options.sim.apply_fabric(fabric.into());
+            }
+            options.sim.body_size = args.body_size.into();
+            options.sim.body_pose = args.body_pose.into();
+            let outcome = muslin_core::auto_fit_pattern(&pattern, &options)?;
+            let destination = args.output.as_deref().unwrap_or(&args.input);
+            outcome.pattern.save(destination)?;
+            if let Some(path) = &args.result {
+                outcome.result.save(path)?;
+            }
+            if let Some(path) = &args.report {
+                ops::write_pretty_json(path, &outcome.fit_report)?;
+            }
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&outcome.fit_report)?
+                )?;
+            } else {
+                for iteration in &outcome.fit_report.iterations {
+                    let marker = if iteration.selected_as_best {
+                        " *selected"
+                    } else {
+                        ""
+                    };
+                    writeln!(
+                        stdout,
+                        "Iteration {} ({}): ease {:.0} mm, length x{:.2} -> fit score {:.1}/100, strain {:.2}%, penetration {}, collisions {}, coverage {:.0}%{}",
+                        iteration.iteration,
+                        iteration.label,
+                        iteration.ease_mm,
+                        iteration.length_scale,
+                        iteration.metrics.fit_score,
+                        iteration.metrics.strain_mean * 100.0,
+                        iteration.metrics.body_penetration_count,
+                        iteration.metrics.cloth_collision_pair_count,
+                        iteration.metrics.silhouette_coverage * 100.0,
+                        marker
+                    )?;
+                    if let Some(adjustment) = &iteration.adjustment {
+                        writeln!(stdout, "  adjustment: {}", adjustment.reason)?;
+                    }
+                }
+                writeln!(
+                    stdout,
+                    "Selected iteration {}: fit score {:.1}/100 ({}), decision: {}",
+                    outcome.fit_report.best_iteration,
+                    outcome.fit_report.best_fit_score,
+                    if outcome.fit_report.best_fit_ok {
+                        "within target"
+                    } else {
+                        "best available"
+                    },
+                    outcome.fit_report.decision
+                )?;
+                writeln!(stdout, "Pattern: {}", destination.display())?;
+                if let Some(path) = &args.result {
+                    writeln!(stdout, "Result: {}", path.display())?;
+                }
+                if let Some(path) = &args.report {
+                    writeln!(stdout, "Fit report: {}", path.display())?;
+                }
             }
         }
         Command::RemovePiece(args) => {

@@ -4,7 +4,35 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.0.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.1.0.
+
+## [1.1.0] - 2026-12-20
+
+Sewing order and automatic fit resize release: sewing relations now carry stages that activate in sequence during simulation, and any pattern can be auto-fitted to the avatar through the editor, CLI, batch, and MCP. Matrix result: 31 yes, 2 partial, 0 no; the gap list now has darts and retopology only.
+
+### Added
+
+- **Sewing order (`muslin-core`):** `SewingRelation.stage: u32` (serde default 0, validated 0..=999), `PatternSummary.sewing_stage_count`, `set_sewing_stage(pattern, sewing_id, stage)` (exported at crate root), `ClothTopology.stitch_stage`, `SewingMeshReport.stage`, `SimConfig.sewing_ramp_steps: Option<usize>` (validated 1..=steps), and `SimulationSummary.sewing_max_stage` / `sewing_ramp_steps`. Stage 0 is sewn from step 1; stage k activates at step `1 + ceil(ramp * k / (max_stage + 1))` where `ramp` is `sewing_ramp_steps` or the full step count. Staged activation applies to both PBD and XPBD loops. Patterns whose stages are all 0 simulate bit-identically to v1.0.0.
+- **Automatic fit resize (`muslin-core::pipeline`):** `AutoFitOptions { max_iterations, sim }`, `AutoFitResult { pattern, result, fit_report }`, and `auto_fit_pattern(&Pattern, &AutoFitOptions)` run the critique/retry loop on any pattern (baseline plus up to 4 candidates, default 2), force the avatar on, keep the highest fit score (ties keep the earlier run), and return the best pattern, its simulation result, and the full fit report. `transform_pattern_ease` now also transforms pin points, tacks (points and line targets), internal lines, and pleats; width ease scales uniformly about X = 0 and length scales about Y = 0 (or the pattern's minimum Y near zero).
+- **CLI:** `set-sewing-stage <INPUT> --id ID --stage N [--output PATH]`; `auto-fit <INPUT> [--max-iterations 2] [--steps N] [--spacing MM] [--substeps N] [--iterations N] [--fabric NAME] [--body-size s|m|l] [--body-pose a-pose|t-pose|arms-down|sitting] [--output PATH] [--result PATH] [--report PATH] [--json]`; `add-sewing --stage N [--output PATH]`; `simulate --sewing-ramp-steps N`. Batch adds `set_sewing_stage id=ID stage=N`, `add_sewing ... stage=N`, and `simulate ... sewing_ramp_steps=N`.
+- **MCP:** new tools `set_sewing_stage` and `auto_fit_pattern` (27 tools total); `add_sewing` gains `stage?`; `run_simulation` gains `sewing_ramp_steps?`; `run_simulation` summary includes `sewing_max_stage` and `sewing_ramp_steps`. `auto_fit_pattern` commits the best pattern as active and stores its result with `stale: false`.
+- **Editor:** sewing stages (Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ controls for the selected relation, stage passed through the edit/undo path); **Auto-fit pattern** button in the inspector with a worker that runs baseline plus up to 2 candidates, applies the best pattern, updates the result and fit readout, and reports the kept iteration and score; new `--ui-demo auto-fit` headless state that runs the real worker path (`max_iterations = 1`, steps capped at 80).
+- **Tests:** `muslin-core::sim::tests::staged_sewing_delays_later_stages`, `muslin-core::edit::tests::set_sewing_stage_validates_and_updates`, `muslin-core::pipeline::tests::auto_fit_loop_reports_iterations_and_keeps_best`; CLI `v11_sewing_order_and_auto_fit_work`; MCP `v11_sewing_stage_and_auto_fit_tools_work`. Full workspace suite passes; fmt and clippy clean.
+- **Docs:** updated [MATRIX.md](MATRIX.md) (31 yes, 2 partial, 0 no; gap list narrowed to darts and retopology), [ROADMAP.md](ROADMAP.md), [SPEC.md](SPEC.md) section 18, [CLI.md](CLI.md), [MCP.md](MCP.md), [CORE_LOOP.md](CORE_LOOP.md), [PERFORMANCE.md](PERFORMANCE.md), [DECISIONS.md](DECISIONS.md) D-62 to D-64, README, and [releases/v1.1.0.md](releases/v1.1.0.md).
+- **Showcase:** `assets/showcase/v11-sewing-order.png` and `assets/showcase/v11-auto-fit.png`, generated with the release binaries on llvmpipe.
+- **Core loop script:** `scripts/core-loop.sh` now sets sewing stages, simulates with `--sewing-ramp-steps`, runs `auto-fit`, and captures editor sewing-order and auto-fit states (9 steps, 8 screenshots).
+
+### Changed
+
+- Workspace and crate versions are `1.1.0`; `Cargo.lock` updated. Pattern schema remains `1`; result schema remains `1`; v0.1-v1.0 patterns and results still load (sewing relations without `stage` default to stage 0).
+- Fit moved from `partial` to `yes` and sewing order from `no` to `yes` in [MATRIX.md](MATRIX.md) (29 yes, 3 partial, 1 no -> 31 yes, 2 partial, 0 no).
+- `transform_pattern_ease` now moves pins, tacks, internal lines, and pleats with the pattern.
+
+### Known limitations
+
+- Sewing stages activate at computed step fractions; there is no exact per-relation frame control and a sewn stage is never released. Auto-fit uses uniform width ease about X = 0 and length scaling about the Y origin; it does not move single points, transfer darts, or show fit pressure maps.
+- Windowed interaction (Stage −/+ buttons, Auto-fit button, live dragging) remains unverified in the cloud VM; verification used headless screenshots and Rust tests.
+- Darts are straight internal lines (partial); retopology is quad pairing plus decimation/remesh, not a true quad remesher (partial). See [MATRIX.md](MATRIX.md) for the full gap list and caveats.
 
 ## [1.0.0] - 2026-12-18
 

@@ -134,6 +134,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                     // The front's right edge runs bottom-to-top; the back's left edge runs
                     // top-to-bottom. Reverse the back seam so the endpoints match.
                     reverse_b: true,
+                    stage: 0,
                 }],
                 pins: vec![
                     PinGroup {
@@ -215,6 +216,7 @@ fn tee_sewing(
             seam: seam_b.to_owned(),
         },
         reverse_b,
+        stage: 0,
     }
 }
 

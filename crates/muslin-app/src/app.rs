@@ -15,14 +15,15 @@ use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
 use muslin_core::retopo::write_retopo_obj;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, default_library_dir,
-    list_library, load_from_library, remove_from_library, remove_internal_line, remove_piece,
-    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, rename_piece,
-    save_to_library, seam_length_report, set_outline_point, set_piece_layer, set_pleat,
-    set_segment_kind, set_tack, simulate_with_frames, sketch_to_draft, validation_issues,
-    AvatarMeasurements, AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft, FabricKind,
-    InternalLineKind, LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PointField,
-    PoseBlend, PressureMode, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig,
+    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, auto_fit_pattern,
+    default_library_dir, list_library, load_from_library, remove_from_library,
+    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, rename_piece, save_to_library, seam_length_report, set_outline_point,
+    set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage, set_tack, simulate_with_frames,
+    sketch_to_draft, validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements,
+    AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind,
+    LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PointField, PoseBlend,
+    PressureMode, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig,
     SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
     ValidationIssue, Vec2 as PVec2, Vec3,
 };
@@ -238,6 +239,10 @@ enum SimMessage {
         generation: u64,
         result: Box<SimulationResult>,
     },
+    FitDone {
+        generation: u64,
+        outcome: Box<AutoFitResult>,
+    },
     Error {
         generation: u64,
         message: String,
@@ -286,6 +291,7 @@ struct SewingForm {
     piece_b: String,
     seam_b: String,
     reverse_b: bool,
+    stage: String,
 }
 
 /// Physics and avatar controls edited in the inspector and by headless screenshot flags.
@@ -981,6 +987,50 @@ impl MuslinApp {
                         .unwrap_or_else(|| "my-pattern.muslin".to_owned());
                     self.library_name = self.pattern.name.clone();
                 }
+                "auto-fit" => {
+                    // Re-size the pattern with the real auto-fit loop and show the resulting
+                    // fit readout and pattern.
+                    let fit_config = SimConfig {
+                        steps: config.steps.min(80),
+                        ..config.clone()
+                    };
+                    let outcome = auto_fit_pattern(
+                        &self.pattern,
+                        &AutoFitOptions {
+                            max_iterations: 1,
+                            sim: fit_config,
+                        },
+                    )
+                    .map_err(|err| format!("headless auto-fit failed: {err}"))?;
+                    self.pattern = outcome.pattern;
+                    self.push_history();
+                    self.dirty = true;
+                    self.refresh_validation();
+                    let result = outcome.result;
+                    self.frames.clear();
+                    self.current_frame = 0;
+                    self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
+                    self.frames.push(SimulationFrame {
+                        step: result.summary.step_count,
+                        simulated_time_s: result.summary.simulated_time_s,
+                        positions_m: result.positions_m.clone(),
+                    });
+                    self.selected_piece = Some(0);
+                    self.selected_sewing = None;
+                    self.sim_status = SimStatus::Done;
+                    self.sim_stale = false;
+                    self.status_message = format!(
+                        "Auto-fit kept iteration {}: fit score {:.1}/100 ({}).",
+                        outcome.fit_report.best_iteration,
+                        outcome.fit_report.best_fit_score,
+                        if outcome.fit_report.best_fit_ok {
+                            "within target"
+                        } else {
+                            "best available"
+                        }
+                    );
+                    self.result = Some(result);
+                }
                 "dirty" => {
                     self.dirty = true;
                     self.pending_action = Some(PendingAction::New(TemplateKind::Tshirt));
@@ -1520,6 +1570,50 @@ impl MuslinApp {
         self.sim_cancel = Some(cancel);
     }
 
+    fn start_auto_fit(&mut self) {
+        if let Some(cancel) = self.sim_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.sim_generation = self.sim_generation.wrapping_add(1);
+        let generation = self.sim_generation;
+        let pattern = self.pattern.clone();
+        let config = self.sim_config_for(&pattern);
+        let options = AutoFitOptions {
+            max_iterations: 2,
+            sim: config,
+        };
+        self.sim_stale = false;
+        self.sim_error = None;
+        self.sim_status = SimStatus::Running;
+        self.viewport_dirty = true;
+        self.status_message =
+            "Auto-fit: simulating the baseline and up to 2 easier/longer candidates.".to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = cancel.clone();
+        std::thread::spawn(move || {
+            if worker_cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            match auto_fit_pattern(&pattern, &options) {
+                Ok(outcome) => {
+                    let _ = tx.send(SimMessage::FitDone {
+                        generation,
+                        outcome: Box::new(outcome),
+                    });
+                }
+                Err(err) => {
+                    let _ = tx.send(SimMessage::Error {
+                        generation,
+                        message: err.to_string(),
+                    });
+                }
+            }
+        });
+        self.sim_rx = Some(rx);
+        self.sim_cancel = Some(cancel);
+    }
+
     fn poll_simulation(&mut self, ctx: &egui::Context) {
         let Some(rx) = &self.sim_rx else {
             return;
@@ -1586,6 +1680,45 @@ impl MuslinApp {
                     );
                     let result = *result;
                     self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
+                    self.result = Some(result);
+                    self.viewport_dirty = true;
+                    clear_rx = true;
+                }
+                SimMessage::FitDone {
+                    generation,
+                    outcome,
+                } => {
+                    if generation != self.sim_generation {
+                        continue;
+                    }
+                    let outcome = *outcome;
+                    self.pattern = outcome.pattern;
+                    self.push_history();
+                    self.dirty = true;
+                    self.validation_issue = None;
+                    self.refresh_validation();
+                    let result = outcome.result;
+                    self.frames.clear();
+                    self.frames.push(SimulationFrame {
+                        step: result.summary.step_count,
+                        simulated_time_s: result.summary.simulated_time_s,
+                        positions_m: result.positions_m.clone(),
+                    });
+                    self.current_frame = 0;
+                    self.sim_status = SimStatus::Done;
+                    self.sim_stale = false;
+                    self.sim_error = None;
+                    self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
+                    self.status_message = format!(
+                        "Auto-fit kept iteration {}: fit score {:.1}/100 ({}).",
+                        outcome.fit_report.best_iteration,
+                        outcome.fit_report.best_fit_score,
+                        if outcome.fit_report.best_fit_ok {
+                            "within target"
+                        } else {
+                            "best available"
+                        }
+                    );
                     self.result = Some(result);
                     self.viewport_dirty = true;
                     clear_rx = true;
@@ -1742,6 +1875,21 @@ impl MuslinApp {
             Err(err) => {
                 self.pattern = before;
                 self.status_message = format!("Could not remove sewing: {err}");
+            }
+        }
+    }
+
+    fn change_sewing_stage(&mut self, index: usize, stage: u32) {
+        let Some(relation) = self.pattern.sewing.get(index) else {
+            return;
+        };
+        let id = relation.id.clone();
+        let before = self.pattern.clone();
+        match set_sewing_stage(&mut self.pattern, &id, stage) {
+            Ok(()) => self.on_pattern_edited(&format!("Set sewing '{id}' to stage {stage}")),
+            Err(err) => {
+                self.pattern = before;
+                self.status_message = format!("Could not set sewing stage: {err}");
             }
         }
     }
@@ -2131,6 +2279,18 @@ impl MuslinApp {
             self.status_message = "Fill in both pieces and both seam lines.".to_owned();
             return;
         }
+        let stage = if form.stage.trim().is_empty() {
+            0
+        } else {
+            match form.stage.trim().parse::<u32>() {
+                Ok(value) if value <= 999 => value,
+                _ => {
+                    self.status_message =
+                        "Sewing stage must be a whole number from 0 to 999.".to_owned();
+                    return;
+                }
+            }
+        };
         let mut index = self.pattern.sewing.len() + 1;
         let id = loop {
             let candidate = format!("sew-{index}");
@@ -2151,6 +2311,7 @@ impl MuslinApp {
                 seam: form.seam_b.trim().to_owned(),
             },
             reverse_b: form.reverse_b,
+            stage,
         };
         let before = self.pattern.clone();
         match add_sewing(&mut self.pattern, relation) {
@@ -2830,6 +2991,12 @@ impl MuslinApp {
                             );
                         }
                         ui.checkbox(&mut self.sewing_form.reverse_b, "Reverse seam B");
+                        ui.label(RichText::new("Stage (0 = first)").size(11.5).color(FAINT));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.sewing_form.stage)
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::new(12.5, FontFamily::Monospace)),
+                        );
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "scissors", "Add sewing", true, true).clicked() {
@@ -3398,7 +3565,7 @@ impl MuslinApp {
                 let over = seam_report.get(i).is_some_and(|r| r.over_tolerance);
                 (
                     rel.name.clone(),
-                    detail,
+                    format!("stage {}  {}", rel.stage, detail),
                     self.selected_sewing == Some(i),
                     over,
                 )
@@ -3534,6 +3701,7 @@ impl MuslinApp {
                             piece_b: second.id.clone(),
                             seam_b: second.seam_lines[0].id.clone(),
                             reverse_b: false,
+                            stage: "0".to_owned(),
                         };
                     }
                     self.modal = Some(ModalKind::AddSewing);
@@ -3561,7 +3729,20 @@ impl MuslinApp {
             }
         }
         if let Some(index) = self.selected_sewing {
-            if let Some(rel) = self.pattern.sewing.get(index) {
+            if let Some(rel) = self.pattern.sewing.get(index).cloned() {
+                ui.horizontal(|ui| {
+                    if action_button(ui, "minus", "Stage -", false, rel.stage > 0).clicked() {
+                        self.change_sewing_stage(index, rel.stage.saturating_sub(1));
+                    }
+                    ui.label(
+                        RichText::new(format!("stage {}", rel.stage))
+                            .size(11.0)
+                            .color(MUTED),
+                    );
+                    if action_button(ui, "plus", "Stage +", false, rel.stage < 999).clicked() {
+                        self.change_sewing_stage(index, rel.stage + 1);
+                    }
+                });
                 let label = format!("Remove sewing '{}'", rel.name);
                 if action_button(ui, "trash-2", &label, false, true).clicked() {
                     self.remove_selected_sewing();
@@ -4491,6 +4672,10 @@ impl MuslinApp {
                     .clicked()
                 {
                     self.start_simulation();
+                }
+                ui.add_space(4.0);
+                if action_button(ui, "sparkles", "Auto-fit pattern", false, !running).clicked() {
+                    self.start_auto_fit();
                 }
                 ui.add_space(4.0);
                 if action_button(ui, "download", "Export...", false, self.result.is_some()).clicked()

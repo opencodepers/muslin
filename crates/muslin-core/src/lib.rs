@@ -47,8 +47,8 @@ pub use design::{
 pub use edit::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
     remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_tack,
-    upsert_piece, PointField, SegmentKind,
+    rename_piece, set_outline_point, set_piece_layer, set_pleat, set_segment_kind,
+    set_sewing_stage, set_tack, upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -83,8 +83,8 @@ pub use pattern::{
     TackTarget, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pipeline::{
-    run_pipeline, DesignFlowOptions, DesignFlowResult, FitAdjustment, FitIteration, FitReport,
-    FitSimConfig,
+    auto_fit_pattern, run_pipeline, AutoFitOptions, AutoFitResult, DesignFlowOptions,
+    DesignFlowResult, FitAdjustment, FitIteration, FitReport, FitSimConfig,
 };
 pub use regression::{
     load_scene, result_hash, run_regression_dir, scene_config, RegressionReport, RegressionScene,

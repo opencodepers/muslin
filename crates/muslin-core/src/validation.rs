@@ -122,6 +122,13 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                 None,
             ));
         }
+        if sewing.stage > 999 {
+            issues.push(ValidationIssue::new(
+                format!("sewing '{}' stage must be at most 999", sewing.id),
+                None,
+                None,
+            ));
+        }
         for (label, seam_ref) in [("a", &sewing.a), ("b", &sewing.b)] {
             match pattern.piece(&seam_ref.piece) {
                 None => issues.push(ValidationIssue::new(
@@ -415,6 +422,7 @@ mod tests {
                 seam: "bottom".to_owned(),
             },
             reverse_b: false,
+            stage: 0,
         });
         let issues = validation_issues(&pattern);
         assert!(issues.len() >= 3, "expected at least 3 issues: {issues:?}");

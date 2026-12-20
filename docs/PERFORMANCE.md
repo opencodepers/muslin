@@ -2,6 +2,89 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v1.1.0 measurements (2026-12-20)
+
+### Machine and build
+
+- **Date:** 2026-12-20
+- **Machine:** Freebuff cloud VM, host `67qoucsytw`
+- **CPU (as exposed):** 2 vCPUs on an Intel Xeon E-2386G CPU @ 3.50 GHz (`lscpu` model name)
+- **RAM:** 3.8 GiB total (`MemTotal` 4,004,696 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05)
+- **Build:** release profile (`cargo build --release --locked`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed
+- **Display:** none; app UI renders use the headless `--screenshot` path
+
+This VM is smaller and from a different host than the v1.0.0 machine (`w9cpnext4o`), so v1.1.0 numbers are standalone and no speedup or slowdown against v1.0.0 is claimed.
+
+### Workloads and commands
+
+```sh
+# Pattern created from the T-shirt template, front bottom segment set to cubic with c1 moved,
+# shoulder-left at sewing stage 1, sleeve-right-underarm at stage 2.
+./target/release/muslin new tshirt.muslin --template tshirt --name "Core loop tee"
+./target/release/muslin set-segment tshirt.muslin --piece front --segment bottom --kind cubic
+./target/release/muslin set-point tshirt.muslin --piece front --segment bottom --field c1 --x=-320 --y 40
+./target/release/muslin set-sewing-stage tshirt.muslin --id shoulder-left --stage 1
+./target/release/muslin set-sewing-stage tshirt.muslin --id sleeve-right-underarm --stage 2
+
+# Validation and sewing-stage edit.
+./target/release/muslin validate tshirt.muslin
+./target/release/muslin set-sewing-stage tshirt.muslin --id shoulder-left --stage 1 --output staged.muslin
+
+# Auto-fit any pattern: baseline plus one resized candidate.
+./target/release/muslin auto-fit tshirt.muslin --max-iterations 1 --steps 12 --spacing 80 \
+  --substeps 1 --iterations 6 --fabric cotton-poplin --output autofit.muslin \
+  --result autofit.sim.json --report autofit.report.json
+
+# Core-loop simulation with staged sewing, custom measurements, pose blend, per-piece fabric,
+# implicit pressure, PBD, and OBJ/FBX/GLB/report/SVG outputs.
+./target/release/muslin simulate tshirt.muslin --avatar --steps 20 --spacing 60 --substeps 1 \
+  --iterations 6 --body-size m --body-pose a-pose --height-cm 172 --chest-cm 92 --waist-cm 74 \
+  --hip-cm 98 --pose-blend a-pose:t-pose:0.2 --piece-fabric front=denim \
+  --piece-fabric back=knit-jersey --pressure 10 --pressure-mode implicit --solver pbd \
+  --fabric cotton-poplin --sewing-ramp-steps 18 --save-result perf.sim.json --obj perf.obj \
+  --fbx perf.fbx --glb perf.glb --mesh-report perf.report.json --preview perf.svg
+
+# Retopo OBJ + decimate 150 + mesh report from the saved result.
+./target/release/muslin export perf.sim.json --obj-retopo perf.retopo.obj --decimate 150 \
+  --mesh-report perf-dec.report.json
+
+# 3D studio render.
+./target/release/muslin render-3d perf.sim.json --png perf.png --width 640 --height 800 \
+  --camera-preset three-quarter --fabric denim --lighting studio --background clean
+
+# Headless editor states (1600 x 1000): validation state, and studio auto-fit demo (steps 30).
+./target/release/muslin-editor --screenshot perf-editor.png --mode 2d \
+  --pattern tshirt.muslin --ui-demo validation
+./target/release/muslin-editor --screenshot perf-editor-fit.png --mode studio \
+  --pattern tshirt.muslin --ui-demo auto-fit --steps 30
+
+# Full core-loop script (CLI, batch, auto-fit, staged sewing, 8 editor screenshots, 2 renders).
+./scripts/core-loop.sh /tmp/muslin-v11-loop
+```
+
+Each workload ran three times sequentially in the same VM session; wall time is measured around the whole process and includes startup, simulation where applicable, rendering, and PNG encoding. No CPU pinning was used. The editor runs include the default headless simulation before the UI state is applied; the auto-fit editor run also includes the auto-fit worker.
+
+### Results
+
+| Workload (v1.1.0, release profile) | Median | Runs |
+| --- | --- | --- |
+| `muslin validate` (T-shirt pattern) | 1.2 ms | 1.3, 1.2, 1.1 ms |
+| `muslin set-sewing-stage` (write copy) | 1.7 ms | 1.6, 2.3, 1.7 ms |
+| `muslin auto-fit` (12 steps, 80 mm, 1 retry, pattern + result + report) | 7.9 ms | 7.8, 7.9, 7.9 ms |
+| `muslin simulate` core-loop settings with `--sewing-ramp-steps 18` (20 steps, 60 mm, 6 iterations, custom measurements, pose blend, per-piece fabric, 10 Pa implicit, PBD, OBJ/FBX/GLB/report/SVG) | 17.6 ms | 17.2, 17.6, 18.6 ms |
+| `muslin export` retopo OBJ + decimate 150 + mesh report | 28.6 ms | 28.7, 28.4, 28.6 ms |
+| `muslin render-3d` 640 x 800, three-quarter, studio, clean, denim | 63.6 ms | 67.8, 63.6, 62.2 ms |
+| `muslin-editor --screenshot` 1600 x 1000, 2D validation state | 1493.9 ms | 1493.9, 1417.6, 1570.3 ms |
+| `muslin-editor --screenshot` 1600 x 1000, studio auto-fit demo (`--ui-demo auto-fit --steps 30`) | 689.2 ms | 680.3, 691.2, 689.2 ms |
+| `scripts/core-loop.sh` (full loop, 8 editor screenshots, 2 renders) | 9890.0 ms | 9996.0, 9890.0, 9817.3 ms |
+
+Showcase images generated with the release binaries on llvmpipe: `assets/showcase/v11-sewing-order.png` 385,103 bytes; `assets/showcase/v11-auto-fit.png` 626,285 bytes.
+
+The auto-fit workload above kept the baseline: iteration 0 scored 65.4/100 (mean strain 2.66%, 0 penetration, coverage 83%) and the 13 mm ease candidate scored 63.7/100, so the baseline was selected. The editor auto-fit demo (30 steps, max 2 retries) reported `Auto-fit kept iteration 1: fit score 74.4/100 (within target)`.
+
 ## v1.0.0 measurements (2026-12-18)
 
 ### Machine and build

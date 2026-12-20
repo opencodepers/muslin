@@ -10,18 +10,19 @@ use muslin_core::export::{
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
-    export_fbx_string, export_obj_document, import_mesh_file, mesh_document_summary,
-    propose_sewing, propose_sewing_with_tolerance, remove_internal_line, remove_piece,
-    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, rename_piece,
-    run_pipeline, run_regression_dir, set_outline_point, set_piece_layer, set_segment_kind,
-    simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
-    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj_with_options,
-    AvatarMeasurements, BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource,
-    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
-    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PointField, PoseBlend,
-    PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation,
-    SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
-    UvMethod, ValidationReport, Vec2, Vec3, VERSION,
+    auto_fit_pattern, export_fbx_string, export_obj_document, import_mesh_file,
+    mesh_document_summary, propose_sewing, propose_sewing_with_tolerance, remove_internal_line,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
+    rename_piece, run_pipeline, run_regression_dir, set_outline_point, set_piece_layer,
+    set_segment_kind, set_sewing_stage, simulate, simulate_with_frames, sketch_to_draft,
+    write_fbx_with_options, write_glb, write_gltf, write_mesh_document_json, write_obj,
+    write_obj_with_options, write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements,
+    BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource, DesignUnderstanding,
+    FabricKind, GarmentSpec, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
+    Pattern, PatternSummary, Pleat, PointField, PoseBlend, PressureMode, RemeshMode, Result,
+    RetopoOptions, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult,
+    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, UvMethod, ValidationReport, Vec2,
+    Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -71,6 +72,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "edit_piece",
     "add_sewing",
     "remove_sewing",
+    "set_sewing_stage",
     "validate_pattern",
     "pattern_library",
     "design_from_prompt",
@@ -80,6 +82,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "accept_design",
     "propose_sewing",
     "simulate_design",
+    "auto_fit_pattern",
     "run_simulation",
     "export_obj",
     "export_mesh",
@@ -387,6 +390,7 @@ impl McpServer {
                         seam: args.seam_b,
                     },
                     reverse_b: args.reverse_b.unwrap_or(false),
+                    stage: args.stage.unwrap_or(0),
                 };
                 let pattern = self
                     .pattern
@@ -417,6 +421,25 @@ impl McpServer {
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
                 self.mark_simulation_stale();
                 Ok(json!({ "removed": args.id, "pattern": summary }))
+            }
+            "set_sewing_stage" => {
+                let args: SetSewingStageArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                set_sewing_stage(pattern, &args.id, args.stage)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({
+                    "sewing_id": args.id,
+                    "stage": args.stage,
+                    "pattern": summary
+                }))
             }
             "validate_pattern" => {
                 let _: NoArgs = parse_tool_args(name, arguments)?;
@@ -721,6 +744,63 @@ impl McpServer {
                 self.simulation_stale = false;
                 Ok(response)
             }
+            "auto_fit_pattern" => {
+                let args: AutoFitArgs = parse_tool_args(name, arguments)?;
+                let pattern = self
+                    .pattern
+                    .clone()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let mut options = AutoFitOptions {
+                    max_iterations: args.max_iterations.unwrap_or(2),
+                    ..AutoFitOptions::default()
+                };
+                if let Some(value) = args.steps {
+                    options.sim.steps = value;
+                }
+                if let Some(value) = args.spacing_mm {
+                    options.sim.spacing_mm = value;
+                }
+                if let Some(value) = args.substeps {
+                    options.sim.substeps = value;
+                }
+                if let Some(value) = args.iterations {
+                    options.sim.iterations = value;
+                }
+                if let Some(value) = &args.fabric {
+                    options.sim.apply_fabric(
+                        value
+                            .parse::<FabricKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    );
+                }
+                if let Some(value) = &args.body_size {
+                    options.sim.body_size = value
+                        .parse::<BodySize>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                if let Some(value) = &args.body_pose {
+                    options.sim.body_pose = value
+                        .parse::<BodyPose>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let outcome = auto_fit_pattern(&pattern, &options)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = outcome
+                    .pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let response = json!({
+                    "pattern": summary,
+                    "fit_report": outcome.fit_report,
+                    "summary": outcome.result.summary,
+                    "sewing": outcome.result.sewing,
+                    "stale": false
+                });
+                self.pattern = Some(outcome.pattern);
+                self.last_result = Some(outcome.result);
+                self.simulation_stale = false;
+                Ok(response)
+            }
             "run_simulation" => {
                 let args: RunSimulationArgs = parse_tool_args(name, arguments)?;
                 let mut config = SimConfig::default();
@@ -817,6 +897,9 @@ impl McpServer {
                 }
                 if let Some(value) = args.solver {
                     config.solver = value;
+                }
+                if let Some(value) = args.sewing_ramp_steps {
+                    config.sewing_ramp_steps = Some(value);
                 }
                 config
                     .validate()
@@ -1618,6 +1701,36 @@ struct AddSewingArgs {
     seam_b: String,
     #[serde(default)]
     reverse_b: Option<bool>,
+    #[serde(default)]
+    stage: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSewingStageArgs {
+    id: String,
+    stage: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AutoFitArgs {
+    #[serde(default)]
+    max_iterations: Option<usize>,
+    #[serde(default)]
+    steps: Option<usize>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    substeps: Option<usize>,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    body_size: Option<String>,
+    #[serde(default)]
+    body_pose: Option<String>,
+    #[serde(default)]
+    fabric: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1746,6 +1859,8 @@ struct RunSimulationArgs {
     pressure_mode: Option<PressureMode>,
     #[serde(default)]
     solver: Option<SolverKind>,
+    #[serde(default)]
+    sewing_ramp_steps: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -2076,7 +2191,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "seam_a": { "type": "string", "description": "Seam line identifier on piece_a." },
                 "piece_b": { "type": "string", "description": "Second piece identifier." },
                 "seam_b": { "type": "string", "description": "Seam line identifier on piece_b." },
-                "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." }
+                "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." },
+                "stage": { "type": "integer", "minimum": 0, "maximum": 999, "default": 0, "description": "Sewing stage; 0 is sewn first and higher stages are sewn later." }
             }), &["id", "piece_a", "seam_a", "piece_b", "seam_b"])
         }),
         json!({
@@ -2085,6 +2201,14 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "id": { "type": "string", "description": "Sewing relation identifier to remove." }
             }), &["id"])
+        }),
+        json!({
+            "name": "set_sewing_stage",
+            "description": "Set the sewing stage of a sewing relation. Stage 0 is sewn first; when a pattern has more than one stage the solver sews later stages after earlier ones. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Sewing relation identifier." },
+                "stage": { "type": "integer", "minimum": 0, "maximum": 999, "description": "Sewing stage (0 is sewn first)." }
+            }), &["id", "stage"])
         }),
         json!({
             "name": "validate_pattern",
@@ -2180,6 +2304,20 @@ pub fn tool_definitions() -> Vec<Value> {
             }), &[])
         }),
         json!({
+            "name": "auto_fit_pattern",
+            "description": "Run the automatic fit resize loop on the active pattern: simulate it on the avatar, critique strain, body penetration, collisions, stitch gap, and silhouette coverage, widen ease and scale length for up to max_iterations candidates, keep the highest fit score (ties keep the earlier run), and store the best pattern and result as active. Unlike simulate_design it does not rebuild the pattern from a prompt or spec; it resizes the current pattern geometry.",
+            "inputSchema": object_schema(json!({
+                "max_iterations": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2, "description": "Automatic re-runs after the baseline." },
+                "steps": { "type": "integer", "minimum": 1, "description": "Time steps per run (default 110)." },
+                "spacing_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "Mesh target spacing in millimetres (default 30)." },
+                "substeps": { "type": "integer", "minimum": 1, "description": "Solver substeps per step (default 2)." },
+                "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
+                "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
+                "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Optional fabric override." }
+            }), &[])
+        }),
+        json!({
             "name": "run_simulation",
             "description": "Run the headless cloth solver on the current pattern with default settings optionally overridden: fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, and frame capture. Stores the result for export_obj, export_mesh, render_preview and render_viewport.",
             "inputSchema": object_schema(json!({
@@ -2235,6 +2373,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 },
                 "pressure_mode": { "type": "string", "enum": ["direct", "implicit"], "default": "direct", "description": "Pressure integration mode; implicit adds a CFL velocity cap for high pressure on light fabric." },
                 "solver": { "type": "string", "enum": ["pbd", "xpbd"], "default": "pbd", "description": "Constraint solver variant; xpbd is an evaluation option." },
+                "sewing_ramp_steps": { "type": "integer", "minimum": 1, "description": "Steps over which sewing stages activate one by one when the pattern has several stages (default: spread over all steps)." },
                 "frame_stride": { "type": "integer", "minimum": 0, "description": "Capture a frame every N steps (0 disables frame capture)." }
             }), &[])
         }),

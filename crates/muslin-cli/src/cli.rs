@@ -73,6 +73,8 @@ pub enum Command {
     RemoveSeam(RemoveSeamArgs),
     /// Remove a sewing relation by identifier.
     RemoveSewing(RemoveSewingArgs),
+    /// Set the sewing stage of a sewing relation (0 is sewn first).
+    SetSewingStage(SetSewingStageArgs),
     /// Remove an internal line (guide, dart, or grain line) from a piece.
     RemoveInternalLine(RemoveInternalLineArgs),
     /// Set the collision layer order of a piece. Higher layers sit outside lower layers.
@@ -95,6 +97,9 @@ pub enum Command {
     /// Run prompt or sketch -> pattern -> sew -> simulate -> critique/iterate -> retopo -> export in one flow.
     #[command(name = "design-to-mesh")]
     DesignToMesh(DesignToMeshArgs),
+    /// Resize an existing pattern with the automatic fit critique loop (ease and length).
+    #[command(name = "auto-fit")]
+    AutoFit(AutoFitArgs),
     /// Validate a pattern file and list every problem with the piece and segment that caused it.
     Validate(ValidateArgs),
     /// List, save, open, or remove reusable patterns in the user pattern library.
@@ -478,6 +483,9 @@ pub struct SimulateArgs {
     /// Constraint solver variant for evaluation.
     #[arg(long, value_enum)]
     pub solver: Option<SolverArg>,
+    /// Steps over which sewing stages activate one by one when a pattern has several stages.
+    #[arg(long)]
+    pub sewing_ramp_steps: Option<usize>,
     /// Capture a frame every N steps (0 disables frame capture; 1 captures every step).
     #[arg(long, default_value_t = 0)]
     pub frames: usize,
@@ -650,6 +658,9 @@ impl SimulateArgs {
         }
         if let Some(solver) = self.solver {
             config.solver = solver.into();
+        }
+        if let Some(ramp) = self.sewing_ramp_steps {
+            config.sewing_ramp_steps = Some(ramp);
         }
         Ok(config)
     }
@@ -1126,9 +1137,71 @@ pub struct AddSewingArgs {
     /// Reverse seam B before pairing points.
     #[arg(long)]
     pub reverse_b: bool,
+    /// Sewing stage (0 is sewn first; higher stages are sewn later).
+    #[arg(long, default_value_t = 0)]
+    pub stage: u32,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-sewing-stage`.
+#[derive(Debug, Args)]
+pub struct SetSewingStageArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Sewing relation identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Sewing stage (0 is sewn first; higher stages are sewn later).
+    #[arg(long)]
+    pub stage: u32,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin auto-fit`.
+#[derive(Debug, Args)]
+pub struct AutoFitArgs {
+    /// Pattern file to resize.
+    pub input: PathBuf,
+    /// Automatic re-runs after the baseline run (0..=4).
+    #[arg(long, default_value_t = 2)]
+    pub max_iterations: usize,
+    /// Number of time steps per run.
+    #[arg(long)]
+    pub steps: Option<usize>,
+    /// Mesh target spacing in millimetres.
+    #[arg(long)]
+    pub spacing: Option<f64>,
+    /// Solver substeps per time step.
+    #[arg(long)]
+    pub substeps: Option<usize>,
+    /// Constraint iterations per substep.
+    #[arg(long)]
+    pub iterations: Option<usize>,
+    /// Fabric preset used for every run.
+    #[arg(long, value_enum)]
+    pub fabric: Option<FabricArg>,
+    /// Avatar body size preset.
+    #[arg(long, value_enum, default_value = "m")]
+    pub body_size: BodySizeArg,
+    /// Avatar pose preset.
+    #[arg(long, value_enum, default_value = "a-pose")]
+    pub body_pose: BodyPoseArg,
+    /// Write the best pattern to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Write the best simulation result JSON.
+    #[arg(long)]
+    pub result: Option<PathBuf>,
+    /// Write the fit report JSON (every iteration, metrics, decision).
+    #[arg(long)]
+    pub report: Option<PathBuf>,
+    /// Print the fit report as JSON instead of text.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `muslin remove-piece`.

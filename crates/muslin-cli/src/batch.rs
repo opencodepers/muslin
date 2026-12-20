@@ -10,11 +10,11 @@ use muslin_core::templates::create_pattern;
 use muslin_core::{
     add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
     remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, set_outline_point, set_piece_layer, set_segment_kind, AvatarMeasurements,
-    BodyPose, BodySize, FabricKind, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
-    Pattern, Pleat, PointField, PoseBlend, PressureMode, RemeshMode, SeamRef, SegmentKind,
-    SewingRelation, SimConfig, SimulationResult, SolverKind, Tack, TackTarget, TemplateKind,
-    UvMethod, Vec2,
+    rename_piece, set_outline_point, set_piece_layer, set_segment_kind, set_sewing_stage,
+    AvatarMeasurements, BodyPose, BodySize, FabricKind, GltfOptions, InternalLineKind,
+    MeshProcessOptions, ObjOptions, Pattern, Pleat, PointField, PoseBlend, PressureMode,
+    RemeshMode, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult, SolverKind,
+    Tack, TackTarget, TemplateKind, UvMethod, Vec2,
 };
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -286,6 +286,7 @@ impl BatchState {
             }
             "add_sewing" | "add-sewing" => self.add_sewing(&positional, &options),
             "remove_sewing" | "remove-sewing" => self.remove_sewing(&positional, &options),
+            "set_sewing_stage" | "set-sewing-stage" => self.set_sewing_stage(&positional, &options),
             "set_layer" | "set-layer" => self.set_layer(&positional, &options),
             "add_tack" | "add-tack" => self.add_tack(&positional, &options),
             "remove_tack" | "remove-tack" => self.remove_tack(&positional, &options),
@@ -426,6 +427,7 @@ impl BatchState {
                 "piece_fabrics",
                 "pressure_mode",
                 "solver",
+                "sewing_ramp_steps",
                 "frames",
                 "save_result",
                 "summary",
@@ -583,6 +585,9 @@ impl BatchState {
                 "xpbd" => SolverKind::Xpbd,
                 other => bail!("invalid value '{other}' for 'solver' (expected pbd or xpbd)"),
             };
+        }
+        if let Some(value) = options.get("sewing_ramp_steps") {
+            config.sewing_ramp_steps = Some(parse_value("sewing_ramp_steps", value)?);
         }
         let frame_stride = match options.get("frames") {
             Some(value) => parse_value("frames", value)?,
@@ -1364,6 +1369,7 @@ impl BatchState {
                 "piece_b",
                 "seam_b",
                 "reverse_b",
+                "stage",
             ],
         )?;
         if !positional.is_empty() {
@@ -1385,6 +1391,10 @@ impl BatchState {
                 Some(value) => parse_bool("reverse_b", value)?,
                 None => false,
             },
+            stage: match options.get("stage") {
+                Some(value) => parse_value("stage", value)?,
+                None => 0,
+            },
         };
         self.edit_current(|pattern| add_sewing(pattern, relation.clone()).map(|_| ()))?;
         Ok(vec![format!("Added sewing '{id}'")])
@@ -1402,6 +1412,21 @@ impl BatchState {
         let id = need(options, "id")?.to_owned();
         self.edit_current(|pattern| remove_sewing(pattern, &id))?;
         Ok(vec![format!("Removed sewing '{id}'")])
+    }
+
+    fn set_sewing_stage(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["id", "stage"])?;
+        if !positional.is_empty() {
+            bail!("set_sewing_stage takes key=value options only");
+        }
+        let id = need(options, "id")?.to_owned();
+        let stage: u32 = parse_value("stage", need(options, "stage")?)?;
+        self.edit_current(|pattern| set_sewing_stage(pattern, &id, stage))?;
+        Ok(vec![format!("Set sewing '{id}' to stage {stage}")])
     }
 
     fn set_layer(

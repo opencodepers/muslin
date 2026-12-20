@@ -674,6 +674,7 @@ pub fn apply_sewing_plan(pattern: &mut Pattern, plan: &SewingPlan) -> Result<usi
             a: pair.a.clone(),
             b: pair.b.clone(),
             reverse_b: pair.reverse_b,
+            stage: 0,
         };
         pattern.sewing.push(relation);
         if let Err(err) = pattern.validate() {

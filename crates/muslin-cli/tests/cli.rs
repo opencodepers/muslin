@@ -50,7 +50,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 1.0.0");
+    assert_eq!(version.trim(), "muslin 1.1.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -178,7 +178,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "1.0.0");
+    assert_eq!(summary["muslin_version"], "1.1.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 1.0.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.1.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +205,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v1.0.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.1.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -406,11 +406,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.0.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.1.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        25
+        27
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1190,7 +1190,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "1.0.0");
+    assert_eq!(report["muslin_version"], "1.1.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1217,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 1.0.0 cloth mesh"));
+        .starts_with("# Muslin 1.1.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1444,7 +1444,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "1.0.0");
+    assert_eq!(report["muslin_version"], "1.1.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -2193,7 +2193,7 @@ fn v10_core_loop_without_json_edits_works() {
     assert_eq!(responses.len(), 14, "{stdout}");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        25
+        27
     );
     for (index, response) in responses.iter().enumerate().skip(2).take(12) {
         assert_eq!(
@@ -2228,6 +2228,185 @@ fn v10_core_loop_without_json_edits_works() {
     );
     assert!(dir.join("mcp-core.glb").is_file());
     assert!(dir.join("mcp-core.svg").is_file());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v11_sewing_order_and_auto_fit_work() {
+    let dir = temp_dir("v11");
+    run_ok(
+        &dir,
+        &[
+            "new",
+            "tee.muslin",
+            "--template",
+            "tshirt",
+            "--name",
+            "v11 tee",
+        ],
+    );
+    let staged = run_ok(
+        &dir,
+        &[
+            "set-sewing-stage",
+            "tee.muslin",
+            "--id",
+            "side-left",
+            "--stage",
+            "1",
+        ],
+    );
+    assert!(staged.contains("stage 1"), "{staged}");
+    let pattern_text = fs::read_to_string(dir.join("tee.muslin")).unwrap();
+    let pattern_json: Value = serde_json::from_str(&pattern_text).unwrap();
+    let relations = pattern_json["sewing"].as_array().unwrap();
+    let side_left = relations
+        .iter()
+        .find(|rel| rel["id"] == "side-left")
+        .unwrap();
+    assert_eq!(side_left["stage"], 1);
+    let side_right = relations
+        .iter()
+        .find(|rel| rel["id"] == "side-right")
+        .unwrap();
+    assert_eq!(side_right["stage"], 0);
+
+    run_ok(
+        &dir,
+        &[
+            "simulate",
+            "tee.muslin",
+            "--avatar",
+            "--steps",
+            "10",
+            "--spacing",
+            "90",
+            "--substeps",
+            "1",
+            "--iterations",
+            "4",
+            "--sewing-ramp-steps",
+            "4",
+            "--save-result",
+            "staged.sim.json",
+            "--summary",
+            "staged.summary.json",
+        ],
+    );
+    let summary: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("staged.summary.json")).unwrap())
+            .unwrap();
+    assert_eq!(summary["simulation"]["sewing_max_stage"], 1);
+    assert_eq!(summary["simulation"]["sewing_ramp_steps"], 4);
+    let result: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("staged.sim.json")).unwrap()).unwrap();
+    let report = result["sewing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|report| report["id"] == "side-left")
+        .unwrap();
+    assert_eq!(report["stage"], 1);
+
+    run_ok(&dir, &["remove-sewing", "tee.muslin", "--id", "side-left"]);
+    let added = run_ok(
+        &dir,
+        &[
+            "add-sewing",
+            "tee.muslin",
+            "--id",
+            "side-left",
+            "--piece-a",
+            "front",
+            "--seam-a",
+            "side_left",
+            "--piece-b",
+            "back",
+            "--seam-b",
+            "side_right",
+            "--reverse-b",
+            "--stage",
+            "2",
+        ],
+    );
+    assert!(added.contains("stage 2"), "{added}");
+    run_ok(&dir, &["validate", "tee.muslin"]);
+    let err = run_err(
+        &dir,
+        &[
+            "set-sewing-stage",
+            "tee.muslin",
+            "--id",
+            "missing",
+            "--stage",
+            "1",
+        ],
+    );
+    assert!(err.contains("not found"), "{err}");
+    let err = run_err(
+        &dir,
+        &[
+            "set-sewing-stage",
+            "tee.muslin",
+            "--id",
+            "side-left",
+            "--stage",
+            "1000",
+        ],
+    );
+    assert!(err.contains("at most 999"), "{err}");
+
+    let fit_out = run_ok(
+        &dir,
+        &[
+            "auto-fit",
+            "tee.muslin",
+            "--max-iterations",
+            "1",
+            "--steps",
+            "8",
+            "--spacing",
+            "90",
+            "--substeps",
+            "1",
+            "--iterations",
+            "4",
+            "--output",
+            "fitted.muslin",
+            "--result",
+            "fit.sim.json",
+            "--report",
+            "fit.report.json",
+        ],
+    );
+    assert!(fit_out.contains("Selected iteration"), "{fit_out}");
+    let fitted = Pattern::load(&dir.join("fitted.muslin")).unwrap();
+    assert_eq!(fitted.pieces.len(), 4);
+    let report: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("fit.report.json")).unwrap()).unwrap();
+    let iterations = report["iterations"].as_array().unwrap();
+    assert!(!iterations.is_empty());
+    assert!(iterations.len() <= 2);
+    assert_eq!(
+        iterations
+            .iter()
+            .filter(|iteration| iteration["selected_as_best"] == true)
+            .count(),
+        1
+    );
+    let fitted_result = SimulationResult::load(&dir.join("fit.sim.json")).unwrap();
+    assert!(fitted_result.config.avatar);
+
+    fs::write(
+        dir.join("batch.txt"),
+        "open tee.muslin\nset_sewing_stage id=side-left stage=1\nsimulate avatar=true steps=8 spacing=90 substeps=1 iterations=4 sewing_ramp_steps=4 save_result=batch.sim.json\n",
+    )
+    .unwrap();
+    run_ok(&dir, &["batch", "batch.txt"]);
+    let batch_result = SimulationResult::load(&dir.join("batch.sim.json")).unwrap();
+    assert_eq!(batch_result.summary.sewing_max_stage, 1);
+    assert_eq!(batch_result.summary.sewing_ramp_steps, 4);
 
     let _ = fs::remove_dir_all(&dir);
 }

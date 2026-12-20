@@ -1,4 +1,4 @@
-# Muslin CLI reference (v0.7.0)
+# Muslin CLI reference (v1.1.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -41,6 +41,8 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `remove-internal-line` | Remove an internal line |
 | `add-sewing` | Sew two seam lines together |
 | `remove-sewing` | Remove a sewing relation by id |
+| `set-sewing-stage` | Set a sewing relation's stage (0 is sewn first; later stages are sewn later in the simulation) |
+| `auto-fit` | Resize any pattern to fit the avatar (uniform width ease and length scale; keeps the best fit score) |
 | `validate` | Validate a pattern file and list every issue with piece and segment ids (`--json` for JSON) |
 | `library` | List, save, open, or remove patterns in the user pattern library (`--dir` overrides the folder) |
 | `set-layer` | Set a piece's layer order (higher sits outside lower) |
@@ -49,7 +51,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (25 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (27 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -78,6 +80,7 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
 - **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes a Studio section (camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, turntable frames/render), plus fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. The 3D toolbar has six Lucide icon buttons (reset, fit, ortho, wireframe, avatar, floor). In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width), pin markers and a measurements readout draw on the canvas, and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
 - **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--camera-preset front|back|side|three-quarter` sets a framing preset; `--ortho`/`--perspective` toggles projection; `--fit` fits the camera to the garment bounds. `--lighting studio|dusk|neutral`, `--background studio|neutral|clean`, and `--floor-style grid|plain|none` set the studio look. `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N` set inspection overlays. `--turntable N --turntable-dir DIR --turntable-prefix PREFIX` writes N turntable frames. `--pattern` loads a specific pattern file.
 - **v1.0.0 editor additions:** dirty-state prompt on New/Open/close (Save / Discard changes / Cancel); validation banner with clickable issues and red piece/segment highlighting (ring and alert icon for zero-length segments); millimetre rulers on the top and left of the 2D canvas; magnet snap toggle (5 mm grid, `N` key); pattern library modal and Save As with "Save to library" (`MUSLIN_LIBRARY` overrides the library folder, default `~/.muslin/patterns`); piece rename, delete (button and Delete key), and layer −/+ controls; segment Line/Cubic toggle and cubic c1/c2 handle dragging; internal line list with delete; remove sewing button; fit readout (fit score, fit ok, body penetration, silhouette coverage); FBX in the export modal; version pill from the crate version. New `--ui-demo` states: `validation`, `library`, `save-as`, `dirty`.
+- **v1.1.0 editor additions:** sewing stages (Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ buttons for the selected relation); **Auto-fit pattern** button in the inspector (baseline plus up to 2 resized candidates, keeps the best fit score, applies the best pattern through undo, updates the result and fit readout); new `--ui-demo` state `auto-fit` (runs the real worker path headlessly with `max_iterations = 1` and `steps = min(config.steps, 80)`).
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
 - **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), or enables all overlays with the front camera (`studio-overlays`).
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
@@ -438,8 +441,9 @@ These commands load a `.muslin` file, apply one validated edit, and write the pa
 | `remove-seam` | `--piece ID --seam ID` | Removes a seam line that is not referenced by a sewing relation or pin; otherwise explains what still uses it. |
 | `add-internal-line` | `--piece ID --id ID --x1 X --y1 Y --x2 X --y2 Y` | Straight line. Optional `--name`, `--kind guide\|dart\|grainline` (default `guide`). |
 | `remove-internal-line` | `--piece ID --line ID` | Removes the internal line. |
-| `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`. |
+| `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`, `--stage N` (0..=999, default 0; 0 is sewn first, higher stages are sewn later), `--output`. |
 | `remove-sewing` | `--id ID` | Removes the sewing relation. |
+| `set-sewing-stage` | `--id ID --stage N` | Sets the stage of a sewing relation (0..=999). Optional `--output`. |
 | `set-layer` | `--piece ID --layer N` | Layer order; higher numbers sit outside lower numbers (range -1000..=1000). |
 | `add-tack` | `--id ID --piece ID --at X,Y --target-piece ID` plus `--target-point X,Y` **or** `--line-start X,Y --line-end X,Y` | Pins a point on one piece to a point or line segment on another. Optional `--name`. |
 | `remove-tack` | `--id ID` | Removes the tack. |
@@ -468,6 +472,24 @@ muslin add-tack layered.muslin --id extra-tack --piece skirt_front \
   --at=-240,300 --target-piece shirt_front --target-point=-240,300
 muslin remove-internal-line layered.muslin --piece shirt_front --line waist-dart
 ```
+
+## `muslin set-sewing-stage`
+
+```text
+muslin set-sewing-stage <PATTERN.muslin> --id ID --stage N [--output PATH]
+```
+
+Sets a sewing relation's stage (0 is sewn first; up to 999). Validation rejects stages above 999 and unknown ids. The input is overwritten unless `--output` is given.
+
+## `muslin auto-fit`
+
+```text
+muslin auto-fit <PATTERN.muslin> [--max-iterations 2] [--steps N] [--spacing MM] [--substeps N] [--iterations N]
+  [--fabric NAME] [--body-size s|m|l] [--body-pose a-pose|t-pose|arms-down|sitting]
+  [--output PATH] [--result PATH] [--report PATH] [--json]
+```
+
+Runs the automatic fit loop on any pattern: the baseline (unchanged pattern) plus up to `--max-iterations` candidates (0..=4, default 2). Each retry widens width ease uniformly about X = 0 and scales length about Y = 0 (or the pattern's minimum Y near zero), simulates with the avatar on, critiques the result, and keeps the highest fit score (ties keep the earlier run). Defaults are 110 steps, 30 mm spacing, 2 substeps, 8 iterations, medium A-pose avatar, and the pattern's own fabric. Writes the best pattern to `--output` (or overwrites the input), the best simulation result to `--result`, and the full fit report to `--report`. `--json` prints the fit report as JSON. Auto-fit is uniform resizing, not point-level tailoring; see [AI.md](AI.md) for the fit metrics and score.
 
 ## `muslin validate`
 
@@ -530,7 +552,7 @@ The runner stops at the first failing line. The error includes the line number a
 | `new` | `new <output> [template=drape\|panel\|tshirt\|layered] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
 | `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
 | `save` | `save <output.muslin>` | Saves the current pattern. |
-| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend=from:to:t`, `piece_fabrics=piece=fabric,piece=fabric`, `pressure_mode`, `solver`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
+| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend=from:to:t`, `piece_fabrics=piece=fabric,piece=fabric`, `pressure_mode`, `solver`, `sewing_ramp_steps`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
 | `export` | `export <result.json> <output> [format=obj\|retopo\|fbx\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false] [materials=true\|false] [uv_mode=seam-aware\|shelf] [decimate=N] [remesh=none\|uniform] [remesh_edge_mm=X] [mesh_report=path]` | Exports from a saved result. `format` defaults to `obj`. |
 | `import` | `import <input.obj\|.fbx\|.json> <output.json\|.obj\|.fbx> [format=json\|obj\|fbx]` | Imports and rewrites a mesh file. |
 | `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
@@ -548,8 +570,9 @@ The runner stops at the first failing line. The error includes the line number a
 | `remove_seam` | `remove_seam piece=ID seam=ID` | Removes a seam line. |
 | `add_internal_line` | `add_internal_line piece=ID id=ID x1=MM y1=MM x2=MM y2=MM [name="..."] [kind=guide\|dart\|grainline]` | Adds a straight internal line. |
 | `remove_internal_line` | `remove_internal_line piece=ID line=ID` | Removes an internal line. |
-| `add_sewing` | `add_sewing id=ID piece_a=ID seam_a=ID piece_b=ID seam_b=ID [name="..."] [reverse_b=true\|false]` | Adds a sewing relation. |
+| `add_sewing` | `add_sewing id=ID piece_a=ID seam_a=ID piece_b=ID seam_b=ID [name="..."] [reverse_b=true\|false] [stage=N]` | Adds a sewing relation (stage 0..=999, default 0). |
 | `remove_sewing` | `remove_sewing id=ID` | Removes a sewing relation. |
+| `set_sewing_stage` | `set_sewing_stage id=ID stage=N` | Sets a sewing relation's stage. |
 | `set_layer` | `set_layer piece=ID layer=N` | Sets layer order. |
 | `add_tack` | `add_tack id=ID piece=ID at=X,Y target_piece=ID target_point=X,Y` or `line_start=X,Y line_end=X,Y` | Adds a tack. |
 | `remove_tack` | `remove_tack id=ID` | Removes a tack. |
@@ -577,7 +600,7 @@ status
 ## Interpreting solver output
 
 - `Stretch error: max X%` is the largest relative change in any stretch-constraint edge compared with its rest length. Max values are often local short-edge artifacts near seams or shoulder caps; check the mean too. Measured v0.3.0 values are in [PERFORMANCE.md](PERFORMANCE.md).
-- `stitch gap` is the distance between paired seam particles. Stitched seams are held together by zero-rest constraints.
+- `stitch gap` is the distance between paired seam particles. Stitched seams are held together by zero-rest constraints. With sewing stages, stage 0 is held from step 1 and stage k starts being held at step `1 + ceil(ramp * k / (max_stage + 1))`, where `ramp` is `--sewing-ramp-steps` or the full step count; the simulation summary records `sewing_max_stage` and `sewing_ramp_steps`, and `stitch gap` only counts active stitches.
 - `Ground contact` counts particles within 0.1 mm of the ground plane.
 - `Physics: fabric ...` reports the active preset, self-collision toggle, body size and pose, wind speed, and pressure.
 - The solver is PBD, not a validated fabric engineering model. Treat the output as a deterministic geometric drape, not certified cloth physics.

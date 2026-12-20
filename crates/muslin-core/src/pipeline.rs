@@ -9,11 +9,50 @@ use crate::error::{MuslinError, Result};
 use crate::fit::{critique, FitMetrics, COVERAGE_GOOD, STRAIN_GOOD};
 use crate::math::Vec2;
 use crate::patch::repair_and_validate;
-use crate::pattern::{Pattern, SegmentGeometry, SewingRelation};
+use crate::pattern::{Pattern, PinTarget, SegmentGeometry, SewingRelation, TackTarget};
 use crate::sewing::{apply_sewing_plan, propose_sewing, SewingPlan};
 use crate::sim::{simulate, simulate_with_frames, SimConfig, SimulationResult};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
+
+/// Options for automatic fit resize of an existing pattern.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutoFitOptions {
+    /// Number of automatic re-runs after the baseline run (0..=4).
+    pub max_iterations: usize,
+    /// Simulation configuration. The avatar is forced on so fit metrics are measured.
+    pub sim: SimConfig,
+}
+
+impl Default for AutoFitOptions {
+    fn default() -> Self {
+        let sim = SimConfig {
+            avatar: true,
+            steps: 110,
+            spacing_mm: 30.0,
+            substeps: 2,
+            iterations: 8,
+            ..SimConfig::default()
+        };
+        Self {
+            max_iterations: 2,
+            sim,
+        }
+    }
+}
+
+/// Result of the automatic fit resize loop for an existing pattern.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AutoFitResult {
+    /// Best pattern after the loop (the baseline pattern when no candidate scored higher).
+    pub pattern: Pattern,
+    /// Simulation result for the best pattern.
+    pub result: SimulationResult,
+    /// Every iteration with ease, length scale, metrics, and selection.
+    pub fit_report: FitReport,
+}
 
 /// Options for the automatic try-on loop.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -164,7 +203,10 @@ fn summary_label(iteration: usize) -> String {
     }
 }
 
-fn transform_sketch_pattern(base: &Pattern, ease_mm: f64, length_scale: f64) -> Result<Pattern> {
+/// Apply ease (symmetric width change around X = 0) and a length scale (around Y = 0, or the
+/// pattern's minimum Y when it starts near zero) to every piece, internal line, pleat, tack, and
+/// point pin. The base pattern is not changed.
+fn transform_pattern_ease(base: &Pattern, ease_mm: f64, length_scale: f64) -> Result<Pattern> {
     let mut pattern = base.clone();
     // Measure the total width of body pieces (front and back) and widen symmetrically around
     // X = 0, which keeps the front/back boundary at the avatar's side seams.
@@ -216,8 +258,20 @@ fn transform_sketch_pattern(base: &Pattern, ease_mm: f64, length_scale: f64) -> 
         pleat.width_mm *= width_factor;
         pleat.depth_mm *= width_factor;
     }
-    for relation in &mut pattern.sewing {
-        let _ = relation;
+    for pin in &mut pattern.pins {
+        if let PinTarget::Point { at } = &mut pin.target {
+            *at = transform(*at);
+        }
+    }
+    for tack in &mut pattern.tacks {
+        tack.at_a = transform(tack.at_a);
+        match &mut tack.target {
+            TackTarget::Point { at, .. } => *at = transform(*at),
+            TackTarget::Line { start, end, .. } => {
+                *start = transform(*start);
+                *end = transform(*end);
+            }
+        }
     }
     let _: Vec<SewingRelation> = Vec::new();
     repair_and_validate(&mut pattern)?;
@@ -324,7 +378,7 @@ fn build_candidate(
         }
         Ok((pattern, built.sewing_plan, length_mm))
     } else {
-        let pattern = transform_sketch_pattern(&draft.pattern, ease_mm, length_scale)?;
+        let pattern = transform_pattern_ease(&draft.pattern, ease_mm, length_scale)?;
         let plan = propose_sewing(&pattern);
         let mut pattern = pattern;
         apply_sewing_plan(&mut pattern, &plan)?;
@@ -531,4 +585,193 @@ pub fn run_pipeline(draft: DesignDraft, options: &DesignFlowOptions) -> Result<D
         ));
     }
     Ok(result)
+}
+
+/// Run the automatic fit resize loop on an existing pattern.
+///
+/// The baseline pattern is simulated on the avatar and critiqued with [`critique`]. Up to
+/// `options.max_iterations` candidates widen the pattern (ease) and scale its length; each
+/// candidate is simulated and critiqued the same way. The highest fit score is kept (ties keep
+/// the earlier run) and returned with every iteration. The input pattern is not changed.
+pub fn auto_fit_pattern(pattern: &Pattern, options: &AutoFitOptions) -> Result<AutoFitResult> {
+    pattern.validate()?;
+    let loop_start = Instant::now();
+    let max_iterations = options.max_iterations.min(4);
+    let mut config = options.sim.clone();
+    config.avatar = true;
+    config.validate()?;
+    let design_label = format!("Auto-fit on '{}'", pattern.name);
+
+    let mut iterations: Vec<FitIteration> = Vec::new();
+    let mut simulation_time_ms = 0.0f64;
+
+    let baseline_start = Instant::now();
+    let best_pattern0 = transform_pattern_ease(pattern, 0.0, 1.0)?;
+    let sim_start = Instant::now();
+    let result0 = simulate(&best_pattern0, &config)?;
+    simulation_time_ms += sim_start.elapsed().as_secs_f64() * 1000.0;
+    let metrics0 = critique(&best_pattern0, &result0, &config);
+    let run_ms = baseline_start.elapsed().as_secs_f64() * 1000.0;
+    let mut best_pattern = best_pattern0;
+    let mut best_result = result0;
+    let mut best_score = metrics0.fit_score;
+    let mut best_index = 0usize;
+    let mut best_ease = 0.0f64;
+    let mut best_length_scale = 1.0f64;
+    iterations.push(FitIteration {
+        iteration: 0,
+        label: summary_label(0),
+        ease_mm: 0.0,
+        length_scale: 1.0,
+        length_mm: 0.0,
+        adjustment: None,
+        metrics: metrics0,
+        run_ms,
+        selected_as_best: true,
+    });
+
+    let mut decision_notes: Vec<String> = Vec::new();
+    for iteration_index in 1..=max_iterations {
+        let best_metrics = iterations[best_index].metrics.clone();
+        let Some(adjustment) = choose_adjustment(&best_metrics, best_ease, best_length_scale, 0.0)
+        else {
+            decision_notes.push(format!(
+                "stopped before iteration {iteration_index}: no further adjustment available"
+            ));
+            break;
+        };
+        let candidate_ease = adjustment.ease_mm;
+        let candidate_length_scale = adjustment.length_scale;
+        let iter_start = Instant::now();
+        let candidate =
+            match transform_pattern_ease(pattern, candidate_ease, candidate_length_scale) {
+                Ok(value) => value,
+                Err(err) => {
+                    decision_notes.push(format!(
+                        "iteration {iteration_index} skipped: candidate build failed ({err})"
+                    ));
+                    break;
+                }
+            };
+        let sim_start = Instant::now();
+        let result = simulate(&candidate, &config)?;
+        simulation_time_ms += sim_start.elapsed().as_secs_f64() * 1000.0;
+        let metrics = critique(&candidate, &result, &config);
+        let run_ms = iter_start.elapsed().as_secs_f64() * 1000.0;
+        let score = metrics.fit_score;
+        let improved = score > best_score + 0.001;
+        let previous_best = best_score;
+        if improved {
+            for previous in &mut iterations {
+                previous.selected_as_best = false;
+            }
+            best_score = score;
+            best_index = iterations.len();
+            best_pattern = candidate;
+            best_result = result;
+            best_ease = candidate_ease;
+            best_length_scale = candidate_length_scale;
+            decision_notes.push(format!(
+                "iteration {iteration_index} kept: score {:.2} (previous best {:.2})",
+                score, previous_best
+            ));
+        } else {
+            decision_notes.push(format!(
+                "iteration {iteration_index} rejected: score {:.2} did not beat best {:.2}",
+                score, previous_best
+            ));
+        }
+        iterations.push(FitIteration {
+            iteration: iteration_index,
+            label: summary_label(iteration_index),
+            ease_mm: candidate_ease,
+            length_scale: candidate_length_scale,
+            length_mm: 0.0,
+            adjustment: Some(adjustment),
+            metrics,
+            run_ms,
+            selected_as_best: improved,
+        });
+        if iterations
+            .last()
+            .is_some_and(|iter| iter.metrics.fit_ok && iter.selected_as_best)
+        {
+            decision_notes.push(format!(
+                "iteration {iteration_index} passed all fit checks; stopped early"
+            ));
+            break;
+        }
+    }
+
+    let fitting_time_ms = loop_start.elapsed().as_secs_f64() * 1000.0;
+    let decision = if decision_notes.is_empty() {
+        format!("kept baseline iteration 0 (score {:.2})", best_score)
+    } else {
+        decision_notes.join("; ")
+    };
+    let best_fit_ok = iterations
+        .get(best_index)
+        .map(|iter| iter.metrics.fit_ok)
+        .unwrap_or(false);
+    let report = FitReport {
+        pattern_name: best_pattern.name.clone(),
+        design: design_label,
+        max_iterations,
+        iterations,
+        best_iteration: best_index,
+        best_fit_score: best_score,
+        best_fit_ok,
+        simulation: sim_config_summary(&config),
+        decision,
+        fitting_time_ms,
+        simulation_time_ms,
+    };
+    Ok(AutoFitResult {
+        pattern: best_pattern,
+        result: best_result,
+        fit_report: report,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::templates::{create_pattern, TemplateKind};
+
+    #[test]
+    fn auto_fit_loop_reports_iterations_and_keeps_best() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let before = pattern.clone();
+        let options = AutoFitOptions {
+            max_iterations: 1,
+            sim: SimConfig {
+                avatar: true,
+                steps: 8,
+                spacing_mm: 90.0,
+                substeps: 1,
+                iterations: 4,
+                ..SimConfig::default()
+            },
+        };
+        let outcome = auto_fit_pattern(&pattern, &options).unwrap();
+        assert_eq!(pattern, before);
+        assert!(outcome.fit_report.best_iteration < outcome.fit_report.iterations.len());
+        assert_eq!(
+            outcome
+                .fit_report
+                .iterations
+                .iter()
+                .filter(|iteration| iteration.selected_as_best)
+                .count(),
+            1
+        );
+        assert_eq!(outcome.pattern.pieces.len(), 4);
+        assert_eq!(outcome.result.pattern_name, outcome.pattern.name);
+
+        let mut flat = options.clone();
+        flat.sim.avatar = false;
+        flat.max_iterations = 0;
+        let flat_outcome = auto_fit_pattern(&pattern, &flat).unwrap();
+        assert!(flat_outcome.result.config.avatar);
+    }
 }

@@ -95,6 +95,9 @@ pub struct SewingMeshReport {
     pub seam_b: String,
     /// Whether seam B was reversed.
     pub reverse_b: bool,
+    /// Sewing stage of the relation (0 is the first stage).
+    #[serde(default)]
+    pub stage: u32,
     /// Arc length of seam A in millimetres.
     pub length_a_mm: f64,
     /// Arc length of seam B in millimetres.
@@ -152,6 +155,8 @@ pub struct ClothTopology {
     pub bend_edges: Vec<[usize; 2]>,
     /// Zero-rest-length stitch constraints, sorted and unique.
     pub stitch_pairs: Vec<[usize; 2]>,
+    /// Sewing stage for each entry of `stitch_pairs` (0 is the first stage).
+    pub stitch_stage: Vec<u32>,
     /// Pinned particle indices, sorted and unique.
     pub pinned_particles: Vec<usize>,
     /// Per-relation sewing report.
@@ -312,8 +317,9 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
     }
     let bend_edges: Vec<[usize; 2]> = bend_set.into_iter().map(|(a, b)| [a, b]).collect();
 
-    // Sewing relations become zero-rest-length stitch pairs.
-    let mut stitch_set: BTreeSet<(usize, usize)> = BTreeSet::new();
+    // Sewing relations become zero-rest-length stitch pairs. Each pair remembers the earliest
+    // stage that created it, so staged simulations can sew relations in order.
+    let mut stitch_map: BTreeMap<(usize, usize), u32> = BTreeMap::new();
     let mut sewing_reports = Vec::with_capacity(pattern.sewing.len());
     for sewing in &pattern.sewing {
         let piece_a_index = piece_index(pattern, &sewing.a.piece)?;
@@ -376,8 +382,14 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             } else {
                 (global_b, global_a)
             };
-            if stitch_set.insert(key) {
-                created += 1;
+            match stitch_map.entry(key) {
+                std::collections::btree_map::Entry::Vacant(slot) => {
+                    slot.insert(sewing.stage);
+                    created += 1;
+                }
+                std::collections::btree_map::Entry::Occupied(mut slot) => {
+                    *slot.get_mut() = (*slot.get()).min(sewing.stage);
+                }
             }
         }
 
@@ -389,12 +401,16 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             piece_b: sewing.b.piece.clone(),
             seam_b: sewing.b.seam.clone(),
             reverse_b: sewing.reverse_b,
+            stage: sewing.stage,
             length_a_mm: length_a,
             length_b_mm: length_b,
             stitch_constraints: created,
         });
     }
-    let stitch_pairs: Vec<[usize; 2]> = stitch_set.into_iter().map(|(a, b)| [a, b]).collect();
+    let (stitch_pairs, stitch_stage): (Vec<[usize; 2]>, Vec<u32>) = stitch_map
+        .into_iter()
+        .map(|((a, b), stage)| ([a, b], stage))
+        .unzip();
 
     // Pin groups.
     let mut pin_set = BTreeSet::new();
@@ -474,6 +490,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         stretch_edges,
         bend_edges,
         stitch_pairs,
+        stitch_stage,
         pinned_particles,
         sewing_reports,
         seam_particles,

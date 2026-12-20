@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.0.0");
+    assert_eq!(result["serverInfo"]["version"], "1.1.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.0.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.1.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.0.0");
+    assert_eq!(tools["server"]["version"], "1.1.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1331,4 +1331,91 @@ fn v10_validate_library_and_remove_sewing_tools_work() {
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v11_sewing_stage_and_auto_fit_tools_work() {
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "MCP v11 tee" }),
+    );
+
+    let staged = ok_tool(
+        &mut server,
+        2,
+        "set_sewing_stage",
+        json!({ "id": "side-left", "stage": 1 }),
+    );
+    assert_eq!(staged["stage"], 1);
+    assert_eq!(staged["pattern"]["sewing_stage_count"], 2);
+    let missing = tool_error(
+        &mut server,
+        3,
+        "set_sewing_stage",
+        json!({ "id": "missing", "stage": 1 }),
+    );
+    assert!(missing.contains("not found"), "{missing}");
+
+    let added = ok_tool(
+        &mut server,
+        4,
+        "add_sewing",
+        json!({
+            "id": "extra",
+            "piece_a": "front",
+            "seam_a": "shoulder_right",
+            "piece_b": "back",
+            "seam_b": "shoulder_right",
+            "stage": 2
+        }),
+    );
+    assert_eq!(added["sewing"]["stage"], 2);
+    ok_tool(&mut server, 5, "remove_sewing", json!({ "id": "extra" }));
+
+    let simulated = ok_tool(
+        &mut server,
+        6,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 8,
+            "spacing_mm": 90.0,
+            "substeps": 1,
+            "iterations": 4,
+            "sewing_ramp_steps": 4
+        }),
+    );
+    assert_eq!(simulated["summary"]["sewing_max_stage"], 1);
+    assert_eq!(simulated["summary"]["sewing_ramp_steps"], 4);
+
+    let fitted = ok_tool(
+        &mut server,
+        7,
+        "auto_fit_pattern",
+        json!({
+            "max_iterations": 1,
+            "steps": 8,
+            "spacing_mm": 90.0,
+            "substeps": 1,
+            "iterations": 4
+        }),
+    );
+    assert_eq!(fitted["stale"], false);
+    let iterations = fitted["fit_report"]["iterations"].as_array().unwrap();
+    assert!(!iterations.is_empty());
+    assert_eq!(
+        iterations
+            .iter()
+            .filter(|iteration| iteration["selected_as_best"] == true)
+            .count(),
+        1
+    );
+    assert!(fitted["summary"]["particle_count"].as_u64().unwrap() > 0);
+    let state = ok_tool(&mut server, 8, "get_state", json!({}));
+    assert_eq!(state["pattern_loaded"], true);
+    assert_eq!(state["simulation"]["available"], true);
+    assert_eq!(state["simulation"]["stale"], false);
 }

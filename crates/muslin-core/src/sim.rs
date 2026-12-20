@@ -278,6 +278,10 @@ pub struct SimConfig {
     /// Constraint solver variant. Default is `pbd`.
     #[serde(default)]
     pub solver: SolverKind,
+    /// Number of steps over which sewing stages activate one by one when a pattern has more
+    /// than one sewing stage. `None` spreads the stages over the whole run (default).
+    #[serde(default)]
+    pub sewing_ramp_steps: Option<usize>,
 }
 
 fn default_thickness() -> f64 {
@@ -322,6 +326,7 @@ impl Default for SimConfig {
             piece_fabrics: BTreeMap::new(),
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
+            sewing_ramp_steps: None,
         }
     }
 }
@@ -487,6 +492,13 @@ impl SimConfig {
         if let Some(blend) = &self.pose_blend {
             blend.validate()?;
         }
+        if let Some(ramp) = self.sewing_ramp_steps {
+            if ramp == 0 || ramp > self.steps {
+                return Err(MuslinError::Simulation(
+                    "sewing_ramp_steps must be between 1 and steps".to_owned(),
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -525,6 +537,12 @@ pub struct SimulationSummary {
     pub stitch_constraint_count: usize,
     /// Number of sewing relations in the pattern.
     pub sewing_relation_count: usize,
+    /// Highest sewing stage used by the pattern (0 when all relations are in the first stage).
+    #[serde(default)]
+    pub sewing_max_stage: u32,
+    /// Number of steps used to activate sewing stages (0 when there is only one stage).
+    #[serde(default)]
+    pub sewing_ramp_steps: usize,
     /// Total flattened cloth area in square metres.
     pub total_area_m2: f64,
     /// Total fabric mass implied by area and areal density, in kilograms.
@@ -1066,6 +1084,32 @@ where
             rest: 0.0,
         })
         .collect();
+    let stitch_stage: Vec<u32> = if topology.stitch_stage.len() == stitches.len() {
+        topology.stitch_stage.clone()
+    } else {
+        vec![0; stitches.len()]
+    };
+    let max_sewing_stage = stitch_stage.iter().copied().max().unwrap_or(0);
+    let sewing_ramp = config
+        .sewing_ramp_steps
+        .unwrap_or(config.steps)
+        .clamp(1, config.steps.max(1));
+    // Stage k activates at step 1 + ceil(ramp * k / (max_stage + 1)). With a single stage
+    // every stitch is active from step 1, which keeps v1.0.0 simulations bit-identical.
+    let active_sewing_stage = |step: usize| -> u32 {
+        if max_sewing_stage == 0 {
+            return 0;
+        }
+        let denominator = max_sewing_stage as usize + 1;
+        let mut active = 0u32;
+        for k in 1..=max_sewing_stage {
+            let activation = 1 + (sewing_ramp * k as usize).div_ceil(denominator);
+            if step >= activation {
+                active = k;
+            }
+        }
+        active
+    };
     let tacks = &topology.tack_pairs;
     let per_constraint = |constraints: &[DistanceConstraint], values: &[f64]| -> Vec<f64> {
         constraints
@@ -1176,6 +1220,7 @@ where
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
 
     for step in 1..=config.steps {
+        let active_sewing_stage = active_sewing_stage(step);
         for substep in 0..config.substeps {
             let substep_time =
                 (step as f64 - 1.0 + substep as f64 / config.substeps as f64) * config.dt_s;
@@ -1297,8 +1342,10 @@ where
                                 crease_stiff[index],
                             );
                         }
-                        for c in &stitches {
-                            project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
+                        for (index, c) in stitches.iter().enumerate() {
+                            if stitch_stage[index] <= active_sewing_stage {
+                                project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
+                            }
                         }
                     }
                     SolverKind::Xpbd => {
@@ -1345,14 +1392,16 @@ where
                             );
                         }
                         for (index, c) in stitches.iter().enumerate() {
-                            project_distance_xpbd(
-                                &mut positions,
-                                &inv_mass,
-                                c,
-                                1.0,
-                                dt,
-                                &mut stitch_lambda[index],
-                            );
+                            if stitch_stage[index] <= active_sewing_stage {
+                                project_distance_xpbd(
+                                    &mut positions,
+                                    &inv_mass,
+                                    c,
+                                    1.0,
+                                    dt,
+                                    &mut stitch_lambda[index],
+                                );
+                            }
                         }
                     }
                 }
@@ -2066,6 +2115,15 @@ fn summarize(
         bend_constraint_count: topology.bend_edges.len(),
         stitch_constraint_count: topology.stitch_pairs.len(),
         sewing_relation_count: topology.sewing_reports.len(),
+        sewing_max_stage: topology.stitch_stage.iter().copied().max().unwrap_or(0),
+        sewing_ramp_steps: if topology.stitch_stage.iter().copied().max().unwrap_or(0) > 0 {
+            config
+                .sewing_ramp_steps
+                .unwrap_or(config.steps)
+                .clamp(1, config.steps.max(1))
+        } else {
+            0
+        },
         total_area_m2: topology.total_area_m2,
         fabric_mass_kg: masses.iter().sum(),
         step_count: config.steps,
@@ -3060,5 +3118,48 @@ mod tests {
         let mut bad_tack = layered_result.clone();
         bad_tack.tacks[0].a = 999_999;
         assert!(bad_tack.validate().is_err());
+    }
+
+    #[test]
+    fn staged_sewing_delays_later_stages() {
+        let base = SimConfig {
+            steps: 24,
+            spacing_mm: 80.0,
+            iterations: 4,
+            ..SimConfig::default()
+        };
+        let pattern = create_pattern(TemplateKind::Drape, None);
+        let plain = simulate(&pattern, &base).unwrap();
+        assert_eq!(plain.summary.sewing_max_stage, 0);
+        assert_eq!(plain.summary.sewing_ramp_steps, 0);
+
+        let mut staged_pattern = pattern.clone();
+        crate::edit::set_sewing_stage(&mut staged_pattern, "centre-seam", 1).unwrap();
+        let mut staged_config = base.clone();
+        staged_config.sewing_ramp_steps = Some(8);
+        let staged = simulate(&staged_pattern, &staged_config).unwrap();
+        assert_eq!(staged.summary.sewing_max_stage, 1);
+        assert_eq!(staged.summary.sewing_ramp_steps, 8);
+        assert_eq!(staged.sewing[0].stage, 1);
+        let max_diff = staged
+            .positions_m
+            .iter()
+            .zip(&plain.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_diff > 1e-4,
+            "staged sewing had no effect ({max_diff} m)"
+        );
+
+        let again = simulate(&staged_pattern, &staged_config).unwrap();
+        assert_eq!(staged.positions_m, again.positions_m);
+
+        let mut bad = staged_config.clone();
+        bad.sewing_ramp_steps = Some(0);
+        assert!(simulate(&staged_pattern, &bad).is_err());
+        let mut too_long = staged_config;
+        too_long.sewing_ramp_steps = Some(25);
+        assert!(simulate(&staged_pattern, &too_long).is_err());
     }
 }

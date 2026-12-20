@@ -197,6 +197,10 @@ pub struct SewingRelation {
     /// directions.
     #[serde(default)]
     pub reverse_b: bool,
+    /// Sewing stage (0 is the first stage). Relations in later stages are sewn after earlier
+    /// ones when a pattern uses more than one stage.
+    #[serde(default)]
+    pub stage: u32,
 }
 
 /// A group of particles pinned in the initial simulation state.
@@ -301,6 +305,9 @@ pub struct PatternSummary {
     pub internal_line_count: usize,
     /// Number of sewing relations.
     pub sewing_count: usize,
+    /// Number of distinct sewing stages (0 when there are no sewing relations).
+    #[serde(default)]
+    pub sewing_stage_count: usize,
     /// Number of pin groups.
     pub pin_count: usize,
     /// Number of tacks.
@@ -473,6 +480,12 @@ impl Pattern {
             seam_line_count: self.pieces.iter().map(|p| p.seam_lines.len()).sum(),
             internal_line_count: self.pieces.iter().map(|p| p.internal_lines.len()).sum(),
             sewing_count: self.sewing.len(),
+            sewing_stage_count: self
+                .sewing
+                .iter()
+                .map(|relation| relation.stage)
+                .collect::<BTreeSet<_>>()
+                .len(),
             pin_count: self.pins.len(),
             tack_count: self.tacks.len(),
             pleat_count: self.pleats.len(),

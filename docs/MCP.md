@@ -1,6 +1,6 @@
-# Muslin MCP server (v0.7.0)
+# Muslin MCP server (v1.1.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. It is rule-based and uses no network or API keys.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `0.7.0`.
+- **Server name/version**: `muslin` / `1.1.0`.
 
 ## Client configuration
 
@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (25)
+## Tools (27)
 
 Every tool returns an MCP tool result:
 
@@ -68,8 +68,9 @@ Every tool returns an MCP tool result:
 | `get_pattern` | none | `{ pattern: Pattern, summary: PatternSummary }` |
 | `add_panel` | `id`, `width_mm`, `height_mm`, `name?`, `x_mm?` (0), `y_mm?` (0) | `{ piece, pattern: PatternSummary }`. Adds a rectangle with seam lines `bottom`, `right`, `top`, `left` |
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below) | `{ piece, action, detail, pattern: PatternSummary }` |
-| `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false) | `{ sewing, pattern: PatternSummary }` |
+| `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false), `stage?` (0, range 0..=999) | `{ sewing, pattern: PatternSummary }` |
 | `remove_sewing` | `id` | `{ removed, pattern: PatternSummary }`; fails if the id is unknown |
+| `set_sewing_stage` | `id`, `stage` (0..=999) | `{ sewing, pattern: PatternSummary }`; fails if the id is unknown or the stage is above 999 |
 | `validate_pattern` | none | `{ valid, issue_count, issues: [{ message, piece_id, segment_id }] }` |
 | `pattern_library` | `action` (`list`, `save`, `open`, `remove`), `name?`, `dir?`, `overwrite?` (false) | `list`: `{ entries: [LibraryEntry] }`; `save`: `{ entry }` (saves the active pattern); `open`: `{ pattern, summary }` (loads it as the active pattern); `remove`: `{ path }` |
 | `run_simulation` | solver options below | `{ pattern_name, summary, avatar_measurements, pose_blend, piece_fabrics, sewing, frames_captured, stale: false }` |
@@ -86,6 +87,7 @@ Every tool returns an MCP tool result:
 | `accept_design` | `name?` | `{ accepted: true, pattern: PatternSummary, stale: false }`. Commits the draft to the active pattern |
 | `propose_sewing` | `tolerance_percent?` (0..=100, default 15), `apply?` (default false) | `{ plan, pattern }`; `plan` has `pairs`, `mismatches`, `unpaired`, `open_edges`, `tolerance_percent` |
 | `simulate_design` | `max_iterations?` (0..=4, default 2), `steps?` (110), `spacing_mm?` (30), `substeps?` (2), `iterations?` (8), `body_size?` (`s`/`m`/`l`), `body_pose?` (`a_pose`/`t_pose`/`arms_down`/`sitting`), `fabric?`, `frame_stride?` (0) | `{ pattern: PatternSummary, fit_report, summary, sewing, frames_captured, stale: false }` |
+| `auto_fit_pattern` | `max_iterations?` (0..=4, default 2), `steps?` (110), `spacing_mm?` (30), `substeps?` (2), `iterations?` (8), `body_size?` (`s`/`m`/`l`), `body_pose?` (`a_pose`/`t_pose`/`arms_down`/`sitting`), `fabric?` | `{ pattern: PatternSummary, fit_report, summary, sewing, frames_captured, stale: false }`; commits the best resized pattern as active and stores its result |
 
 ### `run_simulation` arguments
 
@@ -121,8 +123,9 @@ All arguments are optional and override `SimConfig::default()`:
 | `pose_blend` | object `{ from, to, t }` with pose enums and `t` in 0..=1 | none | Linear blend between two poses; overrides `body_pose`. |
 | `piece_fabrics` | object mapping piece id to fabric enum (`cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`) | none | Per-piece fabric overrides; unknown piece ids fail validation. |
 | `frame_stride` | integer >= 0 | 0 | Capture a frame every N steps (0 disables; 1 captures every step). Frame 0 and the final step are included when enabled. |
+| `sewing_ramp_steps` | integer 1..=steps | steps | Steps over which sewing stages activate. Stage 0 is active from step 1; stage k activates at `1 + ceil(sewing_ramp_steps * k / (max_stage + 1))`. When the pattern uses one stage (all 0), every stitch is active from step 1 as before. |
 
-The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames. The response also returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` at the top level so callers can confirm the overrides that were applied.
+The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `sewing_max_stage`, `sewing_ramp_steps`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames. The response also returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` at the top level so callers can confirm the overrides that were applied.
 
 ### `edit_piece` actions
 
@@ -143,6 +146,11 @@ The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pos
 | `remove_tack` | `tack_id` | | Remove a tack. |
 | `add_pleat` | `pleat_id`, `start_x`, `start_y`, `end_x`, `end_y`, `width_mm`, `depth_mm` | `pleat_name` | Add a pleat fold line on `piece`. |
 | `remove_pleat` | `pleat_id` | | Remove a pleat. |
+
+### Notes on the v1.1.0 tools
+
+- **`set_sewing_stage`** sets a sewing relation's stage (0 is sewn first, up to 999), validates the pattern, marks an existing simulation stale, and returns `{ sewing, pattern }`. An unknown id or a stage above 999 is a tool error.
+- **`auto_fit_pattern`** runs the automatic fit loop on the active pattern (not only design drafts): baseline plus up to `max_iterations` candidates that widen width ease about X = 0 and scale length about the Y origin, keeps the highest heuristic fit score (ties keep the earlier run), commits the best pattern as active, stores its result with `stale: false`, and returns `{ pattern, fit_report, summary, sewing, frames_captured, stale: false }`. It forces the avatar on. `fit_report` has the same shape as `simulate_design`'s report.
 
 ### Notes on the v1.0.0 tools
 
@@ -182,7 +190,7 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`save_pattern`**, **`export_obj`**, **`export_mesh`**, **`render_preview`**, and **`render_viewport`** create missing parent directories.
 - **`add_panel`** requires positive finite `width_mm` and `height_mm`. A duplicate `id` or non-finite coordinate fails and leaves the pattern unchanged. The panel has no pin group; add it to a pinned template or expect it to fall onto the ground under gravity.
 - **`edit_piece`** validates the whole pattern after each edit; a failed edit leaves the pattern unchanged. Moving cubic control points on a line segment fails with a message to convert it to cubic first. Unknown actions fail with a list of valid actions.
-- **`add_sewing`** checks that both pieces and both seam lines exist. Use `reverse_b: true` when two adjacent counter-clockwise pieces traverse their shared edge in opposite directions (as in the drape template and the right armhole of the T-shirt).
+- **`add_sewing`** checks that both pieces and both seam lines exist. Use `reverse_b: true` when two adjacent counter-clockwise pieces traverse their shared edge in opposite directions (as in the drape template and the right armhole of the T-shirt). `stage` (optional, default 0) sets sewing order; a pattern whose stages are all 0 behaves exactly as before.
 - **`run_simulation`** starts from `SimConfig::default()` and overrides only the arguments supplied. Unlisted parameters keep their defaults: `dt_s = 1/120`, `gravity_m_s2 = 9.81`, `drag_per_s = 0.8`, `areal_density_g_m2 = 150`, `stretch_stiffness = 1.0`, `flatten_tolerance_mm = 0.2`, `ground_y_m = 0.0`, `self_collision = true`, `self_collision_margin_mm = 4.0`, `layer_gap_mm = 2.0`, `wind_direction = [0, 0, 1]`, `wind_gust_hz = 0.8`, `body_size = medium`, `body_pose = a_pose`, `pressure_mode = direct`, `solver = pbd`. Validation errors (for example `steps: 0`, `spacing_mm: 0.1`, out-of-range measurements, or a `piece_fabrics` key that is not a piece id) come back as tool errors. Set `avatar: true` to wrap the garment around the mannequin and collide it with the body.
 - **`run_regression`** runs every `*.scene.json` in `dir` (default `examples/regression`) `runs` times per scene (default 2). Each scene file has `name`, optional `description`, `pattern` (resolved relative to the scene file), and a partial `config` where `fabric` applies a preset first and other fields override it; `body_size` uses `small`/`medium`/`large`. It checks deterministic hashes (FNV-1a 64 over nanometre-quantised final positions and counts) and stability bounds (finite, max abs coordinate <= 25 m, final max speed <= 100 m/s, mean stretch error < 0.5), and returns `{ report, all_deterministic, all_stable }`. It does not change session state.
 - **`export_obj`**, **`export_mesh`**, **`render_preview`**, and **`render_viewport`** fail if no simulation has been run in the session.
