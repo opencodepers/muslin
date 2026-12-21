@@ -8,8 +8,8 @@ deterministic, and written by dependency-free Rust code in `muslin-core`.
 
 | Format | Export | Import | Units / axes | UVs | Normals | Groups / pieces | Materials | Animation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Wavefront OBJ (triangle) | yes (`--obj`, `export_mesh format=obj`) | yes (`import-mesh`, `import_mesh`) | metres, Y up | seam-aware or shelf (`--uv-mode`) | smooth area-weighted | `g` per piece | `usemtl` fabric names (no `.mtl` file) | no |
-| Retopology OBJ (quads + leftover triangles) | yes (`--obj-retopo`) | yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth | `g` per piece | no `usemtl` | no |
+| Wavefront OBJ (triangle) | yes (`--obj`, `export_mesh format=obj`) | yes (`import-mesh`, `import_mesh`) | metres, Y up | seam-aware or shelf (`--uv-mode`) | smooth area-weighted | `g` per piece | `usemtl` fabric names + sidecar `<stem>.mtl` (`mtllib`) with `map_Kd`/`map_Pr` PNG maps | no |
+| Retopology OBJ (all quads, 0 leftover triangles) | yes (`--obj-retopo`, `--retopo-quads N`) | yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth area-weighted | `g` per piece | no `usemtl` | no |
 | ASCII FBX 7.4 | yes (`--fbx`, `export_mesh format=fbx`) | yes (Muslin ASCII subset) | metres, Y up; `UnitScaleFactor = 100` | per-polygon-vertex, `IndexToDirect` | per-polygon-vertex, `Direct` | one `Geometry` + `Model` per piece | Lambert `DiffuseColor` factors | no |
 | glTF 2.0 `.gltf` | yes (`--gltf`) | no | metres, Y up (glTF convention) | seam-aware or shelf | smooth | one primitive per piece | PBR factors + `KHR_materials_sheen` | morph targets + STEP weights when frames exist and mesh is not decimated/remeshed |
 | Binary glTF `.glb` | yes (`--glb`) | no | same as glTF | same as glTF | smooth | same as glTF | same as glTF | same as glTF |
@@ -22,6 +22,41 @@ print a validated summary, and can rewrite the mesh as mesh JSON, OBJ, or ASCII 
 accepts `v`, `vt`, `vn`, `f` (triangles and convex polygons, fan-triangulated), `g`/`o` groups,
 and `usemtl` names. It does not read `.mtl` files: imported material names get neutral default
 factors.
+
+## All-quad retopology
+
+`muslin-core::retopo` converts the simulated cloth triangles into an all-quad mesh with UVs and
+smooth normals:
+
+- **Default (no budget):** each source triangle becomes three quads using one linear
+  Catmull-Clark step (the three original corners plus one midpoint per edge and one face point
+  per triangle). The output has `3 * source_triangles` quads, `triangles` is always empty, and
+  the OBJ header reports `# quad only: true` and `# leftover triangles: 0`. Source vertices and
+  their UVs are reused; edge and face point UVs are averaged from the selected UV layout.
+- **Budget (`--retopo-quads N`, MCP `retopo_quads`, editor export modal Quad budget):** when the
+  default count exceeds `N`, the source mesh is first reduced with seam-preserving QEM
+  decimation to `floor(N / 3)` triangles, then converted to quads. `N` must be at least 4. The
+  budget is a target, not a hard cap: seam-pinned boundaries can stop decimation above it, so
+  always read the reported quad count (`RetopoMesh::quad_count()`, MCP `detail.quads`, and the
+  OBJ `# quads:` header).
+- **Normals and UVs:** smooth area-weighted normals on the quad mesh; UVs come from the
+  seam-aware layout by default (or shelf with `--uv-mode shelf`). UV islands stay as they were on
+  the source surface. Seams and piece boundaries stay open.
+- **Limits:** the remesher is linear and not field-aligned. It does not create edge loops,
+  curvature-aligned quad flow, or a hard guaranteed face count. There is no interactive
+  retopology brush or manual UV editor.
+
+### Measured all-quad retopology (T-shirt on avatar)
+
+Scene: T-shirt on the avatar, 20 steps, 60 mm spacing, 1 substep, 6 iterations, 292 vertices, 451 triangles. Measured 2026-12-20 in the release profile on Freebuff cloud VM host `67qoucsytw` (same machine as [PERFORMANCE.md](PERFORMANCE.md)); export is CPU-only, no GPU is used. Each command ran three times; wall time is `date +%s%N` around the whole process, including process startup and OBJ writing.
+
+| Run | Quads | Vertices | Leftover triangles | Mean UV stretch | Mean UV area error | Wall median (runs) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default (`--obj-retopo`) | 1,353 (3 x 451) | 1,482 | 0 | 0.140836 | 0.137139 | 5 ms (4, 5, 6 ms) |
+| `--obj-retopo --retopo-quads 600` | 600 | 712 | 0 | 0.140836 | 0.137139 | 26 ms (25, 26, 26 ms) |
+
+The default output is exactly `3 * source_triangles` quads; the budget run hit the 600-quad target (seam constraints did not stop it on this scene). UV statistics are for the source seam-aware layout and are the same in both headers. No speedup claim is made against v1.2.0 retopo, which wrote a different mesh.
+
 
 ## Seam-aware UV unwrap
 
@@ -89,7 +124,9 @@ GLB exports:
   edges longer than 1.35L, collapses edges shorter than 0.70L, and keeps seam vertices fixed.
   The target length is `L` or derived from the triangle target.
 - The triangle target is a goal, not a hard guarantee: seam and boundary constraints can stop
-  decimation above the requested count. The report always records the actual output count.
+  decimation above the requested count. The report always records the actual output count. This
+  applies to `--decimate` and to the `--retopo-quads` budget, which is converted to a triangle
+  target of `floor(quads / 3)` before subdivision.
 - When decimation or remeshing changes topology, glTF/GLB export is static (no morph animation)
   because captured frames no longer map to the output vertices. Use the JSON animation cache or
   per-frame OBJ for motion in that case.
@@ -124,9 +161,22 @@ measured BRDFs:
 - `doubleSided: true`.
 
 No texture images are embedded or generated for glTF/GLB; materials are factors only. Use
-`--no-materials` (or MCP `include_materials: false`) to write a single neutral material. OBJ and
-FBX carry material names and base colour factors only (OBJ has no material factors without a
-`.mtl`; FBX writes Lambert `DiffuseColor`).
+`--no-materials` (or MCP `include_materials: false`) to write a single neutral material.
+
+OBJ exports write a sidecar material library named by the OBJ stem (`cloth.obj` -> `cloth.mtl`)
+and reference it with `mtllib cloth.mtl`. The `.mtl` has one material per fabric used in the
+export, named `fabric_<name>` (matching `usemtl`), with diffuse colour `Kd`, specular `Ks`,
+shininess `Ns`, opacity `d`, roughness `Pr`, and texture paths `map_Kd`/`map_Pr`. Beside the OBJ
+Muslin writes two 64 x 64 PNG maps per fabric: `<stem>_fabric_<name>_diffuse.png` (the fabric
+colour modulated by a procedural weave) and `<stem>_fabric_<name>_roughness.png` (the fabric
+roughness modulated by the same weave). The PNG encoder is dependency-free Rust in
+`muslin-core::export`; the maps are deterministic procedural approximations, not measured scans.
+
+To open the pair in Blender, use **File > Import > Wavefront (.obj)** and select `<stem>.obj`;
+keep the `.mtl` and PNG maps in the same folder so Blender resolves them. In Autodesk Maya use
+**File > Import > Wavefront (OBJ)**, select `<stem>.obj`, and keep material import enabled.
+Retopo OBJ has no `usemtl` and no `.mtl` sidecar. FBX writes Lambert `DiffuseColor` factors. OBJ
+and FBX import do not parse material factors from `.mtl`; imported names get neutral defaults.
 
 ## FBX support (ASCII 7.4)
 
@@ -158,7 +208,7 @@ above exported as `tshirt.glb`, `tshirt.obj`, and `tshirt.fbx` (648 vertices, 1,
 | Asset | Loaded? | Observed in Blender |
 | --- | --- | --- |
 | `tshirt.glb` | yes | 1 mesh object `muslin_cloth`, 648 vertices, 1,092 triangles, `UVMap` UV layer, materials `fabric_denim` and `fabric_knit_jersey`, 7 shape keys (Basis + 6 morph targets), action `cloth_baked_muslin_cloth` frame range 0..8. Principled BSDF sheen inputs were populated: denim sheen weight 1.0, roughness 0.7, tint `[0.35, 0.45, 0.6]`; knit jersey weight 1.0, roughness 0.65, tint `[0.7, 0.64, 0.58]`. |
-| `tshirt.obj` | yes | 1 mesh object `muslin_cloth`, 648 vertices, 1,092 triangles, `UVMap` UV layer, materials `fabric_denim` and `fabric_knit_jersey`. No animation (OBJ has none). |
+| `tshirt.obj` | yes | 1 mesh object `muslin_cloth`, 648 vertices, 1,092 triangles, `UVMap` UV layer, materials `fabric_denim` and `fabric_knit_jersey`. No animation (OBJ has none). (This v0.7.0 load check used an OBJ without a `.mtl`; v1.3.0 now writes a sidecar `.mtl` with fabric colours and `map_Kd`/`map_Pr` PNG maps.) |
 | `tshirt.fbx` | no | Blender 4.2.9 returns `Error: ASCII FBX files are not supported`. Muslin's own ASCII FBX reader round-trips the file; no binary FBX writer is implemented. |
 
 The GLB and OBJ both loaded with the expected triangle count, UVs, and per-fabric material
@@ -182,7 +232,7 @@ and `remesh_edge_mm`; its `detail` includes `uv_shelf`, `uv`, and `mesh` diagnos
 
 ## Known limits
 
-- No texture baking or image export; glTF materials are factors only.
+- No texture baking or scan image export; OBJ writes generated procedural diffuse/roughness PNG maps, while glTF/GLB and FBX materials are factors only.
 - No binary FBX, FBX animation, or FBX textures; Blender cannot read the ASCII FBX.
 - OBJ import does not read `.mtl`; imported material factors are neutral defaults.
 - Decimation is not guaranteed to reach the requested triangle count when seams and boundaries

@@ -2,6 +2,76 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v1.3.0 measurements (2026-12-21)
+
+### Machine and build
+
+- **Date:** 2026-12-21
+- **Machine:** Freebuff cloud VM, host `67qoucsytw` (same host as v1.1.0 and v1.2.0)
+- **CPU (as exposed):** 2 vCPUs on an Intel Xeon E-2386G CPU @ 3.50 GHz (`lscpu` model name)
+- **RAM:** 3.8 GiB total (`MemTotal` 4,004,696 kB)
+- **OS / kernel:** Ubuntu 24.04.5 LTS, Linux 7.0.0-38-generic x86_64
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25)
+- **Build:** release profile (`cargo build --release --locked -p muslin-cli -p muslin-app`; workspace `[profile.release] lto = "thin"`, `codegen-units = 1`, `strip = true`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed. Retopology and CLI simulation are CPU-only; the core-loop script includes headless editor screenshots on llvmpipe.
+
+New in v1.3.0: full darts, all-quad retopology with a quad budget, explicit sewing/pin/tack release timing with timeline markers, and OBJ `.mtl` sidecars with generated diffuse/roughness PNG maps. All numbers below were measured on the final release build on 2026-12-21; no speedup is claimed against earlier releases.
+
+### Workloads and commands
+
+```sh
+# Three runs each; wall time with date +%s%N around the whole process.
+./target/release/muslin new /tmp/muslin-v13-perf/tshirt.muslin --template tshirt --name "V13 perf tee"
+./target/release/muslin simulate /tmp/muslin-v13-perf/tshirt.muslin --avatar --steps 20 \
+  --spacing 60 --substeps 1 --iterations 6 --save-result /tmp/muslin-v13-perf/result.json
+
+# All-quad retopo, default (1353 quads from 451 source triangles) and with --retopo-quads 600.
+./target/release/muslin export /tmp/muslin-v13-perf/result.json --obj-retopo /tmp/muslin-v13-perf/out-def-$i.obj
+./target/release/muslin export /tmp/muslin-v13-perf/result.json --obj-retopo /tmp/muslin-v13-perf/out-600-$i.obj --retopo-quads 600
+
+# Dart scene: same T-shirt with a full dart on the front piece (apex -240,140; legs -262,330 / -218,330).
+./target/release/muslin new /tmp/muslin-v13-perf/dart.muslin --template tshirt --name "V13 perf dart"
+./target/release/muslin add-dart /tmp/muslin-v13-perf/dart.muslin --piece front --id perf-dart \
+  --apex=-240,140 --leg-a=-262,330 --leg-b=-218,330
+./target/release/muslin simulate /tmp/muslin-v13-perf/dart.muslin --avatar --steps 20 \
+  --spacing 60 --substeps 1 --iterations 6 --save-result /tmp/muslin-v13-perf/dart-result-$i.json
+# Baseline without the dart uses the same simulate flags on tshirt.muslin.
+
+bash scripts/core-loop.sh /tmp/muslin-v13-perf/loop-$i
+```
+
+Each CLI run includes process startup, simulation or export, and file writing. The core-loop script runs the full CLI/batch/editor loop with 8 editor screenshots and 2 renders on llvmpipe.
+
+### Results
+
+| Workload | Median | Runs |
+| --- | ---: | --- |
+| `muslin export --obj-retopo` (all-quad, 1,353 quads, 1,482 vertices) | 6 ms | 5, 6, 8 ms |
+| `muslin export --obj-retopo --retopo-quads 600` (600 quads, 712 vertices) | 25 ms | 29, 24, 25 ms |
+| `muslin simulate` T-shirt with a full dart (20 steps, 60 mm, 1 substep, 6 iterations) | 9 ms | 9, 9, 10 ms |
+| `muslin simulate` baseline T-shirt, no dart (same flags) | 9 ms | 9, 9, 9 ms |
+| `scripts/core-loop.sh` (full loop, 8 editor screenshots, 2 renders) | 9665 ms | 9739, 9650, 9665 ms |
+
+The v1.2.0 core-loop median was 9653 ms on the same host; the difference is recorded as standalone numbers, not a speedup or regression claim. The dart and baseline simulation medians are equal at millisecond resolution; this run does not claim a dart timing difference.
+
+### Showcase images generated for v1.3.0
+
+All five are headless real-UI captures (`muslin-editor --screenshot`, 1600 x 1000, llvmpipe) at release build `1.3.0`, inspected after capture. The sewing timing capture was re-run with `--steps 12` so the full timeline range is present; the timeline marker capture uses 3D mode because the timeline panel is drawn above the status bar there. The export capture was re-run after moving the Quad budget field into the Export modal and fixing the Retopo destination extension.
+
+| Asset | Size (bytes) | Dimensions | Source / command summary |
+| --- | ---: | --- | --- |
+| `assets/showcase/v13-dart-light.png` | 389,288 | 1600 x 1000 | Headless `--mode 2d --ui-demo dart --theme light --steps 4` |
+| `assets/showcase/v13-dart-dark.png` | 412,983 | 1600 x 1000 | Headless `--mode 2d --ui-demo dart --theme dark --steps 4` |
+| `assets/showcase/v13-sewing-timing-dark.png` | 457,806 | 1600 x 1000 | Headless `--mode 2d --ui-demo sewing-timing --theme dark --steps 12` |
+| `assets/showcase/v13-timeline-markers-dark.png` | 622,031 | 1600 x 1000 | Headless `--mode 3d --ui-demo sewing-timing --theme dark --steps 12` (timeline cue ticks visible; frame readout shows cue count) |
+| `assets/showcase/v13-export-retopo-light.png` | 493,490 | 1600 x 1000 | Headless `--mode 3d --ui-demo export-retopo --theme light --steps 6` |
+
+### What this does not measure
+
+- Windowed frame rate, live pointer interaction (including the new dart apex/leg handles and timing/intake fields), keyboard shortcuts, modal clicks, and window resizing were not measured or manually tested; v1.2.0 Xvfb captures remain the windowed rendering check for the Primer theme. Timeline cue markers are verified in the headless 3D capture and by code path, not by pointer clicking in a live window.
+- Hardware GPU rendering is unmeasured; every run here is CPU-only (llvmpipe where rendering is involved).
+- No speedup is claimed against v1.1.0 or v1.2.0.
+
 ## v1.2.0 measurements (2026-12-20)
 
 ### Machine and build

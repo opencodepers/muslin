@@ -135,6 +135,8 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                     // top-to-bottom. Reverse the back seam so the endpoints match.
                     reverse_b: true,
                     stage: 0,
+                    start_step: None,
+                    release_step: None,
                 }],
                 pins: vec![
                     PinGroup {
@@ -143,6 +145,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                         target: PinTarget::Seam {
                             seam: "top".to_owned(),
                         },
+                        release_step: None,
                     },
                     PinGroup {
                         id: "pin-back-top".to_owned(),
@@ -150,6 +153,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                         target: PinTarget::Seam {
                             seam: "top".to_owned(),
                         },
+                        release_step: None,
                     },
                 ],
                 tacks: Vec::new(),
@@ -170,6 +174,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                     target: PinTarget::Seam {
                         seam: "top".to_owned(),
                     },
+                    release_step: None,
                 }],
                 tacks: Vec::new(),
                 pleats: Vec::new(),
@@ -217,6 +222,8 @@ fn tee_sewing(
         },
         reverse_b,
         stage: 0,
+        start_step: None,
+        release_step: None,
     }
 }
 
@@ -296,6 +303,8 @@ fn tshirt_body(id: &str, name: &str, x0: f64, neck_depth: f64) -> PatternPiece {
             )],
             closed: false,
         },
+
+        dart: None,
     };
     let dart = InternalLine {
         id: "waist-dart".to_owned(),
@@ -311,6 +320,8 @@ fn tshirt_body(id: &str, name: &str, x0: f64, neck_depth: f64) -> PatternPiece {
             )],
             closed: false,
         },
+
+        dart: None,
     };
     PatternPiece {
         id: id.to_owned(),
@@ -391,6 +402,8 @@ fn tshirt_sleeve(id: &str, name: &str, x0: f64, y0: f64) -> PatternPiece {
                 )],
                 closed: false,
             },
+
+            dart: None,
         }],
     }
 }
@@ -649,6 +662,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 start: Vec2::new(-420.0, 430.0),
                 end: Vec2::new(-60.0, 430.0),
             },
+            release_step: None,
         },
         Tack {
             id: "tack-skirt-back-waist".to_owned(),
@@ -660,6 +674,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 start: Vec2::new(60.0, 430.0),
                 end: Vec2::new(420.0, 430.0),
             },
+            release_step: None,
         },
         Tack {
             id: "tack-collar-front".to_owned(),
@@ -670,6 +685,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 piece: "shirt_front".to_owned(),
                 at: Vec2::new(-240.0, 610.0),
             },
+            release_step: None,
         },
         Tack {
             id: "tack-collar-back".to_owned(),
@@ -680,6 +696,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 piece: "shirt_back".to_owned(),
                 at: Vec2::new(240.0, 610.0),
             },
+            release_step: None,
         },
     ];
 
@@ -774,6 +791,8 @@ pub fn add_internal_guide(
             }],
             closed: false,
         },
+
+        dart: None,
     });
 }
 

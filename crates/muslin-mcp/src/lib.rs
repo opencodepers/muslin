@@ -3,26 +3,28 @@
 //! The server speaks newline-delimited JSON-RPC 2.0 over stdio. It exposes the pattern model,
 //! the cloth solver, OBJ export, and the software SVG preview as MCP tools. It uses the same
 //! `muslin-core` crate as the CLI.
+#![recursion_limit = "512"]
 
 use muslin_core::export::{
     write_animation_cache, write_obj_frames, write_preview_svg, PreviewOptions,
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
     auto_fit_pattern, export_fbx_string, export_obj_document, import_mesh_file,
     mesh_document_summary, propose_sewing, propose_sewing_with_tolerance, remove_internal_line,
     remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, run_pipeline, run_regression_dir, set_outline_point, set_piece_layer,
-    set_segment_kind, set_sewing_stage, simulate, simulate_with_frames, sketch_to_draft,
-    write_fbx_with_options, write_glb, write_gltf, write_mesh_document_json, write_obj,
-    write_obj_with_options, write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements,
-    BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource, DesignUnderstanding,
-    FabricKind, GarmentSpec, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
-    Pattern, PatternSummary, Pleat, PointField, PoseBlend, PressureMode, RemeshMode, Result,
-    RetopoOptions, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult,
-    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, UvMethod, ValidationReport, Vec2,
-    Vec3, VERSION,
+    rename_piece, rotate_dart, run_pipeline, run_regression_dir, set_dart_intake,
+    set_outline_point, set_piece_layer, set_pin_release, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack_release, simulate, simulate_with_frames, sketch_to_draft,
+    transfer_dart, update_dart, write_fbx_with_options, write_glb, write_gltf,
+    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj_with_options,
+    AutoFitOptions, AvatarMeasurements, BodyPose, BodySize, DesignDraft, DesignFlowOptions,
+    DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
+    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PointField, PoseBlend,
+    PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation,
+    SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
+    UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -73,6 +75,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "add_sewing",
     "remove_sewing",
     "set_sewing_stage",
+    "set_sewing_timing",
     "validate_pattern",
     "pattern_library",
     "design_from_prompt",
@@ -391,6 +394,8 @@ impl McpServer {
                     },
                     reverse_b: args.reverse_b.unwrap_or(false),
                     stage: args.stage.unwrap_or(0),
+                    start_step: args.start_step,
+                    release_step: args.release_step,
                 };
                 let pattern = self
                     .pattern
@@ -438,6 +443,60 @@ impl McpServer {
                 Ok(json!({
                     "sewing_id": args.id,
                     "stage": args.stage,
+                    "pattern": summary
+                }))
+            }
+            "set_sewing_timing" => {
+                let args: SetSewingTimingArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                if args.clear != Some(true)
+                    && args.start_step.is_none()
+                    && args.release_step.is_none()
+                {
+                    return Err(ToolFailure::Tool(
+                        "set_sewing_timing needs start_step, release_step, or clear=true"
+                            .to_owned(),
+                    ));
+                }
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                if args.clear == Some(true) {
+                    set_sewing_timing(pattern, &args.id, None, None)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                } else {
+                    let relation = pattern
+                        .sewing
+                        .iter()
+                        .find(|relation| relation.id == args.id)
+                        .ok_or_else(|| {
+                            ToolFailure::Tool(format!("sewing relation '{}' not found", args.id))
+                        })?;
+                    let start = if args.start_step.is_some() {
+                        args.start_step
+                    } else {
+                        relation.start_step
+                    };
+                    let release = if args.release_step.is_some() {
+                        args.release_step
+                    } else {
+                        relation.release_step
+                    };
+                    set_sewing_timing(pattern, &args.id, start, release)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let relation = pattern
+                    .sewing
+                    .iter()
+                    .find(|relation| relation.id == args.id)
+                    .cloned();
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({
+                    "sewing": relation,
                     "pattern": summary
                 }))
             }
@@ -998,15 +1057,29 @@ impl McpServer {
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
                         json!({"vertices": result.positions_m.len(), "triangles": result.triangles.len(), "uv_method": uv_method.to_string()}),
                     ),
-                    "retopo" | "obj_retopo" => (
-                        write_retopo_obj_with_options(
-                            result,
-                            path,
-                            &RetopoOptions { uv_method },
+                    "retopo" | "obj_retopo" => {
+                        let retopo_options = RetopoOptions {
+                            uv_method,
+                            target_quads: args.retopo_quads,
+                        };
+                        let mesh = muslin_core::retopologize_with_options(result, &retopo_options)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let bytes = write_retopo_obj_with_options(result, path, &retopo_options)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        (
+                            bytes,
+                            json!({
+                                "vertices": mesh.positions_m.len(),
+                                "quads": mesh.quads.len(),
+                                "triangles": mesh.triangles.len(),
+                                "quad_only": mesh.quad_only,
+                                "quad_coverage": mesh.quad_coverage(),
+                                "source_triangles": mesh.source_triangle_count,
+                                "target_quads": args.retopo_quads,
+                                "uv_method": uv_method.to_string()
+                            }),
                         )
-                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                        json!({"vertices": result.positions_m.len(), "source_triangles": result.triangles.len(), "uv_method": uv_method.to_string()}),
-                    ),
+                    }
                     "fbx" => (
                         write_fbx_with_options(result, path, &obj_options)
                             .map_err(|err| ToolFailure::Tool(err.to_string()))?,
@@ -1476,6 +1549,32 @@ struct EditPieceArgs {
     width_mm: Option<f64>,
     #[serde(default)]
     depth_mm: Option<f64>,
+    #[serde(default)]
+    apex_x: Option<f64>,
+    #[serde(default)]
+    apex_y: Option<f64>,
+    #[serde(default)]
+    leg_a_x: Option<f64>,
+    #[serde(default)]
+    leg_a_y: Option<f64>,
+    #[serde(default)]
+    leg_b_x: Option<f64>,
+    #[serde(default)]
+    leg_b_y: Option<f64>,
+    #[serde(default)]
+    mouth_x: Option<f64>,
+    #[serde(default)]
+    mouth_y: Option<f64>,
+    #[serde(default)]
+    intake_mm: Option<f64>,
+    #[serde(default)]
+    degrees: Option<f64>,
+    #[serde(default)]
+    pin_id: Option<String>,
+    #[serde(default)]
+    release_step: Option<u32>,
+    #[serde(default)]
+    clear: Option<bool>,
 }
 
 fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<String> {
@@ -1593,6 +1692,88 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
             )?;
             Ok(format!("added internal line '{line_id}'"))
         }
+        "add_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            let name = args.line_name.clone().unwrap_or_else(|| line_id.clone());
+            add_dart(
+                pattern,
+                &args.piece,
+                &line_id,
+                &name,
+                Vec2::new(
+                    need_num(args.apex_x, "apex_x")?,
+                    need_num(args.apex_y, "apex_y")?,
+                ),
+                Vec2::new(
+                    need_num(args.leg_a_x, "leg_a_x")?,
+                    need_num(args.leg_a_y, "leg_a_y")?,
+                ),
+                Vec2::new(
+                    need_num(args.leg_b_x, "leg_b_x")?,
+                    need_num(args.leg_b_y, "leg_b_y")?,
+                ),
+            )?;
+            Ok(format!("added full dart '{line_id}'"))
+        }
+        "set_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            if args.apex_x.is_none()
+                && args.apex_y.is_none()
+                && args.leg_a_x.is_none()
+                && args.leg_a_y.is_none()
+                && args.leg_b_x.is_none()
+                && args.leg_b_y.is_none()
+                && args.intake_mm.is_none()
+            {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'set_dart' requires apex, leg, or intake_mm fields".to_owned(),
+                ));
+            }
+            let pair = |x: Option<f64>, y: Option<f64>, label: &str| -> Result<Option<Vec2>> {
+                match (x, y) {
+                    (Some(x), Some(y)) => Ok(Some(Vec2::new(x, y))),
+                    (None, None) => Ok(None),
+                    _ => Err(muslin_core::MuslinError::InvalidPattern(format!(
+                        "action 'set_dart' needs both {label}_x and {label}_y"
+                    ))),
+                }
+            };
+            update_dart(
+                pattern,
+                &args.piece,
+                &line_id,
+                pair(args.apex_x, args.apex_y, "apex")?,
+                pair(args.leg_a_x, args.leg_a_y, "leg_a")?,
+                pair(args.leg_b_x, args.leg_b_y, "leg_b")?,
+            )?;
+            if let Some(intake) = args.intake_mm {
+                set_dart_intake(pattern, &args.piece, &line_id, intake)?;
+            }
+            Ok(format!("updated full dart '{line_id}'"))
+        }
+        "rotate_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            let degrees = need_num(args.degrees, "degrees")?;
+            rotate_dart(pattern, &args.piece, &line_id, degrees)?;
+            Ok(format!("rotated dart '{line_id}' by {degrees} degrees"))
+        }
+        "transfer_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            transfer_dart(
+                pattern,
+                &args.piece,
+                &line_id,
+                Vec2::new(
+                    need_num(args.apex_x, "apex_x")?,
+                    need_num(args.apex_y, "apex_y")?,
+                ),
+                Vec2::new(
+                    need_num(args.mouth_x, "mouth_x")?,
+                    need_num(args.mouth_y, "mouth_y")?,
+                ),
+            )?;
+            Ok(format!("transferred dart '{line_id}'"))
+        }
         "remove_internal_line" => {
             let line_id = need(&args.line_id, "line_id")?;
             remove_internal_line(pattern, &args.piece, &line_id)?;
@@ -1649,9 +1830,42 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
                     need_num(args.point_y, "point_y")?,
                 ),
                 target,
+                release_step: args.release_step.map(|step| step as usize),
             };
             add_tack(pattern, tack)?;
             Ok(format!("added tack '{tack_id}'"))
+        }
+        "set_pin_release" => {
+            let pin_id = need(&args.pin_id, "pin_id")?;
+            let release = if args.clear == Some(true) {
+                None
+            } else {
+                Some(need_num(args.release_step.map(|v| v as f64), "release_step")? as usize)
+            };
+            if args.clear == Some(true) && args.release_step.is_some() {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'set_pin_release' cannot combine clear=true with release_step"
+                        .to_owned(),
+                ));
+            }
+            set_pin_release(pattern, &pin_id, release)?;
+            Ok(format!("updated pin '{pin_id}'"))
+        }
+        "set_tack_release" => {
+            let tack_id = need(&args.tack_id, "tack_id")?;
+            let release = if args.clear == Some(true) {
+                None
+            } else {
+                Some(need_num(args.release_step.map(|v| v as f64), "release_step")? as usize)
+            };
+            if args.clear == Some(true) && args.release_step.is_some() {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'set_tack_release' cannot combine clear=true with release_step"
+                        .to_owned(),
+                ));
+            }
+            set_tack_release(pattern, &tack_id, release)?;
+            Ok(format!("updated tack '{tack_id}'"))
         }
         "remove_tack" => {
             let tack_id = need(&args.tack_id, "tack_id")?;
@@ -1703,6 +1917,10 @@ struct AddSewingArgs {
     reverse_b: Option<bool>,
     #[serde(default)]
     stage: Option<u32>,
+    #[serde(default)]
+    start_step: Option<usize>,
+    #[serde(default)]
+    release_step: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -1710,6 +1928,18 @@ struct AddSewingArgs {
 struct SetSewingStageArgs {
     id: String,
     stage: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSewingTimingArgs {
+    id: String,
+    #[serde(default)]
+    start_step: Option<usize>,
+    #[serde(default)]
+    release_step: Option<usize>,
+    #[serde(default)]
+    clear: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1895,6 +2125,8 @@ struct ExportMeshArgs {
     remesh_edge_mm: Option<f64>,
     #[serde(default)]
     frame_prefix: Option<String>,
+    #[serde(default)]
+    retopo_quads: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -2142,10 +2374,10 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "edit_piece",
-            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), set its collision layer, remove the piece, or add/remove a tack or pleat. Marks any existing simulation as stale.",
+            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), add/edit/rotate/transfer a full two-leg dart (apex, legs, intake), set its collision layer, remove the piece, add/remove a tack or pleat, or set/clear a pin or tack release step. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
                 "piece": { "type": "string", "description": "Piece identifier." },
-                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "add_pleat", "remove_pleat"], "description": "Edit operation to apply." },
+                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "remove_pleat"], "description": "Edit operation to apply." },
                 "name": { "type": "string", "description": "New piece name for rename." },
                 "segment": { "type": "string", "description": "Outline segment id for point and segment actions." },
                 "field": { "type": "string", "enum": ["start", "to", "c1", "c2"], "description": "Point to move for set_point." },
@@ -2178,7 +2410,20 @@ pub fn tool_definitions() -> Vec<Value> {
                 "pleat_id": { "type": "string", "description": "Pleat id for add_pleat or remove_pleat." },
                 "pleat_name": { "type": "string", "description": "Display name for add_pleat." },
                 "width_mm": { "type": "number", "description": "Pleat width in millimetres (default 50)." },
-                "depth_mm": { "type": "number", "description": "Pleat fold depth in millimetres (default 15)." }
+                "depth_mm": { "type": "number", "description": "Pleat fold depth in millimetres (default 15)." },
+                "apex_x": { "type": "number", "description": "Dart apex X in millimetres for add_dart, set_dart, or transfer_dart." },
+                "apex_y": { "type": "number", "description": "Dart apex Y in millimetres for add_dart, set_dart, or transfer_dart." },
+                "leg_a_x": { "type": "number", "description": "First dart leg end X in millimetres for add_dart or set_dart." },
+                "leg_a_y": { "type": "number", "description": "First dart leg end Y in millimetres for add_dart or set_dart." },
+                "leg_b_x": { "type": "number", "description": "Second dart leg end X in millimetres for add_dart or set_dart." },
+                "leg_b_y": { "type": "number", "description": "Second dart leg end Y in millimetres for add_dart or set_dart." },
+                "mouth_x": { "type": "number", "description": "New dart mouth centre X in millimetres for transfer_dart." },
+                "mouth_y": { "type": "number", "description": "New dart mouth centre Y in millimetres for transfer_dart." },
+                "intake_mm": { "type": "number", "minimum": 1, "description": "Dart intake width in millimetres for set_dart." },
+                "degrees": { "type": "number", "description": "Rotation around the dart apex in degrees for rotate_dart (positive is counter-clockwise)." },
+                "pin_id": { "type": "string", "description": "Pin group id for set_pin_release." },
+                "release_step": { "type": "integer", "minimum": 1, "description": "Release step for add_tack, set_pin_release, or set_tack_release (1-based). Omit for never." },
+                "clear": { "type": "boolean", "default": false, "description": "Clear the release step for set_pin_release or set_tack_release." }
             }), &["piece", "action"])
         }),
         json!({
@@ -2192,7 +2437,9 @@ pub fn tool_definitions() -> Vec<Value> {
                 "piece_b": { "type": "string", "description": "Second piece identifier." },
                 "seam_b": { "type": "string", "description": "Seam line identifier on piece_b." },
                 "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." },
-                "stage": { "type": "integer", "minimum": 0, "maximum": 999, "default": 0, "description": "Sewing stage; 0 is sewn first and higher stages are sewn later." }
+                "stage": { "type": "integer", "minimum": 0, "maximum": 999, "default": 0, "description": "Sewing stage; 0 is sewn first and higher stages are sewn later." },
+                "start_step": { "type": "integer", "minimum": 1, "description": "Explicit first simulation step at which this relation sews; overrides the stage schedule." },
+                "release_step": { "type": "integer", "minimum": 2, "description": "Explicit step after which this relation is released; stitches are active before it." }
             }), &["id", "piece_a", "seam_a", "piece_b", "seam_b"])
         }),
         json!({
@@ -2209,6 +2456,16 @@ pub fn tool_definitions() -> Vec<Value> {
                 "id": { "type": "string", "description": "Sewing relation identifier." },
                 "stage": { "type": "integer", "minimum": 0, "maximum": 999, "description": "Sewing stage (0 is sewn first)." }
             }), &["id", "stage"])
+        }),
+        json!({
+            "name": "set_sewing_timing",
+            "description": "Set explicit sewing timing for a sewing relation: start_step overrides the stage schedule, and release_step removes the stitches after that step (basting or temporary tack). Pass clear=true to return to the stage schedule with no release. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Sewing relation identifier." },
+                "start_step": { "type": "integer", "minimum": 1, "description": "Explicit first simulation step (1-based)." },
+                "release_step": { "type": "integer", "minimum": 2, "description": "Step after which the stitches are released; must be greater than start_step when both are set." },
+                "clear": { "type": "boolean", "default": false, "description": "Clear both timing bounds and return to the stage schedule." }
+            }), &["id"])
         }),
         json!({
             "name": "validate_pattern",
@@ -2386,7 +2643,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "export_mesh",
-            "description": "Export the most recent simulation result in a chosen format: triangle OBJ with seam-aware UVs and fabric materials, retopologised quad OBJ with UV layout, ASCII FBX 7.4 mesh, glTF 2.0 (base64 embedded buffer, per-piece materials, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
+            "description": "Export the most recent simulation result in a chosen format: triangle OBJ with seam-aware UVs and fabric materials, all-quad retopologised OBJ with UV layout and optional quad budget (QEM + linear Catmull-Clark, no leftover triangles), ASCII FBX 7.4 mesh, glTF 2.0 (base64 embedded buffer, per-piece materials, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
             "inputSchema": object_schema(json!({
                 "path": { "type": "string", "description": "Destination file or directory for frames." },
                 "format": { "type": "string", "enum": ["obj", "retopo", "fbx", "gltf", "glb", "obj_frames", "animation_cache"], "description": "Output format." },
@@ -2398,7 +2655,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "decimate": { "type": "integer", "minimum": 4, "description": "QEM edge-collapse decimation target triangle count; seam and boundary vertices are preserved." },
                 "remesh": { "type": "string", "enum": ["none", "uniform"], "default": "none", "description": "Optional uniform remesh pass; needs decimate or remesh_edge_mm." },
                 "remesh_edge_mm": { "type": "number", "minimum": 0.001, "description": "Target edge length in millimetres for uniform remesh." },
-                "frame_prefix": { "type": "string", "default": "cloth", "description": "File prefix for obj_frames output." }
+                "frame_prefix": { "type": "string", "default": "cloth", "description": "File prefix for obj_frames output." },
+                "retopo_quads": { "type": "integer", "minimum": 4, "description": "Quad budget for retopo output (default is 3x the source triangle count; seam constraints may keep the actual count above the target)." }
             }), &["path", "format"])
         }),
         json!({

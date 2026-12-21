@@ -167,6 +167,67 @@ pub struct InternalLine {
     pub kind: InternalLineKind,
     /// Path in pattern millimetres.
     pub path: BezierPath,
+    /// Full dart geometry (apex and two legs). `None` keeps the legacy straight dart line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dart: Option<DartSpec>,
+}
+
+/// Full dart geometry: an apex inside the piece and two legs that meet the piece edge or seam.
+///
+/// The fabric wedge between the legs is the intake. The wedge is closed in the pattern-space
+/// rest shape during simulation, so the legs act as a sewn dart.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DartSpec {
+    /// Apex of the dart, in pattern millimetres.
+    pub apex: Vec2,
+    /// First leg end (one side of the intake mouth), in pattern millimetres.
+    pub leg_a: Vec2,
+    /// Second leg end (the other side of the intake mouth), in pattern millimetres.
+    pub leg_b: Vec2,
+}
+
+impl DartSpec {
+    /// Midpoint of the two legs, in pattern millimetres.
+    pub fn mouth_center(&self) -> Vec2 {
+        self.leg_a.lerp(self.leg_b, 0.5)
+    }
+
+    /// Distance between the two legs, in millimetres (the dart intake).
+    pub fn intake_mm(&self) -> f64 {
+        self.leg_a.distance(self.leg_b)
+    }
+
+    /// Apex to mouth-centre length, in millimetres.
+    pub fn length_mm(&self) -> f64 {
+        self.apex.distance(self.mouth_center())
+    }
+
+    /// Validate that the dart is a non-degenerate wedge with finite coordinates.
+    pub fn validate(&self, label: &str) -> Result<()> {
+        if !self.apex.is_finite() || !self.leg_a.is_finite() || !self.leg_b.is_finite() {
+            return Err(MuslinError::InvalidPattern(format!(
+                "{label} dart has a non-finite coordinate"
+            )));
+        }
+        if self.intake_mm() < 1.0 {
+            return Err(MuslinError::InvalidPattern(format!(
+                "{label} dart intake must be at least 1 mm"
+            )));
+        }
+        if self.length_mm() < 1.0 {
+            return Err(MuslinError::InvalidPattern(format!(
+                "{label} dart length must be at least 1 mm"
+            )));
+        }
+        let area = (self.leg_a - self.apex).cross(self.leg_b - self.apex).abs() * 0.5;
+        if area < 0.5 {
+            return Err(MuslinError::InvalidPattern(format!(
+                "{label} dart legs and apex are collinear"
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// A reference to a seam line on a piece.
@@ -201,6 +262,14 @@ pub struct SewingRelation {
     /// ones when a pattern uses more than one stage.
     #[serde(default)]
     pub stage: u32,
+    /// Explicit first simulation step at which this relation sews (1-based). When set it
+    /// overrides the stage schedule for this relation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_step: Option<usize>,
+    /// Explicit simulation step after which this relation is released (1-based). The stitches
+    /// are active for `start_step <= step < release_step`; useful for basting or temporary tacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_step: Option<usize>,
 }
 
 /// A group of particles pinned in the initial simulation state.
@@ -213,6 +282,11 @@ pub struct PinGroup {
     pub piece: String,
     /// What to pin.
     pub target: PinTarget,
+    /// Optional simulation step at which this pin releases (1-based). The pin holds for
+    /// steps before this step and the particles become free from this step on. `None` keeps
+    /// the pin for the whole run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_step: Option<usize>,
 }
 
 /// Target of a pin group.
@@ -245,6 +319,10 @@ pub struct Tack {
     pub at_a: Vec2,
     /// Where the point is pinned.
     pub target: TackTarget,
+    /// Optional simulation step at which this tack releases (1-based). `None` keeps it for
+    /// the whole run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_step: Option<usize>,
 }
 
 /// Target of a [`Tack`].
@@ -584,12 +662,16 @@ impl PatternPiece {
                     line.id
                 )));
             }
-            validate_path(
-                &line.path,
-                false,
-                false,
-                &format!("{label} internal line '{}'", line.id),
-            )?;
+            let line_label = format!("{label} internal line '{}'", line.id);
+            validate_path(&line.path, false, false, &line_label)?;
+            if let Some(dart) = line.dart {
+                if line.kind != InternalLineKind::Dart {
+                    return Err(MuslinError::InvalidPattern(format!(
+                        "{line_label} has dart geometry but its kind is not dart"
+                    )));
+                }
+                dart.validate(&line_label)?;
+            }
         }
         Ok(())
     }

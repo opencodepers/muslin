@@ -1397,6 +1397,8 @@ fn grainline(x: f64, y0: f64, y1: f64) -> InternalLine {
             )],
             closed: false,
         },
+
+        dart: None,
     }
 }
 

@@ -67,6 +67,14 @@ pub enum Command {
     AddSeam(AddSeamArgs),
     /// Add a straight internal line (guide, dart, or grain line).
     AddInternalLine(AddInternalLineArgs),
+    /// Add a full two-leg dart (apex, legs, and intake).
+    AddDart(AddDartArgs),
+    /// Edit a full dart's apex, legs, or intake.
+    SetDart(SetDartArgs),
+    /// Rotate a full dart around its apex.
+    RotateDart(RotateDartArgs),
+    /// Move a full dart to a new apex and mouth centre, keeping its intake.
+    TransferDart(TransferDartArgs),
     /// Sew two seam lines together.
     AddSewing(AddSewingArgs),
     /// Remove a seam line that is not used by sewing relations or pins.
@@ -75,6 +83,12 @@ pub enum Command {
     RemoveSewing(RemoveSewingArgs),
     /// Set the sewing stage of a sewing relation (0 is sewn first).
     SetSewingStage(SetSewingStageArgs),
+    /// Set an explicit start step and/or release step for a sewing relation.
+    SetSewingTiming(SetSewingTimingArgs),
+    /// Set or clear the release step of a pin group.
+    SetPinRelease(SetPinReleaseArgs),
+    /// Set or clear the release step of a tack.
+    SetTackRelease(SetTackReleaseArgs),
     /// Remove an internal line (guide, dart, or grain line) from a piece.
     RemoveInternalLine(RemoveInternalLineArgs),
     /// Set the collision layer order of a piece. Higher layers sit outside lower layers.
@@ -501,6 +515,9 @@ pub struct SimulateArgs {
     /// Write a retopologised quad OBJ with UV layout.
     #[arg(long)]
     pub obj_retopo: Option<PathBuf>,
+    /// Quad budget for the all-quad retopology pass (default = 3x source triangles; seam constraints may keep it above the target).
+    #[arg(long)]
+    pub retopo_quads: Option<usize>,
     /// Write a glTF 2.0 file with embedded buffer (requires --frames for animation).
     #[arg(long)]
     pub gltf: Option<PathBuf>,
@@ -726,6 +743,9 @@ pub struct ExportArgs {
     /// Output retopologised quad OBJ path with UV layout.
     #[arg(long)]
     pub obj_retopo: Option<PathBuf>,
+    /// Quad budget for the all-quad retopology pass (default = 3x source triangles; seam constraints may keep it above the target).
+    #[arg(long)]
+    pub retopo_quads: Option<usize>,
     /// Output glTF 2.0 path with embedded binary buffer.
     #[arg(long)]
     pub gltf: Option<PathBuf>,
@@ -1111,6 +1131,103 @@ pub struct AddInternalLineArgs {
     pub output: Option<PathBuf>,
 }
 
+/// Arguments for `muslin add-dart`.
+#[derive(Debug, Args)]
+pub struct AddDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// New dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Dart apex as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub apex: (f64, f64),
+    /// First leg end as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub leg_a: (f64, f64),
+    /// Second leg end as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub leg_b: (f64, f64),
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-dart`.
+#[derive(Debug, Args)]
+pub struct SetDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New apex as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub apex: Option<(f64, f64)>,
+    /// New first leg end as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub leg_a: Option<(f64, f64)>,
+    /// New second leg end as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub leg_b: Option<(f64, f64)>,
+    /// New intake width in millimetres; keeps the apex and mouth centre.
+    #[arg(long)]
+    pub intake: Option<f64>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rotate-dart`.
+#[derive(Debug, Args)]
+pub struct RotateDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Rotation around the apex in degrees (positive is counter-clockwise).
+    #[arg(long)]
+    pub degrees: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin transfer-dart`.
+#[derive(Debug, Args)]
+pub struct TransferDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New apex as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub apex: (f64, f64),
+    /// New mouth centre as x,y in pattern millimetres.
+    #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
+    pub at: (f64, f64),
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
 /// Arguments for `muslin add-sewing`.
 #[derive(Debug, Args)]
 pub struct AddSewingArgs {
@@ -1140,6 +1257,12 @@ pub struct AddSewingArgs {
     /// Sewing stage (0 is sewn first; higher stages are sewn later).
     #[arg(long, default_value_t = 0)]
     pub stage: u32,
+    /// Explicit first simulation step at which this relation sews (overrides the stage schedule).
+    #[arg(long)]
+    pub start_step: Option<usize>,
+    /// Explicit step after which this relation is released (stitches active before it).
+    #[arg(long)]
+    pub release_step: Option<usize>,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
@@ -1156,6 +1279,66 @@ pub struct SetSewingStageArgs {
     /// Sewing stage (0 is sewn first; higher stages are sewn later).
     #[arg(long)]
     pub stage: u32,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-sewing-timing`.
+#[derive(Debug, Args)]
+pub struct SetSewingTimingArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Sewing relation identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Explicit first simulation step at which this relation sews.
+    #[arg(long)]
+    pub start_step: Option<usize>,
+    /// Explicit step after which this relation is released.
+    #[arg(long)]
+    pub release_step: Option<usize>,
+    /// Clear both the explicit start and release steps.
+    #[arg(long, conflicts_with_all = ["start_step", "release_step"])]
+    pub clear: bool,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-pin-release`.
+#[derive(Debug, Args)]
+pub struct SetPinReleaseArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pin group identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Explicit simulation step at which the pin releases (1-based).
+    #[arg(long, conflicts_with = "clear")]
+    pub release_step: Option<usize>,
+    /// Clear the release step so the pin holds for the whole run.
+    #[arg(long, conflicts_with = "release_step")]
+    pub clear: bool,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-tack-release`.
+#[derive(Debug, Args)]
+pub struct SetTackReleaseArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Tack identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Explicit simulation step at which the tack releases (1-based).
+    #[arg(long, conflicts_with = "clear")]
+    pub release_step: Option<usize>,
+    /// Clear the release step so the tack holds for the whole run.
+    #[arg(long, conflicts_with = "release_step")]
+    pub clear: bool,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,

@@ -38,6 +38,10 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-seam` | Add a seam line naming one or more outline segments |
 | `remove-seam` | Remove a seam line |
 | `add-internal-line` | Add a straight internal line (guide, dart, or grain line) |
+| `add-dart`, `set-dart`, `rotate-dart`, `transfer-dart` | Create and manipulate full two-leg darts (apex, legs, intake, rotation, transfer) |
+| `set-sewing-timing` | Set or clear explicit sewing start/release steps on a relation |
+| `set-pin-release` | Set or clear a pin group release step |
+| `set-tack-release` | Set or clear a tack release step |
 | `remove-internal-line` | Remove an internal line |
 | `add-sewing` | Sew two seam lines together |
 | `remove-sewing` | Remove a sewing relation by id |
@@ -84,7 +88,7 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
 - **v1.1.0 editor additions:** sewing stages (Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ buttons for the selected relation); **Auto-fit pattern** button in the inspector (baseline plus up to 2 resized candidates, keeps the best fit score, applies the best pattern through undo, updates the result and fit readout); new `--ui-demo` state `auto-fit` (runs the real worker path headlessly with `max_iterations = 1` and `steps = min(config.steps, 80)`).
 - **v1.2.0 editor additions:** GitHub Primer UI port (`crates/muslin-app/src/primer.rs`) with real `@primer/primitives` light and dark tokens, Primer visuals, and custom widgets (icon/action/primary/danger buttons, checkbox with octicon check, slider, segmented control, status pill, section label, mark); every panel, menu, input, list, table, tab, toggle, slider, dialog, and modal restyled. Icons are 38 unmodified `@primer/octicons` 19.44.0 SVGs in `crates/muslin-app/assets/octicons/` rendered from their real paths and tinted with the active theme (no typed glyphs or emoji as UI icons). Settings → Theme segmented control (`System` / `Light` / `Dark`) applies immediately and saves `~/.muslin/ui-theme`; `--theme system|light|dark` overrides for one run. New `--ui-demo` states `settings` (scrolls the inspector to the Theme section) and `physics` (scrolls to the lower inspector controls). Seam hint labels measure their real width and stay inside the canvas. See [BRAND.md](BRAND.md) section "Theme model" and [SPEC.md](SPEC.md) section 19.
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
-- **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal, sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), enables all overlays with the front camera (`studio-overlays`), opens the validation/library/Save As/dirty states, runs the real auto-fit worker, scrolls to the Settings theme control (`settings`), or scrolls to the lower physics controls (`physics`). `--theme system|light|dark` selects the screenshot theme (default follows the OS, matching the window).
+- **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|sewing-timing|mismatch|measurements|export-dialog|export-retopo|dart|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal (`export-retopo` selects retopo OBJ and fills the quad budget field), creates a full dart on the first piece and selects the Dart tool state (`dart`), sets explicit start/release timing on the first sewing relation (`sewing-timing`), sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), enables all overlays with the front camera (`studio-overlays`), opens the validation/library/Save As/dirty states, runs the real auto-fit worker, scrolls to the Settings theme control (`settings`), or scrolls to the lower physics controls (`physics`). `--theme system|light|dark` selects the screenshot theme (default follows the OS, matching the window).
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
 - The screenshot path runs the simulation synchronously before rendering the UI unless a design draft flag is used. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; a design draft screenshot takes about 70 ms. See [PERFORMANCE.md](PERFORMANCE.md).
 - **Not in the UI:** wind has no vertical component or numeric vector; gust frequency is fixed at the default; pressure piece selection supports all pieces or the selected piece only (not an arbitrary list); frame export uses the frames captured by the app's simulation. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Seam mismatch labels are hidden below 700 px canvas width. Live window pointer dragging is not covered by headless tests.
@@ -267,7 +271,8 @@ Runs the solver on the pattern and prints a summary. All outputs are optional. F
 | `--save-result PATH` | none | Write the full `SimulationResult` JSON, including captured frames and pattern positions. |
 | `--summary PATH` | none | Write the `SummaryReport` JSON: metrics, sewing stats, output paths, and timings. |
 | `--obj PATH` | none | Write the final mesh as triangle Wavefront OBJ. |
-| `--obj-retopo PATH` | none | Write the retopologised quad OBJ with UV layout. |
+| `--obj-retopo PATH` | none | Write the all-quad retopologised OBJ with UV layout (zero leftover triangles). |
+| `--retopo-quads N` | none | Quad budget for `--obj-retopo` (integer >= 4; default is 3x source triangles; seam constraints may keep the actual count above the target). |
 | `--gltf PATH` | none | Write glTF 2.0 with an embedded base64 buffer. Requires `--frames` for baked animation; still valid without frames (static mesh). |
 | `--glb PATH` | none | Write binary glTF (`.glb`). Requires `--frames` for baked animation; still valid without frames (static mesh). |
 | `--fbx PATH` | none | Write an ASCII FBX 7.4 mesh (one object per piece, normals, UVs, material factors). |
@@ -324,7 +329,7 @@ The JSON summary report has this shape (fields abridged):
 ## `muslin export`
 
 ```text
-muslin export <RESULT.json> [--obj PATH] [--obj-retopo PATH] [--fbx PATH]
+muslin export <RESULT.json> [--obj PATH] [--obj-retopo PATH] [--retopo-quads N] [--fbx PATH]
               [--gltf PATH] [--glb PATH] [--obj-frames-dir DIR] [--frame-prefix cloth]
               [--animation-cache PATH] [--uv-mode seam-aware|shelf] [--decimate N]
               [--remesh none|uniform] [--remesh-edge-mm L] [--mesh-report PATH]
@@ -335,8 +340,9 @@ Loads a result saved by `simulate --save-result`, validates it, and writes one o
 
 | Option | Description |
 | --- | --- |
-| `--obj PATH` | Triangle Wavefront OBJ (metres, Y up, smooth normals, seam-aware UVs, `usemtl` fabric names, one `g` group per piece). |
-| `--obj-retopo PATH` | Retopologised quad OBJ with seam-aware UVs (leftover triangles kept). |
+| `--obj PATH` | Triangle Wavefront OBJ (metres, Y up, smooth normals, seam-aware UVs, `usemtl` fabric names, one `g` group per piece) plus a sidecar `<stem>.mtl` and `mtllib` line. |
+| `--obj-retopo PATH` | All-quad retopologised OBJ with seam-aware UVs (zero leftover triangles). |
+| `--retopo-quads N` | Optional quad budget for retopo output (integer >= 4; default 3x source triangles; actual count can stay above the target when seam constraints block reduction). |
 | `--fbx PATH` | ASCII FBX 7.4 mesh (one object per piece, normals, UVs, Lambert material factors). |
 | `--gltf PATH` | glTF 2.0 `.gltf` with embedded binary buffer, normals, per-piece colors, seam-aware UVs, per-piece fabric PBR materials with `KHR_materials_sheen`, and baked morph-target animation when result frames exist and the mesh is not processed. |
 | `--glb PATH` | Binary `.glb` version of the same glTF asset. |
@@ -442,10 +448,17 @@ These commands load a `.muslin` file, apply one validated edit, and write the pa
 | `add-seam` | `--piece ID --id ID --segment ID...` | Repeat `--segment` for a contiguous chain. Optional `--name`. |
 | `remove-seam` | `--piece ID --seam ID` | Removes a seam line that is not referenced by a sewing relation or pin; otherwise explains what still uses it. |
 | `add-internal-line` | `--piece ID --id ID --x1 X --y1 Y --x2 X --y2 Y` | Straight line. Optional `--name`, `--kind guide\|dart\|grainline` (default `guide`). |
+| `add-dart` | `--piece ID --id ID --apex X,Y --leg-a X,Y --leg-b X,Y` | Adds a full two-leg dart (internal line of kind `dart`). Optional `--name`, `--intake MM` (scales the legs around the apex to the requested intake), `--output`. |
+| `set-dart` | `--piece ID --line ID` | Updates a full dart. Optional `--name`, `--intake MM`, `--apex X,Y`, `--leg-a X,Y`, `--leg-b X,Y`, `--output`. |
+| `rotate-dart` | `--piece ID --line ID --degrees DEG` | Rotates a full dart about its apex (positive is counter-clockwise). Optional `--output`. |
+| `transfer-dart` | `--piece ID --line ID --apex X,Y --at X,Y` | Moves a full dart to a new apex and mouth centre, keeping its intake. Optional `--output`. |
 | `remove-internal-line` | `--piece ID --line ID` | Removes the internal line. |
-| `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`, `--stage N` (0..=999, default 0; 0 is sewn first, higher stages are sewn later), `--output`. |
+| `add-sewing` | `--id ID --piece-a ID --seam-a ID --piece-b ID --seam-b ID` | Optional `--name`, `--reverse-b`, `--stage N` (0..=999, default 0; 0 is sewn first, higher stages are sewn later), `--start-step N`, `--release-step N`, `--output`. |
 | `remove-sewing` | `--id ID` | Removes the sewing relation. |
 | `set-sewing-stage` | `--id ID --stage N` | Sets the stage of a sewing relation (0..=999). Optional `--output`. |
+| `set-sewing-timing` | `--id ID [--start-step N] [--release-step N] [--clear]` | Sets explicit 1-based start/release steps (release must be greater than start) or clears them with `--clear`. Optional `--output`. |
+| `set-pin-release` | `--id ID --release-step N` or `--clear` | Sets or clears the 1-based release step of a pin group; released pins stop constraining the cloth. Optional `--output`. |
+| `set-tack-release` | `--id ID --release-step N` or `--clear` | Sets or clears the 1-based release step of a tack; released tacks stop projecting. Optional `--output`. |
 | `set-layer` | `--piece ID --layer N` | Layer order; higher numbers sit outside lower numbers (range -1000..=1000). |
 | `add-tack` | `--id ID --piece ID --at X,Y --target-piece ID` plus `--target-point X,Y` **or** `--line-start X,Y --line-end X,Y` | Pins a point on one piece to a point or line segment on another. Optional `--name`. |
 | `remove-tack` | `--id ID` | Removes the tack. |
@@ -482,6 +495,32 @@ muslin set-sewing-stage <PATTERN.muslin> --id ID --stage N [--output PATH]
 ```
 
 Sets a sewing relation's stage (0 is sewn first; up to 999). Validation rejects stages above 999 and unknown ids. The input is overwritten unless `--output` is given.
+
+## `muslin set-sewing-timing`
+
+```text
+muslin set-sewing-timing <PATTERN.muslin> --id ID [--start-step N] [--release-step N] [--clear] [--output PATH]
+```
+
+Sets explicit simulation steps for one sewing relation. `start_step` and `release_step` are 1-based; `release_step` must be greater than `start_step`. Explicit timing overrides the stage schedule for that relation: the stitch is inactive before `start_step`, active from `start_step`, and released from `release_step`. `--clear` removes both values, so the relation follows its stage again. The input is overwritten unless `--output` is given.
+
+## `muslin set-pin-release`
+
+```text
+muslin set-pin-release <PATTERN.muslin> --id ID --release-step N [--output PATH]
+muslin set-pin-release <PATTERN.muslin> --id ID --clear [--output PATH]
+```
+
+Sets or clears the release step of a pin group. The pin holds its particles through step `N - 1` and frees them from step `N`. `--clear` keeps the pin held for the whole run. The input is overwritten unless `--output` is given.
+
+## `muslin set-tack-release`
+
+```text
+muslin set-tack-release <PATTERN.muslin> --id ID --release-step N [--output PATH]
+muslin set-tack-release <PATTERN.muslin> --id ID --clear [--output PATH]
+```
+
+Sets or clears the release step of a tack. The tack projects through step `N - 1` and is skipped from step `N`. `--clear` keeps the tack active for the whole run. The input is overwritten unless `--output` is given.
 
 ## `muslin auto-fit`
 
@@ -554,8 +593,8 @@ The runner stops at the first failing line. The error includes the line number a
 | `new` | `new <output> [template=drape\|panel\|tshirt\|layered] [name="..."] [force=true\|false]` | Fails if the file exists and `force` is not true. Sets the current pattern. |
 | `open` | `open <input.muslin>` | Sets the current pattern and its source path. |
 | `save` | `save <output.muslin>` | Saves the current pattern. |
-| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend=from:to:t`, `piece_fabrics=piece=fabric,piece=fabric`, `pressure_mode`, `solver`, `sewing_ramp_steps`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
-| `export` | `export <result.json> <output> [format=obj\|retopo\|fbx\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false] [materials=true\|false] [uv_mode=seam-aware\|shelf] [decimate=N] [remesh=none\|uniform] [remesh_edge_mm=X] [mesh_report=path]` | Exports from a saved result. `format` defaults to `obj`. |
+| `simulate` | `simulate [key=value ...]` | All `simulate` options as `key=value`: `steps`, `spacing`, `substeps`, `iterations`, `friction`, `bend_stiffness`, `drop_height`, `avatar`, `fabric`, `thickness`, `shear_stiffness`, `self_collision`, `self_collision_margin`, `layer_gap`, `wind_speed`, `wind_direction=x,y,z`, `wind_gust`, `wind_gust_hz`, `pressure`, `pressure_pieces=a,b`, `body_size`, `body_pose`, `height_cm`, `chest_cm`, `waist_cm`, `hip_cm`, `pose_blend=from:to:t`, `piece_fabrics=piece=fabric,piece=fabric`, `pressure_mode`, `solver`, `sewing_ramp_steps`, `frames`, `save_result`, `summary`, `obj`, `obj_retopo`, `retopo_quads`, `gltf`, `glb`, `fbx`, `uv_mode`, `decimate`, `remesh`, `remesh_edge_mm`, `mesh_report`, `obj_frames`, `animation_cache`, `preview`. Options only, no positional arguments. Requires a current pattern. |
+| `export` | `export <result.json> <output> [format=obj\|retopo\|fbx\|gltf\|glb] [animation=true\|false] [uvs=true\|false] [colors=true\|false] [materials=true\|false] [uv_mode=seam-aware\|shelf] [decimate=N] [remesh=none\|uniform] [remesh_edge_mm=X] [retopo_quads=N] [mesh_report=path]` | Exports from a saved result. `format` defaults to `obj`. |
 | `import` | `import <input.obj\|.fbx\|.json> <output.json\|.obj\|.fbx> [format=json\|obj\|fbx]` | Imports and rewrites a mesh file. |
 | `render` | `render <result.json> <output.svg> [width=1200] [height=800]` | Software SVG preview. |
 | `render3d` | `render3d <result.json> <output.png> [width=1400] [height=1400] [yaw=24] [pitch=7] [distance=3.55] [target_y=0.96] [fov=30] [avatar=true] [floor=true] [no_avatar=true] [no_floor=true] [camera_preset=front|back|side|three-quarter] [ortho=false] [fit=false] [lighting=studio|dusk|neutral] [background=studio|neutral|clean] [floor_style=grid|plain|none] [fabric=denim] [overlay=all|none|seams,pins] [selected_piece=0] [turntable=0] [turntable_dir=DIR] [turntable_prefix=frame]` | wgpu 3D studio render. Needs a Vulkan-capable adapter. `no_avatar`/`no_floor` are aliases for `avatar=false`/`floor=false`. |
@@ -572,7 +611,7 @@ The runner stops at the first failing line. The error includes the line number a
 | `remove_seam` | `remove_seam piece=ID seam=ID` | Removes a seam line. |
 | `add_internal_line` | `add_internal_line piece=ID id=ID x1=MM y1=MM x2=MM y2=MM [name="..."] [kind=guide\|dart\|grainline]` | Adds a straight internal line. |
 | `remove_internal_line` | `remove_internal_line piece=ID line=ID` | Removes an internal line. |
-| `add_sewing` | `add_sewing id=ID piece_a=ID seam_a=ID piece_b=ID seam_b=ID [name="..."] [reverse_b=true\|false] [stage=N]` | Adds a sewing relation (stage 0..=999, default 0). |
+| `add_sewing` | `add_sewing id=ID piece_a=ID seam_a=ID piece_b=ID seam_b=ID [name="..."] [reverse_b=true\|false] [stage=N] [start_step=N] [release_step=N]` | Adds a sewing relation (stage 0..=999, default 0). Optional timing sets explicit 1-based start/release steps (release > start). |
 | `remove_sewing` | `remove_sewing id=ID` | Removes a sewing relation. |
 | `set_sewing_stage` | `set_sewing_stage id=ID stage=N` | Sets a sewing relation's stage. |
 | `set_layer` | `set_layer piece=ID layer=N` | Sets layer order. |

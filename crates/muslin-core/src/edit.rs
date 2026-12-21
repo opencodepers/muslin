@@ -6,8 +6,8 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, Pleat,
-    SeamLine, SegmentGeometry, Tack, TackTarget,
+    BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
+    Pleat, SeamLine, SegmentGeometry, Tack, TackTarget,
 };
 
 /// Which point of an outline path to move.
@@ -379,7 +379,257 @@ pub fn add_internal_line(
                 }],
                 closed: false,
             },
+            dart: None,
         });
+        Ok(())
+    })
+}
+
+fn dart_error(message: impl Into<String>) -> MuslinError {
+    edit_error(message)
+}
+
+fn finite_point(label: &str, point: Vec2) -> Result<()> {
+    if !point.is_finite() {
+        return Err(dart_error(format!("{label} coordinates must be finite")));
+    }
+    Ok(())
+}
+
+fn sync_dart_line(line: &mut InternalLine) {
+    let Some(dart) = line.dart else {
+        return;
+    };
+    let mouth = dart.mouth_center();
+    let segment_id = line
+        .path
+        .segments
+        .first()
+        .map(|segment| segment.id.clone())
+        .unwrap_or_else(|| "line".to_owned());
+    line.path = BezierPath {
+        start: dart.apex,
+        segments: vec![PathSegment {
+            id: segment_id,
+            geometry: SegmentGeometry::Line { to: mouth },
+        }],
+        closed: false,
+    };
+}
+
+fn dart_mut<'a>(
+    pattern: &'a mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+) -> Result<&'a mut InternalLine> {
+    let index = piece_index(pattern, piece_id)?;
+    let piece = &mut pattern.pieces[index];
+    let line = piece
+        .internal_lines
+        .iter_mut()
+        .find(|line| line.id == line_id)
+        .ok_or_else(|| {
+            edit_error(format!(
+                "piece '{piece_id}' has no internal line '{line_id}'"
+            ))
+        })?;
+    if line.kind != InternalLineKind::Dart {
+        return Err(dart_error(format!(
+            "internal line '{line_id}' on '{piece_id}' is not a dart"
+        )));
+    }
+    Ok(line)
+}
+
+fn leg_lengths(dart: DartSpec) -> (Vec2, Vec2, f64) {
+    let axis = dart.mouth_center() - dart.apex;
+    let length = axis.length().max(1e-9);
+    let dir = axis * (1.0 / length);
+    let normal = Vec2::new(-dir.y, dir.x);
+    (dir, normal, length)
+}
+
+/// Add a full two-leg dart with a cone apex, two leg ends, and intake width derived from the legs.
+pub fn add_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    name: &str,
+    apex: Vec2,
+    leg_a: Vec2,
+    leg_b: Vec2,
+) -> Result<()> {
+    if line_id.trim().is_empty() {
+        return Err(edit_error("dart id must not be empty"));
+    }
+    finite_point("dart apex", apex)?;
+    finite_point("dart leg A", leg_a)?;
+    finite_point("dart leg B", leg_b)?;
+    let spec = DartSpec { apex, leg_a, leg_b };
+    spec.validate("new")?;
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        if piece.internal_lines.iter().any(|line| line.id == line_id) {
+            return Err(edit_error(format!(
+                "piece '{piece_id}' already has an internal line '{line_id}'"
+            )));
+        }
+        let mut line = InternalLine {
+            id: line_id.to_owned(),
+            name: if name.trim().is_empty() {
+                line_id.to_owned()
+            } else {
+                name.to_owned()
+            },
+            kind: InternalLineKind::Dart,
+            path: BezierPath {
+                start: apex,
+                segments: vec![PathSegment {
+                    id: "line".to_owned(),
+                    geometry: SegmentGeometry::Line {
+                        to: spec.mouth_center(),
+                    },
+                }],
+                closed: false,
+            },
+            dart: Some(spec),
+        };
+        sync_dart_line(&mut line);
+        piece.internal_lines.push(line);
+        Ok(())
+    })
+}
+
+/// Update one or more points of a full dart. Omitted points keep their current value.
+pub fn update_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    apex: Option<Vec2>,
+    leg_a: Option<Vec2>,
+    leg_b: Option<Vec2>,
+) -> Result<()> {
+    if let Some(point) = apex {
+        finite_point("dart apex", point)?;
+    }
+    if let Some(point) = leg_a {
+        finite_point("dart leg A", point)?;
+    }
+    if let Some(point) = leg_b {
+        finite_point("dart leg B", point)?;
+    }
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        if let Some(point) = apex {
+            dart.apex = point;
+        }
+        if let Some(point) = leg_a {
+            dart.leg_a = point;
+        }
+        if let Some(point) = leg_b {
+            dart.leg_b = point;
+        }
+        line.dart = Some(dart);
+        sync_dart_line(line);
+        Ok(())
+    })
+}
+
+/// Set the intake width of a full dart, keeping the apex and mouth length. The legs are placed
+/// symmetrically on either side of the dart axis at the mouth centre.
+pub fn set_dart_intake(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    intake_mm: f64,
+) -> Result<()> {
+    if !intake_mm.is_finite() || intake_mm < 1.0 {
+        return Err(edit_error("dart intake must be at least 1 mm"));
+    }
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        let (_, normal, _) = leg_lengths(dart);
+        let mouth = dart.mouth_center();
+        dart.leg_a = mouth + normal * (intake_mm * 0.5);
+        dart.leg_b = mouth - normal * (intake_mm * 0.5);
+        line.dart = Some(dart);
+        sync_dart_line(line);
+        Ok(())
+    })
+}
+
+/// Rotate a full dart around its apex by `degrees` (positive is counter-clockwise in pattern
+/// space). The intake width and leg lengths are preserved.
+pub fn rotate_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    degrees: f64,
+) -> Result<()> {
+    if !degrees.is_finite() {
+        return Err(edit_error("dart rotation angle must be finite"));
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let rotate = |point: Vec2, apex: Vec2| -> Vec2 {
+        let rel = point - apex;
+        apex + Vec2::new(rel.x * cos - rel.y * sin, rel.x * sin + rel.y * cos)
+    };
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        dart.leg_a = rotate(dart.leg_a, dart.apex);
+        dart.leg_b = rotate(dart.leg_b, dart.apex);
+        line.dart = Some(dart);
+        sync_dart_line(line);
+        Ok(())
+    })
+}
+
+/// Move a full dart to a new apex and mouth centre, preserving the intake width. The legs are
+/// rebuilt perpendicular to the new dart axis at the new mouth centre.
+pub fn transfer_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    apex: Vec2,
+    mouth_center: Vec2,
+) -> Result<()> {
+    finite_point("dart apex", apex)?;
+    finite_point("dart mouth", mouth_center)?;
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        let intake = dart.intake_mm();
+        let axis = mouth_center - apex;
+        if axis.length() < 1.0 {
+            return Err(edit_error("dart mouth must be at least 1 mm from the apex"));
+        }
+        let dir = axis.normalize_or_zero();
+        let normal = Vec2::new(-dir.y, dir.x);
+        dart.apex = apex;
+        dart.leg_a = mouth_center + normal * (intake * 0.5);
+        dart.leg_b = mouth_center - normal * (intake * 0.5);
+        line.dart = Some(dart);
+        sync_dart_line(line);
         Ok(())
     })
 }
@@ -455,6 +705,79 @@ pub fn set_sewing_stage(pattern: &mut Pattern, sewing_id: &str, stage: u32) -> R
             .find(|relation| relation.id == sewing_id)
             .ok_or_else(|| edit_error(format!("sewing relation '{sewing_id}' not found")))?;
         relation.stage = stage;
+        Ok(())
+    })
+}
+
+/// Set explicit sewing timing for a relation. `start_step` overrides the stage schedule when
+/// set; `release_step` removes the stitches after that step. Pass `None` to clear a bound.
+/// Set or clear the release step of a pin group.
+pub fn set_pin_release(
+    pattern: &mut Pattern,
+    pin_id: &str,
+    release_step: Option<usize>,
+) -> Result<()> {
+    if release_step == Some(0) {
+        return Err(edit_error("pin release_step must be at least 1"));
+    }
+    apply_edit(pattern, |candidate| {
+        let pin = candidate
+            .pins
+            .iter_mut()
+            .find(|pin| pin.id == pin_id)
+            .ok_or_else(|| edit_error(format!("pin group '{pin_id}' not found")))?;
+        pin.release_step = release_step;
+        Ok(())
+    })
+}
+
+/// Set or clear the release step of a tack.
+pub fn set_tack_release(
+    pattern: &mut Pattern,
+    tack_id: &str,
+    release_step: Option<usize>,
+) -> Result<()> {
+    if release_step == Some(0) {
+        return Err(edit_error("tack release_step must be at least 1"));
+    }
+    apply_edit(pattern, |candidate| {
+        let tack = candidate
+            .tacks
+            .iter_mut()
+            .find(|tack| tack.id == tack_id)
+            .ok_or_else(|| edit_error(format!("tack '{tack_id}' not found")))?;
+        tack.release_step = release_step;
+        Ok(())
+    })
+}
+
+pub fn set_sewing_timing(
+    pattern: &mut Pattern,
+    sewing_id: &str,
+    start_step: Option<usize>,
+    release_step: Option<usize>,
+) -> Result<()> {
+    if start_step == Some(0) {
+        return Err(edit_error("sewing start_step must be at least 1"));
+    }
+    if release_step == Some(0) {
+        return Err(edit_error("sewing release_step must be at least 1"));
+    }
+    if let (Some(start), Some(release)) = (start_step, release_step) {
+        if release <= start {
+            return Err(edit_error(
+                "sewing release_step must be greater than start_step",
+            ));
+        }
+    }
+    apply_edit(pattern, |candidate| {
+        let relation = candidate
+            .sewing
+            .iter_mut()
+            .find(|relation| relation.id == sewing_id)
+            .ok_or_else(|| edit_error(format!("sewing relation '{sewing_id}' not found")))?;
+        relation.start_step = start_step;
+        relation.release_step = release_step;
         Ok(())
     })
 }
@@ -742,6 +1065,7 @@ mod tests {
                 piece: "panel".to_owned(),
                 at: Vec2::new(0.0, 0.0),
             },
+            release_step: None,
         };
         add_tack(&mut pattern, tack).unwrap();
         assert_eq!(pattern.tacks.len(), 1);
@@ -755,7 +1079,8 @@ mod tests {
                 target: TackTarget::Point {
                     piece: "panel".to_owned(),
                     at: Vec2::new(0.0, 0.0)
-                }
+                },
+                release_step: None,
             }
         )
         .is_err());
@@ -789,5 +1114,151 @@ mod tests {
         assert!(err.to_string().contains("at most 999"), "{err}");
         assert_eq!(pattern.sewing[0].stage, 2);
         pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn full_dart_edits_validate_and_manipulate() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let apex = Vec2::new(0.0, 150.0);
+        let leg_a = Vec2::new(-15.0, 300.0);
+        let leg_b = Vec2::new(15.0, 300.0);
+        add_dart(
+            &mut pattern,
+            "panel",
+            "dart-1",
+            "Waist dart",
+            apex,
+            leg_a,
+            leg_b,
+        )
+        .unwrap();
+        let line = pattern.pieces[0]
+            .internal_lines
+            .iter()
+            .find(|line| line.id == "dart-1")
+            .unwrap();
+        let dart = line.dart.unwrap();
+        assert!((dart.intake_mm() - 30.0).abs() < 1e-6);
+        assert!((dart.length_mm() - 150.0).abs() < 1e-6);
+        assert!(line.path.start.distance(apex) < 1e-9);
+        assert!(
+            line.path.segments[0]
+                .geometry
+                .to()
+                .distance(dart.mouth_center())
+                < 1e-9
+        );
+
+        set_dart_intake(&mut pattern, "panel", "dart-1", 40.0).unwrap();
+        let dart = pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!((dart.intake_mm() - 40.0).abs() < 1e-6);
+        assert!((dart.length_mm() - 150.0).abs() < 1e-6);
+
+        let leg_a_len = dart.apex.distance(dart.leg_a);
+        let leg_b_len = dart.apex.distance(dart.leg_b);
+        rotate_dart(&mut pattern, "panel", "dart-1", 90.0).unwrap();
+        let rotated = pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!((rotated.intake_mm() - 40.0).abs() < 1e-6);
+        assert!((rotated.apex.distance(rotated.leg_a) - leg_a_len).abs() < 1e-6);
+        assert!((rotated.apex.distance(rotated.leg_b) - leg_b_len).abs() < 1e-6);
+        assert!(rotated.mouth_center().distance(Vec2::new(-150.0, 150.0)) < 1e-6);
+
+        transfer_dart(
+            &mut pattern,
+            "panel",
+            "dart-1",
+            Vec2::new(0.0, 100.0),
+            Vec2::new(0.0, 250.0),
+        )
+        .unwrap();
+        let moved = pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!(moved.apex.distance(Vec2::new(0.0, 100.0)) < 1e-6);
+        assert!(moved.mouth_center().distance(Vec2::new(0.0, 250.0)) < 1e-6);
+        assert!((moved.intake_mm() - 40.0).abs() < 1e-6);
+
+        update_dart(
+            &mut pattern,
+            "panel",
+            "dart-1",
+            Some(Vec2::new(2.0, 120.0)),
+            None,
+            Some(Vec2::new(25.0, 240.0)),
+        )
+        .unwrap();
+        let edited = pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!(edited.apex.distance(Vec2::new(2.0, 120.0)) < 1e-6);
+        assert!(edited.leg_b.distance(Vec2::new(25.0, 240.0)) < 1e-6);
+
+        let before = pattern.clone();
+        assert!(update_dart(
+            &mut pattern,
+            "panel",
+            "dart-1",
+            None,
+            Some(Vec2::new(0.0, 0.0)),
+            Some(Vec2::new(0.0, 0.0))
+        )
+        .is_err());
+        assert_eq!(
+            pattern, before,
+            "rejected dart edit must not change the pattern"
+        );
+        assert!(add_dart(&mut pattern, "panel", "dart-2", "", apex, leg_a, leg_a).is_err());
+        assert_eq!(pattern, before);
+
+        let json = serde_json::to_string(&pattern).unwrap();
+        let parsed: Pattern = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, pattern);
+        pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn sewing_timing_validates_and_updates() {
+        let mut pattern = create_pattern(TemplateKind::Drape, None);
+        set_sewing_timing(&mut pattern, "centre-seam", Some(2), Some(6)).unwrap();
+        assert_eq!(pattern.sewing[0].start_step, Some(2));
+        assert_eq!(pattern.sewing[0].release_step, Some(6));
+        assert!(set_sewing_timing(&mut pattern, "centre-seam", Some(6), Some(6)).is_err());
+        assert!(set_sewing_timing(&mut pattern, "centre-seam", Some(0), None).is_err());
+        assert!(set_sewing_timing(&mut pattern, "missing", Some(1), None).is_err());
+        assert_eq!(pattern.sewing[0].start_step, Some(2));
+        set_sewing_timing(&mut pattern, "centre-seam", None, None).unwrap();
+        assert_eq!(pattern.sewing[0].start_step, None);
+        assert_eq!(pattern.sewing[0].release_step, None);
+        pattern.validate().unwrap();
+    }
+
+    #[test]
+    fn pin_and_tack_release_timing_validates_and_roundtrips() {
+        let mut pattern = create_pattern(TemplateKind::Drape, None);
+        assert_eq!(pattern.pins.len(), 2);
+        set_pin_release(&mut pattern, "pin-front-top", Some(4)).unwrap();
+        assert_eq!(pattern.pins[0].release_step, Some(4));
+        assert!(set_pin_release(&mut pattern, "pin-front-top", Some(0)).is_err());
+        assert!(set_pin_release(&mut pattern, "missing", Some(2)).is_err());
+        let json = serde_json::to_string(&pattern).unwrap();
+        assert!(json.contains("\"release_step\":4"));
+        let parsed: Pattern = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.pins[0].release_step, Some(4));
+
+        let mut layered = create_pattern(TemplateKind::Layered, None);
+        assert!(!layered.tacks.is_empty());
+        let tack_id = layered.tacks[0].id.clone();
+        set_tack_release(&mut layered, &tack_id, Some(6)).unwrap();
+        assert_eq!(layered.tacks[0].release_step, Some(6));
+        assert!(set_tack_release(&mut layered, &tack_id, Some(0)).is_err());
+        assert!(set_tack_release(&mut layered, "missing", Some(2)).is_err());
+        layered.validate().unwrap();
+        set_pin_release(&mut pattern, "pin-front-top", None).unwrap();
+        assert_eq!(pattern.pins[0].release_step, None);
+        set_tack_release(&mut layered, &tack_id, None).unwrap();
+        assert_eq!(layered.tacks[0].release_step, None);
+
+        let mut invalid = pattern.clone();
+        invalid.pins[0].release_step = Some(0);
+        assert!(invalid.validate().is_err());
+        let mut invalid_tack = layered.clone();
+        invalid_tack.tacks[0].release_step = Some(0);
+        assert!(invalid_tack.validate().is_err());
     }
 }

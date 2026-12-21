@@ -98,6 +98,12 @@ pub struct SewingMeshReport {
     /// Sewing stage of the relation (0 is the first stage).
     #[serde(default)]
     pub stage: u32,
+    /// Explicit first step, when set.
+    #[serde(default)]
+    pub start_step: Option<usize>,
+    /// Explicit release step, when set.
+    #[serde(default)]
+    pub release_step: Option<usize>,
     /// Arc length of seam A in millimetres.
     pub length_a_mm: f64,
     /// Arc length of seam B in millimetres.
@@ -137,6 +143,12 @@ pub struct SeamParticleChain {
 }
 
 /// Cloth topology built from a pattern. Positions are still in pattern space.
+struct StitchTiming {
+    stage: u32,
+    start_step: Option<usize>,
+    release_step: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct ClothTopology {
     /// Pattern name.
@@ -157,8 +169,16 @@ pub struct ClothTopology {
     pub stitch_pairs: Vec<[usize; 2]>,
     /// Sewing stage for each entry of `stitch_pairs` (0 is the first stage).
     pub stitch_stage: Vec<u32>,
+    /// Explicit first step for each stitch entry (0 means use the stage schedule).
+    pub stitch_start_step: Vec<usize>,
+    /// Explicit release step for each stitch entry (`usize::MAX` means never release).
+    pub stitch_release_step: Vec<usize>,
     /// Pinned particle indices, sorted and unique.
     pub pinned_particles: Vec<usize>,
+    /// Release step for each entry of `pinned_particles` (`usize::MAX` means never release).
+    pub pin_release_steps: Vec<usize>,
+    /// Release step for each entry of `tack_pairs` (`usize::MAX` means never release).
+    pub tack_release_steps: Vec<usize>,
     /// Per-relation sewing report.
     pub sewing_reports: Vec<SewingMeshReport>,
     /// Particle chains for every seam line, used for 3D seam overlays.
@@ -319,7 +339,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
 
     // Sewing relations become zero-rest-length stitch pairs. Each pair remembers the earliest
     // stage that created it, so staged simulations can sew relations in order.
-    let mut stitch_map: BTreeMap<(usize, usize), u32> = BTreeMap::new();
+    let mut stitch_map: BTreeMap<(usize, usize), StitchTiming> = BTreeMap::new();
     let mut sewing_reports = Vec::with_capacity(pattern.sewing.len());
     for sewing in &pattern.sewing {
         let piece_a_index = piece_index(pattern, &sewing.a.piece)?;
@@ -382,13 +402,24 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             } else {
                 (global_b, global_a)
             };
+            let release = sewing.release_step.unwrap_or(usize::MAX);
             match stitch_map.entry(key) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
-                    slot.insert(sewing.stage);
+                    slot.insert(StitchTiming {
+                        stage: sewing.stage,
+                        start_step: sewing.start_step,
+                        release_step: release,
+                    });
                     created += 1;
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
-                    *slot.get_mut() = (*slot.get()).min(sewing.stage);
+                    let timing = slot.get_mut();
+                    timing.stage = timing.stage.min(sewing.stage);
+                    timing.start_step = match (timing.start_step, sewing.start_step) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    timing.release_step = timing.release_step.max(release);
                 }
             }
         }
@@ -402,22 +433,37 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             seam_b: sewing.b.seam.clone(),
             reverse_b: sewing.reverse_b,
             stage: sewing.stage,
+            start_step: sewing.start_step,
+            release_step: sewing.release_step,
             length_a_mm: length_a,
             length_b_mm: length_b,
             stitch_constraints: created,
         });
     }
-    let (stitch_pairs, stitch_stage): (Vec<[usize; 2]>, Vec<u32>) = stitch_map
-        .into_iter()
-        .map(|((a, b), stage)| ([a, b], stage))
-        .unzip();
+    let mut stitch_pairs = Vec::with_capacity(stitch_map.len());
+    let mut stitch_stage = Vec::with_capacity(stitch_map.len());
+    let mut stitch_start_step = Vec::with_capacity(stitch_map.len());
+    let mut stitch_release_step = Vec::with_capacity(stitch_map.len());
+    for ((a, b), timing) in stitch_map {
+        stitch_pairs.push([a, b]);
+        stitch_stage.push(timing.stage);
+        stitch_start_step.push(timing.start_step.unwrap_or(0));
+        stitch_release_step.push(timing.release_step);
+    }
 
-    // Pin groups.
-    let mut pin_set = BTreeSet::new();
+    // Pin groups. When several pins hit one particle, it releases only after the last one.
+    let mut pin_release: BTreeMap<usize, usize> = BTreeMap::new();
     for pin in &pattern.pins {
         let index = piece_index(pattern, &pin.piece)?;
         let built = &built_pieces[index];
         let offset = particle_offsets[index];
+        let release = pin.release_step.unwrap_or(usize::MAX);
+        let mut mark = |particle: usize| {
+            pin_release
+                .entry(particle)
+                .and_modify(|current| *current = (*current).max(release))
+                .or_insert(release);
+        };
         match &pin.target {
             PinTarget::Seam { seam } => {
                 let seam_local = built.seam_boundary_indices.get(seam).ok_or_else(|| {
@@ -427,19 +473,21 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                     ))
                 })?;
                 for &local in seam_local {
-                    pin_set.insert(offset + local);
+                    mark(offset + local);
                 }
             }
             PinTarget::Point { at } => {
                 let local = nearest_vertex(&built.positions_mm, *at);
-                pin_set.insert(offset + local);
+                mark(offset + local);
             }
         }
     }
-    let pinned_particles: Vec<usize> = pin_set.into_iter().collect();
+    let (pinned_particles, pin_release_steps): (Vec<usize>, Vec<usize>) =
+        pin_release.into_iter().unzip();
 
     // Tacks: resolve pattern-space points and lines to nearest particles on the target piece.
     let mut tack_pairs = Vec::with_capacity(pattern.tacks.len());
+    let mut tack_release_steps = Vec::with_capacity(pattern.tacks.len());
     for tack in &pattern.tacks {
         let piece_a_index = piece_index(pattern, &tack.piece_a)?;
         let built_a = &built_pieces[piece_a_index];
@@ -464,6 +512,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             }
         };
         tack_pairs.push(TackPair { a, target });
+        tack_release_steps.push(tack.release_step.unwrap_or(usize::MAX));
     }
 
     let mut seam_particles = Vec::new();
@@ -491,7 +540,11 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         bend_edges,
         stitch_pairs,
         stitch_stage,
+        stitch_start_step,
+        stitch_release_step,
         pinned_particles,
+        pin_release_steps,
+        tack_release_steps,
         sewing_reports,
         seam_particles,
         total_area_m2,
@@ -751,6 +804,80 @@ fn build_piece(
     })
 }
 
+/// Add one fold line's offsets, lifts, and crease pairs to the piece arrays.
+#[allow(clippy::too_many_arguments)]
+fn add_fold_line(
+    points: &[Vec2],
+    boundary_count: usize,
+    spacing: f64,
+    offsets: &mut [Vec2],
+    lifts: &mut [f64],
+    crease_pairs: &mut Vec<[usize; 2]>,
+    start: Vec2,
+    end: Vec2,
+    width: f64,
+    depth: f64,
+    interior_only: bool,
+) {
+    let direction = end - start;
+    let length = direction.length();
+    if length <= 1e-9 || width <= 1e-9 {
+        return;
+    }
+    let normal = Vec2::new(-direction.y / length, direction.x / length);
+    for (index, point) in points.iter().enumerate() {
+        if interior_only && index < boundary_count {
+            continue;
+        }
+        let rel = *point - start;
+        let along = rel.x * direction.x / length + rel.y * direction.y / length;
+        if along < 0.0 || along > length {
+            continue;
+        }
+        let signed = rel.x * normal.x + rel.y * normal.y;
+        if signed <= 0.0 || signed >= width {
+            continue;
+        }
+        let profile = (std::f64::consts::PI * signed / width).sin();
+        offsets[index] = offsets[index] + normal * (depth * profile);
+        if depth > 0.0 {
+            lifts[index] += depth * profile;
+        }
+    }
+    // Crease pairs: sample the line and pair nearest particles on opposite sides.
+    let steps = ((length / (spacing * 0.5).max(1.0)).ceil() as usize).max(1);
+    for step in 0..=steps {
+        let sample = start + direction * (step as f64 / steps as f64);
+        let mut best_pos = usize::MAX;
+        let mut best_neg = usize::MAX;
+        let mut best_pos_d = spacing * 2.5;
+        let mut best_neg_d = spacing * 2.5;
+        for (index, point) in points.iter().enumerate() {
+            let dist = point.distance(sample);
+            if dist > spacing * 2.5 {
+                continue;
+            }
+            let rel = *point - sample;
+            let signed = rel.x * normal.x + rel.y * normal.y;
+            if signed > 0.0 && dist < best_pos_d {
+                best_pos_d = dist;
+                best_pos = index;
+            } else if signed < 0.0 && dist < best_neg_d {
+                best_neg_d = dist;
+                best_neg = index;
+            }
+        }
+        if best_pos != usize::MAX && best_neg != usize::MAX {
+            let pair = if best_pos < best_neg {
+                [best_pos, best_neg]
+            } else {
+                [best_neg, best_pos]
+            };
+            crease_pairs.push(pair);
+        }
+    }
+}
+
 /// Compute pleat/dart pattern offsets, crease pairs, and the material grain direction.
 fn build_folds_and_grain(
     piece: &PatternPiece,
@@ -763,68 +890,6 @@ fn build_folds_and_grain(
     let mut lifts = vec![0.0f64; points.len()];
     let mut crease_pairs: Vec<[usize; 2]> = Vec::new();
     let mut grain = Vec2::new(1.0, 0.0);
-
-    let mut add_fold = |start: Vec2, end: Vec2, width: f64, depth: f64, interior_only: bool| {
-        let direction = end - start;
-        let length = direction.length();
-        if length <= 1e-9 || width <= 1e-9 {
-            return;
-        }
-        let normal = Vec2::new(-direction.y / length, direction.x / length);
-        for (index, point) in points.iter().enumerate() {
-            if interior_only && index < boundary_count {
-                continue;
-            }
-            let rel = *point - start;
-            let along = rel.x * direction.x / length + rel.y * direction.y / length;
-            if along < 0.0 || along > length {
-                continue;
-            }
-            let signed = rel.x * normal.x + rel.y * normal.y;
-            if signed <= 0.0 || signed >= width {
-                continue;
-            }
-            let profile = (std::f64::consts::PI * signed / width).sin();
-            offsets[index] = offsets[index] + normal * (depth * profile);
-            if depth > 0.0 {
-                lifts[index] += depth * profile;
-            }
-        }
-        // Crease pairs: sample the line and pair nearest particles on opposite sides.
-        let steps = ((length / (spacing * 0.5).max(1.0)).ceil() as usize).max(1);
-        let mut side_pos = vec![usize::MAX; steps + 1];
-        let mut side_neg = vec![usize::MAX; steps + 1];
-        for (step, (best_pos, best_neg)) in side_pos.iter_mut().zip(side_neg.iter_mut()).enumerate()
-        {
-            let t = step as f64 / steps as f64;
-            let sample = start + direction * t;
-            let mut best_pos_d = spacing * 2.5;
-            let mut best_neg_d = spacing * 2.5;
-            for (index, point) in points.iter().enumerate() {
-                if point.distance(sample) > spacing * 2.5 {
-                    continue;
-                }
-                let rel = *point - sample;
-                let signed = rel.x * normal.x + rel.y * normal.y;
-                let dist = point.distance(sample);
-                if signed > 0.0 && dist < best_pos_d {
-                    best_pos_d = dist;
-                    *best_pos = index;
-                } else if signed < 0.0 && dist < best_neg_d {
-                    best_neg_d = dist;
-                    *best_neg = index;
-                }
-            }
-            if *best_pos != usize::MAX && *best_neg != usize::MAX {
-                let pair = if *best_pos < *best_neg {
-                    [*best_pos, *best_neg]
-                } else {
-                    [*best_neg, *best_pos]
-                };
-                crease_pairs.push(pair);
-            }
-        }
-    };
 
     for line in &piece.internal_lines {
         let flat = line.path.flatten(0.5);
@@ -841,17 +906,127 @@ fn build_folds_and_grain(
                 }
             }
             InternalLineKind::Dart => {
-                let length = start.distance(end);
-                let depth = (length * 0.12).clamp(spacing * 0.25, spacing * 1.2);
-                add_fold(start, end, spacing * 1.2, depth, true);
+                if let Some(dart) = line.dart {
+                    let apex = dart.apex;
+                    let mouth = dart.mouth_center();
+                    let axis = mouth - apex;
+                    let length = axis.length();
+                    if length > 1e-6 {
+                        let direction = axis * (1.0 / length);
+                        let normal = Vec2::new(-direction.y, direction.x);
+                        let leg_a = dart.leg_a - apex;
+                        let leg_b = dart.leg_b - apex;
+                        let angle_a = direction.cross(leg_a).atan2(direction.dot(leg_a));
+                        let angle_b = direction.cross(leg_b).atan2(direction.dot(leg_b));
+                        let lo = angle_a.min(angle_b);
+                        let hi = angle_a.max(angle_b);
+                        let max_radius = leg_a.length().max(leg_b.length());
+                        let depth = (dart.intake_mm() * 0.35).clamp(spacing * 0.15, spacing * 0.9);
+                        if hi - lo < std::f64::consts::PI && max_radius > 1e-6 {
+                            // Close the wedge: map every particle inside the dart wedge onto the
+                            // dart axis at the same distance from the apex. The rest shape is the
+                            // piece with its dart intake sewn closed; the lift gives the fold a
+                            // little volume so the wedge does not start as a flat sliver.
+                            for (index, point) in points.iter().enumerate() {
+                                let rel = *point - apex;
+                                let radius = rel.length();
+                                if radius <= 1e-9 || radius > max_radius + spacing * 0.5 {
+                                    continue;
+                                }
+                                let angle = direction.cross(rel).atan2(direction.dot(rel));
+                                if angle < lo - 1e-6 || angle > hi + 1e-6 {
+                                    continue;
+                                }
+                                let target = apex + direction * radius;
+                                offsets[index] = offsets[index] + (target - *point);
+                                let t = (radius / max_radius).clamp(0.0, 1.0);
+                                lifts[index] += depth * (std::f64::consts::FRAC_PI_2 * t).sin();
+                            }
+                            // Crease pairs on both sides of the dart axis, sampled from the
+                            // original pattern points before the wedge collapses.
+                            let steps =
+                                ((length / (spacing * 0.5).max(1.0)).ceil() as usize).max(1);
+                            for step in 0..=steps {
+                                let sample = apex + axis * (step as f64 / steps as f64);
+                                let mut best_pos = usize::MAX;
+                                let mut best_neg = usize::MAX;
+                                let mut best_pos_d = spacing * 2.5;
+                                let mut best_neg_d = spacing * 2.5;
+                                for (index, point) in points.iter().enumerate() {
+                                    let rel = *point - sample;
+                                    let dist = rel.length();
+                                    if dist > spacing * 2.5 {
+                                        continue;
+                                    }
+                                    let signed = rel.x * normal.x + rel.y * normal.y;
+                                    if signed > 1e-6 && dist < best_pos_d {
+                                        best_pos_d = dist;
+                                        best_pos = index;
+                                    } else if signed < -1e-6 && dist < best_neg_d {
+                                        best_neg_d = dist;
+                                        best_neg = index;
+                                    }
+                                }
+                                if best_pos != usize::MAX && best_neg != usize::MAX {
+                                    let pair = if best_pos < best_neg {
+                                        [best_pos, best_neg]
+                                    } else {
+                                        [best_neg, best_pos]
+                                    };
+                                    crease_pairs.push(pair);
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let length = start.distance(end);
+                    let depth = (length * 0.12).clamp(spacing * 0.25, spacing * 1.2);
+                    add_fold_line(
+                        points,
+                        boundary_count,
+                        spacing,
+                        &mut offsets,
+                        &mut lifts,
+                        &mut crease_pairs,
+                        start,
+                        end,
+                        spacing * 1.2,
+                        depth,
+                        true,
+                    );
+                }
             }
             InternalLineKind::Guide => {
-                add_fold(start, end, spacing * 0.9, 0.0, true);
+                add_fold_line(
+                    points,
+                    boundary_count,
+                    spacing,
+                    &mut offsets,
+                    &mut lifts,
+                    &mut crease_pairs,
+                    start,
+                    end,
+                    spacing * 0.9,
+                    0.0,
+                    true,
+                );
             }
         }
     }
     for &(start, end, width, depth) in pleats {
-        add_fold(start, end, width, depth, true);
+        add_fold_line(
+            points,
+            boundary_count,
+            spacing,
+            &mut offsets,
+            &mut lifts,
+            &mut crease_pairs,
+            start,
+            end,
+            width,
+            depth,
+            true,
+        );
     }
     crease_pairs.sort_unstable();
     crease_pairs.dedup();

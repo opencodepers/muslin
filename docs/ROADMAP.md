@@ -143,19 +143,19 @@ Decisions D-41 to D-46 are recorded in [DECISIONS.md](DECISIONS.md); raw timings
 
 "60%" is judged against the written task matrix in [MATRIX.md](MATRIX.md), not a feature count. Matrix result: 29 yes, 3 partial, 1 no (33 rows); the gap list names every partial and missing task with its closest workaround.
 
-- [x] 2D pattern drafting: draw/edit pieces with Bezier curves, internal lines, darts, seam lines; save and reuse patterns. (Darts are a straight internal line kind, marked partial in the matrix.)
+- [x] 2D pattern drafting: draw/edit pieces with Bezier curves, internal lines, darts, seam lines; save and reuse patterns. (At v1.0.0 darts were straight internal lines only; full two-leg darts shipped in v1.3.0.)
 - [x] Sewing: map seams, handle direction and length mismatch, tacks, pleats, sewing order. (Sewing order is not implemented, marked no in the matrix with a workaround.)
 - [x] Avatar: choose body measurements, pose, and fit garments on the body. (Fit is measured and reported; automatic pattern resize is partial.)
 - [x] Cloth: believable stretch, bend, shear, friction, self-collision, layering, fabric presets, gravity/wind/pressure.
 - [x] 3D studio: PBR viewport, materials, lighting, camera, timeline playback.
-- [x] Output: retopology, UVs, OBJ/FBX/glTF export. (Retopology is quad pairing plus decimation/remesh, marked partial.)
+- [x] Output: retopology, UVs, OBJ/FBX/glTF export. (At v1.0.0 retopology was quad pairing plus decimation/remesh; all-quad retopology shipped in v1.3.0.)
 - [x] Automation: headless CLI and MCP coverage of the core loop. (MCP tool count 25.)
 - [x] Published gap list comparing the shipped workflow with Marvelous Designer at the same date; every unchecked gap named honestly.
 - [x] A user who knows Marvelous Designer can complete the core pattern-to-garment loop in Muslin without editing JSON. (Verified through CLI, batch, MCP, and the headless editor UI; live windowed interaction remains unverified in the cloud VM.)
 
 Closed in v1.0.0: piece deletion and validation errors highlighted in the UI with the offending piece/segment, dirty-state prompt, millimetre rulers and snapping on the pattern canvas, CLI `remove-sewing`/`remove-seam`/`remove-internal-line`/`remove-piece` and batch avatar/render3d parity, pattern library with save-as from the app, layer controls in the app, fit readout, FBX in the app export modal, and cubic handle dragging.
 
-## v1.1.0 - Sewing order and auto-fit (shipped 2026-12-20)
+## v1.1.0 - Sewing order and auto-fit (shipped 2026-12-21)
 
 Closed the two highest-value open rows in the [MATRIX.md](MATRIX.md) gap list. Matrix result: 31 yes, 2 partial, 0 no (33 rows); darts and retopology remain partial.
 
@@ -187,9 +187,25 @@ Cudic changed the UI standard for every core app and internal tool to GitHub Pri
 
 Decisions D-65 to D-67 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.2.0.md](releases/v1.2.0.md).
 
+## v1.3.0 - Full darts, all-quad retopology, sewing timing, and OBJ materials (shipped 2026-12-21)
+
+Closes both remaining partial rows (`Darts`, `Retopology`), adds explicit sewing start/release timing for seams plus pin and tack release timing with timeline cue markers, and writes OBJ material sidecars with colour, roughness, and texture paths. Matrix is now 33 yes, 0 partial, 0 no; MCP has 28 tools.
+
+- [x] Full two-leg darts: `DartSpec { apex, leg_a, leg_b }` on `dart` internal lines with geometry validation (`intake_mm`, `length_mm`, mouth centre), rest-shape wedge closure with lift and crease pairs in meshing, and crease-driven simulation; legacy straight dart lines keep the old fold behaviour.
+- [x] Dart manipulation in core/CLI/MCP/UI: `add_dart`, `update_dart`/`set_dart`, `set_dart_intake`, `rotate_dart`, `transfer_dart`; CLI `add-dart`, `set-dart`, `rotate-dart`, `transfer-dart`; MCP `edit_piece` actions `add_dart`/`set_dart`/`rotate_dart`/`transfer_dart`; editor Dart tool creates full darts with draggable apex and leg handles, plus inspector intake and ±5° rotate controls.
+- [x] All-quad retopology: linear Catmull-Clark subdivision turns every source triangle into three quads (source corners plus edge and face midpoints), with UVs interpolated from the seam-aware layout, area-weighted quad normals, and zero leftover triangles; optional QEM `target_quads` decimates seam-preserving before subdivision. CLI/MCP/app accept a quad budget (`--retopo-quads`, `retopo_quads`, export modal field).
+- [x] Explicit sewing timing: per-relation `start_step` and `release_step` (1-based, `release_step > start_step`) override the stage schedule; optional `release_step` for pin groups and tacks; active/release logic in PBD and XPBD, timing reported in mesh and simulation sewing reports; timeline cue ticks for sewing starts and seam/pin/tack releases; CLI `add-sewing`/`set-sewing-timing`/`set-pin-release`/`set-tack-release`, MCP `set_sewing_timing` and `edit_piece` `set_pin_release`/`set_tack_release` actions, batch options, editor form fields and selected-relation timing editor with Clear.
+- [x] OBJ material sidecars: `export_mtl_string` writes fabric colours and scalar factors (`newmtl fabric_<name>`, `Kd`, `Ks`, `Ns`, `d`, `Pr`); OBJ exports write `<stem>.mtl` beside the OBJ with a `mtllib` reference, `map_Kd`/`map_Pr` texture paths, and generated 64 x 64 diffuse and roughness PNG maps per fabric; README and EXPORT show Blender and Autodesk Maya import steps.
+- [x] Pattern and result compatibility: schema stays `1`; new fields use serde defaults/skip-none, so v0.1-v1.2 patterns and results still load.
+- [x] Tests: new CLI and MCP end-to-end feature tests, core dart/timing/retopo/MTL tests, editor handle-drag test; full workspace suite, fmt, and clippy clean.
+- [x] Docs and release: README, MATRIX (33 yes, 0 partial, 0 no), ROADMAP, CHANGELOG, SPEC, CLI, MCP (28 tools), EXPORT, FABRIC, DECISIONS D-68 to D-74, PERFORMANCE, and release notes; headless v1.3.0 UI captures in `assets/showcase/v13-*`.
+- [x] Release v1.3.0: tag, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums, notes with sizes/hashes, downloaded and verified with `sha256sum -c`; unpacked Linux binaries ran `scripts/core-loop.sh`.
+
+Decisions D-68 to D-74 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.3.0.md](releases/v1.3.0.md).
+
 ## Beyond 60% - Toward parity
 
-- [ ] Advanced garment construction and block libraries.
+- [ ] Advanced garment construction and block libraries (full darts, pleats, tacks, internal lines, and fit already ship; blocks, offsets, and curved internal shapes remain).
 - [ ] Trim, buttons, zippers, piping, and hardware.
 - [ ] Rigging, animation caching, and garment animation export.
 - [ ] Collaboration, cloud, and plugin surfaces.

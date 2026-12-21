@@ -720,6 +720,8 @@ fn piece_from_outline(id: &str, name: &str, outline: BezierPath) -> PatternPiece
             }],
             closed: false,
         },
+
+        dart: None,
     };
     PatternPiece {
         id: id.to_owned(),

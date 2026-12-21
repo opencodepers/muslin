@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.2.0");
+    assert_eq!(result["serverInfo"]["version"], "1.3.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.2.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.3.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.2.0");
+    assert_eq!(tools["server"]["version"], "1.3.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1418,4 +1418,278 @@ fn v11_sewing_stage_and_auto_fit_tools_work() {
     assert_eq!(state["pattern_loaded"], true);
     assert_eq!(state["simulation"]["available"], true);
     assert_eq!(state["simulation"]["stale"], false);
+}
+
+#[test]
+fn dart_manipulation_sewing_timing_and_quad_retopo_tools_work() {
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "panel", "name": "MCP v13 dart" }),
+    );
+    let added = ok_tool(
+        &mut server,
+        2,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "add_dart",
+            "line_id": "d1",
+            "line_name": "Waist dart",
+            "apex_x": 0.0,
+            "apex_y": 120.0,
+            "leg_a_x": -15.0,
+            "leg_a_y": 280.0,
+            "leg_b_x": 15.0,
+            "leg_b_y": 280.0
+        }),
+    );
+    assert!(added["detail"]
+        .as_str()
+        .unwrap()
+        .contains("added full dart"));
+    let edited = ok_tool(
+        &mut server,
+        3,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "set_dart",
+            "line_id": "d1",
+            "intake_mm": 36.0
+        }),
+    );
+    assert!(edited["detail"]
+        .as_str()
+        .unwrap()
+        .contains("updated full dart"));
+    let rotated = ok_tool(
+        &mut server,
+        4,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "rotate_dart",
+            "line_id": "d1",
+            "degrees": 30.0
+        }),
+    );
+    assert!(rotated["detail"].as_str().unwrap().contains("rotated dart"));
+    let transferred = ok_tool(
+        &mut server,
+        5,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "transfer_dart",
+            "line_id": "d1",
+            "apex_x": 0.0,
+            "apex_y": 100.0,
+            "mouth_x": 0.0,
+            "mouth_y": 250.0
+        }),
+    );
+    assert!(transferred["detail"]
+        .as_str()
+        .unwrap()
+        .contains("transferred dart"));
+    let bad = tool_error(
+        &mut server,
+        6,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "add_dart",
+            "line_id": "bad",
+            "apex_x": 0.0,
+            "apex_y": 100.0,
+            "leg_a_x": 0.0,
+            "leg_a_y": 200.0,
+            "leg_b_x": 0.0,
+            "leg_b_y": 200.0
+        }),
+    );
+    assert!(bad.contains("intake"), "{bad}");
+
+    let tack_added = ok_tool(
+        &mut server,
+        100,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "add_tack",
+            "tack_id": "t1",
+            "point_x": 0.0,
+            "point_y": 100.0,
+            "target_piece": "panel",
+            "target_x": 0.0,
+            "target_y": 200.0,
+            "release_step": 6
+        }),
+    );
+    assert!(tack_added["detail"]
+        .as_str()
+        .unwrap()
+        .contains("added tack"));
+    let tack_set = ok_tool(
+        &mut server,
+        101,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "set_tack_release",
+            "tack_id": "t1",
+            "release_step": 9
+        }),
+    );
+    assert!(tack_set["detail"]
+        .as_str()
+        .unwrap()
+        .contains("updated tack"));
+    let with_tack = ok_tool(&mut server, 102, "get_pattern", json!({}));
+    assert_eq!(with_tack["pattern"]["tacks"][0]["release_step"], 9);
+    let tack_cleared = ok_tool(
+        &mut server,
+        103,
+        "edit_piece",
+        json!({
+            "piece": "panel",
+            "action": "set_tack_release",
+            "tack_id": "t1",
+            "clear": true
+        }),
+    );
+    assert!(tack_cleared["detail"]
+        .as_str()
+        .unwrap()
+        .contains("updated tack"));
+    let no_tack_release = ok_tool(&mut server, 104, "get_pattern", json!({}));
+    assert!(no_tack_release["pattern"]["tacks"][0]
+        .get("release_step")
+        .map_or(true, |value| value.is_null()));
+
+    ok_tool(
+        &mut server,
+        7,
+        "create_pattern",
+        json!({ "template": "drape", "name": "MCP v13 drape" }),
+    );
+    let timed = ok_tool(
+        &mut server,
+        8,
+        "set_sewing_timing",
+        json!({ "id": "centre-seam", "start_step": 2, "release_step": 8 }),
+    );
+    assert_eq!(timed["sewing"]["start_step"], 2);
+    assert_eq!(timed["sewing"]["release_step"], 8);
+    let bad_timing = tool_error(
+        &mut server,
+        9,
+        "set_sewing_timing",
+        json!({ "id": "centre-seam", "start_step": 8, "release_step": 8 }),
+    );
+    assert!(bad_timing.contains("greater than start"), "{bad_timing}");
+    ok_tool(
+        &mut server,
+        10,
+        "set_sewing_timing",
+        json!({ "id": "centre-seam", "clear": true }),
+    );
+    let pin_set = ok_tool(
+        &mut server,
+        105,
+        "edit_piece",
+        json!({
+            "piece": "front",
+            "action": "set_pin_release",
+            "pin_id": "pin-front-top",
+            "release_step": 5
+        }),
+    );
+    assert!(pin_set["detail"].as_str().unwrap().contains("updated pin"));
+    let with_pin = ok_tool(&mut server, 106, "get_pattern", json!({}));
+    assert_eq!(with_pin["pattern"]["pins"][0]["release_step"], 5);
+    let pin_cleared = ok_tool(
+        &mut server,
+        107,
+        "edit_piece",
+        json!({
+            "piece": "front",
+            "action": "set_pin_release",
+            "pin_id": "pin-front-top",
+            "clear": true
+        }),
+    );
+    assert!(pin_cleared["detail"]
+        .as_str()
+        .unwrap()
+        .contains("updated pin"));
+    let bad_pin = tool_error(
+        &mut server,
+        108,
+        "edit_piece",
+        json!({
+            "piece": "front",
+            "action": "set_pin_release",
+            "pin_id": "pin-front-top"
+        }),
+    );
+    assert!(bad_pin.contains("release_step"), "{bad_pin}");
+    ok_tool(
+        &mut server,
+        11,
+        "run_simulation",
+        json!({ "steps": 12, "spacing_mm": 80.0, "iterations": 3 }),
+    );
+
+    let dir = temp_dir("v13");
+    let obj_path = dir.join("cloth.obj");
+    let retopo_path = dir.join("cloth.retopo.obj");
+    let obj = ok_tool(
+        &mut server,
+        12,
+        "export_mesh",
+        json!({ "path": obj_path.display().to_string(), "format": "obj" }),
+    );
+    assert_eq!(obj["format"], "obj");
+    assert!(fs::read_to_string(&obj_path)
+        .unwrap()
+        .contains("mtllib cloth.mtl"));
+    assert!(fs::read_to_string(dir.join("cloth.mtl"))
+        .unwrap()
+        .contains("newmtl fabric_"));
+    let retopo = ok_tool(
+        &mut server,
+        13,
+        "export_mesh",
+        json!({
+            "path": retopo_path.display().to_string(),
+            "format": "retopo",
+            "retopo_quads": 240
+        }),
+    );
+    assert_eq!(retopo["detail"]["quad_only"], true);
+    assert_eq!(retopo["detail"]["triangles"], 0);
+    assert!(retopo["detail"]["quads"].as_u64().unwrap() > 0);
+    assert!(retopo["detail"]["quads"].as_u64().unwrap() <= 240);
+    let text = fs::read_to_string(&retopo_path).unwrap();
+    assert!(text.contains("# quad only: true"));
+    assert!(text.contains("# leftover triangles: 0"));
+    assert!(!text
+        .lines()
+        .any(|line| line.starts_with("f ") && line.split_whitespace().count() == 4));
+    let bad_retopo = tool_error(
+        &mut server,
+        14,
+        "export_mesh",
+        json!({
+            "path": dir.join("bad.retopo.obj").display().to_string(),
+            "format": "retopo",
+            "retopo_quads": 2
+        }),
+    );
+    assert!(bad_retopo.contains("at least 4"), "{bad_retopo}");
+    let _ = fs::remove_dir_all(&dir);
 }

@@ -129,6 +129,32 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                 None,
             ));
         }
+        if sewing.start_step == Some(0) {
+            issues.push(ValidationIssue::new(
+                format!("sewing '{}' start_step must be at least 1", sewing.id),
+                None,
+                None,
+            ));
+        }
+        if sewing.release_step == Some(0) {
+            issues.push(ValidationIssue::new(
+                format!("sewing '{}' release_step must be at least 1", sewing.id),
+                None,
+                None,
+            ));
+        }
+        if let (Some(start), Some(release)) = (sewing.start_step, sewing.release_step) {
+            if release <= start {
+                issues.push(ValidationIssue::new(
+                    format!(
+                        "sewing '{}' release_step ({release}) must be greater than start_step ({start})",
+                        sewing.id
+                    ),
+                    None,
+                    None,
+                ));
+            }
+        }
         for (label, seam_ref) in [("a", &sewing.a), ("b", &sewing.b)] {
             match pattern.piece(&seam_ref.piece) {
                 None => issues.push(ValidationIssue::new(
@@ -166,6 +192,13 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
         } else if !pin_ids.insert(pin.id.as_str()) {
             issues.push(ValidationIssue::new(
                 format!("duplicate pin group id '{}'", pin.id),
+                None,
+                None,
+            ));
+        }
+        if pin.release_step == Some(0) {
+            issues.push(ValidationIssue::new(
+                format!("pin '{}' release_step must be at least 1", pin.id),
                 None,
                 None,
             ));
@@ -234,6 +267,13 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                     tack.id, tack.piece_a
                 ),
                 Some(&tack.piece_a),
+                None,
+            ));
+        }
+        if tack.release_step == Some(0) {
+            issues.push(ValidationIssue::new(
+                format!("tack '{}' release_step must be at least 1", tack.id),
+                None,
                 None,
             ));
         }
@@ -423,6 +463,8 @@ mod tests {
             },
             reverse_b: false,
             stage: 0,
+            start_step: None,
+            release_step: None,
         });
         let issues = validation_issues(&pattern);
         assert!(issues.len() >= 3, "expected at least 3 issues: {issues:?}");

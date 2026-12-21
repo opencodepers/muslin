@@ -209,6 +209,8 @@ fn prompt_drafts_validate_for_every_garment_and_repair_bad_specs() {
         },
         reverse_b: false,
         stage: 0,
+        start_step: None,
+        release_step: None,
     });
     assert!(pattern.validate().is_err());
     let repairs = repair_and_validate(&mut pattern).unwrap();

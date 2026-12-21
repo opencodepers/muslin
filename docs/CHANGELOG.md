@@ -4,7 +4,30 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.2.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.3.0.
+
+## [1.3.0] - 2026-12-21
+
+Closes the two partial core-loop rows from v1.2.0: **full two-leg darts** and **all-quad retopology**. Also adds explicit sewing start/release timing for seams, pins, and tacks (shown on the timeline), and OBJ `.mtl` material sidecars with colour, roughness, and texture paths. Matrix moves to **33 yes, 0 partial, 0 no**; MCP adds `set_sewing_timing` (28 tools). Pattern schema and result schema stay `1`; older patterns and results still load.
+
+### Added
+
+- **Full darts (`crates/muslin-core/src/pattern.rs`, `edit.rs`, `mesh.rs`, `sim.rs`):** `DartSpec { apex, leg_a, leg_b }` stored on an internal line of kind `dart`, with `mouth_center()`, `intake_mm()`, `length_mm()`, and validation. The mesher closes the wedge between the legs in the rest shape and adds lift plus crease pairs; the solver uses those crease constraints. Core operations `add_dart`, `update_dart`, `set_dart_intake`, `rotate_dart`, and `transfer_dart` are exported from `muslin-core`. Legacy `dart` internal lines with no `dart` spec keep the old fold-line path.
+- **Dart tools in CLI, MCP, and the editor:** CLI `add-dart` (with optional `--intake`), `set-dart --intake`, `rotate-dart --degrees`, `transfer-dart --apex X,Y --at X,Y`; MCP `edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`; editor Dart tool creates a full dart when dragged, canvas handles drag the apex and both legs, and the piece inspector edits intake and rotates ±5°.
+- **All-quad retopology (`crates/muslin-core/src/retopo.rs`):** default output is a true quad mesh with three quads per source triangle (linear Catmull-Clark step), UVs interpolated from the selected UV layout, smooth area-weighted quad normals, `quad_only: true`, and `triangles` always empty. `RetopoOptions.target_quads` / CLI `--retopo-quads` / MCP `retopo_quads` / export modal quad budget runs seam-preserving QEM decimation first; the budget is a target and can stay above the requested count when seam-pinned boundaries block further reduction (the report gives the real count).
+- **Explicit sewing, pin, and tack release timing (`pattern.rs`, `mesh.rs`, `sim.rs`, `edit.rs`):** optional `start_step` and `release_step` on each `SewingRelation` (1-based steps, `release_step > start_step`), and optional `release_step` on each `PinGroup` and `Tack`. Explicit sewing timing overrides the stage schedule for that relation and can release a stitch after its release step; a pin releases at its step (freeing its particles) and a tack is skipped from its release step. The editor timeline draws green ticks for sewing starts and amber ticks for seam, pin, and tack releases, with a cue count in the frame readout. CLI `add-sewing --start-step/--release-step`, `set-sewing-timing`, `set-pin-release`, `set-tack-release`; MCP `add_sewing` timing args, `set_sewing_timing`, and `edit_piece` actions `set_pin_release`/`set_tack_release` plus `add_tack` `release_step`; batch `add_sewing` timing options; editor Add sewing fields plus selected-relation timing editor and Clear.
+- **OBJ `.mtl` sidecars and texture maps (`crates/muslin-core/src/export.rs`):** `export_mtl_string` writes one material per fabric (`newmtl fabric_<name>`, `Kd`, `Ks`, `Ns`, `d`, `Pr`). OBJ exports write `<stem>.mtl` beside the OBJ, add `mtllib <stem>.mtl`, and generate two 64 x 64 PNG maps per fabric (`<stem>_fabric_<name>_diffuse.png` and `<stem>_fabric_<name>_roughness.png`) referenced by `map_Kd` and `map_Pr`. The PNG encoder is dependency-free Rust. README and EXPORT document opening the pair in Blender and Autodesk Maya.
+
+### Changed
+
+- Retopo OBJ is now all-quad by default; the header reports `# quad only: true`, `# leftover triangles: 0`, and the optional `# target quads: N`. The default output has `3 * source_triangles` quads. Existing QEM decimation and uniform remesh tools are unchanged.
+- MCP server has 28 tools (was 27) and returns quad-only retopo details (`quad_only`, `quad_coverage`, `quads`, `triangles: 0`, `source_triangles`, `target_quads`).
+- Workspace and crate versions are `1.3.0`; docs, matrix, roadmap, and release notes updated.
+
+### Fixed
+
+- OBJ tests compare outputs from different file stems while ignoring the `mtllib` line, and check the sidecar `.mtl` and generated PNG maps exist with fabric materials.
+
 
 ## [1.2.0] - 2026-12-20
 

@@ -411,19 +411,218 @@ pub fn write_animation_cache(result: &SimulationResult, path: &Path) -> Result<u
     write_text(path, &text)
 }
 
-/// Write an OBJ file and return the number of bytes written.
-pub fn write_obj(result: &SimulationResult, path: &Path) -> Result<usize> {
-    let text = export_obj_string(result)?;
-    write_text(path, &text)
+/// Build a Wavefront MTL material library string for the fabrics used by this result.
+///
+/// Each `newmtl` entry matches the `usemtl` names in the OBJ. Base colour comes from the same
+/// artist-facing fabric factors used by glTF/GLB; roughness is mapped to `Ns` and `Pr`, and
+/// sheen colour to `Ks` so viewers that ignore one convention still show the fabric.
+fn used_fabric_materials(result: &SimulationResult) -> Vec<crate::fabric::FabricMaterial> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut materials = Vec::new();
+    for piece in &result.pieces {
+        let kind = result
+            .config
+            .piece_fabrics
+            .get(&piece.id)
+            .copied()
+            .unwrap_or(result.config.fabric);
+        let material = kind.material();
+        if seen.insert(material.name.clone()) {
+            materials.push(material);
+        }
+    }
+    materials
 }
 
-/// Write an OBJ file with explicit UV and mesh-processing options.
+/// Build the Wavefront MTL text for the fabrics used by a result. Texture paths are omitted;
+/// use [`write_obj`] or [`write_obj_with_options`] to write the sidecar `.mtl` together with
+/// its generated diffuse and roughness PNG maps.
+pub fn export_mtl_string(result: &SimulationResult) -> Result<String> {
+    export_mtl_string_with_texture_stem(result, None)
+}
+
+fn export_mtl_string_with_texture_stem(
+    result: &SimulationResult,
+    texture_stem: Option<&str>,
+) -> Result<String> {
+    result.validate()?;
+    let mut out = String::new();
+    let _ = writeln!(out, "# Muslin {} material library", result.muslin_version);
+    let _ = writeln!(
+        out,
+        "# artist-facing fabric factors with generated 64x64 procedural maps"
+    );
+    for material in used_fabric_materials(result) {
+        let [r, g, b] = material.base_color;
+        let [sr, sg, sb] = material.sheen_color;
+        let ns = ((1.0 - material.roughness).clamp(0.0, 1.0) * 900.0 + 20.0).round();
+        let _ = writeln!(out, "newmtl {}", material.name);
+        let _ = writeln!(out, "Ka 0.000 0.000 0.000");
+        let _ = writeln!(out, "Kd {r:.4} {g:.4} {b:.4}");
+        let _ = writeln!(out, "Ks {:.4} {:.4} {:.4}", sr * 0.25, sg * 0.25, sb * 0.25);
+        let _ = writeln!(out, "Ns {ns:.0}");
+        let _ = writeln!(out, "Pr {:.4}", material.roughness);
+        let _ = writeln!(out, "Pm {:.4}", material.metallic);
+        let _ = writeln!(out, "d 1.0");
+        let _ = writeln!(out, "illum 2");
+        if let Some(stem) = texture_stem {
+            let _ = writeln!(out, "map_Kd {stem}_{}_diffuse.png", material.name);
+            let _ = writeln!(out, "map_Pr {stem}_{}_roughness.png", material.name);
+        }
+        let _ = writeln!(out);
+    }
+    Ok(out)
+}
+
+fn texture_file_names(stem: &str, material: &str) -> (String, String) {
+    (
+        format!("{stem}_{material}_diffuse.png"),
+        format!("{stem}_{material}_roughness.png"),
+    )
+}
+
+fn fabric_texture_png(material: &crate::fabric::FabricMaterial, roughness_map: bool) -> Vec<u8> {
+    const SIZE: usize = 64;
+    let mut raw = Vec::with_capacity(SIZE * (SIZE * 3 + 1));
+    for y in 0..SIZE {
+        raw.push(0);
+        for x in 0..SIZE {
+            let weave = (((x / 4 + y / 4) % 2) as f32 - 0.5) * 0.06
+                + (((x + y * 3) % 5) as f32 - 2.0) * 0.004;
+            if roughness_map {
+                let value =
+                    ((material.roughness + weave * 0.35).clamp(0.0, 1.0) * 255.0).round() as u8;
+                raw.extend_from_slice(&[value, value, value]);
+            } else {
+                let rgb = material.base_color.map(|channel| {
+                    ((channel * (1.0 + weave)).clamp(0.0, 1.0) * 255.0).round() as u8
+                });
+                raw.extend_from_slice(&rgb);
+            }
+        }
+    }
+    encode_png_rgb(SIZE as u32, SIZE as u32, &raw)
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in bytes {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(bytes: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in bytes {
+        a = (a + byte as u32) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}
+
+fn encode_png_rgb(width: u32, height: u32, filtered_rows: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    png_chunk(&mut out, b"IHDR", &ihdr);
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0usize;
+    loop {
+        let len = (filtered_rows.len() - offset).min(65_535);
+        let end = offset + len;
+        let last = end == filtered_rows.len();
+        zlib.push(if last { 1 } else { 0 });
+        zlib.extend_from_slice(&(len as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(len as u16)).to_le_bytes());
+        zlib.extend_from_slice(&filtered_rows[offset..end]);
+        offset = end;
+        if last {
+            break;
+        }
+    }
+    zlib.extend_from_slice(&adler32(filtered_rows).to_be_bytes());
+    png_chunk(&mut out, b"IDAT", &zlib);
+    png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn write_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, bytes)?;
+    Ok(())
+}
+
+/// Write an OBJ file and its sidecar `.mtl` material library, returning the OBJ byte count.
+pub fn write_obj(result: &SimulationResult, path: &Path) -> Result<usize> {
+    write_obj_with_options(result, path, &ObjOptions::default())
+}
+
+/// Write an OBJ file, its sidecar `.mtl` material library, and return the OBJ byte count.
+///
+/// The MTL file is written beside the OBJ with the same stem and `.mtl` extension, and the OBJ
+/// gains an `mtllib <file>` line. Creating parent folders is handled here.
 pub fn write_obj_with_options(
     result: &SimulationResult,
     path: &Path,
     options: &ObjOptions,
 ) -> Result<usize> {
-    let text = export_obj_with_options(result, options)?;
+    let mut text = export_obj_with_options(result, options)?;
+    let mtl_path = path.with_extension("mtl");
+    let mtl_name = mtl_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("muslin.mtl")
+        .to_owned();
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("muslin")
+        .to_owned();
+    let mtl = export_mtl_string_with_texture_stem(result, Some(&stem))?;
+    for material in used_fabric_materials(result) {
+        let (diffuse_name, roughness_name) = texture_file_names(&stem, &material.name);
+        let obj_dir = path.parent().unwrap_or_else(|| Path::new("."));
+        write_bytes(
+            &obj_dir.join(diffuse_name),
+            &fabric_texture_png(&material, false),
+        )?;
+        write_bytes(
+            &obj_dir.join(roughness_name),
+            &fabric_texture_png(&material, true),
+        )?;
+    }
+    if !text.contains("\nmtllib ") {
+        if let Some(pos) = text.find("\no muslin_cloth") {
+            text.insert_str(pos, &format!("\nmtllib {mtl_name}"));
+        } else {
+            text.push_str(&format!("mtllib {mtl_name}\n"));
+        }
+    }
+    write_text(&mtl_path, &mtl)?;
     write_text(path, &text)
 }
 
@@ -787,6 +986,40 @@ mod tests {
 
     fn obj_index(token: &str) -> usize {
         token.split('/').next().unwrap().parse::<usize>().unwrap()
+    }
+
+    #[test]
+    fn obj_writer_emits_sidecar_mtl_with_fabric_materials() {
+        let result = small_drape();
+        let dir = std::env::temp_dir().join(format!("muslin-obj-mtl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let obj_path = dir.join("drape.obj");
+        let bytes = write_obj(&result, &obj_path).unwrap();
+        let obj = std::fs::read_to_string(&obj_path).unwrap();
+        assert_eq!(bytes, obj.len());
+        assert!(obj.contains("mtllib drape.mtl"));
+        let mtl_path = dir.join("drape.mtl");
+        let mtl = std::fs::read_to_string(&mtl_path).unwrap();
+        assert!(mtl.contains("newmtl fabric_"));
+        assert!(mtl.contains("Kd "));
+        assert!(mtl.contains("Pr "));
+        assert!(mtl.contains("map_Kd drape_fabric_"));
+        assert!(mtl.contains("_diffuse.png"));
+        assert!(mtl.contains("map_Pr drape_fabric_"));
+        assert!(mtl.contains("_roughness.png"));
+        let material_name = result.config.fabric.material().name;
+        let (diffuse_name, roughness_name) = texture_file_names("drape", &material_name);
+        for name in [diffuse_name, roughness_name] {
+            let bytes = std::fs::read(dir.join(&name)).unwrap();
+            assert!(
+                bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+                "bad PNG for {name}"
+            );
+        }
+        let obj_bytes = std::fs::read(&obj_path).unwrap();
+        assert_eq!(obj_bytes.len(), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

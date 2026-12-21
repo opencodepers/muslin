@@ -12,20 +12,21 @@ use muslin_core::export::{
 use muslin_core::fit::{critique, FitMetrics};
 use muslin_core::geom2d::{distance_point_to_segment, point_in_polygon, polygon_centroid};
 use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
-use muslin_core::retopo::write_retopo_obj;
+use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, auto_fit_pattern,
-    default_library_dir, list_library, load_from_library, remove_from_library,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack,
+    auto_fit_pattern, default_library_dir, list_library, load_from_library, remove_from_library,
     remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, rename_piece, save_to_library, seam_length_report, set_outline_point,
-    set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage, set_tack, simulate_with_frames,
-    sketch_to_draft, validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements,
-    AvatarSpec, BezierPath, BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind,
-    LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PointField, PoseBlend,
-    PressureMode, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig,
-    SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
-    ValidationIssue, Vec2 as PVec2, Vec3,
+    remove_tack, rename_piece, rotate_dart, save_to_library, seam_length_report, set_dart_intake,
+    set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack, simulate_with_frames, sketch_to_draft, update_dart,
+    validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath,
+    BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind, LibraryEntry, ObjOptions,
+    PathSegment, Pattern, PinTarget, Pleat, PointField, PoseBlend, PressureMode, RetopoOptions,
+    SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
+    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, ValidationIssue,
+    Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -214,12 +215,16 @@ enum DragKind {
     TackLineEnd,
     PleatStart,
     PleatEnd,
+    DartApex,
+    DartLegA,
+    DartLegB,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DragHandle {
     kind: DragKind,
     index: usize,
+    line: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -292,6 +297,8 @@ struct SewingForm {
     seam_b: String,
     reverse_b: bool,
     stage: String,
+    start_step: String,
+    release_step: String,
 }
 
 /// Physics and avatar controls edited in the inspector and by headless screenshot flags.
@@ -505,6 +512,7 @@ pub struct MuslinApp {
     modal: Option<ModalKind>,
     modal_path: String,
     export_format: ExportFormat,
+    export_retopo_quads: String,
     headless_ui: Option<String>,
     headless_scroll_offset: f32,
     sewing_form: SewingForm,
@@ -622,6 +630,7 @@ impl MuslinApp {
             modal: None,
             modal_path: String::new(),
             export_format: ExportFormat::Obj,
+            export_retopo_quads: String::new(),
             headless_ui: None,
             headless_scroll_offset: 0.0,
             sewing_form: SewingForm::default(),
@@ -817,6 +826,44 @@ impl MuslinApp {
             let _ = (width, height);
             return Ok(());
         }
+        if headless.ui_demo.as_deref() == Some("sewing-timing") {
+            if let Some(rel) = self.pattern.sewing.first().map(|rel| rel.id.clone()) {
+                let before = self.pattern.clone();
+                if set_sewing_timing(&mut self.pattern, &rel, Some(2), Some(10)).is_err() {
+                    self.pattern = before;
+                }
+            }
+            if let Some(pin) = self.pattern.pins.first_mut() {
+                pin.release_step = Some(5);
+            }
+            if let Some(tack) = self.pattern.tacks.first_mut() {
+                tack.release_step = Some(7);
+            }
+        }
+        if headless.ui_demo.as_deref() == Some("dart") {
+            let piece_id = self.pattern.pieces.first().map(|p| p.id.clone());
+            if let Some(piece_id) = piece_id {
+                let before = self.pattern.clone();
+                if add_dart(
+                    &mut self.pattern,
+                    &piece_id,
+                    "demo-dart",
+                    "Waist dart",
+                    PVec2::new(-240.0, 140.0),
+                    PVec2::new(-262.0, 330.0),
+                    PVec2::new(-218.0, 330.0),
+                )
+                .is_err()
+                {
+                    self.pattern = before;
+                } else {
+                    self.selected_piece = Some(0);
+                    self.status_message =
+                        "Dart tool: drag handles to edit apex and legs, or set intake in the piece panel."
+                            .to_owned();
+                }
+            }
+        }
         let mut config = self.sim_config_for(&self.pattern);
         if let Some(steps) = headless.steps {
             config.steps = steps.max(1);
@@ -877,6 +924,18 @@ impl MuslinApp {
         );
         if let Some(demo) = &headless.ui_demo {
             match demo.as_str() {
+                "dart" => {
+                    self.selected_piece = Some(0);
+                    self.selected_sewing = None;
+                    self.tool = Tool::Dart;
+                }
+                "sewing-timing" => {
+                    self.selected_sewing = if self.pattern.sewing.is_empty() {
+                        None
+                    } else {
+                        Some(0)
+                    };
+                }
                 "sewing" => {
                     self.selected_sewing = if self.pattern.sewing.is_empty() {
                         None
@@ -921,8 +980,13 @@ impl MuslinApp {
                         self.selected_sewing = Some(0);
                     }
                 }
-                "export-dialog" => {
-                    self.export_format = ExportFormat::Glb;
+                "export-dialog" | "export-retopo" => {
+                    self.export_format = if demo == "export-retopo" {
+                        self.export_retopo_quads = "1200".to_owned();
+                        ExportFormat::Retopo
+                    } else {
+                        ExportFormat::Glb
+                    };
                     self.modal = Some(ModalKind::ExportObj);
                     self.modal_path = self
                         .pattern_path
@@ -932,7 +996,7 @@ impl MuslinApp {
                                 .display()
                                 .to_string()
                         })
-                        .unwrap_or_else(|| "tshirt.glb".to_owned());
+                        .unwrap_or_else(|| format!("tshirt.{}", self.export_format.extension()));
                 }
                 "tack-drag" => self.demo_handle_drag(DragKind::TackA),
                 "pleat-start-drag" => self.demo_handle_drag(DragKind::PleatStart),
@@ -2187,8 +2251,35 @@ impl MuslinApp {
         let message = match format {
             ExportFormat::Obj => write_obj(result, path)
                 .map(|bytes| format!("Exported OBJ to {display} ({bytes} bytes)")),
-            ExportFormat::Retopo => write_retopo_obj(result, path)
-                .map(|bytes| format!("Exported retopo OBJ to {display} ({bytes} bytes)")),
+            ExportFormat::Retopo => {
+                let target_quads = if self.export_retopo_quads.trim().is_empty() {
+                    None
+                } else {
+                    match self.export_retopo_quads.trim().parse::<usize>() {
+                        Ok(value) if value >= 4 => Some(value),
+                        _ => {
+                            return Err("Retopo quad budget must be a whole number of 4 or more."
+                                .to_owned())
+                        }
+                    }
+                };
+                write_retopo_obj_with_options(
+                    result,
+                    path,
+                    &RetopoOptions {
+                        target_quads,
+                        ..RetopoOptions::default()
+                    },
+                )
+                .map(|bytes| {
+                    format!(
+                        "Exported all-quad retopo OBJ to {display} ({bytes} bytes{})",
+                        target_quads
+                            .map(|value| format!(", quad budget {value}"))
+                            .unwrap_or_default()
+                    )
+                })
+            }
             ExportFormat::Fbx => write_fbx_with_options(result, path, &ObjOptions::default())
                 .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
             ExportFormat::Gltf => write_gltf(result, path, &GltfOptions::default())
@@ -2298,6 +2389,37 @@ impl MuslinApp {
                 }
             }
         };
+        let parse_step = |text: &str, label: &str| -> Result<Option<usize>, String> {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Ok(None);
+            }
+            match trimmed.parse::<usize>() {
+                Ok(value) if value >= 1 => Ok(Some(value)),
+                _ => Err(format!("{label} must be a whole number of 1 or more.")),
+            }
+        };
+        let start_step = match parse_step(&form.start_step, "Sewing start step") {
+            Ok(value) => value,
+            Err(message) => {
+                self.status_message = message;
+                return;
+            }
+        };
+        let release_step = match parse_step(&form.release_step, "Sewing release step") {
+            Ok(value) => value,
+            Err(message) => {
+                self.status_message = message;
+                return;
+            }
+        };
+        if let (Some(start), Some(release)) = (start_step, release_step) {
+            if release <= start {
+                self.status_message =
+                    "Sewing release step must be greater than the start step.".to_owned();
+                return;
+            }
+        }
         let mut index = self.pattern.sewing.len() + 1;
         let id = loop {
             let candidate = format!("sew-{index}");
@@ -2319,6 +2441,8 @@ impl MuslinApp {
             },
             reverse_b: form.reverse_b,
             stage,
+            start_step,
+            release_step,
         };
         let before = self.pattern.clone();
         match add_sewing(&mut self.pattern, relation) {
@@ -2383,6 +2507,7 @@ impl MuslinApp {
                 piece_a: form.piece.trim().to_owned(),
                 at_a: at,
                 target,
+                release_step: None,
             })
         })();
         let tack = match parsed {
@@ -2899,6 +3024,27 @@ impl MuslinApp {
                                 .desired_width(f32::INFINITY)
                                 .font(FontId::new(12.0, FontFamily::Monospace)),
                         );
+                        if self.export_format == ExportFormat::Retopo {
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Quad budget (optional)")
+                                    .size(12.0)
+                                    .color(faint()),
+                            );
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.export_retopo_quads)
+                                    .desired_width(f32::INFINITY)
+                                    .hint_text("default: 3x source triangles")
+                                    .font(FontId::new(12.0, FontFamily::Monospace)),
+                            );
+                            ui.label(
+                                RichText::new(
+                                    "All-quad output; seam constraints may keep the count above the target.",
+                                )
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                        }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "download", "Export", true, true).clicked() {
@@ -3027,6 +3173,24 @@ impl MuslinApp {
                                 .desired_width(f32::INFINITY)
                                 .font(FontId::new(12.0, FontFamily::Monospace)),
                         );
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Start step (optional)").size(12.0).color(faint()));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.sewing_form.start_step)
+                                        .desired_width(120.0)
+                                        .font(FontId::new(12.0, FontFamily::Monospace)),
+                                );
+                            });
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new("Release step (optional)").size(12.0).color(faint()));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.sewing_form.release_step)
+                                        .desired_width(120.0)
+                                        .font(FontId::new(12.0, FontFamily::Monospace)),
+                                );
+                            });
+                        });
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "scissors", "Add sewing", true, true).clicked() {
@@ -3765,6 +3929,8 @@ impl MuslinApp {
                             seam_b: second.seam_lines[0].id.clone(),
                             reverse_b: false,
                             stage: "0".to_owned(),
+                            start_step: String::new(),
+                            release_step: String::new(),
                         };
                     }
                     self.modal = Some(ModalKind::AddSewing);
@@ -3772,7 +3938,7 @@ impl MuslinApp {
             });
         if matches!(
             self.headless_ui.as_deref(),
-            Some("sewing") | Some("mismatch")
+            Some("sewing") | Some("sewing-timing") | Some("mismatch")
         ) {
             ui.scroll_to_rect(sewing_frame.response.rect, Some(Align::Min));
         }
@@ -3791,6 +3957,7 @@ impl MuslinApp {
                 );
             }
         }
+        let mut sewing_timing_top: Option<f32> = None;
         if let Some(index) = self.selected_sewing {
             if let Some(rel) = self.pattern.sewing.get(index).cloned() {
                 ui.horizontal(|ui| {
@@ -3806,10 +3973,107 @@ impl MuslinApp {
                         self.change_sewing_stage(index, rel.stage + 1);
                     }
                 });
+                let mut start_text = rel
+                    .start_step
+                    .map(|value| value.to_string())
+                    .unwrap_or_default();
+                let mut release_text = rel
+                    .release_step
+                    .map(|value| value.to_string())
+                    .unwrap_or_default();
+                let mut timing_changed = false;
+                let mut clear_timing = false;
+                sewing_timing_top = Some(ui.cursor().top());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Start step").size(12.0).color(faint()));
+                        let start_resp = ui.add(
+                            egui::TextEdit::singleline(&mut start_text)
+                                .desired_width(84.0)
+                                .hint_text("stage"),
+                        );
+                        if start_resp.changed() {
+                            timing_changed = true;
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Release").size(12.0).color(faint()));
+                        let release_resp = ui.add(
+                            egui::TextEdit::singleline(&mut release_text)
+                                .desired_width(84.0)
+                                .hint_text("never"),
+                        );
+                        if release_resp.changed() {
+                            timing_changed = true;
+                        }
+                    });
+                });
+                if action_button(
+                    ui,
+                    "rotate-ccw",
+                    "Clear timing",
+                    false,
+                    rel.start_step.is_some() || rel.release_step.is_some(),
+                )
+                .clicked()
+                {
+                    clear_timing = true;
+                }
+                if clear_timing {
+                    let before = self.pattern.clone();
+                    match set_sewing_timing(&mut self.pattern, &rel.id, None, None) {
+                        Ok(()) => self
+                            .on_pattern_edited(&format!("Cleared sewing timing for '{}'", rel.id)),
+                        Err(err) => {
+                            self.pattern = before;
+                            self.status_message = format!("Could not clear sewing timing: {err}");
+                        }
+                    }
+                }
+                if timing_changed {
+                    let parse_optional = |text: &str| -> Result<Option<usize>, ()> {
+                        let trimmed = text.trim();
+                        if trimmed.is_empty() {
+                            return Ok(None);
+                        }
+                        match trimmed.parse::<usize>() {
+                            Ok(value) if value >= 1 => Ok(Some(value)),
+                            _ => Err(()),
+                        }
+                    };
+                    let before = self.pattern.clone();
+                    match (parse_optional(&start_text), parse_optional(&release_text)) {
+                        (Ok(start), Ok(release)) => {
+                            match set_sewing_timing(&mut self.pattern, &rel.id, start, release) {
+                                Ok(()) => self.on_pattern_edited(&format!(
+                                    "Updated sewing timing for '{}'",
+                                    rel.id
+                                )),
+                                Err(err) => {
+                                    self.pattern = before;
+                                    self.status_message =
+                                        format!("Could not set sewing timing: {err}");
+                                }
+                            }
+                        }
+                        _ => {
+                            self.status_message =
+                                "Sewing timing values must be whole numbers of 1 or more."
+                                    .to_owned();
+                        }
+                    }
+                }
                 let label = format!("Remove sewing '{}'", rel.name);
                 if danger_button(ui, "trash-2", &label, true).clicked() {
                     self.remove_selected_sewing();
                 }
+            }
+        }
+        if self.headless_ui.as_deref() == Some("sewing-timing")
+            && self.headless_scroll_offset == 0.0
+        {
+            if let Some(top) = sewing_timing_top {
+                self.headless_scroll_offset = (top - TOP_BAR_HEIGHT - 390.0).max(0.0);
             }
         }
 
@@ -4240,14 +4504,25 @@ impl MuslinApp {
                             .color(faint()),
                     );
                 }
-                let internal_lines: Vec<(String, String)> = self
+                let internal_lines_top = ui.cursor().top();
+                let internal_lines: Vec<(String, String, Option<f64>)> = self
                     .selected_piece
                     .and_then(|index| self.pattern.pieces.get(index))
                     .map(|piece| {
                         piece
                             .internal_lines
                             .iter()
-                            .map(|line| (line.id.clone(), format!("{:?}", line.kind)))
+                            .map(|line| {
+                                let detail = match line.dart {
+                                    Some(dart) => format!(
+                                        "Dart · {:.0} mm intake · {:.0} mm",
+                                        dart.intake_mm(),
+                                        dart.length_mm()
+                                    ),
+                                    None => format!("{:?}", line.kind),
+                                };
+                                (line.id.clone(), detail, line.dart.map(|d| d.intake_mm()))
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
@@ -4258,10 +4533,12 @@ impl MuslinApp {
                             .color(muted()),
                     );
                     let mut remove_line: Option<String> = None;
-                    for (id, kind) in &internal_lines {
+                    let mut intake_edit: Option<(String, f64)> = None;
+                    let mut rotate_edit: Option<(String, f64)> = None;
+                    for (id, detail, intake) in &internal_lines {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("{id} · {kind}"))
+                                RichText::new(format!("{id} · {detail}"))
                                     .size(12.0)
                                     .color(muted()),
                             );
@@ -4273,10 +4550,86 @@ impl MuslinApp {
                                 }
                             });
                         });
+                        if let Some(value) = intake {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Intake").size(11.0).color(faint()));
+                                let mut intake_value = *value;
+                                let resp = ui.add(
+                                    egui::DragValue::new(&mut intake_value)
+                                        .range(1.0..=400.0)
+                                        .speed(1.0)
+                                        .suffix(" mm"),
+                                );
+                                if resp.changed() {
+                                    intake_edit = Some((id.clone(), intake_value));
+                                }
+                                if icon_button(
+                                    ui,
+                                    "rotate-ccw",
+                                    "Rotate dart -5 degrees",
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    rotate_edit = Some((id.clone(), -5.0));
+                                }
+                                if icon_button(
+                                    ui,
+                                    "rotate-3d",
+                                    "Rotate dart +5 degrees",
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    rotate_edit = Some((id.clone(), 5.0));
+                                }
+                            });
+                        }
                     }
                     if let Some(id) = remove_line {
                         self.remove_internal_line_from_selected(&id);
                     }
+                    if let (Some(piece_idx), Some((id, value))) = (self.selected_piece, intake_edit)
+                    {
+                        if let Some(piece) = self.pattern.pieces.get(piece_idx) {
+                            let piece_id = piece.id.clone();
+                            let before = self.pattern.clone();
+                            match set_dart_intake(&mut self.pattern, &piece_id, &id, value) {
+                                Ok(()) => self.on_pattern_edited(&format!(
+                                    "Set dart '{id}' intake to {value:.0} mm"
+                                )),
+                                Err(err) => {
+                                    self.pattern = before;
+                                    self.status_message =
+                                        format!("Could not edit dart intake: {err}");
+                                }
+                            }
+                        }
+                    }
+                    if let (Some(piece_idx), Some((id, degrees))) =
+                        (self.selected_piece, rotate_edit)
+                    {
+                        if let Some(piece) = self.pattern.pieces.get(piece_idx) {
+                            let piece_id = piece.id.clone();
+                            let before = self.pattern.clone();
+                            match rotate_dart(&mut self.pattern, &piece_id, &id, degrees) {
+                                Ok(()) => self.on_pattern_edited(&format!(
+                                    "Rotated dart '{id}' by {degrees:+.0} degrees"
+                                )),
+                                Err(err) => {
+                                    self.pattern = before;
+                                    self.status_message = format!("Could not rotate dart: {err}");
+                                }
+                            }
+                        }
+                    }
+                }
+                if self.headless_ui.as_deref() == Some("dart") && self.headless_scroll_offset == 0.0
+                {
+                    self.headless_scroll_offset =
+                        (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
                 }
                 let mut remove_tack_id: Option<String> = None;
                 let tacks: Vec<(String, String, String)> = self
@@ -5108,6 +5461,30 @@ impl MuslinApp {
     }
 
     fn draw_timeline(&mut self, ui: &mut Ui, size: Vec2) {
+        let mut markers: Vec<(usize, bool)> = Vec::new();
+        for relation in &self.pattern.sewing {
+            markers.push((relation.start_step.unwrap_or(1), false));
+            if let Some(release) = relation.release_step {
+                markers.push((release, true));
+            }
+        }
+        for pin in &self.pattern.pins {
+            if let Some(release) = pin.release_step {
+                markers.push((release, true));
+            }
+        }
+        for tack in &self.pattern.tacks {
+            if let Some(release) = tack.release_step {
+                markers.push((release, true));
+            }
+        }
+        markers.sort_by_key(|&(step, release)| (step, release));
+        let max_step = self
+            .frames
+            .last()
+            .map(|frame| frame.step)
+            .unwrap_or(1)
+            .max(1);
         let panel_rect = Rect::from_min_size(ui.cursor().min, size);
         ui.painter().rect_filled(panel_rect, 0.0, surface());
         ui.painter().hline(
@@ -5175,8 +5552,13 @@ impl MuslinApp {
             } else {
                 "No simulation".to_owned()
             };
+            let cue_label = if markers.is_empty() {
+                label.clone()
+            } else {
+                format!("{label}  |  {} cues", markers.len())
+            };
             let label_galley = ui.painter().layout_no_wrap(
-                label.clone(),
+                cue_label.clone(),
                 FontId::new(11.0, FontFamily::Monospace),
                 muted(),
             );
@@ -5194,6 +5576,23 @@ impl MuslinApp {
             );
             painter.rect_filled(line_rect, CornerRadius::same(2), surface_3());
             let count = self.frames.len();
+            if count > 1 || !markers.is_empty() {
+                for &(step, release) in &markers {
+                    if step <= max_step {
+                        let x = line_rect.left()
+                            + (step as f32 / max_step as f32) * line_rect.width();
+                        let color = if release { warning() } else { success() };
+                        painter.line_segment(
+                            [
+                                Pos2::new(x, line_y - 10.0),
+                                Pos2::new(x, line_y + 10.0),
+                            ],
+                            Stroke::new(1.5_f32, color),
+                        );
+                        painter.circle_filled(Pos2::new(x, line_y - 10.0), 2.5, color);
+                    }
+                }
+            }
             if count > 1 {
                 let frac = self.current_frame as f32 / (count - 1) as f32;
                 let knob_x = line_rect.left() + frac * line_rect.width();
@@ -5224,9 +5623,12 @@ impl MuslinApp {
             }
             ui.add_space(8.0);
             ui.label(
-                RichText::new(label)
+                RichText::new(cue_label)
                     .font(FontId::new(11.0, FontFamily::Monospace))
                     .color(muted()),
+            )
+            .on_hover_text(
+                "Timeline cues: green ticks are sewing starts, amber ticks are seam, pin, and tack releases.",
             );
         });
     }
@@ -5512,11 +5914,19 @@ impl MuslinApp {
                     InternalLineKind::Dart => (warning(), 1.6_f32),
                     InternalLineKind::Guide => (info(), 1.4_f32),
                 };
+                if let Some(dart) = line.dart {
+                    let apex = self.world_to_screen(rect, dart.apex);
+                    let leg_a = self.world_to_screen(rect, dart.leg_a);
+                    let leg_b = self.world_to_screen(rect, dart.leg_b);
+                    painter.line_segment([apex, leg_a], Stroke::new(1.8_f32, color));
+                    painter.line_segment([apex, leg_b], Stroke::new(1.8_f32, color));
+                    painter.line_segment([leg_a, leg_b], Stroke::new(1.0_f32, alpha(color, 150)));
+                }
                 stroke_polyline_dashed(
                     painter,
                     &pts,
                     Stroke::new(width, color),
-                    line.kind == InternalLineKind::Grainline,
+                    line.kind == InternalLineKind::Grainline || line.kind == InternalLineKind::Dart,
                 );
             }
             // Outline.
@@ -5762,8 +6172,9 @@ impl MuslinApp {
     }
 
     fn draw_tack_pleat_handles(&self, painter: &egui::Painter, rect: Rect) {
-        let handle_selected =
-            |kind: DragKind, index: usize| self.drag_handle == Some(DragHandle { kind, index });
+        let handle_selected = |kind: DragKind, index: usize, line: usize| {
+            self.drag_handle == Some(DragHandle { kind, index, line })
+        };
         for (index, tack) in self.pattern.tacks.iter().enumerate() {
             let at = self.world_to_screen(rect, tack.at_a);
             let mut target_screen = None;
@@ -5777,7 +6188,7 @@ impl MuslinApp {
                         CornerRadius::same(2),
                         warning(),
                     );
-                    if handle_selected(DragKind::TackTarget, index) {
+                    if handle_selected(DragKind::TackTarget, index, 0) {
                         painter.rect_stroke(
                             Rect::from_center_size(p, Vec2::splat(12.0)),
                             CornerRadius::same(3),
@@ -5793,7 +6204,7 @@ impl MuslinApp {
                     for (kind, point) in [(DragKind::TackLineStart, a), (DragKind::TackLineEnd, b)]
                     {
                         painter.circle_filled(point, 3.6, warning());
-                        if handle_selected(kind, index) {
+                        if handle_selected(kind, index, 0) {
                             painter.circle_stroke(point, 6.5, Stroke::new(1.8_f32, info()));
                         }
                     }
@@ -5807,7 +6218,7 @@ impl MuslinApp {
                 CornerRadius::same(2),
                 brand(),
             );
-            if handle_selected(DragKind::TackA, index) {
+            if handle_selected(DragKind::TackA, index, 0) {
                 painter.rect_stroke(
                     Rect::from_center_size(at, Vec2::splat(12.0)),
                     CornerRadius::same(3),
@@ -5827,7 +6238,7 @@ impl MuslinApp {
             );
             for (kind, point) in [(DragKind::PleatStart, a), (DragKind::PleatEnd, b)] {
                 painter.circle_filled(point, 4.0, warning());
-                if handle_selected(kind, index) {
+                if handle_selected(kind, index, 0) {
                     painter.circle_stroke(point, 7.5, Stroke::new(1.8_f32, info()));
                 }
             }
@@ -5842,6 +6253,34 @@ impl MuslinApp {
                 FontId::new(11.0, FontFamily::Monospace),
                 alpha(warning(), 220),
             );
+        }
+        for (piece_idx, piece) in self.pattern.pieces.iter().enumerate() {
+            for (line_idx, line) in piece.internal_lines.iter().enumerate() {
+                let Some(dart) = line.dart else { continue };
+                let apex = self.world_to_screen(rect, dart.apex);
+                let leg_a = self.world_to_screen(rect, dart.leg_a);
+                let leg_b = self.world_to_screen(rect, dart.leg_b);
+                for (kind, point, filled) in [
+                    (DragKind::DartApex, apex, true),
+                    (DragKind::DartLegA, leg_a, false),
+                    (DragKind::DartLegB, leg_b, false),
+                ] {
+                    let rect_handle = Rect::from_center_size(point, Vec2::splat(7.0));
+                    if filled {
+                        painter.rect_filled(rect_handle, CornerRadius::same(2), brand());
+                    } else {
+                        painter.circle_filled(point, 3.6, warning());
+                    }
+                    if handle_selected(kind, piece_idx, line_idx) {
+                        painter.rect_stroke(
+                            Rect::from_center_size(point, Vec2::splat(12.0)),
+                            CornerRadius::same(3),
+                            Stroke::new(1.8_f32, info()),
+                            StrokeKind::Inside,
+                        );
+                    }
+                }
+            }
         }
         if let Some(active) = self.drag_handle {
             if let Some(world) = self.handle_world_pos(active) {
@@ -5891,6 +6330,18 @@ impl MuslinApp {
             }
             DragKind::PleatStart => self.pattern.pleats.get(handle.index).map(|p| p.start),
             DragKind::PleatEnd => self.pattern.pleats.get(handle.index).map(|p| p.end),
+            DragKind::DartApex | DragKind::DartLegA | DragKind::DartLegB => self
+                .pattern
+                .pieces
+                .get(handle.index)
+                .and_then(|piece| piece.internal_lines.get(handle.line))
+                .and_then(|line| line.dart)
+                .map(|dart| match handle.kind {
+                    DragKind::DartApex => dart.apex,
+                    DragKind::DartLegA => dart.leg_a,
+                    DragKind::DartLegB => dart.leg_b,
+                    _ => dart.apex,
+                }),
         }
     }
 
@@ -5910,7 +6361,36 @@ impl MuslinApp {
             for (kind, world) in candidates {
                 let d = self.world_to_screen(rect, world).distance(pos);
                 if d <= 10.0 && best.as_ref().is_none_or(|b| d < b.0) {
-                    best = Some((d, DragHandle { kind, index }));
+                    best = Some((
+                        d,
+                        DragHandle {
+                            kind,
+                            index,
+                            line: 0,
+                        },
+                    ));
+                }
+            }
+        }
+        for (piece_idx, piece) in self.pattern.pieces.iter().enumerate() {
+            for (line_idx, line) in piece.internal_lines.iter().enumerate() {
+                let Some(dart) = line.dart else { continue };
+                for (kind, world) in [
+                    (DragKind::DartApex, dart.apex),
+                    (DragKind::DartLegA, dart.leg_a),
+                    (DragKind::DartLegB, dart.leg_b),
+                ] {
+                    let d = self.world_to_screen(rect, world).distance(pos);
+                    if d <= 10.0 && best.as_ref().is_none_or(|b| d < b.0) {
+                        best = Some((
+                            d,
+                            DragHandle {
+                                kind,
+                                index: piece_idx,
+                                line: line_idx,
+                            },
+                        ));
+                    }
                 }
             }
         }
@@ -5922,7 +6402,14 @@ impl MuslinApp {
             ] {
                 let d = self.world_to_screen(rect, world).distance(pos);
                 if d <= 10.0 && best.as_ref().is_none_or(|b| d < b.0) {
-                    best = Some((d, DragHandle { kind, index }));
+                    best = Some((
+                        d,
+                        DragHandle {
+                            kind,
+                            index,
+                            line: 0,
+                        },
+                    ));
                 }
             }
         }
@@ -5934,6 +6421,33 @@ impl MuslinApp {
             return Err("handle position must be finite".to_owned());
         }
         match handle.kind {
+            DragKind::DartApex | DragKind::DartLegA | DragKind::DartLegB => {
+                let piece_id = self
+                    .pattern
+                    .pieces
+                    .get(handle.index)
+                    .map(|piece| piece.id.clone())
+                    .ok_or_else(|| "dart piece not found".to_owned())?;
+                let line_id = self
+                    .pattern
+                    .pieces
+                    .get(handle.index)
+                    .and_then(|piece| piece.internal_lines.get(handle.line))
+                    .map(|line| line.id.clone())
+                    .ok_or_else(|| "dart not found".to_owned())?;
+                let (apex, leg_a, leg_b) = match handle.kind {
+                    DragKind::DartApex => (Some(world), None, None),
+                    DragKind::DartLegA => (None, Some(world), None),
+                    DragKind::DartLegB => (None, None, Some(world)),
+                    _ => (None, None, None),
+                };
+                update_dart(&mut self.pattern, &piece_id, &line_id, apex, leg_a, leg_b)
+                    .map_err(|err| err.to_string())?;
+                Ok(format!(
+                    "Moved dart '{}' handle to ({:.0}, {:.0}) mm",
+                    line_id, world.x, world.y
+                ))
+            }
             DragKind::PleatStart | DragKind::PleatEnd => {
                 let mut pleat = self
                     .pattern
@@ -5982,7 +6496,11 @@ impl MuslinApp {
                             return Err("tack target is a point, not a line".to_owned())
                         }
                     },
-                    DragKind::PleatStart | DragKind::PleatEnd => unreachable!(),
+                    DragKind::PleatStart
+                    | DragKind::PleatEnd
+                    | DragKind::DartApex
+                    | DragKind::DartLegA
+                    | DragKind::DartLegB => unreachable!(),
                 }
                 set_tack(&mut self.pattern, tack.clone()).map_err(|err| err.to_string())?;
                 Ok(format!(
@@ -6008,13 +6526,36 @@ impl MuslinApp {
                             | (DragKind::TackA, _)
                     )
                 });
-                preferred.map(|(index, _)| DragHandle { kind, index })
+                preferred.map(|(index, _)| DragHandle {
+                    kind,
+                    index,
+                    line: 0,
+                })
             }
-            DragKind::PleatStart | DragKind::PleatEnd => self
+            DragKind::PleatStart | DragKind::PleatEnd => {
+                self.pattern.pleats.first().map(|_| DragHandle {
+                    kind,
+                    index: 0,
+                    line: 0,
+                })
+            }
+            DragKind::DartApex | DragKind::DartLegA | DragKind::DartLegB => self
                 .pattern
-                .pleats
-                .first()
-                .map(|_| DragHandle { kind, index: 0 }),
+                .pieces
+                .iter()
+                .enumerate()
+                .find_map(|(piece_idx, piece)| {
+                    piece
+                        .internal_lines
+                        .iter()
+                        .enumerate()
+                        .find(|(_, line)| line.dart.is_some())
+                        .map(|(line_idx, _)| DragHandle {
+                            kind,
+                            index: piece_idx,
+                            line: line_idx,
+                        })
+                }),
         };
         let Some(handle) = handle else {
             return;
@@ -6029,6 +6570,9 @@ impl MuslinApp {
             DragKind::TackLineEnd => (26.0, 14.0),
             DragKind::PleatStart => (28.0, 20.0),
             DragKind::PleatEnd => (-26.0, 24.0),
+            DragKind::DartApex => (-20.0, -15.0),
+            DragKind::DartLegA => (14.0, 12.0),
+            DragKind::DartLegB => (-14.0, 12.0),
         };
         self.drag_before = Some(self.pattern.clone());
         self.drag_handle = Some(handle);
@@ -6455,7 +6999,30 @@ impl MuslinApp {
             index += 1;
         };
         let old = self.pattern.clone();
-        match add_internal_line(&mut self.pattern, &piece_id, &id, name, kind, start, end) {
+        let result = if self.tool == Tool::Dart {
+            let axis = end - start;
+            let length = axis.length();
+            if length < 1.0 {
+                Err(muslin_core::MuslinError::InvalidPattern(
+                    "Dart length must be at least 1 mm.".to_owned(),
+                ))
+            } else {
+                let normal = PVec2::new(-axis.y / length, axis.x / length);
+                let half = 15.0_f64.min(length * 0.35);
+                add_dart(
+                    &mut self.pattern,
+                    &piece_id,
+                    &id,
+                    name,
+                    start,
+                    end + normal * half,
+                    end - normal * half,
+                )
+            }
+        } else {
+            add_internal_line(&mut self.pattern, &piece_id, &id, name, kind, start, end)
+        };
+        match result {
             Ok(()) => {
                 self.on_pattern_edited(&format!("Added {name} '{id}' on '{piece_id}'"));
             }
@@ -6864,6 +7431,7 @@ mod tests {
         let tack_handle = DragHandle {
             kind: DragKind::TackA,
             index: 0,
+            line: 0,
         };
         let tack_before = app.pattern.tacks[0].at_a;
         let target = PVec2::new(tack_before.x + 25.0, tack_before.y + 15.0);
@@ -6874,6 +7442,7 @@ mod tests {
         let pleat_handle = DragHandle {
             kind: DragKind::PleatEnd,
             index: 0,
+            line: 0,
         };
         let pleat_before = app.pattern.pleats[0].end;
         let pleat_target = PVec2::new(pleat_before.x - 12.0, pleat_before.y + 30.0);
@@ -6881,9 +7450,49 @@ mod tests {
         assert!(message.contains("Moved pleat"), "{message}");
         assert_eq!(app.pattern.pleats[0].end, pleat_target);
 
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        add_dart(
+            &mut app.pattern,
+            "panel",
+            "d1",
+            "Dart",
+            PVec2::new(0.0, 120.0),
+            PVec2::new(-15.0, 280.0),
+            PVec2::new(15.0, 280.0),
+        )
+        .unwrap();
+        let apex_handle = DragHandle {
+            kind: DragKind::DartApex,
+            index: 0,
+            line: 0,
+        };
+        let apex_target = PVec2::new(0.0, 140.0);
+        let message = app.update_handle_world(apex_handle, apex_target).unwrap();
+        assert!(message.contains("Moved dart"), "{message}");
+        let dart = app.pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!(dart.apex.distance(apex_target) < 1e-6);
+        let leg_handle = DragHandle {
+            kind: DragKind::DartLegA,
+            index: 0,
+            line: 0,
+        };
+        let leg_target = PVec2::new(-22.0, 270.0);
+        let message = app.update_handle_world(leg_handle, leg_target).unwrap();
+        assert!(message.contains("Moved dart"), "{message}");
+        let dart = app.pattern.pieces[0].internal_lines[0].dart.unwrap();
+        assert!(dart.leg_a.distance(leg_target) < 1e-6);
+        assert!(app.pattern.validate().is_ok());
+
+        // Restore the layered pattern for the remaining tack handle checks.
+        app.pattern = create_pattern(TemplateKind::Layered, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
         let line_start = DragHandle {
             kind: DragKind::TackLineStart,
             index: 0,
+            line: 0,
         };
         let line_before = app.pattern.tacks[0].target.clone();
         let moved = app

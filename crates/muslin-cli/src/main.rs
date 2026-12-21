@@ -104,6 +104,7 @@ fn run() -> Result<()> {
                 summary: args.summary.clone(),
                 obj: args.obj.clone(),
                 obj_retopo: args.obj_retopo.clone(),
+                retopo_quads: args.retopo_quads,
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
                 fbx: args.fbx.clone(),
@@ -140,6 +141,7 @@ fn run() -> Result<()> {
             let request = ops::ExportRequest {
                 obj: args.obj.clone(),
                 obj_retopo: args.obj_retopo.clone(),
+                retopo_quads: args.retopo_quads,
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
                 fbx: args.fbx.clone(),
@@ -644,6 +646,86 @@ fn run() -> Result<()> {
                 writeln!(stdout, "{line}")?;
             }
         }
+        Command::AddDart(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::add_dart(
+                    pattern,
+                    &args.piece,
+                    &args.id,
+                    args.name.as_deref().unwrap_or(&args.id),
+                    muslin_core::Vec2::new(args.apex.0, args.apex.1),
+                    muslin_core::Vec2::new(args.leg_a.0, args.leg_a.1),
+                    muslin_core::Vec2::new(args.leg_b.0, args.leg_b.1),
+                )
+            })?;
+            writeln!(stdout, "Added dart '{}' on piece '{}'", args.id, args.piece)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetDart(args) => {
+            if args.apex.is_none()
+                && args.leg_a.is_none()
+                && args.leg_b.is_none()
+                && args.intake.is_none()
+            {
+                bail!("set-dart needs at least one of --apex, --leg-a, --leg-b, or --intake");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::update_dart(
+                    pattern,
+                    &args.piece,
+                    &args.id,
+                    args.apex.map(|p| muslin_core::Vec2::new(p.0, p.1)),
+                    args.leg_a.map(|p| muslin_core::Vec2::new(p.0, p.1)),
+                    args.leg_b.map(|p| muslin_core::Vec2::new(p.0, p.1)),
+                )?;
+                if let Some(intake) = args.intake {
+                    muslin_core::set_dart_intake(pattern, &args.piece, &args.id, intake)?;
+                }
+                Ok(())
+            })?;
+            writeln!(
+                stdout,
+                "Updated dart '{}' on piece '{}'",
+                args.id, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RotateDart(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::rotate_dart(pattern, &args.piece, &args.id, args.degrees)
+            })?;
+            writeln!(
+                stdout,
+                "Rotated dart '{}' on piece '{}' by {} degrees",
+                args.id, args.piece, args.degrees
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::TransferDart(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::transfer_dart(
+                    pattern,
+                    &args.piece,
+                    &args.id,
+                    muslin_core::Vec2::new(args.apex.0, args.apex.1),
+                    muslin_core::Vec2::new(args.at.0, args.at.1),
+                )
+            })?;
+            writeln!(
+                stdout,
+                "Transferred dart '{}' on piece '{}'",
+                args.id, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
         Command::AddSewing(args) => {
             let relation = muslin_core::SewingRelation {
                 id: args.id.clone(),
@@ -658,6 +740,8 @@ fn run() -> Result<()> {
                 },
                 reverse_b: args.reverse_b,
                 stage: args.stage,
+                start_step: args.start_step,
+                release_step: args.release_step,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_sewing(pattern, relation.clone()).map(|_| ())
@@ -676,6 +760,77 @@ fn run() -> Result<()> {
                 muslin_core::set_sewing_stage(pattern, &args.id, args.stage)
             })?;
             writeln!(stdout, "Set sewing '{}' to stage {}", args.id, args.stage)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetSewingTiming(args) => {
+            if !args.clear && args.start_step.is_none() && args.release_step.is_none() {
+                bail!("set-sewing-timing needs --start-step, --release-step, or --clear");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                if args.clear {
+                    return muslin_core::set_sewing_timing(pattern, &args.id, None, None);
+                }
+                let relation = pattern
+                    .sewing
+                    .iter()
+                    .find(|relation| relation.id == args.id)
+                    .ok_or_else(|| {
+                        muslin_core::MuslinError::InvalidPattern(format!(
+                            "sewing relation '{}' not found",
+                            args.id
+                        ))
+                    })?;
+                let start = if args.start_step.is_some() {
+                    args.start_step
+                } else {
+                    relation.start_step
+                };
+                let release = if args.release_step.is_some() {
+                    args.release_step
+                } else {
+                    relation.release_step
+                };
+                muslin_core::set_sewing_timing(pattern, &args.id, start, release)
+            })?;
+            writeln!(stdout, "Updated sewing timing for '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetPinRelease(args) => {
+            if !args.clear && args.release_step.is_none() {
+                bail!("set-pin-release needs --release-step N or --clear");
+            }
+            let release = if args.clear { None } else { args.release_step };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_pin_release(pattern, &args.id, release)
+            })?;
+            match release {
+                Some(step) => {
+                    writeln!(stdout, "Set pin '{}' to release at step {}", args.id, step)?
+                }
+                None => writeln!(stdout, "Cleared release timing for pin '{}'", args.id)?,
+            }
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetTackRelease(args) => {
+            if !args.clear && args.release_step.is_none() {
+                bail!("set-tack-release needs --release-step N or --clear");
+            }
+            let release = if args.clear { None } else { args.release_step };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_tack_release(pattern, &args.id, release)
+            })?;
+            match release {
+                Some(step) => {
+                    writeln!(stdout, "Set tack '{}' to release at step {}", args.id, step)?
+                }
+                None => writeln!(stdout, "Cleared release timing for tack '{}'", args.id)?,
+            }
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
             }
@@ -937,6 +1092,7 @@ fn run() -> Result<()> {
                 piece_a: args.piece.clone(),
                 at_a: muslin_core::Vec2::new(args.at.0, args.at.1),
                 target,
+                release_step: None,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_tack(pattern, tack.clone()).map(|_| ())

@@ -6,6 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+fn without_mtllib(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.starts_with("mtllib "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn temp_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -50,7 +57,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 1.2.0");
+    assert_eq!(version.trim(), "muslin 1.3.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -69,7 +76,12 @@ fn version_and_help_list_the_headless_tools() {
         "remove-seam",
         "add-internal-line",
         "remove-internal-line",
+        "add-dart",
+        "set-dart",
+        "rotate-dart",
+        "transfer-dart",
         "add-sewing",
+        "set-sewing-timing",
         "set-layer",
         "add-tack",
         "add-pleat",
@@ -178,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "1.2.0");
+    assert_eq!(summary["muslin_version"], "1.3.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -190,7 +202,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 1.2.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.3.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -205,7 +217,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v1.2.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.3.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -214,10 +226,14 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     );
     assert!(export_out.contains("Exported OBJ: out/exported.obj"));
     assert_eq!(
-        fs::read_to_string(dir.join("out/exported.obj")).unwrap(),
-        obj,
-        "export from the saved result must match the direct OBJ output"
+        without_mtllib(&fs::read_to_string(dir.join("out/exported.obj")).unwrap()),
+        without_mtllib(&obj),
+        "export from the saved result must match the direct OBJ output apart from the mtllib name"
     );
+    assert!(dir.join("out/exported.mtl").is_file());
+    assert!(fs::read_to_string(dir.join("out/exported.mtl"))
+        .unwrap()
+        .contains("newmtl fabric_"));
 
     let render_out = run_ok(
         &dir,
@@ -321,8 +337,8 @@ status
     assert!(dir.join("out/drape.summary.json").is_file());
     assert!(dir.join("out/drape.svg").is_file());
     assert_eq!(
-        fs::read_to_string(dir.join("out/drape.obj")).unwrap(),
-        fs::read_to_string(dir.join("out/exported.obj")).unwrap()
+        without_mtllib(&fs::read_to_string(dir.join("out/drape.obj")).unwrap()),
+        without_mtllib(&fs::read_to_string(dir.join("out/exported.obj")).unwrap())
     );
     let svg = fs::read_to_string(dir.join("out/rendered.svg")).unwrap();
     assert!(svg.contains("width=\"640\" height=\"420\""));
@@ -406,11 +422,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.2.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.3.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        27
+        28
     );
 
     let pattern_result = &responses[2]["result"];
@@ -481,7 +497,7 @@ fn tshirt_edit_avatar_simulation_render3d_and_export_workflow() {
             "--name",
             "Pocket",
             "--width",
-            "120",
+            "240",
             "--height",
             "140",
             "--x=-600",
@@ -546,7 +562,7 @@ fn tshirt_edit_avatar_simulation_render3d_and_export_workflow() {
             "20",
             "--x2=-540",
             "--y2",
-            "120",
+            "240",
         ],
     );
     run_ok(
@@ -657,8 +673,8 @@ fn tshirt_edit_avatar_simulation_render3d_and_export_workflow() {
     );
     assert!(export_out.contains("Exported OBJ"), "{export_out}");
     assert_eq!(
-        fs::read_to_string(dir.join("tshirt.obj")).unwrap(),
-        fs::read_to_string(dir.join("exported.obj")).unwrap()
+        without_mtllib(&fs::read_to_string(dir.join("tshirt.obj")).unwrap()),
+        without_mtllib(&fs::read_to_string(dir.join("exported.obj")).unwrap())
     );
 
     let output = run_in(
@@ -1190,7 +1206,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "1.2.0");
+    assert_eq!(report["muslin_version"], "1.3.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1217,7 +1233,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 1.2.0 cloth mesh"));
+        .starts_with("# Muslin 1.3.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1351,7 +1367,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
             "--piece-fabric",
             "front=silk",
             "--pressure",
-            "120",
+            "240",
             "--pressure-mode",
             "implicit",
             "--solver",
@@ -1444,7 +1460,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "1.2.0");
+    assert_eq!(report["muslin_version"], "1.3.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -1840,7 +1856,7 @@ fn v10_core_loop_without_json_edits_works() {
             "--name",
             "Chest pocket",
             "--width",
-            "120",
+            "240",
             "--height",
             "140",
             "--x=-700",
@@ -2193,7 +2209,7 @@ fn v10_core_loop_without_json_edits_works() {
     assert_eq!(responses.len(), 14, "{stdout}");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        27
+        28
     );
     for (index, response) in responses.iter().enumerate().skip(2).take(12) {
         assert_eq!(
@@ -2408,5 +2424,289 @@ fn v11_sewing_order_and_auto_fit_work() {
     assert_eq!(batch_result.summary.sewing_max_stage, 1);
     assert_eq!(batch_result.summary.sewing_ramp_steps, 4);
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn darts_sewing_timing_quad_retopo_and_mtl_work() {
+    let dir = temp_dir("v13");
+    run_ok(&dir, &["new", "panel.muslin", "--template", "panel"]);
+    run_ok(
+        &dir,
+        &[
+            "add-dart",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "dart-1",
+            "--apex",
+            "0,120",
+            "--leg-a=-15,280",
+            "--leg-b",
+            "15,280",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-dart",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "dart-1",
+            "--intake",
+            "36",
+        ],
+    );
+    let pattern = Pattern::load(&dir.join("panel.muslin")).unwrap();
+    let line = &pattern.pieces[0].internal_lines[0];
+    let dart = line.dart.expect("full dart geometry");
+    assert!((dart.intake_mm() - 36.0).abs() < 1e-6, "{dart:?}");
+    assert!((dart.length_mm() - 160.0).abs() < 1e-6, "{dart:?}");
+    run_ok(
+        &dir,
+        &[
+            "rotate-dart",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "dart-1",
+            "--degrees",
+            "30",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "transfer-dart",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "dart-1",
+            "--apex",
+            "0,100",
+            "--at",
+            "0,250",
+        ],
+    );
+    let pattern = Pattern::load(&dir.join("panel.muslin")).unwrap();
+    let dart = pattern.pieces[0].internal_lines[0].dart.unwrap();
+    assert!((dart.intake_mm() - 36.0).abs() < 1e-6);
+    assert!(dart.apex.distance(muslin_core::Vec2::new(0.0, 100.0)) < 1e-6);
+    assert!(
+        dart.mouth_center()
+            .distance(muslin_core::Vec2::new(0.0, 250.0))
+            < 1e-6
+    );
+    run_ok(&dir, &["validate", "panel.muslin"]);
+    let err = run_err(
+        &dir,
+        &[
+            "add-dart",
+            "panel.muslin",
+            "--piece",
+            "panel",
+            "--id",
+            "bad-dart",
+            "--apex",
+            "0,120",
+            "--leg-a",
+            "0,280",
+            "--leg-b",
+            "0,280",
+        ],
+    );
+    assert!(err.contains("intake"), "{err}");
+
+    run_ok(
+        &dir,
+        &[
+            "new",
+            "drape.muslin",
+            "--template",
+            "drape",
+            "--name",
+            "V13 drape",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-sewing-timing",
+            "drape.muslin",
+            "--id",
+            "centre-seam",
+            "--start-step",
+            "2",
+            "--release-step",
+            "9",
+            "--output",
+            "timed.muslin",
+        ],
+    );
+    let pattern = Pattern::load(&dir.join("timed.muslin")).unwrap();
+    assert_eq!(pattern.sewing[0].start_step, Some(2));
+    assert_eq!(pattern.sewing[0].release_step, Some(9));
+    run_ok(
+        &dir,
+        &[
+            "set-pin-release",
+            "timed.muslin",
+            "--id",
+            "pin-front-top",
+            "--release-step",
+            "5",
+            "--output",
+            "pinned.muslin",
+        ],
+    );
+    let pinned = Pattern::load(&dir.join("pinned.muslin")).unwrap();
+    assert_eq!(pinned.pins[0].release_step, Some(5));
+    run_ok(
+        &dir,
+        &[
+            "set-pin-release",
+            "pinned.muslin",
+            "--id",
+            "pin-front-top",
+            "--clear",
+        ],
+    );
+    let cleared = Pattern::load(&dir.join("pinned.muslin")).unwrap();
+    assert_eq!(cleared.pins[0].release_step, None);
+    run_ok(&dir, &["new", "layered.muslin", "--template", "layered"]);
+    run_ok(
+        &dir,
+        &[
+            "set-tack-release",
+            "layered.muslin",
+            "--id",
+            "tack-skirt-front-waist",
+            "--release-step",
+            "7",
+        ],
+    );
+    let layered = Pattern::load(&dir.join("layered.muslin")).unwrap();
+    assert_eq!(layered.tacks[0].release_step, Some(7));
+    let err = run_err(
+        &dir,
+        &[
+            "set-sewing-timing",
+            "timed.muslin",
+            "--id",
+            "centre-seam",
+            "--start-step",
+            "9",
+            "--release-step",
+            "9",
+        ],
+    );
+    assert!(err.contains("greater than start"), "{err}");
+    run_ok(
+        &dir,
+        &[
+            "simulate",
+            "timed.muslin",
+            "--steps",
+            "12",
+            "--spacing",
+            "90",
+            "--iterations",
+            "3",
+            "--save-result",
+            "timed.sim.json",
+        ],
+    );
+    let result: SimulationResult =
+        serde_json::from_str(&fs::read_to_string(dir.join("timed.sim.json")).unwrap()).unwrap();
+    assert_eq!(result.sewing[0].start_step, Some(2));
+    assert_eq!(result.sewing[0].release_step, Some(9));
+
+    run_ok(
+        &dir,
+        &[
+            "simulate",
+            "drape.muslin",
+            "--steps",
+            "10",
+            "--spacing",
+            "80",
+            "--iterations",
+            "3",
+            "--save-result",
+            "drape.sim.json",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "export",
+            "drape.sim.json",
+            "--obj",
+            "out/cloth.obj",
+            "--obj-retopo",
+            "out/cloth.retopo.obj",
+            "--retopo-quads",
+            "240",
+        ],
+    );
+    let obj = fs::read_to_string(dir.join("out/cloth.obj")).unwrap();
+    assert!(obj.contains("mtllib cloth.mtl"), "{obj}");
+    let mtl = fs::read_to_string(dir.join("out/cloth.mtl")).unwrap();
+    assert!(mtl.contains("newmtl fabric_"));
+    assert!(mtl.contains("Kd "));
+    assert!(mtl.contains("map_Kd cloth_fabric_"), "{mtl}");
+    assert!(mtl.contains("map_Pr cloth_fabric_"), "{mtl}");
+    let pngs: Vec<_> = fs::read_dir(dir.join("out"))
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("cloth_fabric_") && name.ends_with(".png"))
+        .collect();
+    assert!(
+        pngs.iter().any(|name| name.ends_with("_diffuse.png")),
+        "{pngs:?}"
+    );
+    assert!(
+        pngs.iter().any(|name| name.ends_with("_roughness.png")),
+        "{pngs:?}"
+    );
+    for name in &pngs {
+        let bytes = fs::read(dir.join("out").join(name)).unwrap();
+        assert!(
+            bytes.starts_with(&[0x89, b'P', b'N', b'G']),
+            "bad PNG {name}"
+        );
+    }
+    let retopo = fs::read_to_string(dir.join("out/cloth.retopo.obj")).unwrap();
+    assert!(retopo.contains("# quad only: true"), "{retopo}");
+    assert!(retopo.contains("# leftover triangles: 0"), "{retopo}");
+    let quad_faces = retopo
+        .lines()
+        .filter(|line| line.starts_with("f ") && line.split_whitespace().count() == 5)
+        .count();
+    assert!(
+        quad_faces > 0 && quad_faces <= 240,
+        "quad faces {quad_faces}"
+    );
+    assert!(!retopo
+        .lines()
+        .any(|line| line.starts_with("f ") && line.split_whitespace().count() == 4));
+    let err = run_err(
+        &dir,
+        &[
+            "export",
+            "drape.sim.json",
+            "--obj-retopo",
+            "out/bad.retopo.obj",
+            "--retopo-quads",
+            "2",
+        ],
+    );
+    assert!(err.contains("at least 4"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }

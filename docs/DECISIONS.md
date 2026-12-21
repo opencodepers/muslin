@@ -555,3 +555,60 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 **Decision.** Add `ThemeMode::{System, Light, Dark}`. On every frame `primer::apply` resolves `System` from `ctx.system_theme()` (dark only if the OS says dark; unknown falls back to light), while explicit Light/Dark override it. Settings adds a Primer segmented control (`System` / `Light` / `Dark`) that applies immediately and saves to `~/.muslin/ui-theme`; startup loads that preference. CLI `muslin-editor --theme system|light|dark` overrides the mode for one run (window or `--screenshot`) without saving. For verification, start a patched Xvfb copy with the VM's `xkbcomp` directory on a virtual display, run the release `muslin-editor` under llvmpipe Vulkan in each theme, and read the root window with a small X11 `XGetImage` capture script. Inspect the captures and the headless states; fix what is visibly wrong (opaque modal card with `.fade_in(false)`, measured seam-label widths and clamping in 2D view, legible light/dark control colours).
 
 **Consequences.** Light/dark is user-controllable and persisted without config files for the CLI/MCP paths. Real windowed rendering in both modes is verified, not only offscreen rendering; live pointer/keyboard/modal interaction is still not manually clicked in this VM, and the docs and matrix say so. The Xvfb recipe is recorded in [PERFORMANCE.md](PERFORMANCE.md#xvfb-window-captures-for-v120); window captures are not a timing benchmark, and no FPS or hardware GPU claim is made.
+
+## D-68: Darts are an optional full two-leg spec on dart internal lines
+
+**Context.** v1.2.0 had only straight `dart` internal lines that added fold constraints. Cudic asked to close the Darts partial row with the manipulation garment makers notice: apex, legs, intake, rotate, and transfer. Existing `.muslin` files and tests use the old straight dart lines, and pattern schema `1` must keep loading.
+
+**Decision.** Add `InternalLine.dart: Option<DartSpec>` with `DartSpec { apex, leg_a, leg_b }` and serde skip/default so old files load with `dart: None`. A line with `dart: Some` is a full dart: validation checks non-zero length, non-zero intake, and non-self-intersecting legs; `mouth_center`, `intake_mm`, and `length_mm` are derived. Meshing closes the wedge between the legs in the rest shape by mapping wedge particles onto the dart axis with lift and crease pairs; legacy lines keep the old fold path. Core edit functions are `add_dart`, `update_dart`, `set_dart_intake`, `rotate_dart`, `transfer_dart`, all rollback-safe through `apply_edit`. CLI/MCP expose all five; the editor Dart tool creates a full dart, with draggable apex/leg handles and inspector intake and ±5° rotate controls; transfer stays CLI/MCP because it needs a target mouth centre.
+
+**Consequences.** Darts are now `yes` in the matrix. Darts are straight, not curved, and the editor has no transfer button. Simulation closes the wedge at rest and creases the dart axis; it is a geometric constraint model, not cloth sewing with a dart seam.
+
+## D-69: Retopology is an all-quad linear QEM + Catmull-Clark remesher with a target budget
+
+**Context.** v1.2.0 retopo paired source triangles into quads and kept leftover triangles. The matrix marked it partial because it was not a true quad remesher and could not target an output count. A field-aligned or edge-loop remesher is a large research project and not reliable to ship unattended in one release.
+
+**Decision.** Default retopology performs one linear Catmull-Clark step on the source triangles: each source triangle becomes three quads using its corners, edge midpoints, and centroid. Output has `3 * source_triangles` quads, zero leftover triangles, `quad_only: true`, interpolated UVs from the seam-aware or shelf layout, and smooth area-weighted quad normals. Optional `target_quads` runs existing seam-preserving QEM decimation to `floor(target / 3)` triangles first. The target is an upper budget goal, not a hard cap: seam-pinned boundaries can stop decimation above it, and the report and OBJ header always give the actual count. Vertex positions are not smoothed beyond the linear subdivision points, and the remesher is not field-aligned.
+
+**Consequences.** Retopology is `yes` because shipped retopo OBJ is now a true all-quad output with a usable budget control in CLI, MCP, and the export modal. Edge-loop/quad-flow retopology, curvature alignment, and a hard triangle/quad count guarantee remain unshipped; the matrix row and docs say so. Existing `--decimate` and `--remesh uniform` remain separate tools.
+
+## D-70: Explicit sewing start/release steps extend stages rather than replace them
+
+**Context.** v1.1.0 stages activate at computed step fractions and never release a sewn stitch. Cudic asked for the remaining sewing gaps, and exact per-relation timing is the most visible one: basting seams that release later.
+
+**Decision.** `SewingRelation` gains optional `start_step` and `release_step` (1-based simulation steps; both must be >= 1 and release must be greater than start). When either is present, it overrides the stage schedule for that relation: the stitch is inactive before `start_step`, active from `start_step`, and released from `release_step` on. Relations without explicit timing keep the stage ramp. Timing is recorded in `ClothTopology`, `SewingMeshReport`, and simulation sewing reports. CLI adds `set-sewing-timing` and timing flags on `add-sewing`; MCP adds `set_sewing_timing` (28 tools) and timing args on `add_sewing`; batch `add_sewing` accepts the timing options; the editor adds Start/Release fields to the Add sewing form and a timing editor with Clear on the selected relation.
+
+**Consequences.** Basting/release seams and exact sewing frames are now possible without breaking v1.1 stage behaviour. There is still no per-seam ramp or stitch tension control, and batch has no `set_sewing_timing` command (only file-level CLI/MCP).
+
+## D-71: OBJ exports write a sidecar `.mtl` library; import still ignores it
+
+**Context.** OBJ had `usemtl fabric_*` names but no material factors unless a user made a `.mtl`. glTF/GLB already carried PBR factors.
+
+**Decision.** `export_mtl_string` writes a `.mtl` with one material per fabric used (`newmtl fabric_<name>`, diffuse `Kd`, specular `Ks`, shininess `Ns`, opacity `d`, roughness `Pr`), and OBJ writers `write_obj`/`write_obj_with_options` write `<stem>.mtl` beside the OBJ and add `mtllib <stem>.mtl`. Retopo OBJ stays geometry-only (quads, UVs, normals, groups). OBJ import still ignores `.mtl` and gives imported material names neutral factors.
+
+**Consequences.** Blender and other OBJ importers now show fabric colours without extra steps, and the `mtllib` line depends on the output stem. Importing `.mtl` factors remains open; binary FBX, texture maps, and trim/hardware remain out of scope.
+
+## D-72: v1.3.0 scope and verification while Cudic is away
+
+**Context.** Cudic asked for continuous work and to choose the scope: close the partial rows and the next highest-value open items, then ship v1.3.0. The cloud VM has no GPU (llvmpipe only), and the work is unattended.
+
+**Decision.** Scope is the two partial rows plus two small high-value gaps: explicit sewing timing and OBJ `.mtl` sidecars. Keep all work Rust native, keep Primer UI and Octicons, and keep existing 3D/canvas unchanged. Verify with core tests for each feature, new CLI and MCP end-to-end tests, an editor handle-drag test, full workspace tests, fmt, clippy, headless v1.3.0 UI captures (dart light/dark, sewing timing dark, retopo export modal light), and release-profile wall timings for retopo, dart simulation, and the core loop on the named VM. Windowed Xvfb captures from v1.2.0 remain valid for the theme; live pointer interaction for the new dart handles and timing fields is not manually clicked in this VM and the docs say so.
+
+**Consequences.** v1.3.0 closes the matrix gap list (33 yes, 0 partial, 0 no) without claiming field-aligned retopology, curved darts, or live interaction coverage. Hardware GPU performance and windowed FPS remain unmeasured.
+
+
+## D-73: Pin and tack release timing and timeline cues
+
+**Context.** v1.3.0 added explicit `start_step`/`release_step` for sewing relations. The release requirement says each seam, pin, and stitch gets a release time, shown on the timeline and saved in the project.
+
+**Decision.** Add optional `release_step` to `PinGroup` and `Tack` (serde default, skipped when none, validated >= 1). `ClothTopology` carries `pin_release_steps` and `tack_release_steps` (`usize::MAX` for never release); the PBD/XPBD step loop zeroes inverses masses for held pins and restores them at the release step, and filters tacks per step. Core setters `set_pin_release` and `set_tack_release` validate and edit; CLI adds `set-pin-release`/`set-tack-release`; MCP adds `edit_piece` actions `set_pin_release`/`set_tack_release` and `add_tack.release_step` (tool count stays 28). The Primer timeline draws green ticks for sewing starts and amber ticks for seam, pin, and tack releases, and the frame readout shows the cue count.
+
+**Consequences.** Patterns save all release timing in schema `1`; older files load with `None` and keep old behaviour. Releasing a pin frees its particles; releasing a tack skips its projection. No per-stitch ramp or tension control is added.
+
+## D-74: Generated texture maps for the OBJ MTL sidecar
+
+**Context.** The release requirement asks for an OBJ `.mtl` with each fabric's colour, roughness, and texture paths, and README instructions for Blender and another DCC. `muslin-core` has no image dependency and glTF/GLB remain factor-only.
+
+**Decision.** Keep `export_mtl_string` factor-only for callers, and have `write_obj`/`write_obj_with_options` write `<stem>.mtl` with `map_Kd`/`map_Pr` paths to two generated 64 x 64 PNG maps per fabric (`<stem>_fabric_<name>_diffuse.png` and `_roughness.png`). A small dependency-free PNG encoder (stored-deflate zlib, CRC32, Adler32) and deterministic weave pattern live in `muslin-core::export`. README and EXPORT document opening the OBJ/MTL/PNG set in Blender (File > Import > Wavefront (.obj)) and Autodesk Maya (File > Import > Wavefront (OBJ)). OBJ import still ignores `.mtl`.
+
+**Consequences.** OBJ exports now write three files per fabric plus the OBJ/MTL pair; the maps are stylised procedural approximations, not measured scans. glTF/GLB and FBX remain factor-only, and no texture baking or `.mtl` import is added.

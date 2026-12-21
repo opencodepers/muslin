@@ -30,6 +30,8 @@ pub struct SimOutputs {
     pub obj: Option<PathBuf>,
     /// Path for the retopologised quad OBJ export.
     pub obj_retopo: Option<PathBuf>,
+    /// Quad budget for retopology, when set.
+    pub retopo_quads: Option<usize>,
     /// Path for the glTF 2.0 export.
     pub gltf: Option<PathBuf>,
     /// Path for the binary glTF export.
@@ -191,6 +193,7 @@ pub fn simulate_pattern(
     if let Some(path) = &outputs.obj_retopo {
         let options = RetopoOptions {
             uv_method: outputs.obj_options.uv_method,
+            target_quads: outputs.retopo_quads,
         };
         write_retopo_obj_with_options(&result, path, &options)
             .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;
@@ -266,6 +269,8 @@ pub struct ExportRequest {
     pub obj: Option<PathBuf>,
     /// Retopologised quad OBJ path.
     pub obj_retopo: Option<PathBuf>,
+    /// Quad budget for retopology, when set.
+    pub retopo_quads: Option<usize>,
     /// glTF path.
     pub gltf: Option<PathBuf>,
     /// GLB path.
@@ -301,6 +306,7 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
     if let Some(path) = &request.obj_retopo {
         let options = RetopoOptions {
             uv_method: request.obj_options.uv_method,
+            target_quads: request.retopo_quads,
         };
         let count = write_retopo_obj_with_options(&result, path, &options)
             .with_context(|| format!("writing retopologised OBJ to {}", path.display()))?;

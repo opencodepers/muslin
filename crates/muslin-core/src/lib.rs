@@ -45,10 +45,11 @@ pub use design::{
     SleeveLength, UnderstandingField,
 };
 pub use edit::{
-    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, set_outline_point, set_piece_layer, set_pleat, set_segment_kind,
-    set_sewing_stage, set_tack, upsert_piece, PointField, SegmentKind,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack,
+    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, rename_piece, rotate_dart, set_dart_intake, set_outline_point, set_piece_layer,
+    set_pin_release, set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack,
+    set_tack_release, transfer_dart, update_dart, upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -78,9 +79,9 @@ pub use meshio::{
 };
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
-    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, PatternSummary,
-    PinGroup, PinTarget, Pleat, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack,
-    TackTarget, SCHEMA_VERSION, UNITS_MM,
+    BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
+    PatternSummary, PinGroup, PinTarget, Pleat, SeamLine, SeamRef, SegmentGeometry, SewingRelation,
+    Tack, TackTarget, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pipeline::{
     auto_fit_pattern, run_pipeline, AutoFitOptions, AutoFitResult, DesignFlowOptions,

@@ -1013,6 +1013,17 @@ where
         }
         flags
     };
+    // Release step for each pinned particle: 0 means not pinned, usize::MAX means never release.
+    let mut pin_release_at = vec![0usize; n];
+    for (slot, &index) in topology.pinned_particles.iter().enumerate() {
+        let release = topology
+            .pin_release_steps
+            .get(slot)
+            .copied()
+            .unwrap_or(usize::MAX)
+            .max(1);
+        pin_release_at[index] = pin_release_at[index].max(release);
+    }
 
     for piece_id in config.piece_fabrics.keys() {
         if !topology.pieces.iter().any(|p| &p.piece_id == piece_id) {
@@ -1067,7 +1078,7 @@ where
             drag_particle[i] = params.drag_per_s;
         }
     }
-    let inv_mass: Vec<f64> = (0..n)
+    let mut inv_mass: Vec<f64> = (0..n)
         .map(|i| if is_pinned[i] { 0.0 } else { 1.0 / masses[i] })
         .collect();
 
@@ -1088,6 +1099,16 @@ where
         topology.stitch_stage.clone()
     } else {
         vec![0; stitches.len()]
+    };
+    let stitch_start_step: Vec<usize> = if topology.stitch_start_step.len() == stitches.len() {
+        topology.stitch_start_step.clone()
+    } else {
+        vec![0; stitches.len()]
+    };
+    let stitch_release_step: Vec<usize> = if topology.stitch_release_step.len() == stitches.len() {
+        topology.stitch_release_step.clone()
+    } else {
+        vec![usize::MAX; stitches.len()]
     };
     let max_sewing_stage = stitch_stage.iter().copied().max().unwrap_or(0);
     let sewing_ramp = config
@@ -1110,7 +1131,16 @@ where
         }
         active
     };
-    let tacks = &topology.tack_pairs;
+    // A stitch is active from its explicit start step (or from the step its stage activates)
+    // until its release step. Unset explicit timing keeps the v1.0 stage behaviour.
+    let stitch_active = |index: usize, step: usize, active_stage: u32| -> bool {
+        let started = if stitch_start_step[index] > 0 {
+            step >= stitch_start_step[index]
+        } else {
+            stitch_stage[index] <= active_stage
+        };
+        started && step < stitch_release_step[index]
+    };
     let per_constraint = |constraints: &[DistanceConstraint], values: &[f64]| -> Vec<f64> {
         constraints
             .iter()
@@ -1221,6 +1251,29 @@ where
 
     for step in 1..=config.steps {
         let active_sewing_stage = active_sewing_stage(step);
+        for i in 0..n {
+            let release = pin_release_at[i];
+            if release != 0 {
+                inv_mass[i] = if step >= release {
+                    1.0 / masses[i]
+                } else {
+                    0.0
+                };
+            }
+        }
+        let active_tacks: Vec<crate::mesh::TackPair> = topology
+            .tack_pairs
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| {
+                step < topology
+                    .tack_release_steps
+                    .get(*slot)
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            })
+            .map(|(_, tack)| tack.clone())
+            .collect();
         for substep in 0..config.substeps {
             let substep_time =
                 (step as f64 - 1.0 + substep as f64 / config.substeps as f64) * config.dt_s;
@@ -1343,7 +1396,7 @@ where
                             );
                         }
                         for (index, c) in stitches.iter().enumerate() {
-                            if stitch_stage[index] <= active_sewing_stage {
+                            if stitch_active(index, step, active_sewing_stage) {
                                 project_distance(&mut positions, &inv_mass, c.a, c.b, c.rest, 1.0);
                             }
                         }
@@ -1392,7 +1445,7 @@ where
                             );
                         }
                         for (index, c) in stitches.iter().enumerate() {
-                            if stitch_stage[index] <= active_sewing_stage {
+                            if stitch_active(index, step, active_sewing_stage) {
                                 project_distance_xpbd(
                                     &mut positions,
                                     &inv_mass,
@@ -1405,7 +1458,7 @@ where
                         }
                     }
                 }
-                project_tacks(&mut positions, &inv_mass, tacks);
+                project_tacks(&mut positions, &inv_mass, &active_tacks);
                 clamp_ground(&mut positions, config.ground_y_m);
                 if config.avatar {
                     for i in 0..n {
@@ -3121,6 +3174,106 @@ mod tests {
     }
 
     #[test]
+    fn full_dart_closes_intake_in_rest_shape_and_drives_solver() {
+        use crate::edit::add_dart;
+        use crate::mesh::{build_topology, MeshConfig};
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        let mut dart = pattern.clone();
+        add_dart(
+            &mut dart,
+            "panel",
+            "dart-1",
+            "Waist dart",
+            Vec2::new(0.0, 150.0),
+            Vec2::new(-15.0, 300.0),
+            Vec2::new(15.0, 300.0),
+        )
+        .unwrap();
+        let mesh_config = MeshConfig {
+            spacing_mm: 40.0,
+            ..MeshConfig::default()
+        };
+        let topology = build_topology(&dart, &mesh_config).unwrap();
+        assert!(!topology.crease_edges.is_empty());
+        let moved = topology
+            .pleat_offsets_mm
+            .iter()
+            .zip(&topology.pleat_lifts_mm)
+            .filter(|(offset, lift)| offset.length() > 1e-6 || **lift > 0.0)
+            .count();
+        assert!(moved > 0, "full dart must move particles inside its wedge");
+
+        let base = SimConfig {
+            steps: 12,
+            spacing_mm: 50.0,
+            iterations: 5,
+            ..SimConfig::default()
+        };
+        let plain = simulate(&pattern, &base).unwrap();
+        let result = simulate(&dart, &base).unwrap();
+        assert!(result.summary.fold_constraint_count > 0);
+        let max_difference = plain
+            .positions_m
+            .iter()
+            .zip(&result.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_difference > 1e-3,
+            "full dart had no effect ({max_difference} m)"
+        );
+        let again = simulate(&dart, &base).unwrap();
+        assert_eq!(result.positions_m, again.positions_m);
+    }
+
+    #[test]
+    fn explicit_sewing_start_and_release_change_stitch_timing() {
+        use crate::edit::set_sewing_timing;
+        let pattern = create_pattern(TemplateKind::Drape, None);
+        let config = SimConfig {
+            steps: 20,
+            spacing_mm: 80.0,
+            iterations: 4,
+            ..SimConfig::default()
+        };
+        let plain = simulate(&pattern, &config).unwrap();
+
+        let mut early = pattern.clone();
+        set_sewing_timing(&mut early, "centre-seam", Some(1), None).unwrap();
+        let early_result = simulate(&early, &config).unwrap();
+
+        let mut late = pattern.clone();
+        set_sewing_timing(&mut late, "centre-seam", Some(12), None).unwrap();
+        let late_result = simulate(&late, &config).unwrap();
+        let late_diff = early_result
+            .positions_m
+            .iter()
+            .zip(&late_result.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            late_diff > 1e-3,
+            "delayed sewing start had no effect ({late_diff} m)"
+        );
+
+        let mut released = pattern.clone();
+        set_sewing_timing(&mut released, "centre-seam", Some(1), Some(6)).unwrap();
+        let released_result = simulate(&released, &config).unwrap();
+        let release_diff = early_result
+            .positions_m
+            .iter()
+            .zip(&released_result.positions_m)
+            .map(|(a, b)| a.distance(*b))
+            .fold(0.0f64, f64::max);
+        assert!(
+            release_diff > 1e-3,
+            "released sewing stitches had no effect ({release_diff} m)"
+        );
+        assert!(released_result.summary.stitch_gap_max_mm > early_result.summary.stitch_gap_max_mm);
+        assert!(late_result.positions_m.len() == plain.positions_m.len());
+    }
+
+    #[test]
     fn staged_sewing_delays_later_stages() {
         let base = SimConfig {
             steps: 24,
@@ -3161,5 +3314,59 @@ mod tests {
         let mut too_long = staged_config;
         too_long.sewing_ramp_steps = Some(25);
         assert!(simulate(&staged_pattern, &too_long).is_err());
+    }
+
+    #[test]
+    fn pin_release_frees_cloth_and_changes_final_positions() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let config = SimConfig {
+            steps: 12,
+            spacing_mm: 80.0,
+            substeps: 1,
+            iterations: 3,
+            ..SimConfig::default()
+        };
+        let held = simulate(&pattern, &config).unwrap();
+        assert!(held.summary.pinned_particle_count > 0);
+        pattern.pins[0].release_step = Some(2);
+        let released = simulate(&pattern, &config).unwrap();
+        let mean_y = |result: &SimulationResult| -> f64 {
+            result.positions_m.iter().map(|p| p.y).sum::<f64>() / result.positions_m.len() as f64
+        };
+        let drop = mean_y(&held) - mean_y(&released);
+        assert!(
+            drop > 0.002,
+            "released pin should let the panel fall further (drop {drop:.5} m)"
+        );
+
+        let topology = crate::mesh::build_topology(
+            &pattern,
+            &crate::mesh::MeshConfig {
+                spacing_mm: 80.0,
+                ..crate::mesh::MeshConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            topology.pin_release_steps.len(),
+            topology.pinned_particles.len()
+        );
+        assert!(topology.pin_release_steps.iter().all(|&step| step == 2));
+
+        let mut layered = create_pattern(TemplateKind::Layered, None);
+        layered.tacks[0].release_step = Some(5);
+        let topology = crate::mesh::build_topology(
+            &layered,
+            &crate::mesh::MeshConfig {
+                spacing_mm: 100.0,
+                ..crate::mesh::MeshConfig::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(topology.tack_release_steps.len(), topology.tack_pairs.len());
+        assert_eq!(topology.tack_release_steps[0], 5);
+        assert!(topology.tack_release_steps[1..]
+            .iter()
+            .all(|&step| step == usize::MAX));
     }
 }

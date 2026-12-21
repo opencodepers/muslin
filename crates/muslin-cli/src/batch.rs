@@ -597,6 +597,7 @@ impl BatchState {
         let process = parse_process_options(options)?;
         let uv_method = parse_uv_method(options)?;
         let outputs = SimOutputs {
+            retopo_quads: None,
             save_result: take_path(options, "save_result")?,
             summary: take_path(options, "summary")?,
             obj: take_path(options, "obj")?,
@@ -685,6 +686,7 @@ impl BatchState {
             process: process.clone(),
         };
         let mut request = ExportRequest {
+            retopo_quads: None,
             obj: None,
             obj_retopo: None,
             gltf: None,
@@ -1370,6 +1372,8 @@ impl BatchState {
                 "seam_b",
                 "reverse_b",
                 "stage",
+                "start_step",
+                "release_step",
             ],
         )?;
         if !positional.is_empty() {
@@ -1394,6 +1398,14 @@ impl BatchState {
             stage: match options.get("stage") {
                 Some(value) => parse_value("stage", value)?,
                 None => 0,
+            },
+            start_step: match options.get("start_step") {
+                Some(value) => Some(parse_value("start_step", value)?),
+                None => None,
+            },
+            release_step: match options.get("release_step") {
+                Some(value) => Some(parse_value("release_step", value)?),
+                None => None,
             },
         };
         self.edit_current(|pattern| add_sewing(pattern, relation.clone()).map(|_| ()))?;
@@ -1487,6 +1499,7 @@ impl BatchState {
             piece_a,
             at_a,
             target,
+            release_step: None,
         };
         self.edit_current(|pattern| add_tack(pattern, tack.clone()).map(|_| ()))?;
         Ok(vec![format!("Added tack '{id}'")])

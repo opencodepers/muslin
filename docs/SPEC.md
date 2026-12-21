@@ -731,3 +731,36 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - Real windowed captures: `muslin-editor --theme light` and `--theme dark` were run under Xvfb on llvmpipe and captured from the root window (`assets/showcase/v12-primer-light.png`, `v12-primer-dark.png`, 1440 x 900). Headless screenshots cover 2D light, settings dark, library light, and export light.
 - v1.2.0 changes the UI only: pattern schema `1`, result schema `1`, solver, CLI commands (except editor `--theme`), batch, and MCP tools (27) are unchanged; the matrix stays 31 yes, 2 partial, 0 no.
 - Limitations: live pointer/keyboard/modal interaction and clicking the Settings control were not manually tested in this VM; window rendering was captured under Xvfb. Inter and JetBrains Mono stand in for Primer's font stack. The 3D viewport scene, SVG software preview, and `render-3d` output keep their existing look. Windowed frame rate and hardware GPU performance remain unmeasured.
+
+## 20. v1.3.0 full darts, all-quad retopology, sewing timing, and OBJ materials
+
+### 20.1 Full darts (`muslin-core::pattern`, `edit`, `mesh`, `sim`)
+
+- `InternalLine.dart: Option<DartSpec>` (serde default, skipped when none). `DartSpec { apex: Vec2, leg_a: Vec2, leg_b: Vec2 }` with `mouth_center()`, `intake_mm()`, `length_mm()`, and `validate()` (apex-to-mouth length > 0, intake > 0, non-degenerate wedge). Pattern schema remains `1`; old files load with `dart: None` and keep the legacy fold-line behaviour.
+- Validation requires `kind == dart` when a spec is present and checks the dart geometry. `add_dart`, `update_dart`, `set_dart_intake`, `rotate_dart`, and `transfer_dart` are exported from `muslin-core`, validate the result, and roll back through `apply_edit` on error.
+- Meshing closes the wedge between the legs in the rest shape: particles inside the wedge are mapped onto the dart axis with a lift and the two legs are tied with crease pairs. The solver uses those crease constraints, so the dart holds its intake at rest and folds along the apex-leg axis.
+- Editor: the Dart tool creates a full dart from the drag axis (mouth width 30 mm, clamped to 35% of length); canvas handles drag apex (`DartApex`) and both legs (`DartLegA`, `DartLegB`); the selected piece inspector edits intake and rotates ±5°. CLI: `add-dart`, `set-dart`, `rotate-dart`, `transfer-dart`. MCP: `edit_piece` `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`.
+
+### 20.2 All-quad retopology (`muslin-core::retopo`)
+
+- `RetopoOptions { uv_method, target_quads: Option<usize> }`. `target_quads` must be at least 4; CLI `--retopo-quads`, MCP `retopo_quads`, and the editor Export modal Quad budget set it.
+- Default: one linear Catmull-Clark subdivision on the source triangles; each triangle becomes three quads from its corners, edge midpoints, and centroid. Output has `3 * source_triangles` quads, `triangles` and `triangle_pieces` are empty, `quad_only` is true, `target_quads` is recorded, and `paired_triangle_count` equals the source triangle count. UVs are taken from the source UV layout and averaged onto edge and face points; normals are area-weighted on the quads.
+- Budget: when `3 * source_triangles > target`, the source mesh is QEM-decimated with sealed seam vertices to `floor(target / 3)` triangles (minimum 4) before subdivision. The budget is a target, not a hard cap under seam/boundary constraints; reports give the actual quad count (`quad_count()`, OBJ `# quads:`, MCP `detail.quads`). Retopo OBJ header includes `# quad only: true`, `# leftover triangles: 0`, and `# target quads: N` when set.
+- Not implemented: field-aligned/edge-loop remeshing, curvature alignment, hard face-count guarantee, interactive retopology.
+
+### 20.3 Explicit sewing timing (`muslin-core::pattern`, `edit`, `mesh`, `sim`)
+
+- `SewingRelation.start_step: Option<usize>` and `release_step: Option<usize>` (serde default, skipped when none). Validation requires each present value >= 1 and, when both are present, `release_step > start_step`. `set_sewing_timing(pattern, sewing_id, start, release)` sets or clears them and validates; CLI `set-sewing-timing`, MCP `set_sewing_timing`.
+- `ClothTopology` records `stitch_start_step` and `stitch_release_step` per pair; `SewingMeshReport` includes `start_step` and `release_step`. In PBD and XPBD a pair with explicit timing is inactive before `start_step`, active from `start_step` through `release_step - 1`, and released from `release_step`; pairs without explicit timing keep the v1.1 stage ramp. `add_sewing` in CLI/MCP/batch accepts the timing values; the editor Add sewing form and selected-relation timing editor (with Clear) edit them.
+- `PinGroup.release_step: Option<usize>` and `Tack.release_step: Option<usize>` (serde default, skipped when none; validation requires >= 1 when present). `set_pin_release(pattern, pin_id, release)` and `set_tack_release(pattern, tack_id, release)` set or clear them. `ClothTopology` records `pin_release_steps` and `tack_release_steps` (`usize::MAX` for never release). A pin with release step R holds its particles for steps `< R` and frees them from step `R`; a tack with release step R projects for steps `< R` and is skipped from step `R`. Editor timeline draws green ticks for sewing starts and amber ticks for seam, pin, and tack releases, with a cue count in the frame readout. CLI `set-pin-release`, `set-tack-release`; MCP `edit_piece` actions `set_pin_release`, `set_tack_release`, and `add_tack` `release_step`.
+
+### 20.4 OBJ material sidecar (`muslin-core::export`)
+
+- `export_mtl_string` writes a Wavefront `.mtl` with one material per fabric used (`newmtl fabric_<name>`, `Kd` diffuse colour, `Ks` specular, `Ns` shininess, `d` opacity, `Pr` roughness). `write_obj` and `write_obj_with_options` write `<stem>.mtl` beside the OBJ and insert `mtllib <stem>.mtl`. Retopo OBJ is geometry-only. OBJ import still ignores `.mtl`.
+
+### 20.5 Tests, screenshots, and limitations (v1.3.0)
+
+- New tests: `edit.rs::full_dart_edits_validate_and_manipulate`, `edit.rs::sewing_timing_validates_and_updates`, `edit.rs::pin_and_tack_release_timing_validates_and_roundtrips`, `sim.rs::full_dart_closes_intake_in_rest_shape_and_drives_solver`, `sim.rs::explicit_sewing_start_and_release_change_stitch_timing`, `sim.rs::pin_release_frees_cloth_and_changes_final_positions`, `export.rs::obj_writer_emits_sidecar_mtl_with_fabric_materials`, retopo tests, CLI `darts_sewing_timing_quad_retopo_and_mtl_work`, MCP `dart_manipulation_sewing_timing_and_quad_retopo_tools_work`, editor dart handle drag in `dragging_tack_and_pleat_handles_updates_the_pattern`.
+- v1.3.0 captures: `assets/showcase/v13-dart-light.png`, `v13-dart-dark.png`, `v13-sewing-timing-dark.png`, `v13-export-retopo-light.png` (headless real UI). Matrix is 33 yes, 0 partial, 0 no; MCP has 28 tools.
+- Limitations: darts are straight and transfer is CLI/MCP only; retopology is linear and its budget can stay above target under seam constraints; live pointer interaction with the new handles/fields was not manually tested in this VM; OBJ textures are generated procedural 64 x 64 maps (glTF/GLB and FBX are factor-only), no `.mtl` import, binary FBX, manual UV editor, trim/hardware, or animation editor.
+
