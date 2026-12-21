@@ -647,7 +647,7 @@ mod tests {
         assert_eq!(mesh.quads.len(), result.triangles.len() * 3);
         for piece_index in 0..result.pieces.len() {
             assert!(
-                mesh.quad_pieces.iter().any(|&owner| owner == piece_index),
+                mesh.quad_pieces.contains(&piece_index),
                 "piece {piece_index} has no quads"
             );
         }

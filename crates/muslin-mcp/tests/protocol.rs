@@ -1568,7 +1568,7 @@ fn dart_manipulation_sewing_timing_and_quad_retopo_tools_work() {
     let no_tack_release = ok_tool(&mut server, 104, "get_pattern", json!({}));
     assert!(no_tack_release["pattern"]["tacks"][0]
         .get("release_step")
-        .map_or(true, |value| value.is_null()));
+        .is_none_or(|value| value.is_null()));
 
     ok_tool(
         &mut server,
