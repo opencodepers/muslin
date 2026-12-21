@@ -122,8 +122,48 @@ pub enum Command {
     Regression(RegressionArgs),
     /// Run a scripted batch of Muslin commands.
     Batch(BatchArgs),
+    /// Search, list, and inspect the built-in fabric preset library.
+    Fabric(FabricArgs),
     /// Start the built-in Model Context Protocol server over stdio.
     Mcp(McpArgs),
+}
+
+/// Arguments for `muslin fabric`.
+#[derive(Debug, Args)]
+pub struct FabricArgs {
+    /// Fabric subcommand.
+    #[command(subcommand)]
+    pub command: FabricCommand,
+}
+
+/// Fabric subcommands.
+#[derive(Debug, Subcommand)]
+pub enum FabricCommand {
+    /// List all presets, optionally filtered with --search.
+    List(FabricListArgs),
+    /// Show one preset and its physical parameters.
+    Show(FabricShowArgs),
+}
+
+/// Arguments for `muslin fabric list`.
+#[derive(Debug, Args)]
+pub struct FabricListArgs {
+    /// Search text matched against name, category, description, and tags.
+    #[arg(long)]
+    pub search: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin fabric show`.
+#[derive(Debug, Args)]
+pub struct FabricShowArgs {
+    /// Preset name, id, or alias.
+    pub name: String,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Template names accepted by `muslin new`.
@@ -139,6 +179,9 @@ pub enum TemplateArg {
     /// Layered four-look outfit with pleated skirt, pressurised jacket, collar, and tacks.
     #[value(alias = "layered-outfit")]
     Layered,
+    /// Three stacked free panels on layers 0, 1 and 2 that collide with each other.
+    #[value(alias = "multilayer", alias = "layers")]
+    Stack,
 }
 
 impl TemplateArg {
@@ -149,6 +192,7 @@ impl TemplateArg {
             TemplateArg::Panel => "panel",
             TemplateArg::Tshirt => "tshirt",
             TemplateArg::Layered => "layered",
+            TemplateArg::Stack => "stack",
         }
     }
 }
@@ -166,6 +210,7 @@ impl From<TemplateArg> for TemplateKind {
             TemplateArg::Panel => TemplateKind::Panel,
             TemplateArg::Tshirt => TemplateKind::Tshirt,
             TemplateArg::Layered => TemplateKind::Layered,
+            TemplateArg::Stack => TemplateKind::Stack,
         }
     }
 }
@@ -183,6 +228,18 @@ pub enum FabricArg {
     Leather,
     Organza,
     Neoprene,
+    Linen,
+    Chiffon,
+    Satin,
+    Crepe,
+    Flannel,
+    Corduroy,
+    Canvas,
+    Tweed,
+    Velvet,
+    Nylon,
+    Fleece,
+    Tulle,
 }
 
 impl From<FabricArg> for muslin_core::FabricKind {
@@ -196,6 +253,18 @@ impl From<FabricArg> for muslin_core::FabricKind {
             FabricArg::Leather => muslin_core::FabricKind::Leather,
             FabricArg::Organza => muslin_core::FabricKind::Organza,
             FabricArg::Neoprene => muslin_core::FabricKind::Neoprene,
+            FabricArg::Linen => muslin_core::FabricKind::Linen,
+            FabricArg::Chiffon => muslin_core::FabricKind::Chiffon,
+            FabricArg::Satin => muslin_core::FabricKind::Satin,
+            FabricArg::Crepe => muslin_core::FabricKind::Crepe,
+            FabricArg::Flannel => muslin_core::FabricKind::Flannel,
+            FabricArg::Corduroy => muslin_core::FabricKind::Corduroy,
+            FabricArg::Canvas => muslin_core::FabricKind::Canvas,
+            FabricArg::Tweed => muslin_core::FabricKind::Tweed,
+            FabricArg::Velvet => muslin_core::FabricKind::Velvet,
+            FabricArg::Nylon => muslin_core::FabricKind::Nylon,
+            FabricArg::Fleece => muslin_core::FabricKind::Fleece,
+            FabricArg::Tulle => muslin_core::FabricKind::Tulle,
         }
     }
 }
@@ -431,6 +500,15 @@ pub struct SimulateArgs {
     /// Wrap the garment around the avatar mannequin and collide it with the body.
     #[arg(long)]
     pub avatar: bool,
+    /// Import an OBJ avatar mesh and collide the cloth with it (implies --avatar).
+    #[arg(long = "avatar-obj", value_name = "FILE")]
+    pub avatar_obj: Option<PathBuf>,
+    /// Import a glTF or GLB avatar mesh (rigged clips supported) and collide the cloth with it.
+    #[arg(long = "avatar-gltf", value_name = "FILE")]
+    pub avatar_gltf: Option<PathBuf>,
+    /// Animation clip name to play for an animated glTF/GLB avatar.
+    #[arg(long = "avatar-animation", value_name = "NAME")]
+    pub avatar_animation: Option<String>,
     /// Fabric preset that sets density, thickness, stretch, bend, shear, friction, and drag.
     #[arg(long, value_enum)]
     pub fabric: Option<FabricArg>,
@@ -579,6 +657,26 @@ impl SimulateArgs {
             config.drop_height_m = value;
         }
         if self.avatar {
+            config.avatar = true;
+        }
+        if self.avatar_obj.is_some() && self.avatar_gltf.is_some() {
+            return Err("use only one of --avatar-obj and --avatar-gltf".to_owned());
+        }
+        if self.avatar_animation.is_some()
+            && self.avatar_obj.is_none()
+            && self.avatar_gltf.is_none()
+        {
+            return Err("--avatar-animation requires --avatar-gltf".to_owned());
+        }
+        if let Some(path) = self.avatar_obj.as_ref().or(self.avatar_gltf.as_ref()) {
+            let height_m = 1.78;
+            let avatar = muslin_core::load_avatar_file_with_clip(
+                path,
+                height_m,
+                self.avatar_animation.as_deref(),
+            )
+            .map_err(|err| format!("loading avatar {}: {err}", path.display()))?;
+            config.imported_avatar = Some(avatar);
             config.avatar = true;
         }
         if let Some(fabric) = self.fabric {

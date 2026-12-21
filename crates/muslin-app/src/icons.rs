@@ -203,6 +203,26 @@ const ICON_FILES: &[(&str, &str, &str)] = &[
         "zoom-out-16",
         include_str!("../assets/octicons/zoom-out-16.svg"),
     ),
+    (
+        "search",
+        "search-16",
+        include_str!("../assets/octicons/search-16.svg"),
+    ),
+    (
+        "upload",
+        "upload-16",
+        include_str!("../assets/octicons/upload-16.svg"),
+    ),
+    (
+        "media",
+        "file-media-16",
+        include_str!("../assets/octicons/file-media-16.svg"),
+    ),
+    (
+        "clock",
+        "clock-16",
+        include_str!("../assets/octicons/clock-16.svg"),
+    ),
 ];
 
 thread_local! {

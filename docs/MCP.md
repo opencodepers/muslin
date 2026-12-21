@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (28)
+## Tools (29)
 
 Every tool returns an MCP tool result:
 
@@ -214,6 +214,12 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`export_mesh`** writes `obj` (triangle OBJ with seam-aware UVs, `usemtl` fabric names, a sidecar `<stem>.mtl`, and a `mtllib` line), `retopo` (all-quad retopology OBJ with UVs, zero leftover triangles, and optional `retopo_quads` budget), `fbx` (ASCII FBX 7.4), `gltf` (embedded buffer, per-piece fabric PBR materials with `KHR_materials_sheen`), `glb` (binary glTF), `obj_frames` (directory of per-frame OBJs; needs frames), or `animation_cache` (JSON cache; needs frames). glTF/GLB include baked morph-target animation when the result has frames, `include_animation` is true, and the mesh is not decimated/remeshed. `detail` carries format-specific counts (`vertices`, `triangles`, `frames`, or `particle_count`), `uv_method`, and the `uv_shelf`/`uv`/`mesh` diagnostics from `export_diagnostics`. `decimate` and `remesh` use the same seam/boundary-preserving processing as the CLI; the target triangle count is a goal and the report records the actual output count. With `retopo_quads`, the budget is a target: seam constraints can keep the actual quad count above it, and `detail.quads` reports the real count.
 - **`import_mesh`** reads `.obj` (positions, UVs, normals, triangles/convex polygons, `g`/`o`, `usemtl`; no `.mtl` parsing), ASCII FBX 7.4 (Muslin subset), or `muslin-mesh` JSON, validates the document, and returns a summary. With `output`, it rewrites the mesh as JSON, OBJ, or ASCII FBX (format inferred from the output extension unless `format` is given). Binary FBX, FBX animation/skinning/textures, and general FBX files are not supported; see [EXPORT.md](EXPORT.md).
 - **`render_viewport`** uses the wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, overlays) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config. `camera_preset` sets fixed front/back/side/three-quarter framing; `orthographic` toggles projection; `fit_to_garment` fits the camera to the cloth bounds. `lighting`, `background`, and `floor_style` set the studio look; a clean render uses `background: "clean"`, `floor_style: "plain"` or `"none"`, and no overlays. `fabric` overrides the result fabric for material preview (patterns are generated in WGSL, not image textures). `overlays` and `selected_piece` draw inspection overlays. `turntable_frames` (1..=240) writes `PREFIX_000.png` ... into `turntable_dir` (default `turntable` next to `path`) and also writes the first frame to `path`; the result includes a `turntable` summary.
+
+### v1.4.0 tools and arguments
+
+- `search_fabrics` (`query`, optional `limit`): searches the built-in 20-preset fabric library by name, category, tags, description, and aliases; returns matching preset metadata and parameters.
+- `run_simulation` accepts `avatar_obj`, `avatar_gltf`, and `avatar_animation`; responses include `avatar_mesh` (format, vertices, triangles, clips) and `body_frames` when an animated avatar is posed. `create_pattern` accepts template `stack`.
+- v1.4 tests: `crates/muslin-mcp/tests/protocol.rs::v14_fabric_search_and_avatar_animation_tools_work`.
 
 ### JSON Schemas
 

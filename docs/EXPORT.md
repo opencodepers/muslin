@@ -241,3 +241,7 @@ and `remesh_edge_mm`; its `detail` includes `uv_shelf`, `uv`, and `mesh` diagnos
   shelf on one island; shelf remains available with `--uv-mode shelf`.
 - glTF/GLB animation is morph-target based and is omitted when decimation/remesh changes the
   topology.
+
+## v1.4.0 imported avatar note
+
+Imported avatars are inputs, not exports. `SimulationResult::avatar_mesh` records the imported OBJ/glTF/GLB mesh that collided with the cloth, and animated runs capture the posed body per frame in `body_positions_m`. Imported triangles must have outward winding because cloth collision uses the pseudo-normal inside/outside test; cloned or mirrored meshes with flipped winding can project cloth to the wrong side. Exported garment files are unchanged by the avatar import.

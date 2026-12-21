@@ -45,3 +45,32 @@ These are qualitative behaviours from the tuned presets, checked by the test sui
 - **Cotton poplin** is the default preset.
 
 These are not claims of physical accuracy. For a real material you would need measured swatch data, a calibrated constitutive model, and validation against physical tests; Muslin's PBD solver is a deterministic geometric drape model.
+
+## v1.4.0 built-in preset library
+
+Muslin ships 20 fabric presets in seven categories. Each preset carries density, thickness, stretch, bend, shear, colour, a one-line description, tags, and search aliases. Search matches name, category, tags, description, and aliases.
+
+| Preset | Category | Density | Thickness |
+| --- | --- | ---: | ---: |
+| Cotton poplin | Woven basics | 150 g/m2 | 0.25 mm |
+| Linen | Woven basics | 170 g/m2 | 0.35 mm |
+| Crepe | Woven basics | 130 g/m2 | 0.30 mm |
+| Denim | Heavy woven | 380 g/m2 | 0.85 mm |
+| Corduroy | Heavy woven | 340 g/m2 | 0.80 mm |
+| Canvas | Heavy woven | 400 g/m2 | 0.90 mm |
+| Tweed | Heavy woven | 360 g/m2 | 0.85 mm |
+| Silk | Sheer and drape | 65 g/m2 | 0.12 mm |
+| Organza | Sheer and drape | 35 g/m2 | 0.08 mm |
+| Chiffon | Sheer and drape | 30 g/m2 | 0.08 mm |
+| Satin | Sheer and drape | 110 g/m2 | 0.18 mm |
+| Tulle | Sheer and drape | 25 g/m2 | 0.10 mm |
+| Knit jersey | Knit | 180 g/m2 | 0.45 mm |
+| Fleece | Knit | 280 g/m2 | 1.60 mm |
+| Wool | Wool and pile | 300 g/m2 | 0.70 mm |
+| Flannel | Wool and pile | 260 g/m2 | 0.60 mm |
+| Velvet | Wool and pile | 320 g/m2 | 0.90 mm |
+| Leather | Coated and rubber | 650 g/m2 | 1.10 mm |
+| Neoprene | Coated and rubber | 420 g/m2 | 2.00 mm |
+| Nylon | Synthetic | 70 g/m2 | 0.15 mm |
+
+Use `muslin fabric list`, `muslin fabric show NAME`, MCP `search_fabrics`, or the editor Physics panel Fabric library. The library is built in and read-only. Pieces on different layers use their own thickness in cross-layer collision.

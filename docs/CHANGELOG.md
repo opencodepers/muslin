@@ -4,7 +4,25 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.3.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.4.0.
+
+## [1.4.0] - 2026-12-21
+
+Adds **OBJ and glTF/GLB avatar import with cloth collision**, **animated glTF/GLB drape with timeline scrubbing**, **multi-layer cloth collision** with a three-layer `stack` template, a **built-in 20-preset fabric library with search**, and a **faster solver** with a measured before/after table. MCP has 29 tools (new `search_fabrics`). Pattern schema and result schema stay `1`.
+
+### Added
+
+- **Avatar import (`crates/muslin-core/src/body.rs`, `sim.rs`, `muslin-render`, editor, CLI, MCP):** `ImportedAvatar`, `AvatarCollider` (BVH triangle projection with pseudo-normal inside/outside test), `load_avatar_file`, `load_avatar_file_with_clip`; `.obj`, `.gltf`, `.glb` with data-URI buffers; normalization to metres; optional skinning and animation clips (`AvatarAnimation`). The imported body replaces the mannequin in renders and collides with cloth. Imported triangles must be outward-wound. Editor Avatar panel import path/button/summary/remove; headless `--avatar-file`, `--avatar-animation`; CLI `simulate --avatar-obj/--avatar-gltf/--avatar-animation`; batch `avatar_obj/avatar_gltf/avatar_animation`; MCP `run_simulation` same args plus `avatar_mesh`/`body_frames` response fields.
+- **Animated drape:** per-step skinned body posing and collider update, frame capture `body_positions_m` in `SimulationFrame`, timeline scrubbing of posed frames in the editor and renderer. Example `examples/avatar-rigged.glb` with `sway` clip.
+- **Multi-layer cloth:** per-piece thickness in cross-layer contact, symmetric mass-weighted cross-layer response, `layer_gap_mm`, layer ordering preserved for a 3-layer stack, `TemplateKind::Stack` / CLI template `stack` / MCP template `stack` / editor `--ui-demo layers`.
+- **Fabric library:** 20 `FabricKind` presets with density, thickness, stretch, bend, shear, colour, category, description, tags, aliases; `FabricPresetInfo`, `search_fabrics`. CLI `muslin fabric list [--search] [--json]`, `muslin fabric show NAME [--json]`; MCP `search_fabrics`; editor Physics panel search field and clickable result cards; 12 new renderer fabric materials.
+- **Examples:** `examples/avatar-body.obj`, `examples/avatar-rigged.glb`, `examples/avatar-static.gltf`.
+- **Tests:** core OBJ avatar collision, stacked layer order, animated GLB example drape/frames; CLI v1.4 fabric and end-to-end avatar/stack; MCP v1.4 fabric search/avatar animation tool test.
+
+### Changed
+
+- Solver self-collision reuses scratch buffers (`SelfCollisionScratch`), uses FNV `GridHasher`, squared-distance and max-target early rejects; collider rejection avoids `sqrt`. Measured 1.05x-1.12x on four named-machine workloads (see [PERFORMANCE.md](PERFORMANCE.md#v140-measurements-2026-12-21)); no behaviour change claimed.
+- MCP server has 29 tools (was 28); workspace version is 1.4.0; README, MATRIX, ROADMAP, CHANGELOG, SPEC, CLI, MCP, FABRIC, EXPORT, PERFORMANCE, DECISIONS, examples README, and release notes updated.
 
 ## [1.3.0] - 2026-12-21
 

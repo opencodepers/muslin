@@ -1189,6 +1189,65 @@ fn run() -> Result<()> {
         Command::Batch(args) => {
             batch::run_script(&args.script, &mut stdout)?;
         }
+        Command::Fabric(args) => match args.command {
+            cli::FabricCommand::List(list) => {
+                let query = list.search.as_deref().unwrap_or("");
+                let presets = muslin_core::search_fabrics(query);
+                if list.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&presets)?)?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "{} fabric preset(s){}",
+                        presets.len(),
+                        if query.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" matching '{query}'")
+                        }
+                    )?;
+                    for info in presets {
+                        let params = info.kind.params();
+                        writeln!(
+                            stdout,
+                            "{:<16} {:<10} {:<42} {:>5.0} g/m2  {:.2} mm",
+                            info.id,
+                            info.category,
+                            info.name,
+                            params.density_g_m2,
+                            params.thickness_mm
+                        )?;
+                    }
+                }
+            }
+            cli::FabricCommand::Show(show) => {
+                let presets = muslin_core::search_fabrics(&show.name);
+                let info = presets
+                    .iter()
+                    .find(|info| {
+                        info.id.eq_ignore_ascii_case(&show.name)
+                            || info.name.eq_ignore_ascii_case(&show.name)
+                    })
+                    .or_else(|| presets.first())
+                    .ok_or_else(|| anyhow::anyhow!("unknown fabric preset '{}'", show.name))?;
+                if show.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(info)?)?;
+                } else {
+                    let params = info.kind.params();
+                    writeln!(stdout, "Fabric preset: {}", info.name)?;
+                    writeln!(stdout, "  id:          {}", info.id)?;
+                    writeln!(stdout, "  category:    {}", info.category)?;
+                    writeln!(stdout, "  description: {}", info.description)?;
+                    writeln!(stdout, "  tags:        {}", info.tags.join(", "))?;
+                    writeln!(stdout, "  density:     {:.0} g/m2", params.density_g_m2)?;
+                    writeln!(stdout, "  thickness:   {:.2} mm", params.thickness_mm)?;
+                    writeln!(stdout, "  stretch:     {:.2}", params.stretch_stiffness)?;
+                    writeln!(stdout, "  bend:        {:.2}", params.bend_stiffness)?;
+                    writeln!(stdout, "  shear:       {:.2}", params.shear_stiffness)?;
+                    writeln!(stdout, "  friction:    {:.2}", params.friction)?;
+                }
+            }
+        },
         Command::Mcp(args) => {
             let mut server = McpServer::new();
             if let Some(path) = &args.load {

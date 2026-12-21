@@ -764,3 +764,25 @@ An offline, deterministic design assistant: a rule-based prompt grammar plus par
 - v1.3.0 captures: `assets/showcase/v13-dart-light.png`, `v13-dart-dark.png`, `v13-sewing-timing-dark.png`, `v13-export-retopo-light.png` (headless real UI). Matrix is 33 yes, 0 partial, 0 no; MCP has 28 tools.
 - Limitations: darts are straight and transfer is CLI/MCP only; retopology is linear and its budget can stay above target under seam constraints; live pointer interaction with the new handles/fields was not manually tested in this VM; OBJ textures are generated procedural 64 x 64 maps (glTF/GLB and FBX are factor-only), no `.mtl` import, binary FBX, manual UV editor, trim/hardware, or animation editor.
 
+
+## 21. v1.4.0 avatar import, animation, multi-layer, fabric library, and solver
+
+### 21.1 Imported avatars (`muslin-core::body`)
+
+`ImportedAvatar` holds `source_format` (`obj`, `gltf`, `glb`), vertices (metres), triangles, normals, optional UVs, skin joints/weights, and animation clips (`AvatarAnimation { name, duration_s, channels }`). `load_avatar_file(path)` and `load_avatar_file_with_clip(path, option)` parse OBJ, glTF 2.0 JSON, and binary GLB, including base64 data-URI buffers. Meshes are normalized to a standing avatar scale in metres. Imported triangles must have outward winding; `AvatarCollider` uses a BVH and pseudo-normal inside/outside projection, with cloth pushed to the outward side. `SimConfig::imported_avatar` replaces the built-in mannequin; `SimulationResult::avatar_mesh` reports the imported mesh and `SimulationFrame::body_positions_m` stores the posed body vertices per captured frame.
+
+### 21.2 Animated drape
+
+During each simulation step, a skinned avatar is posed from the selected clip's translation and rotation channels at simulation time; joint matrices are computed, skinned vertices replace the body positions, and the collider is updated before cloth projection. Captured frames keep the body pose at that step so the editor timeline and renderer draw the drape over the moving body. The clip plays linearly, not looped.
+
+### 21.3 Multi-layer collision
+
+Each piece has `layer: u8` (0 innermost). Cross-layer pairs use per-piece thickness, `config.layer_gap_mm`, and symmetric mass-weighted position correction; `layer_gap_mm` is part of `SimConfig`. Layer order is preserved in a three-layer stack (`TemplateKind::Stack`, pieces `base`/`middle`/`top` on layers 0/1/2). Collision is particle-based, so matching lattices collide reliably; offset lattices may miss contact.
+
+### 21.4 Fabric preset library
+
+`FabricKind` has 20 presets (`cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`, `linen`, `chiffon`, `satin`, `crepe`, `flannel`, `corduroy`, `canvas`, `tweed`, `velvet`, `nylon`, `fleece`, `tulle`). `FabricPresetInfo` exposes name, category, description, tags, and `FabricParams`. `search_fabrics(query)` matches name, category, tags, description, and aliases case-insensitively. CLI `fabric list/show` and MCP `search_fabrics` expose the library.
+
+### 21.5 Solver performance changes
+
+Self-collision reuses `SelfCollisionScratch` (vertex grid, pair set with FNV `GridHasher`, candidate lists). Contacts reject on squared distance and on the max-target bound before grid lookups; ellipsoid and capsule collider rejection compare squared lengths without `sqrt`. No schema change is claimed; measured results are in [PERFORMANCE.md](PERFORMANCE.md#v140-measurements-2026-12-21).

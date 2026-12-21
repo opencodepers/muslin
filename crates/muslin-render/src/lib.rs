@@ -11,6 +11,7 @@ use bytemuck::{Pod, Zeroable};
 use muslin_core::avatar::{
     mannequin_custom, AvatarMeasurements, BodyPose, BodyPrimitive, BodySize, PoseBlend,
 };
+use muslin_core::body::ImportedAvatar;
 use muslin_core::{
     FabricKind, ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, SimulationResult,
     Vec2, Vec3,
@@ -455,6 +456,90 @@ pub fn fabric_material(kind: FabricKind) -> FabricMaterial {
             sheen: 0.04,
             pattern: 6.0,
         },
+        FabricKind::Linen => FabricMaterial {
+            base_color: [0.82, 0.76, 0.64],
+            roughness: 0.86,
+            metallic: 0.0,
+            sheen: 0.10,
+            pattern: 0.0,
+        },
+        FabricKind::Chiffon => FabricMaterial {
+            base_color: [0.90, 0.86, 0.84],
+            roughness: 0.42,
+            metallic: 0.0,
+            sheen: 0.52,
+            pattern: 5.0,
+        },
+        FabricKind::Satin => FabricMaterial {
+            base_color: [0.86, 0.76, 0.62],
+            roughness: 0.22,
+            metallic: 0.0,
+            sheen: 0.78,
+            pattern: 0.0,
+        },
+        FabricKind::Crepe => FabricMaterial {
+            base_color: [0.36, 0.34, 0.36],
+            roughness: 0.80,
+            metallic: 0.0,
+            sheen: 0.16,
+            pattern: 6.0,
+        },
+        FabricKind::Flannel => FabricMaterial {
+            base_color: [0.56, 0.18, 0.16],
+            roughness: 0.94,
+            metallic: 0.0,
+            sheen: 0.20,
+            pattern: 3.0,
+        },
+        FabricKind::Corduroy => FabricMaterial {
+            base_color: [0.44, 0.30, 0.20],
+            roughness: 0.92,
+            metallic: 0.0,
+            sheen: 0.26,
+            pattern: 2.0,
+        },
+        FabricKind::Canvas => FabricMaterial {
+            base_color: [0.68, 0.62, 0.46],
+            roughness: 0.95,
+            metallic: 0.0,
+            sheen: 0.05,
+            pattern: 0.0,
+        },
+        FabricKind::Tweed => FabricMaterial {
+            base_color: [0.66, 0.60, 0.50],
+            roughness: 0.95,
+            metallic: 0.0,
+            sheen: 0.18,
+            pattern: 3.0,
+        },
+        FabricKind::Velvet => FabricMaterial {
+            base_color: [0.32, 0.12, 0.30],
+            roughness: 0.72,
+            metallic: 0.0,
+            sheen: 0.86,
+            pattern: 0.0,
+        },
+        FabricKind::Nylon => FabricMaterial {
+            base_color: [0.18, 0.20, 0.24],
+            roughness: 0.38,
+            metallic: 0.0,
+            sheen: 0.44,
+            pattern: 0.0,
+        },
+        FabricKind::Fleece => FabricMaterial {
+            base_color: [0.72, 0.72, 0.70],
+            roughness: 0.97,
+            metallic: 0.0,
+            sheen: 0.30,
+            pattern: 3.0,
+        },
+        FabricKind::Tulle => FabricMaterial {
+            base_color: [0.92, 0.90, 0.94],
+            roughness: 0.50,
+            metallic: 0.0,
+            sheen: 0.60,
+            pattern: 5.0,
+        },
     }
 }
 
@@ -479,6 +564,8 @@ pub struct RenderSettings {
     pub avatar_measurements: Option<AvatarMeasurements>,
     /// Optional pose blend overriding the pose preset.
     pub pose_blend: Option<PoseBlend>,
+    /// Imported triangle-mesh avatar drawn instead of the parametric mannequin.
+    pub imported_avatar: Option<ImportedAvatar>,
     /// Fabric material override. `None` uses the simulation result's fabric.
     pub fabric: Option<FabricKind>,
     /// Per-piece fabric overrides. Empty uses the simulation result's overrides.
@@ -523,6 +610,7 @@ impl Default for RenderSettings {
             body_pose: BodyPose::APose,
             avatar_measurements: None,
             pose_blend: None,
+            imported_avatar: None,
             fabric: None,
             piece_fabrics: BTreeMap::new(),
             lighting: LightingPreset::StudioSoftbox,
@@ -546,6 +634,8 @@ impl Default for RenderSettings {
 pub struct ClothFrame<'a> {
     /// Current particle positions in metres.
     pub positions: &'a [Vec3],
+    /// Imported avatar vertices for this frame, when the frame shows an animated body.
+    pub body_positions: Option<&'a [Vec3]>,
     /// Triangle vertex indices.
     pub triangles: &'a [[u32; 3]],
     /// Piece regions and names, used for grouping and fabric colour.
@@ -1139,8 +1229,28 @@ impl ViewportRenderer {
         settings: &RenderSettings,
     ) -> Result<Vec<u8>, String> {
         let positions = positions.unwrap_or(&result.positions_m);
+        let frame_body: Option<Vec<Vec3>> = result.avatar_mesh.as_ref().and_then(|mesh| {
+            if !mesh.is_animated() {
+                return None;
+            }
+            if let Some(frame) = result.frames.iter().find(|frame| {
+                frame.positions_m.len() == positions.len()
+                    && (frame.positions_m.as_ptr() == positions.as_ptr()
+                        || frame.positions_m == positions)
+            }) {
+                frame.body_positions_m.clone()
+            } else {
+                let time = result
+                    .frames
+                    .last()
+                    .map(|frame| frame.simulated_time_s)
+                    .unwrap_or(result.config.dt_s * result.config.steps as f64);
+                mesh.posed_vertices_at(time).ok()
+            }
+        });
         let frame = ClothFrame {
             positions,
+            body_positions: frame_body.as_deref(),
             triangles: &result.triangles,
             pieces: &result.pieces,
             pattern_positions_mm: if result.pattern_positions_mm.len() == positions.len() {
@@ -1153,6 +1263,9 @@ impl ViewportRenderer {
             tacks: &result.tacks,
         };
         let mut effective = settings.clone();
+        if result.config.imported_avatar.is_some() {
+            effective.imported_avatar = result.config.imported_avatar.clone();
+        }
         effective.body_size = result.config.body_size;
         effective.body_pose = result.config.body_pose;
         effective.avatar_measurements = result.config.avatar_measurements;
@@ -1446,12 +1559,57 @@ fn build_scene_vertices(
     let mut indices = Vec::new();
     if settings.show_avatar {
         let color = srgb_to_linear([0.72, 0.70, 0.67]);
-        for part in mannequin_custom(
-            settings.body_size,
-            settings.body_pose,
-            settings.avatar_measurements,
-            settings.pose_blend,
-        ) {
+        if let Some(imported) = &settings.imported_avatar {
+            let body = cloth
+                .and_then(|frame| frame.body_positions)
+                .unwrap_or(&imported.vertices_m);
+            let mut normals = vec![Vec3::zero(); body.len()];
+            for triangle in &imported.triangles {
+                let [a, b, c] = *triangle as [u32; 3];
+                let (a, b, c) = (a as usize, b as usize, c as usize);
+                if a >= body.len() || b >= body.len() || c >= body.len() {
+                    continue;
+                }
+                let normal = (body[b] - body[a]).cross(body[c] - body[a]);
+                normals[a] += normal;
+                normals[b] += normal;
+                normals[c] += normal;
+            }
+            let offset = vertices.len() as u32;
+            for (index, position) in body.iter().enumerate() {
+                let normal = if normals[index].length_sq() > 1e-18 {
+                    normals[index].normalize_or_zero()
+                } else {
+                    Vec3::up()
+                };
+                vertices.push(MeshVertex {
+                    position: [position.x as f32, position.y as f32, position.z as f32],
+                    normal: [normal.x as f32, normal.y as f32, normal.z as f32],
+                    color: [color[0], color[1], color[2], 0.0],
+                    material: [0.56, 0.0, 0.0, 0.0],
+                    uv: [position.x as f32, position.y as f32],
+                });
+            }
+            for triangle in &imported.triangles {
+                let [a, b, c] = *triangle as [u32; 3];
+                let (a, b, c) = (a as usize, b as usize, c as usize);
+                if a < body.len() && b < body.len() && c < body.len() {
+                    indices.push(offset + a as u32);
+                    indices.push(offset + b as u32);
+                    indices.push(offset + c as u32);
+                }
+            }
+        }
+        for part in if settings.imported_avatar.is_some() {
+            Vec::new()
+        } else {
+            mannequin_custom(
+                settings.body_size,
+                settings.body_pose,
+                settings.avatar_measurements,
+                settings.pose_blend,
+            )
+        } {
             let (mut part_vertices, mut part_indices) = match part {
                 BodyPrimitive::Ellipsoid { center, radii } => ellipsoid_mesh(
                     [center.x as f32, center.y as f32, center.z as f32],

@@ -25,6 +25,9 @@ pub enum TemplateKind {
     /// A layered outfit demo: shirt, pleated skirt, pressurised jacket, and collar in four
     /// layer orders, with side seams, tacks, pleats, and a dart. Built for avatar placement.
     Layered,
+    /// Three stacked free panels on layers 0, 1, and 2 that fall and settle on each other,
+    /// colliding between layers. Built for flat simulation (no avatar).
+    Stack,
 }
 
 impl TemplateKind {
@@ -35,6 +38,7 @@ impl TemplateKind {
             Self::Panel => "panel",
             Self::Tshirt => "tshirt",
             Self::Layered => "layered",
+            Self::Stack => "stack",
         }
     }
 }
@@ -54,8 +58,9 @@ impl FromStr for TemplateKind {
             "panel" => Ok(Self::Panel),
             "tshirt" | "t-shirt" | "tee" => Ok(Self::Tshirt),
             "layered" | "layered-outfit" => Ok(Self::Layered),
+            "stack" | "multilayer" | "multi-layer" | "layers" => Ok(Self::Stack),
             other => Err(MuslinError::InvalidPattern(format!(
-                "unknown template '{other}' (expected 'drape', 'panel', 'tshirt' or 'layered')"
+                "unknown template '{other}' (expected 'drape', 'panel', 'tshirt', 'layered' or 'stack')"
             ))),
         }
     }
@@ -182,6 +187,28 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
         }
         TemplateKind::Tshirt => tshirt_pattern(name),
         TemplateKind::Layered => layered_pattern(name),
+        TemplateKind::Stack => stack_pattern(name),
+    }
+}
+
+fn stack_pattern(name: Option<&str>) -> Pattern {
+    // All three layers share the same footprint so their particle lattices line up and collide
+    // reliably at any mesh spacing; assign piece fabrics to tell them apart in renders.
+    let mut base = rectangle_piece("base", "Base layer", -200.0, 0.0, 200.0, 500.0);
+    base.layer = 0;
+    let mut middle = rectangle_piece("middle", "Middle layer", -200.0, 0.0, 200.0, 500.0);
+    middle.layer = 1;
+    let mut top = rectangle_piece("top", "Top layer", -200.0, 0.0, 200.0, 500.0);
+    top.layer = 2;
+    Pattern {
+        schema_version: SCHEMA_VERSION,
+        name: name.unwrap_or("Three-layer stack").to_owned(),
+        units: UNITS_MM.to_owned(),
+        pieces: vec![base, middle, top],
+        sewing: Vec::new(),
+        pins: Vec::new(),
+        tacks: Vec::new(),
+        pleats: Vec::new(),
     }
 }
 

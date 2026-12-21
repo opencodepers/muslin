@@ -203,6 +203,18 @@ Closes both remaining partial rows (`Darts`, `Retopology`), adds explicit sewing
 
 Decisions D-68 to D-74 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.3.0.md](releases/v1.3.0.md).
 
+## v1.4.0 - Imported avatars, animated drape, multi-layer cloth, fabric library, and faster solver (shipped 2026-12-21)
+
+- [x] Avatar import for OBJ, glTF, and GLB with normalization, optional skinning/clips, BVH triangle collider, and imported body replacing the mannequin in renders and cloth collision. Outward winding requirement documented.
+- [x] glTF/GLB animated drape: per-step skinned pose and collider update, frame body poses, editor timeline scrub, renderer posed frames, CLI/MCP `--avatar-animation`, example `examples/avatar-rigged.glb`.
+- [x] Multi-layer cloth: per-piece thickness in cross-layer collision, symmetric mass-weighted response, `layer_gap_mm`, layer ordering preserved, `stack` template (layers 0/1/2), editor `--ui-demo layers`, CLI/MCP template `stack`.
+- [x] Built-in fabric preset library: 20 presets with metadata, tags, aliases, `search_fabrics`; CLI `fabric list/show`; MCP `search_fabrics` (29 tools); editor searchable Fabric library cards; 12 new renderer materials.
+- [x] Faster solver with measured before/after table: reusable scratch grid and pair set, squared-distance and max-target early rejects, sqrt-free collider rejection; 1.05x-1.12x on four workloads on host `bmbp3lu6s4` (see [PERFORMANCE.md](PERFORMANCE.md#v140-measurements-2026-12-21)).
+- [x] Tests, fmt, clippy, full workspace suite, headless v1.4.0 showcase captures in `assets/showcase/v14-*`.
+- [x] Docs and release: README, CHANGELOG, MATRIX, SPEC, CLI, MCP, FABRIC, EXPORT, PERFORMANCE, DECISIONS, examples README, release notes, tag and GitHub Release with all nine assets verified.
+
+Decisions D-75 to D-80 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.4.0.md](releases/v1.4.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [ ] Advanced garment construction and block libraries (full darts, pleats, tacks, internal lines, and fit already ship; blocks, offsets, and curved internal shapes remain).
@@ -210,7 +222,7 @@ Decisions D-68 to D-74 are recorded in [DECISIONS.md](DECISIONS.md); release not
 - [ ] Rigging, animation caching, and garment animation export.
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [ ] Industry interchange and pipeline integrations.
-- [ ] Performance work guided by measured profiles on named machines.
+- [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`); further optimisation remains open.
 
 ## Cross-cutting work
 

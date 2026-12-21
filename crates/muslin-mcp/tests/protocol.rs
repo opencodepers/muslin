@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.3.0");
+    assert_eq!(result["serverInfo"]["version"], "1.4.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.3.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.4.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.3.0");
+    assert_eq!(tools["server"]["version"], "1.4.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1692,4 +1692,61 @@ fn dart_manipulation_sewing_timing_and_quad_retopo_tools_work() {
     );
     assert!(bad_retopo.contains("at least 4"), "{bad_retopo}");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v14_fabric_search_and_avatar_animation_tools_work() {
+    let mut server = McpServer::new();
+    let spot = ok_tool(
+        &mut server,
+        1,
+        "search_fabrics",
+        json!({ "query": "wool winter" }),
+    );
+    assert_eq!(spot["count"], 3);
+    let all = ok_tool(&mut server, 2, "search_fabrics", json!({}));
+    assert_eq!(all["count"], 20);
+    let stack = ok_tool(
+        &mut server,
+        3,
+        "create_pattern",
+        json!({ "template": "stack" }),
+    );
+    assert_eq!(stack["pattern"]["piece_count"], 3);
+    let drape = ok_tool(
+        &mut server,
+        4,
+        "run_simulation",
+        json!({ "steps": 12, "spacing_mm": 70, "iterations": 4, "substeps": 1 }),
+    );
+    assert!(drape["summary"]["particle_count"].as_u64().unwrap() > 50);
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let gltf = examples.join("avatar-rigged.glb");
+    let _ = ok_tool(
+        &mut server,
+        5,
+        "create_pattern",
+        json!({ "template": "tshirt" }),
+    );
+    let animated = ok_tool(
+        &mut server,
+        6,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "avatar_gltf": gltf.to_string_lossy(),
+            "avatar_animation": "sway",
+            "steps": 10,
+            "spacing_mm": 75,
+            "iterations": 4,
+            "substeps": 1,
+            "frame_stride": 4
+        }),
+    );
+    assert_eq!(animated["avatar_mesh"]["source_format"], "glb");
+    assert!(animated["frames_captured"].as_u64().unwrap() >= 2);
+    assert_eq!(
+        animated["body_frames"].as_u64().unwrap(),
+        animated["frames_captured"].as_u64().unwrap()
+    );
 }

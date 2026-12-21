@@ -59,6 +59,8 @@ fn parse_args() -> Result<Args, String> {
     let mut yaw: Option<f32> = None;
     let mut pitch: Option<f32> = None;
     let mut distance: Option<f32> = None;
+    let mut avatar_file: Option<PathBuf> = None;
+    let mut avatar_animation: Option<String> = None;
     let mut height_cm: Option<f64> = None;
     let mut chest_cm: Option<f64> = None;
     let mut waist_cm: Option<f64> = None;
@@ -355,6 +357,15 @@ fn parse_args() -> Result<Args, String> {
             "--design-sketch" => {
                 args.headless.design_sketch = Some(next("--design-sketch")?);
             }
+            "--avatar-file" => {
+                avatar_file = Some(PathBuf::from(next("--avatar-file")?));
+            }
+            "--avatar-animation" => {
+                avatar_animation = Some(next("--avatar-animation")?);
+            }
+            "--hide-avatar" => {
+                args.headless.show_avatar = Some(false);
+            }
             "--version" | "-V" => {
                 println!("muslin-editor {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -375,6 +386,12 @@ fn parse_args() -> Result<Args, String> {
     }
     if no_self_collision {
         args.headless.self_collision = Some(false);
+    }
+    if let Some(path) = &avatar_file {
+        let avatar =
+            muslin_core::load_avatar_file_with_clip(path, 1.78, avatar_animation.as_deref())
+                .map_err(|err| format!("--avatar-file {}: {err}", path.display()))?;
+        args.headless.imported_avatar = Some(avatar);
     }
     if height_cm.is_some() || chest_cm.is_some() || waist_cm.is_some() || hip_cm.is_some() {
         let base =

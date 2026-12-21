@@ -10,12 +10,40 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/version-v1.3.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.3.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.4.0"><img src="https://img.shields.io/badge/version-v1.4.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.4.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v1.3.0 closes the last two partial core-loop rows.** Full two-leg **darts** now have an apex, two legs, intake, rest-shape wedge closure, drag handles and intake/rotate controls, plus rotate/transfer in CLI and MCP. **Retopology** is now an all-quad linear QEM + Catmull-Clark remesher with zero leftover triangles and an optional quad budget (`--retopo-quads`, MCP `retopo_quads`, export modal field). Sewing relations, pin groups, and tacks each have an explicit **release step** (and seams also have a start step) so a garment sews in a chosen order; every seam start, seam release, pin release, and tack release is marked on the timeline and saved in the project. OBJ exports now write a **`.mtl` material sidecar** with fabric colour, roughness, and **texture paths** beside generated diffuse and roughness PNG maps. Matrix is **33 yes, 0 partial, 0 no** (closed from 31/2/0); MCP has **28 tools** (new `set_sewing_timing`, dart edit actions); schemas stay `1`, older files still load. The GitHub Primer UI from v1.2.0 remains in both light and dark modes. The loop stays offline and deterministic with no network, API key, or cost per run.
+> **v1.4.0 adds imported avatars, animated drape, multi-layer cloth, a fabric library, and a faster solver.** Import **OBJ and glTF/GLB avatars** and the real body collides with the cloth; load a **rigged glTF/GLB animation** and scrub the drape on the editor timeline; stack **multiple cloth layers** that collide and keep order (new `--template stack`); search the built-in **20-preset fabric library** in the editor, CLI (`muslin fabric`), and MCP (`search_fabrics`); and run a **measurably faster solver** (1.05x-1.12x on four workloads, measured before/after on host `bmbp3lu6s4`; see [PERFORMANCE.md](docs/PERFORMANCE.md#v140-measurements-2026-12-21)). MCP has **29 tools**; schemas stay `1`, older files still load. The GitHub Primer UI from v1.2.0 remains in both light and dark modes with Octicons only. The loop stays offline and deterministic with no network, API key, or cost per run.
 ## Showcase
+
+### v1.4.0 Imported avatars, animated drape, multi-layer cloth, fabric library, and faster solver
+
+![Fabric preset library search in Primer light mode](assets/showcase/v14-fabric-library-light.png)
+
+*Fabric library search in Primer light mode (`--ui-demo fabric-library --theme light`). Typing `wool` filters the built-in 20-preset library to Wool, Flannel, Tweed, and Velvet with category and weight; clicking a card selects the fabric.*
+
+![Imported OBJ avatar with cloth and avatar summary](assets/showcase/v14-avatar-import.png)
+
+*Avatar import (`--ui-demo avatar-import --avatar-file examples/avatar-body.obj`). The imported body replaces the mannequin and collides with the T-shirt; the Avatar panel shows the file summary and Remove.*
+
+![Animated glTF avatar draped with cloth at the start of the clip](assets/showcase/v14-animated-drape.png)
+
+![Animated glTF avatar draped with cloth at mid clip on the timeline](assets/showcase/v14-animated-drape-mid.png)
+
+*Animated drape (`--ui-demo avatar-import --avatar-file examples/avatar-rigged.glb --avatar-animation sway --frame first|mid`). The rigged body is posed per frame and the timeline scrubs the captured animation; the body collides with the cloth through the motion.*
+
+![Three-layer stack template in the editor](assets/showcase/v14-layers-stack.png)
+
+*Three-layer stack template (`--ui-demo layers --hide-avatar`) with base, middle, and top pieces on layers 0, 1, and 2.*
+
+![Multi-layer outfit render](assets/showcase/v14-layered-outfit.png)
+
+*Multi-layer outfit 3D render (`muslin render-3d`, layered shirt, skirt, and jacket pieces colliding on the avatar).*
+
+![Imported OBJ avatar with cloth in the studio](assets/showcase/v14-avatar-obj.png)
+
+*OBJ avatar import in the studio (`render-3d` of a simulation with `--avatar-obj examples/avatar-body.obj`).*
 
 ### v1.3.0 Full darts, all-quad retopology, and sewing timing
 
@@ -284,7 +312,7 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v1.3.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.3.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v1.3.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.4.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
 
 ### Primer UI and theme selection (v1.2.0)
 

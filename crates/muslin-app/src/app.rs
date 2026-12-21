@@ -6,6 +6,7 @@ use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, PointerButton, Pos2,
     Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
+use muslin_core::body::ImportedAvatar;
 use muslin_core::export::{
     write_animation_cache, write_fbx_with_options, write_obj, write_obj_frames,
 };
@@ -330,6 +331,8 @@ pub struct AppSimSettings {
     pub avatar_measurements: Option<AvatarMeasurements>,
     /// Optional pose blend overriding the body pose preset.
     pub pose_blend: Option<PoseBlend>,
+    /// Imported triangle-mesh avatar (OBJ or glTF/GLB) used for cloth collision and drawing.
+    pub imported_avatar: Option<ImportedAvatar>,
     /// Per-piece fabric overrides keyed by piece id.
     pub piece_fabrics: BTreeMap<String, FabricKind>,
     /// Pressure integration mode.
@@ -354,6 +357,7 @@ impl Default for AppSimSettings {
             layer_gap_mm: 2.0,
             avatar_measurements: None,
             pose_blend: None,
+            imported_avatar: None,
             piece_fabrics: BTreeMap::new(),
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
@@ -394,6 +398,10 @@ pub struct HeadlessSettings {
     pub avatar_measurements: Option<AvatarMeasurements>,
     /// Override pose blend.
     pub pose_blend: Option<PoseBlend>,
+    /// Override avatar mannequin/imported-body visibility.
+    pub show_avatar: Option<bool>,
+    /// Imported triangle-mesh avatar loaded from an OBJ or glTF/GLB file.
+    pub imported_avatar: Option<ImportedAvatar>,
     /// Per-piece fabric overrides for headless runs.
     pub piece_fabrics: BTreeMap<String, FabricKind>,
     /// Override pressure integration mode.
@@ -536,6 +544,9 @@ pub struct MuslinApp {
     library_dir: PathBuf,
     library_name: String,
     library_error: Option<String>,
+    fabric_search: String,
+    avatar_import_path: String,
+    avatar_import_error: Option<String>,
     piece_name_edit: String,
     piece_name_for: Option<String>,
     fit_metrics: Option<FitMetrics>,
@@ -654,6 +665,9 @@ impl MuslinApp {
             library_dir: default_library_dir(),
             library_name: String::new(),
             library_error: None,
+            fabric_search: String::new(),
+            avatar_import_path: String::new(),
+            avatar_import_error: None,
             piece_name_edit: String::new(),
             piece_name_for: None,
             fit_metrics: None,
@@ -741,6 +755,12 @@ impl MuslinApp {
         if let Some(value) = headless.pose_blend {
             self.settings.pose_blend = Some(value);
         }
+        if let Some(value) = &headless.imported_avatar {
+            self.settings.imported_avatar = Some(value.clone());
+        }
+        if let Some(value) = headless.show_avatar {
+            self.show_avatar = value;
+        }
         if !headless.piece_fabrics.is_empty() {
             self.settings.piece_fabrics = headless.piece_fabrics.clone();
         }
@@ -809,6 +829,23 @@ impl MuslinApp {
             self.turntable_dir = dir.display().to_string();
         }
         self.headless_ui = headless.ui_demo.clone();
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("layers") | Some("multilayer") | Some("multi-layer")
+        ) {
+            self.pattern = create_pattern(TemplateKind::Stack, None);
+            self.result = None;
+            self.frames.clear();
+            self.current_frame = 0;
+            self.selected_piece = Some(0);
+            self.view.initialized = false;
+        }
+        if headless.ui_demo.as_deref() == Some("fabric-library") {
+            self.fabric_search = "wool".to_owned();
+        }
+        if headless.ui_demo.as_deref() == Some("avatar-import") {
+            self.avatar_import_path = "examples/avatar-rigged.glb".to_owned();
+        }
         if headless.design_prompt.is_some() || headless.design_sketch.is_some() {
             if let Some(prompt) = &headless.design_prompt {
                 self.design_prompt = prompt.clone();
@@ -878,6 +915,10 @@ impl MuslinApp {
                 step: result.summary.step_count,
                 simulated_time_s: result.summary.simulated_time_s,
                 positions_m: result.positions_m.clone(),
+                body_positions_m: result
+                    .avatar_mesh
+                    .as_ref()
+                    .and_then(|mesh| mesh.posed_vertices_at(result.summary.simulated_time_s).ok()),
             });
         }
         self.current_frame = match frame_select {
@@ -1085,6 +1126,9 @@ impl MuslinApp {
                         step: result.summary.step_count,
                         simulated_time_s: result.summary.simulated_time_s,
                         positions_m: result.positions_m.clone(),
+                        body_positions_m: result.avatar_mesh.as_ref().and_then(|mesh| {
+                            mesh.posed_vertices_at(result.summary.simulated_time_s).ok()
+                        }),
                     });
                     self.selected_piece = Some(0);
                     self.selected_sewing = None;
@@ -1161,6 +1205,9 @@ impl MuslinApp {
             pose_blend: result
                 .and_then(|r| r.config.pose_blend)
                 .or(self.settings.pose_blend),
+            imported_avatar: result
+                .and_then(|r| r.config.imported_avatar.clone())
+                .or_else(|| self.settings.imported_avatar.clone()),
             fabric: Some(self.settings.fabric),
             piece_fabrics: self.settings.piece_fabrics.clone(),
             lighting: self.lighting,
@@ -1192,10 +1239,26 @@ impl MuslinApp {
             let index = self.current_frame.min(self.frames.len() - 1);
             Some(self.frames[index].positions_m.as_slice())
         };
+        let frame_index = if self.frames.is_empty() {
+            None
+        } else {
+            Some(self.current_frame.min(self.frames.len() - 1))
+        };
+        let frame_body: Option<Vec<Vec3>> = frame_index
+            .and_then(|index| self.frames[index].body_positions_m.clone())
+            .or_else(|| {
+                let result = result?;
+                let mesh = result.avatar_mesh.as_ref()?;
+                let time = frame_index
+                    .map(|index| self.frames[index].simulated_time_s)
+                    .unwrap_or(result.summary.simulated_time_s);
+                mesh.posed_vertices_at(time).ok()
+            });
         match (result, positions) {
             (Some(result), Some(positions)) if positions.len() == result.positions_m.len() => {
                 let frame = ClothFrame {
                     positions,
+                    body_positions: frame_body.as_deref(),
                     triangles: &result.triangles,
                     pieces: &result.pieces,
                     pattern_positions_mm: if result.pattern_positions_mm.len() == positions.len() {
@@ -1335,9 +1398,10 @@ impl MuslinApp {
     }
 
     fn sim_config_for(&self, pattern: &Pattern) -> SimConfig {
-        let avatar = Self::uses_avatar(pattern);
+        let avatar = Self::uses_avatar(pattern) || self.settings.imported_avatar.is_some();
         let mut config = SimConfig {
             avatar,
+            imported_avatar: self.settings.imported_avatar.clone(),
             steps: if avatar { 240 } else { 180 },
             spacing_mm: 25.0,
             iterations: if avatar { 12 } else { 8 },
@@ -1729,6 +1793,9 @@ impl MuslinApp {
                             step: result.summary.step_count,
                             simulated_time_s: result.summary.simulated_time_s,
                             positions_m: result.positions_m.clone(),
+                            body_positions_m: result.avatar_mesh.as_ref().and_then(|mesh| {
+                                mesh.posed_vertices_at(result.summary.simulated_time_s).ok()
+                            }),
                         });
                     } else if let Some(last) = self.frames.last_mut() {
                         if last.step != result.summary.step_count {
@@ -1736,6 +1803,9 @@ impl MuslinApp {
                                 step: result.summary.step_count,
                                 simulated_time_s: result.summary.simulated_time_s,
                                 positions_m: result.positions_m.clone(),
+                                body_positions_m: result.avatar_mesh.as_ref().and_then(|mesh| {
+                                    mesh.posed_vertices_at(result.summary.simulated_time_s).ok()
+                                }),
                             });
                         }
                     }
@@ -1774,6 +1844,9 @@ impl MuslinApp {
                         step: result.summary.step_count,
                         simulated_time_s: result.summary.simulated_time_s,
                         positions_m: result.positions_m.clone(),
+                        body_positions_m: result.avatar_mesh.as_ref().and_then(|mesh| {
+                            mesh.posed_vertices_at(result.summary.simulated_time_s).ok()
+                        }),
                     });
                     self.current_frame = 0;
                     self.sim_status = SimStatus::Done;
@@ -4134,6 +4207,101 @@ impl MuslinApp {
                     .size(12.0)
                     .color(faint()),
                 );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "search",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("Fabric library").size(12.0).color(muted()));
+                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.fabric_search)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Search presets by name, category, or tag"),
+                );
+                let matches = muslin_core::search_fabrics(&self.fabric_search);
+                if matches.is_empty() {
+                    ui.label(
+                        RichText::new("No presets match this search.")
+                            .size(12.0)
+                            .color(faint()),
+                    );
+                } else {
+                    let mut picked: Option<FabricKind> = None;
+                    for info in matches.iter().take(5) {
+                        let selected = info.kind == self.settings.fabric;
+                        let fill = if selected { surface_3() } else { surface() };
+                        let stroke = if selected { brand() } else { line() };
+                        let card = egui::Frame::new()
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0_f32, stroke))
+                            .corner_radius(CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(7, 5))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(info.name)
+                                                .size(12.0)
+                                                .color(if selected { brand() } else { text() }),
+                                        )
+                                        .sense(Sense::click()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {:.0} g/m²",
+                                                info.category, info.params.density_g_m2
+                                            ))
+                                            .size(11.0)
+                                            .color(faint()),
+                                        );
+                                    });
+                                });
+                            })
+                            .response
+                            .interact(Sense::click())
+                            .on_hover_text(format!(
+                                "{} ({:.2} mm, bend {:.2}, shear {:.2})",
+                                info.description,
+                                info.params.thickness_mm,
+                                info.params.bend_stiffness,
+                                info.params.shear_stiffness
+                            ));
+                        if card.clicked() {
+                            picked = Some(info.kind);
+                        }
+                    }
+                    if matches.len() > 5 {
+                        ui.label(
+                            RichText::new(format!(
+                                "Showing 5 of {} presets. Type to narrow the list.",
+                                matches.len()
+                            ))
+                            .size(11.0)
+                            .color(faint()),
+                        );
+                    }
+                    if let Some(kind) = picked {
+                        let before = self.settings.fabric;
+                        self.settings.fabric = kind;
+                        if before != kind {
+                            let params = kind.params();
+                            self.mark_config_changed(format!(
+                                "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
+                                kind.label(),
+                                params.density_g_m2,
+                                params.thickness_mm
+                            ));
+                        }
+                    }
+                }
                 ui.add_space(2.0);
                 let mut changed = false;
                 changed |= slider(
@@ -4295,7 +4463,11 @@ impl MuslinApp {
                     );
                 }
             });
-        if self.headless_ui.as_deref() == Some("physics") && self.headless_scroll_offset == 0.0 {
+        if matches!(
+            self.headless_ui.as_deref(),
+            Some("physics") | Some("fabric-library")
+        ) && self.headless_scroll_offset == 0.0
+        {
             self.headless_scroll_offset =
                 (physics_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
         }
@@ -4964,13 +5136,111 @@ impl MuslinApp {
                     .size(12.0)
                     .color(faint()),
                 );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "upload",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Imported avatar (OBJ, glTF, GLB)")
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                });
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.avatar_import_path)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("path/to/avatar.obj or avatar.glb"),
+                );
+                let import_clicked = action_button(
+                    ui,
+                    "upload",
+                    "Import avatar",
+                    true,
+                    !self.avatar_import_path.trim().is_empty(),
+                )
+                .clicked();
+                if import_clicked {
+                    let path = PathBuf::from(self.avatar_import_path.trim());
+                    match muslin_core::load_avatar_file(&path, 1.78) {
+                        Ok(avatar) => {
+                            self.avatar_import_error = None;
+                            self.settings.imported_avatar = Some(avatar);
+                            self.mark_config_changed(format!(
+                                "Avatar imported from {}. Re-run to drape over it.",
+                                path.display()
+                            ));
+                        }
+                        Err(err) => {
+                            self.avatar_import_error = Some(err.to_string());
+                        }
+                    }
+                }
+                if let Some(err) = &self.avatar_import_error {
+                    ui.label(RichText::new(err).size(12.0).color(danger()));
+                }
+                if let Some(avatar) = &self.settings.imported_avatar {
+                    let summary = if avatar.is_animated() {
+                        format!(
+                            "{} · {} · animated clip '{}' ({:.2} s)",
+                            avatar.name,
+                            avatar.source_format,
+                            avatar.animation_name().unwrap_or("clip"),
+                            avatar.duration_s()
+                        )
+                    } else {
+                        format!("{} · {} · static mesh", avatar.name, avatar.source_format)
+                    };
+                    egui::Frame::new()
+                        .fill(surface())
+                        .stroke(Stroke::new(1.0_f32, line()))
+                        .corner_radius(CornerRadius::same(5))
+                        .inner_margin(egui::Margin::symmetric(7, 5))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                draw_icon(
+                                    ui.painter(),
+                                    Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                                    "media",
+                                    muted(),
+                                    1.5,
+                                );
+                                ui.add_space(18.0);
+                                ui.label(RichText::new(summary).size(12.0).color(text()));
+                            });
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} vertices · {} triangles · timeline scrubs the clip",
+                                    avatar.vertices_m.len(),
+                                    avatar.triangles.len()
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                        });
+                    if danger_button(ui, "trash-2", "Remove imported avatar", true).clicked() {
+                        self.settings.imported_avatar = None;
+                        self.avatar_import_error = None;
+                        self.mark_config_changed(
+                            "Removed the imported avatar. Re-run to use the mannequin.".to_owned(),
+                        );
+                    }
+                }
                 if changed {
                     self.mark_config_changed(
                         "Avatar size, measurements, or pose changed. Re-run to apply.".to_owned(),
                     );
                 }
             });
-        if self.headless_ui.as_deref() == Some("measurements") && self.headless_scroll_offset == 0.0
+        if matches!(
+            self.headless_ui.as_deref(),
+            Some("measurements") | Some("avatar-import")
+        ) && self.headless_scroll_offset == 0.0
         {
             self.headless_scroll_offset =
                 (avatar_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);

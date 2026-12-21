@@ -5,6 +5,7 @@
 //! the headless renderer, and the desktop editor.
 
 pub mod avatar;
+pub mod body;
 pub mod decimate;
 pub mod design;
 pub mod edit;
@@ -36,6 +37,11 @@ pub use avatar::{
     mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
     BodyPrimitive, BodySize, PoseBlend,
 };
+pub use body::{
+    import_avatar_gltf_bytes, import_avatar_obj_str, load_avatar_file, load_avatar_file_with_clip,
+    AvatarAnimation, AvatarChannel, AvatarCollider, AvatarInterpolation, AvatarNode, AvatarPath,
+    AvatarSkin, ImportedAvatar, DEFAULT_AVATAR_HEIGHT_M,
+};
 pub use decimate::{
     process_mesh, MeshProcessOptions, MeshProcessReport, MeshStats, ProcessedMesh, RemeshMode,
 };
@@ -59,7 +65,7 @@ pub use export::{
     write_obj_with_options, write_preview_svg, AnimationCache, ExportDiagnostics, ObjOptions,
     PreviewOptions, UvLayoutSummary,
 };
-pub use fabric::{FabricKind, FabricMaterial, FabricParams};
+pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, FabricPresetInfo};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
 pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};

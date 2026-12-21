@@ -93,6 +93,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "render_preview",
     "render_viewport",
     "run_regression",
+    "search_fabrics",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -262,6 +263,25 @@ impl McpServer {
         arguments: Option<&Value>,
     ) -> std::result::Result<Value, ToolFailure> {
         match name {
+            "search_fabrics" => {
+                let args: SearchFabricsArgs = parse_tool_args(name, arguments)?;
+                let query = args.query.unwrap_or_default();
+                let fabrics: Vec<_> = muslin_core::search_fabrics(&query)
+                    .into_iter()
+                    .map(|info| {
+                        json!({
+                            "id": info.id,
+                            "name": info.name,
+                            "category": info.category,
+                            "description": info.description,
+                            "tags": info.tags,
+                            "params": info.params,
+                            "material": info.material
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "query": query, "count": fabrics.len(), "fabrics": fabrics }))
+            }
             "get_state" => {
                 let _: NoArgs = parse_tool_args(name, arguments)?;
                 self.get_state()
@@ -887,6 +907,16 @@ impl McpServer {
                 if let Some(value) = args.avatar {
                     config.avatar = value;
                 }
+                if let Some(path) = args.avatar_obj.or(args.avatar_gltf) {
+                    let avatar = muslin_core::load_avatar_file_with_clip(
+                        std::path::Path::new(&path),
+                        1.78,
+                        args.avatar_animation.as_deref(),
+                    )
+                    .map_err(|err| ToolFailure::Tool(format!("loading avatar {path}: {err}")))?;
+                    config.imported_avatar = Some(avatar);
+                    config.avatar = true;
+                }
                 if let Some(value) = &args.fabric {
                     config.apply_fabric(
                         value
@@ -979,6 +1009,19 @@ impl McpServer {
                     "piece_fabrics": result.config.piece_fabrics,
                     "sewing": result.sewing,
                     "frames_captured": result.frames.len(),
+                    "body_frames": result
+                        .frames
+                        .iter()
+                        .filter(|frame| frame.body_positions_m.is_some())
+                        .count(),
+                    "avatar_mesh": result.avatar_mesh.as_ref().map(|mesh| {
+                        json!({
+                            "name": mesh.name,
+                            "source_format": mesh.source_format,
+                            "vertices": mesh.vertices_m.len(),
+                            "triangles": mesh.triangles.len(),
+                        })
+                    }),
                     "stale": false
                 });
                 self.last_result = Some(result);
@@ -2032,6 +2075,13 @@ struct DesignFlowArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SearchFabricsArgs {
+    #[serde(default)]
+    query: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunSimulationArgs {
     #[serde(default)]
     steps: Option<usize>,
@@ -2049,6 +2099,12 @@ struct RunSimulationArgs {
     drop_height_m: Option<f64>,
     #[serde(default)]
     avatar: Option<bool>,
+    #[serde(default)]
+    avatar_obj: Option<String>,
+    #[serde(default)]
+    avatar_gltf: Option<String>,
+    #[serde(default)]
+    avatar_animation: Option<String>,
     #[serde(default)]
     fabric: Option<String>,
     #[serde(default)]
@@ -2506,7 +2562,7 @@ pub fn tool_definitions() -> Vec<Value> {
                         "neckline": { "type": "string", "enum": ["not_applicable", "crew", "v_neck", "scoop", "boat", "square", "mock", "halter"] },
                         "collar": { "type": "string", "enum": ["none", "shirt", "stand", "lapel", "hood"] },
                         "pleats": { "type": "integer", "minimum": 0, "maximum": 24 },
-                        "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"] },
+                        "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"] },
                         "colour": { "type": "string" },
                         "ease_mm": { "type": "number", "minimum": 0, "maximum": 420 },
                         "length_scale": { "type": "number", "minimum": 0.75, "maximum": 1.35 }
@@ -2556,7 +2612,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
                 "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
                 "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
-                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Optional fabric override." },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"], "description": "Optional fabric override." },
                 "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture frames every N steps on the selected iteration for animated glTF/GLB export." }
             }), &[])
         }),
@@ -2571,7 +2627,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
                 "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
                 "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
-                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Optional fabric override." }
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"], "description": "Optional fabric override." }
             }), &[])
         }),
         json!({
@@ -2586,7 +2642,10 @@ pub fn tool_definitions() -> Vec<Value> {
                 "bend_stiffness": { "type": "number", "minimum": 0, "maximum": 1, "description": "Bend projection stiffness (default 0.15)." },
                 "drop_height_m": { "type": "number", "description": "Initial flat layout height in metres (default 0.22)." },
                 "avatar": { "type": "boolean", "default": false, "description": "Wrap the garment around the avatar mannequin and collide it with the body." },
-                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Fabric preset applied before explicit overrides." },
+                "avatar_obj": { "type": "string", "description": "Path to an OBJ avatar mesh; collides with the cloth and implies avatar." },
+                "avatar_gltf": { "type": "string", "description": "Path to a glTF or GLB avatar mesh (rigged clips supported); collides with the cloth and implies avatar." },
+                "avatar_animation": { "type": "string", "description": "Animation clip name to play for an animated glTF/GLB avatar." },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"], "description": "Fabric preset applied before explicit overrides." },
                 "thickness_mm": { "type": "number", "minimum": 0.01, "maximum": 20, "description": "Cloth thickness in millimetres." },
                 "shear_stiffness": { "type": "number", "minimum": 0, "maximum": 1, "description": "Shear projection stiffness on bias edges." },
                 "self_collision": { "type": "boolean", "default": true, "description": "Enable spatial-hash particle self-collision." },
@@ -2626,7 +2685,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "piece_fabrics": {
                     "type": "object",
                     "description": "Per-piece fabric overrides keyed by piece id.",
-                    "additionalProperties": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"] }
+                    "additionalProperties": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"] }
                 },
                 "pressure_mode": { "type": "string", "enum": ["direct", "implicit"], "default": "direct", "description": "Pressure integration mode; implicit adds a CFL velocity cap for high pressure on light fabric." },
                 "solver": { "type": "string", "enum": ["pbd", "xpbd"], "default": "pbd", "description": "Constraint solver variant; xpbd is an evaluation option." },
@@ -2697,7 +2756,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "lighting": { "type": "string", "enum": ["studio", "dusk", "neutral"], "default": "studio", "description": "Studio lighting preset." },
                 "background": { "type": "string", "enum": ["studio", "neutral", "clean"], "default": "studio", "description": "Background style." },
                 "floor_style": { "type": "string", "enum": ["grid", "plain", "none"], "default": "grid", "description": "Floor style." },
-                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene"], "description": "Fabric material preview override; default uses the result fabric." },
+                "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"], "description": "Fabric material preview override; default uses the result fabric." },
                 "overlays": { "type": "array", "items": { "type": "string", "enum": ["selection", "seams", "pins", "tacks", "collision", "wireframe", "measurements", "all", "none"] }, "description": "Inspection overlays to draw." },
                 "selected_piece": { "type": "integer", "minimum": 0, "description": "Selected piece index for the selection overlay and readout." },
                 "turntable_frames": { "type": "integer", "minimum": 0, "maximum": 240, "default": 0, "description": "Render a turntable sequence with this many frames." },
@@ -2711,6 +2770,13 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "dir": { "type": "string", "default": "examples/regression", "description": "Directory of regression scene JSON files." },
                 "runs": { "type": "integer", "minimum": 1, "default": 2, "description": "Runs per scene for hash comparison." }
+            }), &[])
+        }),
+        json!({
+            "name": "search_fabrics",
+            "description": "Search the built-in fabric preset library (20 presets) by name, category, description, tag, or identifier. Returns matching presets with solver parameters and material preview values.",
+            "inputSchema": object_schema(json!({
+                "query": { "type": "string", "default": "", "description": "Search words; empty returns every preset." }
             }), &[])
         }),
     ]

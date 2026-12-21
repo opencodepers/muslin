@@ -13,6 +13,7 @@ use crate::avatar::{
     inflated_mannequin_custom, project_out_of_body, AvatarMeasurements, AvatarSpec, BodyPose,
     BodySize, PoseBlend,
 };
+use crate::body::{AvatarCollider, ImportedAvatar};
 use crate::error::{MuslinError, Result};
 use crate::fabric::{FabricKind, FabricParams};
 use crate::math::{Vec2, Vec3};
@@ -20,7 +21,7 @@ use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport, T
 use crate::pattern::Pattern;
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -282,6 +283,10 @@ pub struct SimConfig {
     /// than one sewing stage. `None` spreads the stages over the whole run (default).
     #[serde(default)]
     pub sewing_ramp_steps: Option<usize>,
+    /// Imported triangle-mesh avatar (OBJ or glTF/GLB). When set, cloth collides with this body
+    /// instead of the parametric mannequin, and an animation clip is played over the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported_avatar: Option<ImportedAvatar>,
 }
 
 fn default_thickness() -> f64 {
@@ -327,6 +332,7 @@ impl Default for SimConfig {
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
             sewing_ramp_steps: None,
+            imported_avatar: None,
         }
     }
 }
@@ -489,6 +495,9 @@ impl SimConfig {
         if let Some(measurements) = &self.avatar_measurements {
             measurements.validate()?;
         }
+        if let Some(avatar) = &self.imported_avatar {
+            avatar.validate()?;
+        }
         if let Some(blend) = &self.pose_blend {
             blend.validate()?;
         }
@@ -622,6 +631,10 @@ pub struct SimulationFrame {
     pub simulated_time_s: f64,
     /// Particle positions in metres.
     pub positions_m: Vec<Vec3>,
+    /// Imported avatar vertex positions at this frame, in metres. Present only when the
+    /// simulation used an imported avatar and frame capture was enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body_positions_m: Option<Vec<Vec3>>,
 }
 
 /// One seam line's particle chain stored for 3D inspection overlays.
@@ -703,6 +716,10 @@ pub struct SimulationResult {
     /// Resolved tacks for 3D tack overlays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tacks: Vec<ResultTack>,
+    /// Imported avatar mesh at the final pose. Present only when the run used an imported
+    /// avatar. Frame captures store per-frame body vertex positions in `frames`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar_mesh: Option<ImportedAvatar>,
 }
 
 impl SimulationResult {
@@ -820,11 +837,26 @@ impl SimulationResult {
                 ));
             }
         }
+        if let Some(avatar) = &self.avatar_mesh {
+            avatar.validate()?;
+        }
         for frame in &self.frames {
             if frame.positions_m.len() != vertex_count {
                 return Err(MuslinError::Simulation(
                     "result frame position count does not match positions_m".to_owned(),
                 ));
+            }
+            if let Some(body) = &frame.body_positions_m {
+                let expected = self
+                    .avatar_mesh
+                    .as_ref()
+                    .map(|avatar| avatar.vertices_m.len())
+                    .unwrap_or(body.len());
+                if body.len() != expected || body.iter().any(|p| !p.is_finite()) {
+                    return Err(MuslinError::Simulation(
+                        "result frame body positions do not match the avatar mesh".to_owned(),
+                    ));
+                }
             }
             if frame.positions_m.iter().any(|p| !p.is_finite())
                 || !frame.simulated_time_s.is_finite()
@@ -911,6 +943,7 @@ fn emit_frame(
     step: usize,
     dt_s: f64,
     positions: &[Vec3],
+    body_positions: Option<&[Vec3]>,
 ) {
     if frame_stride == 0 {
         return;
@@ -919,6 +952,7 @@ fn emit_frame(
         step,
         simulated_time_s: dt_s * step as f64,
         positions_m: positions.to_vec(),
+        body_positions_m: body_positions.map(<[Vec3]>::to_vec),
     };
     captured.push(frame.clone());
     on_frame(&frame);
@@ -985,12 +1019,19 @@ where
         .copied()
         .min()
         .unwrap_or(0);
-    let mut positions = if config.avatar {
+    let avatar_mode = config.avatar || config.imported_avatar.is_some();
+    let mut positions = if avatar_mode {
         avatar_wrap_positions(topology, config, layer_spacing, min_layer)?
     } else {
         flat_positions(topology, start_height, layer_spacing, min_layer)
     };
     let initial_mean_y = positions.iter().map(|p| p.y).sum::<f64>() / n as f64;
+    let initial_body = if let Some(imported) = &config.imported_avatar {
+        Some(imported.posed_vertices_at(0.0)?)
+    } else {
+        None
+    };
+    let mut body_positions = initial_body.clone();
     let mut captured_frames = Vec::new();
     emit_frame(
         &mut on_frame,
@@ -999,6 +1040,7 @@ where
         0,
         config.dt_s,
         &positions,
+        body_positions.as_deref(),
     );
 
     let is_pinned = {
@@ -1040,6 +1082,7 @@ where
     let mut bend_particle = vec![config.bend_stiffness; n];
     let mut friction_particle = vec![config.friction; n];
     let mut drag_particle = vec![config.drag_per_s; n];
+    let mut thickness_particle = vec![config.thickness_mm; n];
     let default_params = FabricParams {
         density_g_m2: config.areal_density_g_m2,
         thickness_mm: config.thickness_mm,
@@ -1076,6 +1119,7 @@ where
             bend_particle[i] = params.bend_stiffness;
             friction_particle[i] = params.friction;
             drag_particle[i] = params.drag_per_s;
+            thickness_particle[i] = params.thickness_mm;
         }
     }
     let mut inv_mass: Vec<f64> = (0..n)
@@ -1159,7 +1203,7 @@ where
     let mut previous = positions.clone();
     let mut velocities = vec![Vec3::zero(); n];
     let mut body_contact = vec![false; n];
-    let body = if config.avatar {
+    let body = if config.avatar && config.imported_avatar.is_none() {
         // Keep the cloth mesh a few millimetres above the visible mannequin so triangle chords
         // do not cut into curved body parts.
         inflated_mannequin_custom(
@@ -1172,6 +1216,13 @@ where
     } else {
         Vec::new()
     };
+    let mut avatar_collider: Option<AvatarCollider> = match &config.imported_avatar {
+        Some(imported) => {
+            Some(imported.collider_at(body_positions.as_deref().unwrap_or(&imported.vertices_m))?)
+        }
+        None => None,
+    };
+    let mut self_scratch = SelfCollisionScratch::default();
     let mut stretch_lambda = vec![0.0; stretch.len()];
     let mut shear_lambda = vec![0.0; shear.len()];
     let mut bend_lambda = vec![0.0; bend.len()];
@@ -1196,7 +1247,7 @@ where
             list.dedup();
         }
     }
-    let mut constrained_pairs: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut constrained_pairs: PairSet = PairSet::default();
     for [a, b] in &topology.stitch_pairs {
         let pair = if a < b { (*a, *b) } else { (*b, *a) };
         constrained_pairs.insert(pair);
@@ -1230,7 +1281,7 @@ where
     }
     // Pieces joined by a sewing relation are excluded from self-collision with each other:
     // they are meant to meet at seams, and the stitch projection owns their relative position.
-    let mut joined_pieces: BTreeSet<(usize, usize)> = BTreeSet::new();
+    let mut joined_pieces: PairSet = PairSet::default();
     for report in &topology.sewing_reports {
         if let (Some(a), Some(b)) = (
             topology
@@ -1250,6 +1301,16 @@ where
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
 
     for step in 1..=config.steps {
+        if let Some(imported) = &config.imported_avatar {
+            if imported.is_animated() {
+                let step_time = (step as f64 - 1.0) * config.dt_s;
+                body_positions = Some(imported.posed_vertices_at(step_time)?);
+                avatar_collider = Some(
+                    imported
+                        .collider_at(body_positions.as_deref().unwrap_or(&imported.vertices_m))?,
+                );
+            }
+        }
         let active_sewing_stage = active_sewing_stage(step);
         for i in 0..n {
             let release = pin_release_at[i];
@@ -1289,7 +1350,7 @@ where
             let wind_speed = config.wind_speed_m_s + gust;
             let wind_velocity = wind_direction * wind_speed;
             let normals = if pressure_active {
-                vertex_normals(topology, &positions, config.avatar)
+                vertex_normals(topology, &positions, avatar_mode)
             } else {
                 Vec::new()
             };
@@ -1460,12 +1521,13 @@ where
                 }
                 project_tacks(&mut positions, &inv_mass, &active_tacks);
                 clamp_ground(&mut positions, config.ground_y_m);
-                if config.avatar {
-                    for i in 0..n {
-                        if project_out_of_body(&body, &mut positions[i]) {
-                            body_contact[i] = true;
-                        }
-                    }
+                if avatar_mode {
+                    collide_body(
+                        &body,
+                        avatar_collider.as_ref(),
+                        &mut positions,
+                        &mut body_contact,
+                    );
                     clamp_ground(&mut positions, config.ground_y_m);
                 }
             }
@@ -1480,18 +1542,20 @@ where
                     &constrained_pairs,
                     &joined_pieces,
                     &topology.layer_of_particle,
+                    &thickness_particle,
                     config.self_collision_margin_mm / 1000.0,
-                    config.thickness_mm / 1000.0,
                     config.layer_gap_mm / 1000.0,
                     &mut self_contacts,
+                    &mut self_scratch,
                 );
                 clamp_ground(&mut positions, config.ground_y_m);
-                if config.avatar {
-                    for i in 0..n {
-                        if project_out_of_body(&body, &mut positions[i]) {
-                            body_contact[i] = true;
-                        }
-                    }
+                if avatar_mode {
+                    collide_body(
+                        &body,
+                        avatar_collider.as_ref(),
+                        &mut positions,
+                        &mut body_contact,
+                    );
                     clamp_ground(&mut positions, config.ground_y_m);
                 }
             }
@@ -1540,6 +1604,15 @@ where
             }
         }
         if frame_stride > 0 && (step % frame_stride == 0 || step == config.steps) {
+            let frame_body = if let Some(imported) = &config.imported_avatar {
+                if imported.is_animated() {
+                    Some(imported.posed_vertices_at(config.dt_s * step as f64)?)
+                } else {
+                    body_positions.clone()
+                }
+            } else {
+                None
+            };
             emit_frame(
                 &mut on_frame,
                 &mut captured_frames,
@@ -1547,6 +1620,7 @@ where
                 step,
                 config.dt_s,
                 &positions,
+                frame_body.as_deref(),
             );
         }
     }
@@ -1623,6 +1697,13 @@ where
         seam_lines,
         pinned_particles: topology.pinned_particles.clone(),
         tacks,
+        avatar_mesh: config.imported_avatar.as_ref().map(|imported| {
+            if imported.is_animated() {
+                imported.posed_at(config.dt_s * config.steps as f64)
+            } else {
+                imported.clone()
+            }
+        }),
     };
     result.validate()?;
     Ok((result, positions))
@@ -1743,6 +1824,27 @@ fn closest_point_on_segment(point: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     a + ab * t
 }
 
+fn collide_body(
+    body: &[crate::avatar::BodyPrimitive],
+    collider: Option<&AvatarCollider>,
+    positions: &mut [Vec3],
+    body_contact: &mut [bool],
+) {
+    if let Some(collider) = collider {
+        for (i, position) in positions.iter_mut().enumerate() {
+            if collider.project_out(position, 0.005) {
+                body_contact[i] = true;
+            }
+        }
+    } else {
+        for (i, position) in positions.iter_mut().enumerate() {
+            if project_out_of_body(body, position) {
+                body_contact[i] = true;
+            }
+        }
+    }
+}
+
 /// A small deterministic hasher for integer grid keys (FNV-1a).
 #[derive(Default)]
 struct GridHasher(u64);
@@ -1764,16 +1866,12 @@ impl std::hash::Hasher for GridHasher {
     }
 }
 type GridMap<V> = HashMap<(i32, i32, i32), V, std::hash::BuildHasherDefault<GridHasher>>;
+type PairSet = std::collections::HashSet<(usize, usize), std::hash::BuildHasherDefault<GridHasher>>;
 
-fn grid_cell(p: Vec3, cell_size: f64) -> (i32, i32, i32) {
-    // Clamp to a wide finite range so extreme coordinates cannot overflow neighbour lookups.
-    let cell = |v: f64| -> i32 {
-        if !v.is_finite() {
-            return 0;
-        }
-        (v / cell_size).floor().clamp(-1_000_000.0, 1_000_000.0) as i32
-    };
-    (cell(p.x), cell(p.y), cell(p.z))
+#[derive(Default)]
+struct SelfCollisionScratch {
+    grid: GridMap<Vec<u32>>,
+    cells: Vec<(i32, i32, i32)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1782,13 +1880,14 @@ fn project_self_collision(
     inv_mass: &[f64],
     topology: &ClothTopology,
     neighbours: &[Vec<usize>],
-    constrained_pairs: &BTreeSet<(usize, usize)>,
-    joined_pieces: &BTreeSet<(usize, usize)>,
+    constrained_pairs: &PairSet,
+    joined_pieces: &PairSet,
     layers: &[i32],
+    thickness_particle: &[f64],
     margin_m: f64,
-    thickness_m: f64,
     layer_gap_m: f64,
     contacts: &mut Vec<(usize, usize, Vec3)>,
+    scratch: &mut SelfCollisionScratch,
 ) {
     let n = positions.len();
     if n < 2 {
@@ -1798,24 +1897,39 @@ fn project_self_collision(
         .iter()
         .fold((i32::MAX, i32::MIN), |(lo, hi), &l| (lo.min(l), hi.max(l)));
     let max_diff = ((max_layer - min_layer) as f64).min(8.0);
-    let mut cell_size = margin_m + thickness_m + layer_gap_m * max_diff;
+    let max_thickness = thickness_particle.iter().copied().fold(0.0_f64, f64::max) / 1000.0;
+    let mut cell_size = margin_m + max_thickness + layer_gap_m * max_diff;
     if cell_size <= 1e-9 {
         cell_size = 1e-3;
     }
-    let mut grid: GridMap<Vec<u32>> = GridMap::default();
-    for (index, position) in positions.iter().enumerate() {
-        grid.entry(grid_cell(*position, cell_size))
-            .or_default()
-            .push(index as u32);
+    let clamp_cell = |v: f64| -> i32 {
+        if !v.is_finite() {
+            return 0;
+        }
+        (v / cell_size).floor().clamp(-1_000_000.0, 1_000_000.0) as i32
+    };
+    scratch.cells.clear();
+    scratch.cells.reserve(n);
+    for position in positions.iter() {
+        scratch.cells.push((
+            clamp_cell(position.x),
+            clamp_cell(position.y),
+            clamp_cell(position.z),
+        ));
+    }
+    // Clear keys as well as buckets so cells visited earlier in the run do not accumulate.
+    scratch.grid.clear();
+    for (index, &cell) in scratch.cells.iter().enumerate() {
+        scratch.grid.entry(cell).or_default().push(index as u32);
     }
     let piece_of = &topology.piece_of_particle;
     for i in 0..n {
         let movable_i = inv_mass[i] > 0.0;
-        let (cx, cy, cz) = grid_cell(positions[i], cell_size);
+        let (cx, cy, cz) = scratch.cells[i];
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let Some(bucket) = grid.get(&(
+                    let Some(bucket) = scratch.grid.get(&(
                         cx.saturating_add(dx),
                         cy.saturating_add(dy),
                         cz.saturating_add(dz),
@@ -1833,7 +1947,17 @@ fn project_self_collision(
                         if piece_of[i] == piece_of[j] && neighbours[i].binary_search(&j).is_ok() {
                             continue;
                         }
-                        if piece_of[i] != piece_of[j] {
+                        // Cheap distance reject before any hash-set lookups. The neighbour search
+                        // covers a 3x3x3 cell block, which is wider than the largest contact
+                        // target, so most candidate pairs stop here.
+                        let delta = positions[i] - positions[j];
+                        let dist_sq = delta.length_sq();
+                        let max_target = margin_m + max_thickness + layer_gap_m * max_diff;
+                        if dist_sq >= max_target * max_target {
+                            continue;
+                        }
+                        let layer_diff = (layers[i] - layers[j]).abs().min(8);
+                        if layer_diff == 0 && piece_of[i] != piece_of[j] {
                             let (pa, pb) = if piece_of[i] < piece_of[j] {
                                 (piece_of[i], piece_of[j])
                             } else {
@@ -1847,13 +1971,14 @@ fn project_self_collision(
                         if constrained_pairs.contains(&pair) {
                             continue;
                         }
-                        let layer_diff = (layers[i] - layers[j]).abs().min(8);
-                        let target = margin_m + thickness_m + layer_gap_m * layer_diff as f64;
-                        let delta = positions[i] - positions[j];
-                        let dist = delta.length();
-                        if dist >= target {
+                        let layer_diff = layer_diff as f64;
+                        let average_thickness =
+                            0.5 * (thickness_particle[i] + thickness_particle[j]) / 1000.0;
+                        let target = margin_m + average_thickness + layer_gap_m * layer_diff;
+                        if dist_sq >= target * target {
                             continue;
                         }
+                        let dist = dist_sq.sqrt();
                         let direction = if dist > 1e-12 {
                             delta * (1.0 / dist)
                         } else if layers[i] > layers[j] {
@@ -1864,22 +1989,15 @@ fn project_self_collision(
                             Vec3::new(0.0, 1.0, 0.0)
                         };
                         let overlap = target - dist;
-                        let (fi, fj) = if layers[i] == layers[j] {
-                            let total = inv_mass[i] + inv_mass[j];
-                            if total <= 0.0 {
-                                continue;
-                            }
-                            (inv_mass[i] / total, inv_mass[j] / total)
-                        } else if inv_mass[i] <= 0.0 {
-                            (0.0, 1.0)
-                        } else if inv_mass[j] <= 0.0 {
-                            (1.0, 0.0)
-                        } else if layers[i] > layers[j] {
-                            // The outer (higher) layer moves less so it stays on top.
-                            (0.15, 0.85)
-                        } else {
-                            (0.85, 0.15)
-                        };
+                        let total = inv_mass[i] + inv_mass[j];
+                        if total <= 0.0 {
+                            continue;
+                        }
+                        // Mass-weighted split in both directions. Keeping the split symmetric for
+                        // cross-layer contacts lets stacks of three or more layers settle without
+                        // the lower layer being pushed through the ground while the outer layer
+                        // sinks into it.
+                        let (fi, fj) = (inv_mass[i] / total, inv_mass[j] / total);
                         positions[i] += direction * (overlap * fi);
                         positions[j] -= direction * (overlap * fj);
                         contacts.push((i, j, direction));
@@ -2817,8 +2935,11 @@ mod tests {
         let ab = e - s;
         let t = ((point - s).dot(ab) / ab.length_sq().max(1e-12)).clamp(0.0, 1.0);
         let distance = point.distance(s + ab * t);
+        // Cross-layer collision keeps layers apart by the self-collision margin plus layer gap
+        // plus thickness (4 + 2 + 0.25 mm at defaults), so the tacked skirt point sits that far
+        // from the shirt target line instead of exactly on it.
         assert!(
-            distance < 0.005,
+            distance < 0.008,
             "tack point is {:.1} mm from its target line",
             distance * 1000.0
         );
@@ -3368,5 +3489,127 @@ mod tests {
         assert!(topology.tack_release_steps[1..]
             .iter()
             .all(|&step| step == usize::MAX));
+    }
+}
+
+#[cfg(test)]
+mod v14_tests {
+    use super::*;
+    use crate::body::import_avatar_obj_str;
+    use crate::templates::{create_pattern, TemplateKind};
+
+    fn box_obj(half_x: f64, half_z: f64, height: f64) -> String {
+        let mut out = String::from("o body\n");
+        let corners = [
+            (-half_x, 0.0, -half_z),
+            (half_x, 0.0, -half_z),
+            (half_x, 0.0, half_z),
+            (-half_x, 0.0, half_z),
+            (-half_x, height, -half_z),
+            (half_x, height, -half_z),
+            (half_x, height, half_z),
+            (-half_x, height, half_z),
+        ];
+        for (x, y, z) in corners {
+            out.push_str(&format!("v {x} {y} {z}\n"));
+        }
+        for face in [
+            [1, 2, 3, 4],
+            [5, 8, 7, 6],
+            [1, 5, 6, 2],
+            [2, 6, 7, 3],
+            [3, 7, 8, 4],
+            [4, 8, 5, 1],
+        ] {
+            out.push_str(&format!(
+                "f {} {} {} {}\n",
+                face[0], face[1], face[2], face[3]
+            ));
+        }
+        out
+    }
+
+    #[test]
+    fn imported_obj_avatar_collides_with_cloth() {
+        let avatar = import_avatar_obj_str(&box_obj(0.16, 0.11, 1.70), "torso-box", 1.78).unwrap();
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let config = SimConfig {
+            avatar: true,
+            imported_avatar: Some(avatar),
+            steps: 50,
+            iterations: 8,
+            spacing_mm: 45.0,
+            ..SimConfig::default()
+        };
+        let result = simulate(&pattern, &config).unwrap();
+        let avatar_mesh = result.avatar_mesh.as_ref().expect("avatar mesh stored");
+        assert!(!avatar_mesh.is_animated());
+        let collider = avatar_mesh.collider().unwrap();
+        // Cloth particles must stay outside the imported body with clearance.
+        let mut penetrating = 0;
+        for p in &result.positions_m {
+            let mut q = *p;
+            if collider.project_out(&mut q, 0.004) {
+                penetrating += 1;
+            }
+        }
+        assert_eq!(penetrating, 0, "cloth penetrated the imported avatar");
+        // The cloth is actually wrapped around the imported body, not left flat.
+        assert!(result.summary.bounds_max_m.y > 1.2);
+        assert!(result.summary.bounds_min_m.x < -0.18);
+        assert!(result.summary.bounds_max_m.x > 0.18);
+        // Frames capture the static body pose when frames are requested.
+        let framed = simulate_with_frames(&pattern, &config, 25, |_| {}).unwrap();
+        assert!(framed
+            .frames
+            .iter()
+            .all(|frame| frame.body_positions_m.as_ref().map(|b| b.len()) == Some(8)));
+    }
+
+    #[test]
+    fn stacked_layers_collide_and_keep_order() {
+        let pattern = create_pattern(TemplateKind::Stack, None);
+        assert_eq!(pattern.pieces.len(), 3);
+        let layers: Vec<i32> = pattern.pieces.iter().map(|p| p.layer).collect();
+        assert_eq!(layers, vec![0, 1, 2]);
+        let config = SimConfig {
+            steps: 90,
+            spacing_mm: 55.0,
+            iterations: 10,
+            layer_gap_mm: 2.0,
+            ..SimConfig::default()
+        };
+        let result = simulate(&pattern, &config).unwrap();
+        let without = simulate(
+            &pattern,
+            &SimConfig {
+                self_collision: false,
+                ..config
+            },
+        )
+        .unwrap();
+        let mean_y = |r: &SimulationResult, index: usize| -> f64 {
+            let piece = &r.pieces[index];
+            let range = piece.particle_range[0]..piece.particle_range[1];
+            r.positions_m[range].iter().map(|p| p.y).sum::<f64>()
+                / (piece.particle_range[1] - piece.particle_range[0]) as f64
+        };
+        let base = mean_y(&result, 0);
+        let middle = mean_y(&result, 1);
+        let top = mean_y(&result, 2);
+        assert!(
+            base < middle - 0.004,
+            "base {base} middle {middle} top {top}"
+        );
+        assert!(
+            middle < top - 0.004,
+            "base {base} middle {middle} top {top}"
+        );
+        let flat_base = mean_y(&without, 0);
+        let flat_top = mean_y(&without, 2);
+        assert!(
+            top - base > flat_top - flat_base - 0.002,
+            "layer collision did not separate the stack"
+        );
     }
 }

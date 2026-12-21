@@ -589,11 +589,14 @@ pub fn is_inside(primitive: &BodyPrimitive, point: Vec3) -> bool {
 pub fn project_out(primitive: &BodyPrimitive, point: &mut Vec3) -> bool {
     match primitive {
         BodyPrimitive::Ellipsoid { center, radii } => {
+            // Test the ellipsoid-space squared length first: outside points reject without a
+            // square root, which is the common case.
             let q = normalized_ellipsoid(*point, *center, *radii);
-            let len = q.length();
-            if len >= 1.0 {
+            let len_sq = q.length_sq();
+            if len_sq >= 1.0 {
                 return false;
             }
+            let len = len_sq.sqrt();
             // Push radially outward in ellipsoid space, then scale back. This is an
             // approximation of the closest surface point, fast and stable for collision.
             let dir = if len > 1e-9 {
@@ -612,10 +615,11 @@ pub fn project_out(primitive: &BodyPrimitive, point: &mut Vec3) -> bool {
         BodyPrimitive::Capsule { a, b, radius } => {
             let closest = closest_point_on_segment(*point, *a, *b);
             let delta = *point - closest;
-            let dist = delta.length();
-            if dist >= *radius {
+            let dist_sq = delta.length_sq();
+            if dist_sq >= *radius * *radius {
                 return false;
             }
+            let dist = dist_sq.sqrt();
             let dir = if dist > 1e-9 {
                 delta * (1.0 / dist)
             } else {

@@ -645,3 +645,13 @@ status
 - `Ground contact` counts particles within 0.1 mm of the ground plane.
 - `Physics: fabric ...` reports the active preset, self-collision toggle, body size and pose, wind speed, and pressure.
 - The solver is PBD, not a validated fabric engineering model. Treat the output as a deterministic geometric drape, not certified cloth physics.
+
+## v1.4.0 commands and options
+
+- `muslin fabric list [--search QUERY] [--json]` lists the built-in 20-preset fabric library, optionally filtered by a search query (name, category, tags, description, aliases).
+- `muslin fabric show NAME [--json]` prints one preset's parameters, colour, description, and tags.
+- `muslin simulate ... --avatar-obj FILE` or `--avatar-gltf FILE` imports an OBJ, glTF, or GLB avatar instead of the mannequin; `--avatar-animation CLIP` selects a glTF/GLB animation clip to play during the simulation. Imported triangles must be outward-wound.
+- `muslin new OUT --template stack` creates the three-layer stack template (base, middle, top on layers 0, 1, 2).
+- Batch options: `avatar_obj`, `avatar_gltf`, `avatar_animation`; template `stack`.
+- `simulate` and batch accept the 12 new fabric preset names.
+- `muslin-editor` headless: `--avatar-file FILE`, `--avatar-animation CLIP`, `--hide-avatar`; demos `--ui-demo fabric-library`, `avatar-import`, `layers`.

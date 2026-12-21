@@ -226,3 +226,23 @@ Start the server over stdio (do not expect a banner on stdout):
 
 Point an MCP client at the absolute path of the binary and pass `["mcp", "--load", "<pattern>"]`.
 See [docs/MCP.md](../docs/MCP.md) for the tool reference and a full client config.
+
+## v1.4.0 avatar examples and fabric library
+
+| File | Purpose |
+| --- | --- |
+| `avatar-body.obj` | Outward-wound OBJ body used for `--avatar-obj`, MCP `avatar_obj`, and tests. |
+| `avatar-static.gltf` | Static glTF body with an embedded data-URI buffer for `--avatar-gltf`. |
+| `avatar-rigged.glb` | Rigged and animated GLB body with a 2 s `sway` clip for `--avatar-animation` and timeline drape. |
+
+```sh
+./target/release/muslin new /tmp/stack.muslin --template stack --force
+./target/release/muslin fabric list --search wool
+./target/release/muslin fabric show velvet --json
+./target/release/muslin simulate examples/tshirt.muslin --avatar-obj examples/avatar-body.obj \
+  --steps 40 --spacing 45 --save-result examples/out/avatar-obj.json
+./target/release/muslin simulate examples/tshirt.muslin --avatar-gltf examples/avatar-rigged.glb \
+  --avatar-animation sway --steps 40 --spacing 45 --save-result examples/out/animated.json
+```
+
+Imported avatar triangles must have outward winding (normals point out). Multi-layer collision uses piece `layer` numbers; the `stack` template keeps matched footprints for reliable particle collision.

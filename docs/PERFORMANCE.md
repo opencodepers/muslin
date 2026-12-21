@@ -2,6 +2,52 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v1.4.0 measurements (2026-12-21)
+
+### Machine and build
+
+- **Date:** 2026-12-21
+- **Machine:** Freebuff cloud VM, host `bmbp3lu6s4`
+- **CPU (as exposed):** 2 vCPUs on an Intel Xeon E-2386G CPU
+- **RAM:** 3.8 GiB total
+- **Toolchain:** rustc 1.100.1 (20ddd0171 2026-11-25)
+- **Build:** release profile (`cargo build --release --locked -p muslin-cli -p muslin-app`)
+- **Graphics adapter:** llvmpipe (LLVM 17.0.6, 256 bits) (Vulkan, Cpu) via Mesa lavapipe; no hardware GPU is exposed.
+
+New in v1.4.0: solver self-collision reuses scratch buffers (`SelfCollisionScratch`), `PairSet` uses an FNV `GridHasher`, contacts reject on squared distance and on the max-target bound before hash lookups, and ellipsoid/capsule collider rejection skips `sqrt`. The baseline binary was built from the same v1.4.0 tree with the old collision hot path (`/tmp/muslin-before`); both ran the same workloads and options.
+
+### Workloads and commands
+
+```sh
+# Workloads: /tmp/v14/tshirt.muslin (T-shirt template) and /tmp/v14/layered.muslin (layered outfit).
+# 5 runs per binary; wall and CPU time with /usr/bin/time; medians reported.
+./target/release/muslin simulate /tmp/v14/tshirt.muslin --avatar --steps 60 --spacing 25 \
+  --substeps 1 --iterations 8 --save-result /tmp/v14/out.json
+./target/release/muslin simulate /tmp/v14/layered.muslin --avatar --steps 40 --spacing 35 \
+  --save-result /tmp/v14/out.json
+./target/release/muslin simulate /tmp/v14/tshirt.muslin --steps 120 --spacing 25 \
+  --save-result /tmp/v14/out.json
+./target/release/muslin simulate /tmp/v14/layered.muslin --avatar --steps 60 --spacing 25 \
+  --save-result /tmp/v14/out.json
+```
+
+### Results (median of 5 runs, release profile, host `bmbp3lu6s4`)
+
+| Workload | Before wall / CPU | After wall / CPU | Speedup (wall) |
+| --- | ---: | ---: | ---: |
+| T-shirt on avatar, 60 steps, spacing 25, substeps 1, iterations 8 | 125.3 ms / 125.1 ms | 116.9 ms / 116.8 ms | 1.07x |
+| Layered outfit on avatar, 40 steps, spacing 35 | 98.2 ms / 98.0 ms | 88.4 ms / 88.2 ms | 1.11x |
+| Flat T-shirt, 120 steps, spacing 25 | 135.2 ms / 135.0 ms | 129.2 ms / 129.0 ms | 1.05x |
+| Layered outfit on avatar, 60 steps, spacing 25 | 276.3 ms / 276.1 ms | 245.8 ms / 245.6 ms | 1.12x |
+
+A bucket-reuse variant of the grid clear was measured and reverted because it was much slower than `scratch.grid.clear()`. These numbers are local timings on the named machine, not a cross-machine benchmark; a different CPU or build will differ.
+
+### What this does not measure
+
+- Memory use, peak allocation, startup time, or GPU rendering.
+- Other CPUs, operating systems, Rust versions, or debug builds.
+- Larger patterns, finer spacing, or collision-heavy scenes beyond the four workloads above.
+
 ## v1.3.0 measurements (2026-12-21)
 
 ### Machine and build

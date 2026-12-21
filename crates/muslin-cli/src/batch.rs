@@ -405,6 +405,9 @@ impl BatchState {
                 "bend_stiffness",
                 "drop_height",
                 "avatar",
+                "avatar_obj",
+                "avatar_gltf",
+                "avatar_animation",
                 "fabric",
                 "thickness",
                 "shear_stiffness",
@@ -474,6 +477,20 @@ impl BatchState {
         }
         if let Some(value) = options.get("avatar") {
             config.avatar = parse_bool("avatar", value)?;
+        }
+        if let Some(value) = options
+            .get("avatar_obj")
+            .or_else(|| options.get("avatar_gltf"))
+        {
+            let path = std::path::Path::new(value);
+            let avatar = muslin_core::load_avatar_file_with_clip(
+                path,
+                1.78,
+                options.get("avatar_animation").map(String::as_str),
+            )
+            .map_err(|err| anyhow!("loading avatar {}: {err}", path.display()))?;
+            config.imported_avatar = Some(avatar);
+            config.avatar = true;
         }
         if let Some(value) = options.get("fabric") {
             config.apply_fabric(

@@ -434,6 +434,18 @@ fn default_colour(fabric: FabricKind) -> &'static str {
         FabricKind::Leather => "black",
         FabricKind::Organza => "ivory",
         FabricKind::Neoprene => "black",
+        FabricKind::Linen => "natural",
+        FabricKind::Chiffon => "ivory",
+        FabricKind::Satin => "champagne",
+        FabricKind::Crepe => "charcoal",
+        FabricKind::Flannel => "red",
+        FabricKind::Corduroy => "brown",
+        FabricKind::Canvas => "khaki",
+        FabricKind::Tweed => "oatmeal",
+        FabricKind::Velvet => "plum",
+        FabricKind::Nylon => "black",
+        FabricKind::Fleece => "heather grey",
+        FabricKind::Tulle => "ivory",
     }
 }
 
@@ -1039,38 +1051,48 @@ pub fn parse_prompt(prompt: &str) -> Result<(GarmentSpec, DesignUnderstanding)> 
     // Fabric.
     let fabric_from_prompt = if has_any(&text, &["denim", "jean", "jeans", "chambray"]) {
         Some(FabricKind::Denim)
-    } else if has_any(&text, &["silk", "satin", "chiffon", "crepe", "sateen"]) {
+    } else if has_any(&text, &["chiffon"]) {
+        Some(FabricKind::Chiffon)
+    } else if has_any(&text, &["satin"]) {
+        Some(FabricKind::Satin)
+    } else if has_any(&text, &["crepe", "crêpe"]) {
+        Some(FabricKind::Crepe)
+    } else if has_any(&text, &["velvet"]) {
+        Some(FabricKind::Velvet)
+    } else if has_any(&text, &["corduroy"]) {
+        Some(FabricKind::Corduroy)
+    } else if has_any(&text, &["canvas"]) {
+        Some(FabricKind::Canvas)
+    } else if has_any(&text, &["nylon"]) {
+        Some(FabricKind::Nylon)
+    } else if has_any(&text, &["tulle"]) {
+        Some(FabricKind::Tulle)
+    } else if has_any(&text, &["fleece"]) {
+        Some(FabricKind::Fleece)
+    } else if has_any(&text, &["linen", "flax"]) {
+        Some(FabricKind::Linen)
+    } else if has_any(&text, &["tweed"]) {
+        Some(FabricKind::Tweed)
+    } else if has_any(&text, &["flannel"]) {
+        Some(FabricKind::Flannel)
+    } else if has_any(&text, &["silk", "sateen"]) {
         Some(FabricKind::Silk)
     } else if has_any(
         &text,
-        &[
-            "knit",
-            "jersey",
-            "jersey knit",
-            "knit jersey",
-            "fleece",
-            "ribbed",
-        ],
+        &["knit", "jersey", "jersey knit", "knit jersey", "ribbed"],
     ) {
         Some(FabricKind::KnitJersey)
-    } else if has_any(&text, &["wool", "tweed", "flannel", "cashmere", "felt"]) {
+    } else if has_any(&text, &["wool", "cashmere", "felt"]) {
         Some(FabricKind::Wool)
     } else if has_any(&text, &["leather", "suede", "faux leather"]) {
         Some(FabricKind::Leather)
-    } else if has_any(&text, &["organza", "tulle", "voile"]) {
+    } else if has_any(&text, &["organza", "voile"]) {
         Some(FabricKind::Organza)
     } else if has_any(&text, &["neoprene", "scuba"]) {
         Some(FabricKind::Neoprene)
     } else if has_any(
         &text,
-        &[
-            "cotton",
-            "poplin",
-            "cotton poplin",
-            "broadcloth",
-            "oxford",
-            "linen",
-        ],
+        &["cotton", "poplin", "cotton poplin", "broadcloth", "oxford"],
     ) {
         Some(FabricKind::CottonPoplin)
     } else {
