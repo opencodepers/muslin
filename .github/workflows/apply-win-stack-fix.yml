@@ -1,0 +1,64 @@
+name: apply-win-stack-fix
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Patch CLI main thread stack and remove diagnostics
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('crates/muslin-cli/src/main.rs')
+          s = p.read_text()
+          old = '''fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(1)
+        }
+    }
+}'''
+          new = '''fn main() -> ExitCode {
+    // The clap command tree is large enough to overflow the default main-thread
+    // stack in debug builds on Windows, so run the CLI on a thread with an
+    // explicit stack that is comfortable on every platform.
+    let result = match std::thread::Builder::new()
+        .name("muslin-main".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run)
+    {
+        Ok(handle) => match handle.join() {
+            Ok(result) => result,
+            Err(_) => {
+                eprintln!("error: muslin main thread panicked");
+                return ExitCode::from(1);
+            }
+        },
+        Err(err) => Err(anyhow::anyhow!("failed to start muslin main thread: {err}")),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::from(1)
+        }
+    }
+}'''
+          assert old in s, 'main function not found'
+          p.write_text(s.replace(old, new, 1))
+          PY
+          git rm -f .github/workflows/debug-win.yml .github/workflows/apply-win-stack-fix.yml
+          git add crates/muslin-cli/src/main.rs
+          git -c user.name=cudic -c user.email=opencodepers@proton.me commit -m "fix(cli): run main on a 16 MB stack thread"
+          git push origin HEAD:main
