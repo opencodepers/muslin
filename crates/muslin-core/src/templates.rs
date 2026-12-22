@@ -170,6 +170,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 tacks: Vec::new(),
                 pleats: Vec::new(),
                 trims: Vec::new(),
+                buttonholes: Vec::new(),
             }
         }
         TemplateKind::Panel => {
@@ -191,6 +192,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 tacks: Vec::new(),
                 pleats: Vec::new(),
                 trims: Vec::new(),
+                buttonholes: Vec::new(),
             }
         }
         TemplateKind::Tshirt => tshirt_pattern(name),
@@ -219,12 +221,13 @@ fn stack_pattern(name: Option<&str>) -> Pattern {
         tacks: Vec::new(),
         pleats: Vec::new(),
         trims: Vec::new(),
+        buttonholes: Vec::new(),
     }
 }
 
 fn ensemble_pattern(name: Option<&str>) -> Pattern {
     use crate::blocks::{block_measurements, block_pieces, translate_piece, BlockKind, BlockSize};
-    use crate::pattern::{PleatKind, Trim, TrimAttachment, TrimKind};
+    use crate::pattern::{Buttonhole, PleatKind, Trim, TrimAttachment, TrimKind};
     let size = BlockSize::M;
     let measurements = block_measurements(size);
     let bodice_w = measurements.chest_cm * 10.0 / 2.0 + 40.0;
@@ -272,6 +275,14 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
     let mut skirt_back = skirt_pieces.remove(0);
     translate_piece(&mut skirt_front, -skirt_bottom, skirt_y);
     translate_piece(&mut skirt_back, -skirt_bottom, skirt_y);
+    let mut sleeve = block_pieces(BlockKind::Sleeve, size)
+        .into_iter()
+        .next()
+        .expect("sleeve block");
+    sleeve.id = "sleeve".to_owned();
+    sleeve.name = "Shirt sleeve".to_owned();
+    sleeve.layer = 1;
+    translate_piece(&mut sleeve, 650.0, 140.0);
 
     let mut pleats = Vec::new();
     for (side, piece, centre) in [
@@ -350,6 +361,9 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             offset_mm: 0.0,
             start_mm: 0.0,
             material: crate::fabric::FabricKind::Denim,
+            buttonhole: None,
+            fastened: true,
+            open_fraction: 0.0,
         },
         Trim {
             id: "front-buttons".to_owned(),
@@ -364,6 +378,9 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             offset_mm: 0.0,
             start_mm: 0.0,
             material: crate::fabric::FabricKind::Leather,
+            buttonhole: Some("placket-hole-1".to_owned()),
+            fastened: true,
+            open_fraction: 0.0,
         },
         Trim {
             id: "neck-piping".to_owned(),
@@ -378,6 +395,9 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             offset_mm: 0.0,
             start_mm: 0.0,
             material: crate::fabric::FabricKind::Silk,
+            buttonhole: None,
+            fastened: true,
+            open_fraction: 0.0,
         },
     ];
 
@@ -409,17 +429,35 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
         },
     ];
 
-    Pattern {
+    let mut buttonholes = Vec::new();
+    for index in 0..5 {
+        let y = 55.0 + index as f64 * 75.0;
+        buttonholes.push(Buttonhole {
+            id: format!("placket-hole-{}", index + 1),
+            name: format!("Placket buttonhole {}", index + 1),
+            piece: "shirt_front".to_owned(),
+            at: Vec2::new(centre_x + 55.0, y),
+            angle_deg: 0.0,
+            length_mm: 22.0,
+        });
+    }
+    // Spread the shirt sleeve block, sew its cap into the shirt armhole, and close its
+    // underarm seam. The three new relations stay editable like any other sewing relation.
+    let mut pattern = Pattern {
         schema_version: SCHEMA_VERSION,
         name: name.unwrap_or("Shirt and pleated skirt").to_owned(),
         units: UNITS_MM.to_owned(),
-        pieces: vec![shirt_front, shirt_back, skirt_front, skirt_back],
+        pieces: vec![shirt_front, shirt_back, skirt_front, skirt_back, sleeve],
         sewing,
         pins: Vec::new(),
         tacks,
         pleats,
         trims,
-    }
+        buttonholes,
+    };
+    crate::blocks::sew_block(&mut pattern, "sleeve", Some("shirt"))
+        .expect("ensemble sleeve sews into the shirt armholes");
+    pattern
 }
 
 fn path_segment(id: &str, geometry: SegmentGeometry) -> PathSegment {
@@ -753,6 +791,7 @@ fn tshirt_pattern(name: Option<&str>) -> Pattern {
         tacks: Vec::new(),
         pleats: Vec::new(),
         trims: Vec::new(),
+        buttonholes: Vec::new(),
     }
 }
 
@@ -959,6 +998,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
         tacks,
         pleats,
         trims: Vec::new(),
+        buttonholes: Vec::new(),
     }
 }
 

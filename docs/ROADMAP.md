@@ -228,19 +228,33 @@ Closed the two largest "Beyond 60%" rows end to end: trims and hardware, and gar
 
 Decisions D-81 to D-85 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.5.0.md](releases/v1.5.0.md).
 
+
+## v1.6.0 - Trim simulation, sewn blocks, rigging export, benchmark harness, and UI polish (shipped 2026-12-22)
+
+Closed the next four open rows end to end: trim physics and closures, blocks that sew at seams, rigging/animation export, and the benchmark harness with memory.
+
+- [x] Trim physics and closures: button/zipper colliders push non-owning cloth particles; buttonholes on pieces and button fastening (projected particle, excluded from self-collision); opening zipper changes station rest lengths and garment shape; visible in viewport, renders, exports and result JSON; CLI and MCP commands for every closure edit.
+- [x] Blocks that sew: `sew_block`/`unsew_block` connect block seams (ensemble sleeve into armhole with three relations), keep darts and seams editable; CLI `sew-block`/`unsew-block` and MCP `sew_block`/`unsew_block`; editor Sew/Unsew block.
+- [x] Rigging and animation export: 13-joint generated humanoid skeleton, skin weights, solver-baked walk and turn clips; glTF/GLB `JOINTS_0`, `WEIGHTS_0`, skin, inverse bind matrices, `cloth_baked`/`walk`/`turn` animations; Khronos validator 0 errors, 0 warnings.
+- [x] Benchmark harness with memory: `muslin bench` runs four fixed scenes, writes JSON and Markdown with wall, CPU, peak RSS, VM name, CPU count and CPU model; measured table in `docs/PERFORMANCE.md` and `docs/benchmarks/v1.6.0.json`.
+- [x] Full-quality UI: Primer tokens light/dark, Octicon SVGs only, Trim and Blocks controls fit at 1600 x 900 with no new panel below the fold; pointer-event UI checks exercised Unfasten, zipper slider drag, and Sew block in headless egui (no X server available for a physical mouse).
+- [x] Tests, fmt, clippy `-D warnings`, full workspace suite, docs and version 1.6.0, tag `v1.6.0`, GitHub Release with all nine assets verified.
+
+Decisions D-86 to D-91 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.6.0.md](releases/v1.6.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count. Offsets and curved internal shapes remain open.
 - [x] Trim, buttons, zippers, piping, and hardware: v1.5.0 ships 3D buttons (disc, shank, thread), zippers (tape, teeth, slider), and rounded piping attached to seams or internal lines, following the cloth, in UI/CLI/MCP/exports.
-- [ ] Rigging, animation caching, and garment animation export.
+- [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator).
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [ ] Industry interchange and pipeline integrations.
 - [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`); further optimisation remains open.
 
 ## Cross-cutting work
 
-- [ ] Benchmark harness for repeatable solver and mesher measurements with machine metadata.
-- [ ] Memory-use measurements alongside timing measurements.
+- [x] Benchmark harness for repeatable solver and mesher measurements with machine metadata: v1.6.0 `muslin bench` with fixed scenes, JSON/Markdown output, hostname, CPU count/model, and determinism hashes.
+- [x] Memory-use measurements alongside timing measurements: v1.6.0 reports peak RSS (`/proc/self/status` VmHWM) next to wall and CPU time.
 - [ ] Signed/notarised macOS builds and installer polish for Linux/Windows.
 - [x] Keep CI, release archives, docs, MCP schemas, and examples in sync with every release.
 - [x] Keep MCP/CLI tool descriptions, schemas, and docs generated from or checked against the code.

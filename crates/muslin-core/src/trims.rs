@@ -6,7 +6,7 @@
 
 use crate::error::{MuslinError, Result};
 use crate::math::{Vec2, Vec3};
-use crate::pattern::{PatternPiece, Trim, TrimAttachment, TrimKind};
+use crate::pattern::{Buttonhole, PatternPiece, Trim, TrimAttachment, TrimKind};
 use serde::{Deserialize, Serialize};
 
 /// One trim vertex in pattern space: 2D position and height above the cloth in millimetres.
@@ -18,6 +18,30 @@ pub struct TrimVertex {
     pub height_mm: f64,
 }
 
+/// Shape used to collide cloth against a trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrimColliderKind {
+    /// A sphere (button disc and shank).
+    Sphere,
+    /// A capsule along a line segment (zipper tape and teeth).
+    Capsule,
+}
+
+/// One collision volume of a trim in pattern millimetres.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrimCollider {
+    /// Sphere or capsule.
+    pub kind: TrimColliderKind,
+    /// First endpoint in pattern space (the sphere centre for `Sphere`).
+    pub a: Vec2,
+    /// Second endpoint in pattern space (same as `a` for `Sphere`).
+    pub b: Vec2,
+    /// Height of the collider centre above the cloth, in millimetres.
+    pub height_mm: f64,
+    /// Sphere or capsule radius in millimetres.
+    pub radius_mm: f64,
+}
+
 /// Trim geometry in pattern space, ready to bind to the cloth mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrimMesh {
@@ -27,6 +51,8 @@ pub struct TrimMesh {
     pub triangles: Vec<[u32; 3]>,
     /// Triangle vertex indices drawn with the thread/accent material (zipper teeth, thread).
     pub thread_triangles: Vec<[u32; 3]>,
+    /// Collision volumes used by the solver so cloth does not pass through the trim.
+    pub colliders: Vec<TrimCollider>,
 }
 
 /// Binding of one trim vertex to a cloth triangle. The vertex follows that triangle as the
@@ -161,6 +187,7 @@ struct Builder {
     vertices: Vec<TrimVertex>,
     triangles: Vec<[u32; 3]>,
     thread_triangles: Vec<[u32; 3]>,
+    colliders: Vec<TrimCollider>,
 }
 
 impl Builder {
@@ -169,6 +196,7 @@ impl Builder {
             vertices: Vec::new(),
             triangles: Vec::new(),
             thread_triangles: Vec::new(),
+            colliders: Vec::new(),
         }
     }
 
@@ -275,6 +303,7 @@ impl Builder {
             vertices: self.vertices,
             triangles: self.triangles,
             thread_triangles: self.thread_triangles,
+            colliders: self.colliders,
         }
     }
 }
@@ -312,6 +341,13 @@ fn build_buttons(points: &[Vec2], trim: &Trim) -> TrimMesh {
         let (point, tangent) = sample_polyline(points, station);
         let normal = left_normal(tangent);
         let center = point + normal * trim.offset_mm;
+        builder.colliders.push(TrimCollider {
+            kind: TrimColliderKind::Sphere,
+            a: center,
+            b: center,
+            height_mm: base_h + thickness * 0.5,
+            radius_mm: radius,
+        });
         // Shank: a narrower post under the disc.
         builder.cylinder(center, radius * 0.38, 0.0, base_h, 10, false);
         // Button disc.
@@ -341,29 +377,48 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
     if end - start < 1.0 {
         return builder.finish();
     }
+    let open = trim.open_fraction.clamp(0.0, 1.0);
+    let closed_end = start + (end - start) * (1.0 - open);
+    let open_gap = width * 0.42 * open;
     let tape_h = 0.9;
     let sample_step = (pitch * 3.0).clamp(4.0, 25.0);
     let samples = path_stations(points, start, sample_step, true);
-    // Two tape strips either side of the teeth line.
+    // Two tape strips either side of the teeth line. The open part spreads apart so the
+    // opening is visible in the viewport and renders.
     let strips = [(-width * 0.5, -width * 0.07), (width * 0.07, width * 0.5)];
-    for (m0, m1) in strips {
+    for (side_index, (m0, m1)) in strips.into_iter().enumerate() {
         let mut previous: Option<(u32, u32)> = None;
         for &s in &samples {
             let (point, tangent) = sample_polyline(points, s);
             let normal = left_normal(tangent);
             let center = point + normal * trim.offset_mm;
-            let a = builder.vertex(center + normal * m0, tape_h);
-            let b = builder.vertex(center + normal * m1, tape_h);
+            let spread = if s > closed_end {
+                let t = ((s - closed_end) / (end - closed_end).max(1e-6)).clamp(0.0, 1.0);
+                open_gap * t
+            } else {
+                0.0
+            };
+            let direction = if side_index == 0 { -1.0 } else { 1.0 };
+            let shifted = center + normal * (spread * direction);
+            let a = builder.vertex(shifted + normal * m0, tape_h);
+            let b = builder.vertex(shifted + normal * m1, tape_h);
             if let Some((pa, pb)) = previous {
                 builder.quad(pa, a, b, pb, false);
             }
             previous = Some((a, b));
         }
     }
-    // Teeth along the centre line, alternating height so the chain reads as interlocking teeth.
+    // Teeth along the closed part, alternating height so the chain reads as interlocking teeth.
     let tooth_half_along = (pitch * 0.30).clamp(0.5, 2.2);
     let tooth_half_across = (width * 0.10).clamp(0.8, 2.5);
-    let teeth = path_stations(points, start, pitch, false);
+    let teeth = if closed_end > start + 1e-6 {
+        path_stations(points, start, pitch, false)
+            .into_iter()
+            .filter(|s| *s <= closed_end + 1e-6)
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     for (index, s) in teeth.iter().enumerate() {
         let (point, tangent) = sample_polyline(points, *s);
         let normal = left_normal(tangent);
@@ -379,8 +434,9 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
             true,
         );
     }
-    // Slider at the start of the chain, with a small pull tab.
-    let (point, tangent) = sample_polyline(points, start);
+    // Slider at the closed boundary, with a small pull tab.
+    let slider_s = if open > 0.0 { closed_end } else { start };
+    let (point, tangent) = sample_polyline(points, slider_s);
     let normal = left_normal(tangent);
     let center = point + normal * trim.offset_mm;
     let slider_half_along = (width * 0.16).clamp(2.0, 6.0);
@@ -404,6 +460,24 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
         4.4,
         true,
     );
+    // Capsule colliders along the tape, so cloth cannot pass through the zipper.
+    let collision_samples = path_stations(points, start, (width * 0.8).max(6.0), true);
+    let collision_radius = (width * 0.5).max(3.0);
+    for pair in collision_samples.windows(2) {
+        let (pa, _) = sample_polyline(points, pair[0]);
+        let (pb, _) = sample_polyline(points, pair[1]);
+        let ta = sample_polyline(points, pair[0]).1;
+        let tb = sample_polyline(points, pair[1]).1;
+        let na = left_normal(ta);
+        let nb = left_normal(tb);
+        builder.colliders.push(TrimCollider {
+            kind: TrimColliderKind::Capsule,
+            a: pa + na * trim.offset_mm,
+            b: pb + nb * trim.offset_mm,
+            height_mm: 1.8,
+            radius_mm: collision_radius,
+        });
+    }
     builder.finish()
 }
 
@@ -456,6 +530,46 @@ fn build_piping(points: &[Vec2], trim: &Trim) -> TrimMesh {
     builder.finish()
 }
 
+/// Generate the raised buttonhole frame in pattern space for one buttonhole.
+pub fn build_buttonhole_mesh(piece: &PatternPiece, hole: &Buttonhole) -> Result<TrimMesh> {
+    let _ = piece;
+    let mut builder = Builder::new();
+    let length = hole.length_mm.max(2.0);
+    let half_len = length * 0.5;
+    let thickness = (length * 0.075).clamp(0.8, 2.0);
+    let half_w = thickness * 1.6;
+    let angle = hole.angle_deg.to_radians();
+    let tangent = Vec2::new(angle.cos(), angle.sin());
+    let normal = left_normal(tangent);
+    let center = hole.at;
+    let h0 = 0.3;
+    let h1 = 1.1;
+    // Two long bars and two end bars form the stitched buttonhole outline.
+    for side in [-1.0, 1.0] {
+        builder.bar(
+            center + normal * (half_w * side),
+            tangent,
+            half_len,
+            thickness * 0.5,
+            h0,
+            h1,
+            false,
+        );
+    }
+    for side in [-1.0, 1.0] {
+        builder.bar(
+            center + tangent * (half_len * side),
+            normal,
+            half_w,
+            thickness * 0.5,
+            h0,
+            h1,
+            false,
+        );
+    }
+    Ok(builder.finish())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +592,9 @@ mod tests {
             offset_mm: 0.0,
             start_mm: 0.0,
             material: crate::fabric::FabricKind::Denim,
+            buttonhole: None,
+            fastened: true,
+            open_fraction: 0.0,
         };
         (piece, trim)
     }

@@ -691,3 +691,12 @@ status
 - `muslin new OUT --template ensemble` (alias `shirt-skirt`) creates the block shirt, pleated skirt, zipper, buttons, piping, and waist tacks.
 - Batch does not add trim or block commands; use the CLI edit commands or MCP tools for those.
 - `muslin-editor` headless demos: `--ui-demo trim` and `--ui-demo blocks` open the ensemble in the Trim or Blocks panel state.
+
+## v1.6.0 commands and options
+
+- `muslin add-buttonhole <PATTERN> --piece PIECE --x MM --y MM [--id ID] [--name NAME] [--angle DEG] [--length MM] [--output PATH]`, `list-buttonholes [--piece ID] [--json]`, `remove-buttonhole --id ID`.
+- `muslin fasten-button <PATTERN> --id TRIM [--buttonhole ID]`, `unfasten-button --id TRIM`, `set-zipper --id TRIM --open FRACTION` (0..=1).
+- `muslin sew-block <PATTERN> --piece ID [--target ID] [--json]`, `unsew-block <PATTERN> --piece ID` (sleeve maps cap/underarm seams to armholes; generic blocks pair side/shoulder seams).
+- `muslin simulate ... --rig-animation` forces frame capture and builds `SimulationResult.rig`; `export-rig <RESULT.json> --out PATH [--format json|gltf|glb]` writes rig data or an animated garment export.
+- `muslin bench [--runs N] [--json PATH] [--markdown PATH] [--json-stdout]` runs the four fixed benchmark scenes and reports wall ms, CPU ms, peak RSS MiB, host, CPU count/model, and hashes. Measured report: `docs/benchmarks/v1.6.0.json`.
+- MCP has 43 tools (eight new: `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `sew_block`, `unsew_block`); `run_simulation` accepts `rig_animation` and returns `rig`.

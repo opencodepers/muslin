@@ -486,6 +486,90 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                 }
             },
         }
+        if !trim.open_fraction.is_finite() || !(0.0..=1.0).contains(&trim.open_fraction) {
+            issues.push(ValidationIssue::new(
+                format!("trim '{}' open_fraction must be in [0, 1]", trim.id),
+                Some(&trim.piece),
+                None,
+            ));
+        }
+        if let Some(buttonhole) = &trim.buttonhole {
+            if trim.kind != crate::pattern::TrimKind::Button {
+                issues.push(ValidationIssue::new(
+                    format!(
+                        "trim '{}' has a buttonhole reference but is not a button",
+                        trim.id
+                    ),
+                    Some(&trim.piece),
+                    None,
+                ));
+            }
+            if !pattern
+                .buttonholes
+                .iter()
+                .any(|hole| hole.id == *buttonhole)
+            {
+                issues.push(ValidationIssue::new(
+                    format!(
+                        "trim '{}' references unknown buttonhole '{}'",
+                        trim.id, buttonhole
+                    ),
+                    Some(&trim.piece),
+                    None,
+                ));
+            }
+        }
+    }
+
+    let mut buttonhole_ids = BTreeSet::new();
+    for hole in &pattern.buttonholes {
+        if hole.id.trim().is_empty() {
+            issues.push(ValidationIssue::new(
+                "buttonhole id must not be empty",
+                None,
+                None,
+            ));
+        } else if !buttonhole_ids.insert(hole.id.as_str()) {
+            issues.push(ValidationIssue::new(
+                format!("duplicate buttonhole id '{}'", hole.id),
+                None,
+                None,
+            ));
+        }
+        if pattern.piece(&hole.piece).is_none() {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "buttonhole '{}' references unknown piece '{}'",
+                    hole.id, hole.piece
+                ),
+                Some(&hole.piece),
+                None,
+            ));
+        }
+        if !hole.at.is_finite() {
+            issues.push(ValidationIssue::new(
+                format!("buttonhole '{}' has a non-finite position", hole.id),
+                Some(&hole.piece),
+                None,
+            ));
+        }
+        if !hole.angle_deg.is_finite() {
+            issues.push(ValidationIssue::new(
+                format!("buttonhole '{}' angle_deg must be finite", hole.id),
+                Some(&hole.piece),
+                None,
+            ));
+        }
+        if !hole.length_mm.is_finite() || hole.length_mm < 2.0 || hole.length_mm > 100.0 {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "buttonhole '{}' length_mm must be finite and in [2, 100]",
+                    hole.id
+                ),
+                Some(&hole.piece),
+                None,
+            ));
+        }
     }
 
     issues

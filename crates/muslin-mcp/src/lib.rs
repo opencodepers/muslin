@@ -10,22 +10,23 @@ use muslin_core::export::{
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack, add_trim,
-    apply_sewing_plan, auto_fit_pattern, export_fbx_string, export_obj_document, get_block,
-    import_mesh_file, insert_block, list_blocks, mesh_document_summary, propose_sewing,
-    propose_sewing_with_tolerance, remove_internal_line, remove_piece, remove_pleat, remove_point,
-    remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece, rotate_dart, run_pipeline,
-    run_regression_dir, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release,
-    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release, set_trim, simulate,
-    simulate_with_frames, sketch_to_draft, transfer_dart, update_dart, write_fbx_with_options,
-    write_glb, write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
-    write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
-    BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource, DesignUnderstanding,
-    FabricKind, GarmentSpec, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
-    Pattern, PatternSummary, Pleat, PleatKind, PointField, PoseBlend, PressureMode, RemeshMode,
-    Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult,
-    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind,
-    UvMethod, ValidationReport, Vec2, Vec3, VERSION,
+    add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack,
+    add_trim, apply_sewing_plan, auto_fit_pattern, export_fbx_string, export_obj_document,
+    fasten_button, get_block, import_mesh_file, insert_block, list_blocks, mesh_document_summary,
+    propose_sewing, propose_sewing_with_tolerance, remove_buttonhole, remove_internal_line,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
+    rename_piece, rotate_dart, run_pipeline, run_regression_dir, set_dart_intake,
+    set_outline_point, set_piece_layer, set_pin_release, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack_release, set_trim, set_zipper_open, sew_block, simulate,
+    simulate_with_frames, sketch_to_draft, transfer_dart, unsew_block, update_dart,
+    write_fbx_with_options, write_glb, write_gltf, write_mesh_document_json, write_obj,
+    write_obj_with_options, write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements,
+    BlockKind, BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions,
+    DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
+    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind, PointField,
+    PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
+    SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
+    TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -101,6 +102,14 @@ pub const TOOL_NAMES: &[&str] = &[
     "remove_trim",
     "list_blocks",
     "insert_block",
+    "add_buttonhole",
+    "list_buttonholes",
+    "remove_buttonhole",
+    "fasten_button",
+    "unfasten_button",
+    "set_zipper",
+    "sew_block",
+    "unsew_block",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -198,7 +207,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v1.5.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
+                        "instructions": "Muslin v1.6.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
                     }),
                 ))
             }
@@ -433,6 +442,9 @@ impl McpServer {
                     offset_mm: args.offset_mm.unwrap_or(0.0),
                     start_mm: args.start_mm.unwrap_or(0.0),
                     material,
+                    buttonhole: None,
+                    fastened: true,
+                    open_fraction: 0.0,
                 };
                 let pattern = self
                     .pattern
@@ -530,6 +542,144 @@ impl McpServer {
                 self.mark_simulation_stale();
                 Ok(
                     json!({ "removed": args.id, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "add_buttonhole" => {
+                let args: AddButtonholeArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                let hole = Buttonhole {
+                    id: args.id.clone(),
+                    name: args.name.unwrap_or_else(|| args.id.clone()),
+                    piece: args.piece,
+                    at: muslin_core::Vec2::new(args.x_mm, args.y_mm),
+                    angle_deg: args.angle_deg.unwrap_or(0.0),
+                    length_mm: args.length_mm.unwrap_or(22.0),
+                };
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let added = add_buttonhole(pattern, hole)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "buttonhole": added, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "list_buttonholes" => {
+                let args: ListButtonholesArgs = parse_tool_args(name, arguments)?;
+                let pattern = self.require_pattern()?;
+                let holes: Vec<Buttonhole> = pattern
+                    .buttonholes
+                    .iter()
+                    .filter(|hole| {
+                        args.piece
+                            .as_deref()
+                            .is_none_or(|piece| hole.piece == piece)
+                    })
+                    .cloned()
+                    .collect();
+                Ok(json!({ "count": holes.len(), "buttonholes": holes }))
+            }
+            "remove_buttonhole" => {
+                let args: RemoveButtonholeArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                remove_buttonhole(pattern, &args.id)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "removed": args.id, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "fasten_button" => {
+                let args: FastenButtonArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "trim", &args.trim)?;
+                require_non_empty(name, "buttonhole", &args.buttonhole)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let trim = fasten_button(pattern, &args.trim, Some(&args.buttonhole), true)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "trim": trim, "pattern": summary, "stale": self.simulation_stale }))
+            }
+            "unfasten_button" => {
+                let args: UnfastenButtonArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "trim", &args.trim)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let trim = fasten_button(pattern, &args.trim, None, false)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "trim": trim, "pattern": summary, "stale": self.simulation_stale }))
+            }
+            "set_zipper" => {
+                let args: SetZipperArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "trim", &args.trim)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let trim = set_zipper_open(pattern, &args.trim, args.open_fraction)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "trim": trim, "pattern": summary, "stale": self.simulation_stale }))
+            }
+            "sew_block" => {
+                let args: SewBlockArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let created = sew_block(pattern, &args.piece, args.target.as_deref())
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "piece": args.piece, "created": created, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "unsew_block" => {
+                let args: UnsewBlockArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let removed = unsew_block(pattern, &args.piece)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "piece": args.piece, "removed": removed, "pattern": summary, "stale": self.simulation_stale }),
                 )
             }
             "list_blocks" => {
@@ -1186,6 +1336,9 @@ impl McpServer {
                 if let Some(value) = args.sewing_ramp_steps {
                     config.sewing_ramp_steps = Some(value);
                 }
+                if let Some(value) = args.rig_animation {
+                    config.rig_animation = value;
+                }
                 config
                     .validate()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
@@ -1204,6 +1357,12 @@ impl McpServer {
                     "pose_blend": result.config.pose_blend,
                     "piece_fabrics": result.config.piece_fabrics,
                     "sewing": result.sewing,
+                    "rig": result.rig.as_ref().map(|rig| json!({
+                        "joints": rig.joints.len(),
+                        "skinned_vertices": rig.vertex_joints.len(),
+                        "clips": rig.clips.iter().map(|clip| clip.name.clone()).collect::<Vec<_>>(),
+                        "source_frames": rig.source_frame_count,
+                    })),
                     "frames_captured": result.frames.len(),
                     "body_frames": result
                         .frames
@@ -1769,6 +1928,68 @@ struct MoveTrimArgs {
 #[serde(deny_unknown_fields)]
 struct RemoveTrimArgs {
     id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddButtonholeArgs {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    piece: String,
+    x_mm: f64,
+    y_mm: f64,
+    #[serde(default)]
+    angle_deg: Option<f64>,
+    #[serde(default)]
+    length_mm: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListButtonholesArgs {
+    #[serde(default)]
+    piece: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveButtonholeArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FastenButtonArgs {
+    trim: String,
+    buttonhole: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnfastenButtonArgs {
+    trim: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetZipperArgs {
+    trim: String,
+    open_fraction: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SewBlockArgs {
+    piece: String,
+    #[serde(default)]
+    target: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnsewBlockArgs {
+    piece: String,
 }
 
 #[derive(Deserialize)]
@@ -2453,6 +2674,8 @@ struct RunSimulationArgs {
     solver: Option<SolverKind>,
     #[serde(default)]
     sewing_ramp_steps: Option<usize>,
+    #[serde(default)]
+    rig_animation: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -2998,6 +3221,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "pressure_mode": { "type": "string", "enum": ["direct", "implicit"], "default": "direct", "description": "Pressure integration mode; implicit adds a CFL velocity cap for high pressure on light fabric." },
                 "solver": { "type": "string", "enum": ["pbd", "xpbd"], "default": "pbd", "description": "Constraint solver variant; xpbd is an evaluation option." },
                 "sewing_ramp_steps": { "type": "integer", "minimum": 1, "description": "Steps over which sewing stages activate one by one when the pattern has several stages (default: spread over all steps)." },
+                "rig_animation": { "type": "boolean", "default": false, "description": "Generate a skeleton, skin weights, and walk/turn clips baked from the solver and include them in glTF/GLB exports." },
                 "frame_stride": { "type": "integer", "minimum": 0, "description": "Capture a frame every N steps (0 disables frame capture)." }
             }), &[])
         }),
@@ -3148,6 +3372,71 @@ pub fn tool_definitions() -> Vec<Value> {
                 "y_mm": { "type": "number", "default": 0, "description": "Y position in pattern millimetres." },
                 "prefix": { "type": "string", "description": "Piece id prefix (defaults to the block kind)." }
             }), &["kind", "size"])
+        }),
+        json!({
+            "name": "add_buttonhole",
+            "description": "Mark a buttonhole on a pattern piece at a pattern-space point with angle and length. Buttonholes are bound to cloth triangles and appear in simulation results, viewport renders, and glTF exports. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Unique buttonhole identifier." },
+                "name": { "type": "string", "description": "Display name (defaults to id)." },
+                "piece": { "type": "string", "description": "Piece that owns the buttonhole." },
+                "x_mm": { "type": "number", "description": "X position in pattern millimetres." },
+                "y_mm": { "type": "number", "description": "Y position in pattern millimetres." },
+                "angle_deg": { "type": "number", "default": 0, "description": "Rotation in degrees." },
+                "length_mm": { "type": "number", "default": 22, "description": "Buttonhole length in millimetres." }
+            }), &["id", "piece", "x_mm", "y_mm"])
+        }),
+        json!({
+            "name": "list_buttonholes",
+            "description": "List every buttonhole in the active pattern, optionally filtered by piece.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Only show buttonholes on this piece." }
+            }), &[])
+        }),
+        json!({
+            "name": "remove_buttonhole",
+            "description": "Remove a buttonhole by identifier and clear any button linked to it. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Buttonhole identifier to remove." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "fasten_button",
+            "description": "Fasten a button trim through a buttonhole. The button stays anchored to the hole and is excluded from self-collision during simulation. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "trim": { "type": "string", "description": "Button trim identifier." },
+                "buttonhole": { "type": "string", "description": "Buttonhole identifier." }
+            }), &["trim", "buttonhole"])
+        }),
+        json!({
+            "name": "unfasten_button",
+            "description": "Unfasten a button trim so it no longer anchors to its buttonhole. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "trim": { "type": "string", "description": "Button trim identifier." }
+            }), &["trim"])
+        }),
+        json!({
+            "name": "set_zipper",
+            "description": "Set a zipper trim opening fraction from 0 (closed) to 1 (fully open). The teeth and tape follow the opening, and the solver spreads open zipper stations apart or pulls closed stations together. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "trim": { "type": "string", "description": "Zipper trim identifier." },
+                "open_fraction": { "type": "number", "minimum": 0, "maximum": 1, "description": "Opening fraction." }
+            }), &["trim", "open_fraction"])
+        }),
+        json!({
+            "name": "sew_block",
+            "description": "Sew a block piece into matching seam lines on the garment pieces. A sleeve block pairs its front and back cap seams with the front and back armholes and closes its underarm seam; other blocks pair side and shoulder seams by name. Darts and seam lines stay editable. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Block piece identifier to sew." },
+                "target": { "type": "string", "description": "Optional target piece identifier text, for example 'shirt'." }
+            }), &["piece"])
+        }),
+        json!({
+            "name": "unsew_block",
+            "description": "Remove every sewing relation that touches a block piece. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Block piece identifier to unsew." }
+            }), &["piece"])
         }),
     ]
 }

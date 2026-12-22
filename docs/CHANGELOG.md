@@ -2,9 +2,25 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-22
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.5.0.
+Adds **trim simulation and closures** (trim colliders, buttonholes with fastening, opening zippers), **sewn blocks** (`sew_block`/`unsew_block`, ensemble sleeve sewn into the armhole), **rigging and animation export** (generated skeleton, skin weights, baked walk/turn clips in glTF/GLB), a **benchmark harness** with wall/CPU/peak-RSS JSON and docs table, and full Primer UI for the new controls. MCP has 43 tools (eight new); pattern schema and result schema stay `1`.
+
+### Added
+
+- **Trim physics and closures (`pattern.rs`, `validation.rs`, `edit.rs`, `trims.rs`, `mesh.rs`, `sim.rs`, CLI, MCP, editor):** `Buttonhole { id, name, piece, at, angle_deg, length_mm }`, `Pattern.buttonholes`, `PatternSummary.buttonhole_count`; `Trim.buttonhole`, `Trim.fastened`, `Trim.open_fraction`. `TrimMesh.colliders` holds sphere colliders for buttons and capsule colliders for zippers; `project_trim_collisions` pushes non-owning-piece cloth particles out of collider volumes. Zipper stations open when `open_fraction > 1 - open_fraction` and change rest geometry to an open gap, changing the simulated shape. Topology gains trim colliders, buttonholes, button closures (projected to the hole, excluded from self-collision), and zipper pairs. Result JSON adds `trims[].buttonhole/fastened/open_fraction/collides`, `buttonholes[]`, and summary fields `buttonhole_count`, `fastened_button_count`, `zipper_constraint_count`, `zipper_open_count`, `trim_collision_count`, `trim_collider_count`.
+- **Trim and closure UI/CLI/MCP:** Editor Trim panel adds a Buttonholes subsection (X/Y/angle/length, Add buttonhole, hole list with Fasten/Unfasten/remove) and a zipper open slider. CLI `add-buttonhole`, `list-buttonholes`, `remove-buttonhole`, `fasten-button`, `unfasten-button`, `set-zipper`. MCP `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`.
+- **Blocks that sew (`blocks.rs`, `templates.rs`, `edit.rs`, CLI, MCP, editor):** `sew_block(pattern, piece_id, target)` and `unsew_block(pattern, piece_id)` connect a block's seams to target seams (sleeve cap front/back to armholes, underarms to each other; generic blocks pair matching side/shoulder seams), add stitch relations, keep darts/seam lines editable, and leave the pattern unchanged on failure. The `ensemble` template now includes a sleeve block with three sleeve relations and five buttonholes; the front button trim is fastened through `placket-hole-1`. CLI `sew-block`, `unsew-block`; MCP `sew_block`, `unsew_block`; editor Blocks panel adds Sew block and Unsew block.
+- **Rigging and animation export (`rig.rs`, `sim.rs`, `gltf.rs`, CLI, MCP, editor):** generated 13-joint humanoid skeleton fitted to the garment bounds; two nearest-joint inverse-square vertex skin weights; `walk` and `turn` clips baked from solver frame times. `SimConfig.rig_animation` forces frame capture; `SimulationResult.rig` stores joints, weights, and clips. glTF/GLB export writes `JOINTS_0`/`WEIGHTS_0`, joint nodes, a skin with inverse bind matrices, and animations `cloth_baked`, `walk`, `turn`; rig is attached when `include_animation` is true and the mesh is not decimated. CLI `simulate --rig-animation` and `export-rig`; MCP `run_simulation.rig_animation` plus `rig` in the response; editor export modal rig checkbox.
+- **Benchmark harness (`bench.rs`, CLI):** `muslin bench --runs N --json PATH --markdown PATH [--json-stdout]` runs four fixed scenes (`tshirt_avatar_60`, `layered_outfit_avatar_40`, `ensemble_trims_avatar_60`, `stack_three_layer_flat_60`) and records wall time, CPU time (Linux `/proc/self/stat` utime+stime), peak RSS (`/proc/self/status` VmHWM), hostname, CPU count, CPU model, per-run arrays, medians, and determinism hashes. First measured report: `docs/benchmarks/v1.6.0.json` and [PERFORMANCE.md](PERFORMANCE.md#v160-measurements-2026-12-22).
+- **UI:** Trim panel uses a Primer segmented control for Button/Zipper/Piping, fits the 320 px inspector at 900 px height (zipper slider, buttonhole controls, and hole actions visible), and Blocks panel adds Sew block/Unsew block. Screenshots `assets/showcase/v16-trim-light.png`, `v16-trim-dark.png`, `v16-blocks-light.png`, `v16-blocks-dark.png`.
+- **Tests:** core `tests/v16.rs` (five tests covering closures/results, buttonhole editing, zipper opening, sleeve sewing with editable darts, rig glTF/GLB skin and animations); CLI `v16_buttonholes_fastened_buttons_zipper_sewn_block_and_rig_work_end_to_end`; MCP `v16_buttonholes_fastened_buttons_zipper_sew_and_rig_tools_work`.
+
+### Changed
+
+- Schema stays `1`: all new fields use serde defaults so older `.muslin` and result JSON files load.
+- MCP has 43 tools (was 35); workspace version is 1.6.0; README, CHANGELOG, ROADMAP, MATRIX, CLI, MCP, DECISIONS, SPEC, EXPORT, FABRIC, PERFORMANCE, and `docs/releases/v1.6.0.md` updated.
+- glTF/GLB rig output validated with Khronos glTF-Validator 2.0.0-dev.3.10: 0 errors, 0 warnings (5 infos, 13 hints on an ensemble run at 12 steps).
 
 ## [1.5.0] - 2026-12-22
 

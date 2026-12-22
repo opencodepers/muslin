@@ -78,3 +78,7 @@ Use `muslin fabric list`, `muslin fabric show NAME`, MCP `search_fabrics`, or th
 ## v1.5.0 trim materials
 
 Trim `material` (CLI `--material`, MCP `material`, editor Material combo) accepts any of the 20 fabric presets. The preset supplies the rendered body material for that trim; it does not change the cloth solver. The ensemble template uses Denim for the zipper, Leather for the buttons, and Silk for the neckline piping. Thread bars, zipper teeth, slider, and pull always use the shared cream `trim_thread` material.
+
+## v1.6.0 note
+
+No fabric presets were added or changed in v1.6.0. Trim materials still select one of the 20 presets for rendered trim bodies; trim collision volumes and zipper opening are geometric and do not depend on the trim material. Button and zipper colliders push cloth particles out by projection with a 0.4 mm margin; fabric stretch/bend/shear drive the cloth response around them.

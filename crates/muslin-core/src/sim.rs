@@ -284,6 +284,9 @@ pub struct SimConfig {
     /// than one sewing stage. `None` spreads the stages over the whole run (default).
     #[serde(default)]
     pub sewing_ramp_steps: Option<usize>,
+    /// Generate the skeleton, skin weights, and walk/turn clips and attach them to the result.
+    #[serde(default)]
+    pub rig_animation: bool,
     /// Imported triangle-mesh avatar (OBJ or glTF/GLB). When set, cloth collides with this body
     /// instead of the parametric mannequin, and an animation clip is played over the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,6 +336,7 @@ impl Default for SimConfig {
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
             sewing_ramp_steps: None,
+            rig_animation: false,
             imported_avatar: None,
         }
     }
@@ -599,6 +603,24 @@ pub struct SimulationSummary {
     /// Number of trim objects (buttons, zippers, piping) attached to the cloth.
     #[serde(default)]
     pub trim_count: usize,
+    /// Number of buttonholes in the pattern.
+    #[serde(default)]
+    pub buttonhole_count: usize,
+    /// Number of button closures active in the simulation.
+    #[serde(default)]
+    pub fastened_button_count: usize,
+    /// Number of zipper cross-line constraints.
+    #[serde(default)]
+    pub zipper_constraint_count: usize,
+    /// Number of zipper stations that are open.
+    #[serde(default)]
+    pub zipper_open_count: usize,
+    /// Number of cloth-trim collision projections in the final solver iteration.
+    #[serde(default)]
+    pub trim_collision_count: usize,
+    /// Number of trim collision volumes active in the solver.
+    #[serde(default)]
+    pub trim_collider_count: usize,
     /// Fabric preset that produced the material values.
     #[serde(default)]
     pub fabric: FabricKind,
@@ -706,6 +728,22 @@ pub struct ResultTrim {
     pub thread_triangles: Vec<[u32; 3]>,
     /// One binding per vertex, referencing triangles in [`SimulationResult::triangles`].
     pub bindings: Vec<TrimBinding>,
+    /// Buttonhole identifier that a button trim is linked to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttonhole: Option<String>,
+    /// True when a linked button is fastened through its buttonhole.
+    #[serde(default = "default_true_value")]
+    pub fastened: bool,
+    /// Zipper opening fraction, 0 (closed) to 1 (fully open).
+    #[serde(default)]
+    pub open_fraction: f64,
+    /// True when this trim has collision volumes active in the solver.
+    #[serde(default)]
+    pub collides: bool,
+}
+
+fn default_true_value() -> bool {
+    true
 }
 
 impl ResultTrim {
@@ -787,6 +825,85 @@ impl ResultTrim {
     }
 }
 
+/// One buttonhole with its geometry bound to cloth triangles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultButtonhole {
+    /// Buttonhole identifier.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece identifier that owns the buttonhole.
+    pub piece: String,
+    /// Button trim identifier fastened through this hole, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    /// True when the linked button is fastened.
+    #[serde(default)]
+    pub fastened: bool,
+    /// Buttonhole vertex positions at the final pose, in metres.
+    pub vertices: Vec<Vec3>,
+    /// Buttonhole triangle vertex indices.
+    pub triangles: Vec<[u32; 3]>,
+    /// One binding per vertex, referencing triangles in [`SimulationResult::triangles`].
+    pub bindings: Vec<TrimBinding>,
+}
+
+impl ResultButtonhole {
+    /// Evaluate the buttonhole vertices for the given cloth particle positions.
+    pub fn evaluated_vertices(
+        &self,
+        positions: &[Vec3],
+        cloth_triangles: &[[u32; 3]],
+    ) -> Vec<Vec3> {
+        self.bindings
+            .iter()
+            .enumerate()
+            .map(|(index, binding)| {
+                binding
+                    .position(positions, cloth_triangles)
+                    .unwrap_or_else(|| self.vertices.get(index).copied().unwrap_or(Vec3::zero()))
+            })
+            .collect()
+    }
+
+    /// Validate indices, counts, and finite values.
+    pub fn validate(&self, cloth_triangle_count: usize) -> Result<()> {
+        if self.id.trim().is_empty() {
+            return Err(sim_error("result buttonhole id must not be empty"));
+        }
+        if self.vertices.is_empty() || self.triangles.is_empty() {
+            return Err(sim_error(format!(
+                "result buttonhole '{}' has no geometry",
+                self.id
+            )));
+        }
+        if self.vertices.len() != self.bindings.len() {
+            return Err(sim_error(format!(
+                "result buttonhole '{}' binding count does not match its vertices",
+                self.id
+            )));
+        }
+        for triangle in &self.triangles {
+            if triangle.iter().any(|&i| i as usize >= self.vertices.len()) {
+                return Err(sim_error(format!(
+                    "result buttonhole '{}' references a vertex outside its range",
+                    self.id
+                )));
+            }
+        }
+        for binding in &self.bindings {
+            if binding.triangle as usize >= cloth_triangle_count {
+                return Err(sim_error(format!(
+                    "result buttonhole '{}' binding references a cloth triangle outside the mesh",
+                    self.id
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Complete simulation output. This is also the file written by `--save-result`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -827,10 +944,17 @@ pub struct SimulationResult {
     /// Resolved trims bound to cloth triangles so they follow the drape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trims: Vec<ResultTrim>,
+    /// Resolved buttonholes with their cloth bindings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttonholes: Vec<ResultButtonhole>,
     /// Imported avatar mesh at the final pose. Present only when the run used an imported
     /// avatar. Frame captures store per-frame body vertex positions in `frames`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avatar_mesh: Option<ImportedAvatar>,
+    /// Generated skeleton, skin weights, and baked walk/turn clips. Present when
+    /// `config.rig_animation` is true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig: Option<crate::rig::RigData>,
 }
 
 impl SimulationResult {
@@ -950,6 +1074,12 @@ impl SimulationResult {
         }
         for trim in &self.trims {
             trim.validate(self.triangles.len())?;
+        }
+        for hole in &self.buttonholes {
+            hole.validate(self.triangles.len())?;
+        }
+        if let Some(rig) = &self.rig {
+            rig.validate(self.positions_m.len())?;
         }
         if let Some(avatar) = &self.avatar_mesh {
             avatar.validate()?;
@@ -1124,6 +1254,11 @@ where
     if n == 0 {
         return Err(sim_error("topology has no particles"));
     }
+    let frame_stride = if frame_stride == 0 && config.rig_animation {
+        (config.steps / 24).max(1)
+    } else {
+        frame_stride
+    };
     let start_height = config.drop_height_m.max(config.ground_y_m);
     let layer_spacing =
         (config.self_collision_margin_mm + config.thickness_mm + config.layer_gap_mm) / 1000.0;
@@ -1393,6 +1528,22 @@ where
             }
         }
     }
+    for closure in &topology.button_closures {
+        let pair = if closure.button < closure.hole {
+            (closure.button, closure.hole)
+        } else {
+            (closure.hole, closure.button)
+        };
+        constrained_pairs.insert(pair);
+    }
+    for zipper in &topology.zipper_pairs {
+        let pair = if zipper.a < zipper.b {
+            (zipper.a, zipper.b)
+        } else {
+            (zipper.b, zipper.a)
+        };
+        constrained_pairs.insert(pair);
+    }
     // Pieces joined by a sewing relation are excluded from self-collision with each other:
     // they are meant to meet at seams, and the stitch projection owns their relative position.
     let mut joined_pieces: PairSet = PairSet::default();
@@ -1410,6 +1561,28 @@ where
             joined_pieces.insert(if a < b { (a, b) } else { (b, a) });
         }
     }
+    let active_closures: Vec<(usize, usize)> = topology
+        .button_closures
+        .iter()
+        .filter(|closure| closure.fastened)
+        .map(|closure| (closure.button, closure.hole))
+        .collect();
+    let active_zippers: Vec<(usize, usize, f64)> = topology
+        .zipper_pairs
+        .iter()
+        .map(|pair| {
+            (
+                pair.a,
+                pair.b,
+                if pair.is_open {
+                    pair.open_gap_mm / 1000.0
+                } else {
+                    0.0
+                },
+            )
+        })
+        .collect();
+    let mut trim_collision_count = 0usize;
     let wind_direction = config.wind_direction.normalize_or_zero();
     let pressure_active = config.pressure_pa.abs() > 0.0;
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
@@ -1634,6 +1807,13 @@ where
                     }
                 }
                 project_tacks(&mut positions, &inv_mass, &active_tacks);
+                for &(a, b) in &active_closures {
+                    project_distance(&mut positions, &inv_mass, a, b, 0.0, 1.0);
+                }
+                for &(a, b, rest) in &active_zippers {
+                    project_distance(&mut positions, &inv_mass, a, b, rest, 1.0);
+                }
+                trim_collision_count = project_trim_collisions(topology, &mut positions);
                 clamp_ground(&mut positions, config.ground_y_m);
                 if avatar_mode {
                     collide_body(
@@ -1749,6 +1929,7 @@ where
         &shear,
         &crease,
         initial_mean_y,
+        trim_collision_count,
     );
 
     let pieces: Vec<ResultPieceRegion> = topology
@@ -1811,9 +1992,38 @@ where
                 triangles: built.triangles.clone(),
                 thread_triangles: built.thread_triangles.clone(),
                 bindings,
+                buttonhole: built.spec.buttonhole.clone(),
+                fastened: built.spec.fastened,
+                open_fraction: built.spec.open_fraction,
+                collides: !built.colliders.is_empty(),
             };
             let vertices = provisional.evaluated_vertices(&positions, &triangles);
             ResultTrim {
+                vertices,
+                ..provisional
+            }
+        })
+        .collect();
+    let buttonholes: Vec<ResultButtonhole> = topology
+        .buttonholes
+        .iter()
+        .map(|built| {
+            let linked = topology
+                .button_closures
+                .iter()
+                .find(|closure| closure.buttonhole_id == built.spec.id);
+            let provisional = ResultButtonhole {
+                id: built.spec.id.clone(),
+                name: built.spec.name.clone(),
+                piece: built.spec.piece.clone(),
+                button: linked.map(|closure| closure.trim_id.clone()),
+                fastened: linked.is_some_and(|closure| closure.fastened),
+                vertices: Vec::new(),
+                triangles: built.triangles.clone(),
+                bindings: built.bindings.clone(),
+            };
+            let vertices = provisional.evaluated_vertices(&positions, &triangles);
+            ResultButtonhole {
                 vertices,
                 ..provisional
             }
@@ -1835,6 +2045,7 @@ where
         pinned_particles: topology.pinned_particles.clone(),
         tacks,
         trims,
+        buttonholes,
         avatar_mesh: config.imported_avatar.as_ref().map(|imported| {
             if imported.is_animated() {
                 imported.posed_at(config.dt_s * config.steps as f64)
@@ -1842,7 +2053,17 @@ where
                 imported.clone()
             }
         }),
+        rig: None,
     };
+    let mut result = result;
+    if config.rig_animation {
+        if result.frames.len() < 2 {
+            return Err(sim_error(
+                "rig animation needs at least two captured solver frames",
+            ));
+        }
+        result.rig = Some(crate::rig::generate_rig(&result));
+    }
     result.validate()?;
     Ok((result, positions))
 }
@@ -1926,6 +2147,58 @@ fn project_distance_xpbd(
     let correction = normal * delta_lambda;
     positions[a] += correction * wa;
     positions[b] -= correction * wb;
+}
+
+fn trim_binding_position(
+    binding: &TrimBinding,
+    positions: &[Vec3],
+    topology: &ClothTopology,
+) -> Option<Vec3> {
+    let tri = topology.triangles.get(binding.triangle as usize)?;
+    let (a, b, c) = (tri[0], tri[1], tri[2]);
+    let pa = *positions.get(a)?;
+    let pb = *positions.get(b)?;
+    let pc = *positions.get(c)?;
+    let e1 = (pb - pa).normalize_or_zero();
+    let normal = (pb - pa).cross(pc - pa).normalize_or_zero();
+    let e2 = normal.cross(e1);
+    let bary = pa * binding.weights[0] + pb * binding.weights[1] + pc * binding.weights[2];
+    Some(bary + e1 * binding.offset[0] + e2 * binding.offset[1] + normal * binding.offset[2])
+}
+
+fn project_trim_collisions(topology: &ClothTopology, positions: &mut [Vec3]) -> usize {
+    let margin = 0.0004_f64;
+    let mut hits = 0usize;
+    for trim in &topology.trims {
+        for collider in &trim.colliders {
+            let Some(a) = trim_binding_position(&collider.a, positions, topology) else {
+                continue;
+            };
+            let Some(b) = trim_binding_position(&collider.b, positions, topology) else {
+                continue;
+            };
+            let radius = collider.radius_m + margin;
+            for (index, position) in positions.iter_mut().enumerate() {
+                if topology.piece_of_particle[index] == collider.piece {
+                    continue;
+                }
+                let closest = closest_point_on_segment(*position, a, b);
+                let delta = *position - closest;
+                let distance = delta.length();
+                if distance >= radius {
+                    continue;
+                }
+                let normal = if distance > 1e-9 {
+                    delta * (1.0 / distance)
+                } else {
+                    Vec3::up()
+                };
+                *position += normal * (radius - distance);
+                hits += 1;
+            }
+        }
+    }
+    hits
 }
 
 fn project_tacks(positions: &mut [Vec3], inv_mass: &[f64], tacks: &[crate::mesh::TackPair]) {
@@ -2355,6 +2628,7 @@ fn summarize(
     shear: &[DistanceConstraint],
     crease: &[DistanceConstraint],
     initial_mean_y: f64,
+    trim_collision_count: usize,
 ) -> SimulationSummary {
     let n = positions.len();
     let mut bounds_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -2454,6 +2728,20 @@ fn summarize(
         fold_constraint_count: crease.len(),
         tack_constraint_count: topology.tack_pairs.len(),
         trim_count: topology.trims.len(),
+        buttonhole_count: topology.buttonholes.len(),
+        fastened_button_count: topology
+            .button_closures
+            .iter()
+            .filter(|closure| closure.fastened)
+            .count(),
+        zipper_constraint_count: topology.zipper_pairs.len(),
+        zipper_open_count: topology
+            .zipper_pairs
+            .iter()
+            .filter(|pair| pair.is_open)
+            .count(),
+        trim_collision_count,
+        trim_collider_count: topology.trims.iter().map(|trim| trim.colliders.len()).sum(),
         fabric: config.fabric,
         self_collision: config.self_collision,
         body_size: config.body_size,

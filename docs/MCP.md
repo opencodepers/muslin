@@ -1,6 +1,6 @@
-# Muslin MCP server (v1.5.0)
+# Muslin MCP server (v1.6.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. v1.4.0 adds `search_fabrics` and avatar import/animation arguments (29 tools). v1.5.0 adds `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, and `insert_block`, plus `pleat_kind`/`pleat_count` on `edit_piece add_pleat`, for 35 tools total. It is rule-based and uses no network or API keys.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. v1.4.0 adds `search_fabrics` and avatar import/animation arguments (29 tools). v1.5.0 adds `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, and `insert_block`, plus `pleat_kind`/`pleat_count` on `edit_piece add_pleat`, for 35 tools total. v1.6.0 adds `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `sew_block`, and `unsew_block`, plus `run_simulation` `rig_animation` and the `rig` response block, for 43 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `1.5.0`.
+- **Server name/version**: `muslin` / `1.6.0`.
 
 ## Client configuration
 
@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (35)
+## Tools (43)
 
 Every tool returns an MCP tool result:
 
@@ -221,6 +221,14 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`import_mesh`** reads `.obj` (positions, UVs, normals, triangles/convex polygons, `g`/`o`, `usemtl`; no `.mtl` parsing), ASCII FBX 7.4 (Muslin subset), or `muslin-mesh` JSON, validates the document, and returns a summary. With `output`, it rewrites the mesh as JSON, OBJ, or ASCII FBX (format inferred from the output extension unless `format` is given). Binary FBX, FBX animation/skinning/textures, and general FBX files are not supported; see [EXPORT.md](EXPORT.md).
 - **`render_viewport`** uses the wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, overlays) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config. `camera_preset` sets fixed front/back/side/three-quarter framing; `orthographic` toggles projection; `fit_to_garment` fits the camera to the cloth bounds. `lighting`, `background`, and `floor_style` set the studio look; a clean render uses `background: "clean"`, `floor_style: "plain"` or `"none"`, and no overlays. `fabric` overrides the result fabric for material preview (patterns are generated in WGSL, not image textures). `overlays` and `selected_piece` draw inspection overlays. `turntable_frames` (1..=240) writes `PREFIX_000.png` ... into `turntable_dir` (default `turntable` next to `path`) and also writes the first frame to `path`; the result includes a `turntable` summary.
 
+### v1.6.0 tools and arguments
+
+- **`add_buttonhole`** requires `piece`, `x_mm`, `y_mm`; optional `id`, `name`, `angle_deg` (default 0), `length_mm` (default 22). **`list_buttonholes`** filters by optional `piece`; **`remove_buttonhole`** requires `id` and clears any button trim link to that hole.
+- **`fasten_button`** requires `id` (button trim) and optional `buttonhole` (link a hole; omit to keep the existing link); **`unfasten_button`** requires `id`. **`set_zipper`** requires `id` (zipper trim) and `open_fraction` in 0..=1.
+- **`sew_block`** requires `piece` and optional `target`; returns added relation ids. **`unsew_block`** requires `piece` and returns removed relation ids. Failure leaves the pattern unchanged.
+- **`run_simulation`** accepts `rig_animation: true` to force frame capture and build `rig`; the response includes `rig` (joints, weights, clips) when present, and result JSON has `buttonholes`, trim closure fields, and summary counts (`buttonhole_count`, `fastened_button_count`, `zipper_constraint_count`, `zipper_open_count`, `trim_collision_count`, `trim_collider_count`).
+- v1.6 tests: `crates/muslin-mcp/tests/protocol.rs::v16_buttonholes_fastened_buttons_zipper_sew_and_rig_tools_work`.
+
 ### v1.5.0 tools and arguments
 
 - **`add_trim`** requires `id`, `piece`, and exactly one of `seam` or `line`; the edge must exist on the piece. `kind` defaults to `button`, `spacing_mm` to 60, `size_mm` to 18, `offset_mm` and `start_mm` to 0, `material` to `cotton_poplin` (any fabric preset id). Uses `add_trim`.
@@ -274,7 +282,7 @@ printf '%s\n' \
 Abridged responses:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"0.7.0"},"instructions":"..."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"muslin","version":"1.6.0"},"instructions":"..."}}
 ```
 
 ```json

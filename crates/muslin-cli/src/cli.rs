@@ -110,6 +110,35 @@ pub enum Command {
     RemoveTrim(RemoveTrimArgs),
     /// Move a trim along its edge or change its offset, spacing, size, or material.
     MoveTrim(MoveTrimArgs),
+    /// Mark a buttonhole on a pattern piece.
+    #[command(name = "add-buttonhole")]
+    AddButtonhole(AddButtonholeArgs),
+    /// List buttonholes in a pattern file.
+    #[command(name = "list-buttonholes")]
+    ListButtonholes(ListButtonholesArgs),
+    /// Remove a buttonhole by identifier.
+    #[command(name = "remove-buttonhole")]
+    RemoveButtonhole(RemoveButtonholeArgs),
+    /// Fasten a button trim through a buttonhole.
+    #[command(name = "fasten-button")]
+    FastenButton(FastenButtonArgs),
+    /// Unfasten a button trim.
+    #[command(name = "unfasten-button")]
+    UnfastenButton(UnfastenButtonArgs),
+    /// Set the opening fraction of a zipper trim (0 closed, 1 fully open).
+    #[command(name = "set-zipper")]
+    SetZipper(SetZipperArgs),
+    /// Sew a block piece into matching seam lines on the garment pieces.
+    #[command(name = "sew-block")]
+    SewBlock(SewBlockArgs),
+    /// Remove every sewing relation that touches a block piece.
+    #[command(name = "unsew-block")]
+    UnsewBlock(UnsewBlockArgs),
+    /// Export the rig, skin, and baked walk/turn clips from a simulation result.
+    #[command(name = "export-rig")]
+    ExportRig(ExportRigArgs),
+    /// Run the fixed benchmark scenes and report wall time, CPU time, and peak memory.
+    Bench(BenchArgs),
     /// List, show, or insert garment blocks (bodice, sleeve, skirt) in standard sizes.
     Blocks(BlocksArgs),
     /// Insert a garment block into a pattern as normal pieces.
@@ -597,6 +626,9 @@ pub struct SimulateArgs {
     /// Steps over which sewing stages activate one by one when a pattern has several stages.
     #[arg(long)]
     pub sewing_ramp_steps: Option<usize>,
+    /// Generate a skeleton, skin weights, and walk/turn clips and save them in the result.
+    #[arg(long)]
+    pub rig_animation: bool,
     /// Capture a frame every N steps (0 disables frame capture; 1 captures every step).
     #[arg(long, default_value_t = 0)]
     pub frames: usize,
@@ -796,6 +828,7 @@ impl SimulateArgs {
         if let Some(ramp) = self.sewing_ramp_steps {
             config.sewing_ramp_steps = Some(ramp);
         }
+        config.rig_animation = self.rig_animation;
         Ok(config)
     }
 }
@@ -2186,4 +2219,168 @@ pub struct McpArgs {
     /// Optional pattern file to load before serving.
     #[arg(long)]
     pub load: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-buttonhole`.
+#[derive(Debug, Args)]
+pub struct AddButtonholeArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Buttonhole identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Piece that owns the buttonhole.
+    #[arg(long)]
+    pub piece: String,
+    /// Position X in pattern millimetres.
+    #[arg(long)]
+    pub x: f64,
+    /// Position Y in pattern millimetres.
+    #[arg(long)]
+    pub y: f64,
+    /// Rotation in degrees.
+    #[arg(long, default_value_t = 0.0)]
+    pub angle: f64,
+    /// Buttonhole length in millimetres.
+    #[arg(long, default_value_t = 22.0)]
+    pub length: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin list-buttonholes`.
+#[derive(Debug, Args)]
+pub struct ListButtonholesArgs {
+    /// Pattern file to read.
+    pub input: PathBuf,
+    /// Only show buttonholes on this piece.
+    #[arg(long)]
+    pub piece: Option<String>,
+    /// Print the buttonholes as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin remove-buttonhole`.
+#[derive(Debug, Args)]
+pub struct RemoveButtonholeArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Buttonhole identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin fasten-button`.
+#[derive(Debug, Args)]
+pub struct FastenButtonArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Button trim identifier.
+    #[arg(long)]
+    pub trim: String,
+    /// Buttonhole identifier to fasten the button through.
+    #[arg(long)]
+    pub buttonhole: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin unfasten-button`.
+#[derive(Debug, Args)]
+pub struct UnfastenButtonArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Button trim identifier.
+    #[arg(long)]
+    pub trim: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-zipper`.
+#[derive(Debug, Args)]
+pub struct SetZipperArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Zipper trim identifier.
+    #[arg(long)]
+    pub trim: String,
+    /// Opening fraction, 0 closed to 1 fully open.
+    #[arg(long)]
+    pub open: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin sew-block`.
+#[derive(Debug, Args)]
+pub struct SewBlockArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Block piece identifier to sew.
+    #[arg(long)]
+    pub piece: String,
+    /// Optional target piece identifier text, for example `shirt`.
+    #[arg(long)]
+    pub target: Option<String>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin unsew-block`.
+#[derive(Debug, Args)]
+pub struct UnsewBlockArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Block piece identifier to unsew.
+    #[arg(long)]
+    pub piece: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin export-rig`.
+#[derive(Debug, Args)]
+pub struct ExportRigArgs {
+    /// Simulation result JSON previously written with `--rig-animation`.
+    pub input: PathBuf,
+    /// Output glTF path.
+    #[arg(long)]
+    pub gltf: Option<PathBuf>,
+    /// Output binary glTF (.glb) path.
+    #[arg(long)]
+    pub glb: Option<PathBuf>,
+    /// Output rig JSON path.
+    #[arg(long)]
+    pub json: Option<PathBuf>,
+}
+
+/// Arguments for `muslin bench`.
+#[derive(Debug, Args)]
+pub struct BenchArgs {
+    /// Number of measured runs per scene.
+    #[arg(long, default_value_t = 3)]
+    pub runs: usize,
+    /// Write the benchmark report JSON to this path.
+    #[arg(long)]
+    pub json: Option<PathBuf>,
+    /// Write the markdown table to this path.
+    #[arg(long)]
+    pub markdown: Option<PathBuf>,
+    /// Print the report JSON instead of the table.
+    #[arg(long)]
+    pub json_stdout: bool,
 }

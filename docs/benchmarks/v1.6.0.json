@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "muslin_version": "1.6.0",
+  "machine": {
+    "hostname": "rqsekr2v1k",
+    "cpu_count": 2,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "runs_per_scene": 3,
+  "peak_rss_mb": 8.78125,
+  "memory_metric": "Linux /proc/self/status VmHWM (process peak resident set size); 0 when unavailable",
+  "cpu_time_metric": "Linux /proc/self/stat utime+stime clock ticks (100 Hz); wall time when unavailable",
+  "scenes": [
+    {
+      "name": "tshirt_avatar_60",
+      "description": "T-shirt template on the avatar mannequin, 60 steps, spacing 25 mm",
+      "template": "tshirt",
+      "steps": 60,
+      "particle_count": 1410,
+      "triangle_count": 2518,
+      "runs": 3,
+      "run_wall_ms": [
+        176.453119,
+        175.90065299999998,
+        175.29525700000002
+      ],
+      "run_cpu_ms": [
+        170.0,
+        179.99999999999997,
+        170.00000000000003
+      ],
+      "wall_ms_median": 175.90065299999998,
+      "cpu_ms_median": 170.00000000000003,
+      "peak_rss_mb": 8.39453125,
+      "hash": "3ab2837072a18f9a"
+    },
+    {
+      "name": "layered_outfit_avatar_40",
+      "description": "Four-layer layered outfit template on the avatar, 40 steps, spacing 35 mm",
+      "template": "layered",
+      "steps": 40,
+      "particle_count": 1644,
+      "triangle_count": 2830,
+      "runs": 3,
+      "run_wall_ms": [
+        141.320052,
+        140.404576,
+        140.344232
+      ],
+      "run_cpu_ms": [
+        140.0,
+        140.0,
+        139.99999999999991
+      ],
+      "wall_ms_median": 140.404576,
+      "cpu_ms_median": 140.0,
+      "peak_rss_mb": 8.59375,
+      "hash": "70f381628236a3d7"
+    },
+    {
+      "name": "ensemble_trims_avatar_60",
+      "description": "Ensemble template with blocks, pleats, trims, buttonholes and zipper on the avatar, 60 steps, spacing 32 mm",
+      "template": "ensemble",
+      "steps": 60,
+      "particle_count": 1282,
+      "triangle_count": 2242,
+      "runs": 3,
+      "run_wall_ms": [
+        450.373823,
+        450.694845,
+        450.97275599999995
+      ],
+      "run_cpu_ms": [
+        449.99999999999994,
+        450.00000000000017,
+        459.9999999999997
+      ],
+      "wall_ms_median": 450.694845,
+      "cpu_ms_median": 450.00000000000017,
+      "peak_rss_mb": 8.78125,
+      "hash": "684c3608071a2bde"
+    },
+    {
+      "name": "stack_three_layer_flat_60",
+      "description": "Three stacked cloth panels falling flat, 60 steps, spacing 30 mm",
+      "template": "stack",
+      "steps": 60,
+      "particle_count": 810,
+      "triangle_count": 1428,
+      "runs": 3,
+      "run_wall_ms": [
+        61.302084,
+        61.384297999999994,
+        61.332401000000004
+      ],
+      "run_cpu_ms": [
+        60.00000000000006,
+        60.00000000000006,
+        60.00000000000006
+      ],
+      "wall_ms_median": 61.332401000000004,
+      "cpu_ms_median": 60.00000000000006,
+      "peak_rss_mb": 8.78125,
+      "hash": "e97757c3dc0e5c79"
+    }
+  ]
+}

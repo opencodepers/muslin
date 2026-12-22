@@ -181,6 +181,29 @@ fn trim_vertex_normals(trim: &ResultTrim, vertices: &[Vec3]) -> Vec<Vec3> {
         .collect()
 }
 
+fn trim_vertex_normals_empty(vertices: &[Vec3], triangles: &[[u32; 3]]) -> Vec<Vec3> {
+    let mut normals = vec![Vec3::zero(); vertices.len()];
+    for tri in triangles {
+        let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if a >= vertices.len() || b >= vertices.len() || c >= vertices.len() {
+            continue;
+        }
+        let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    for normal in &mut normals {
+        let unit = normal.normalize_or_zero();
+        if unit.length_sq() > 0.5 {
+            *normal = unit;
+        } else {
+            *normal = Vec3::up();
+        }
+    }
+    normals
+}
+
 fn build_material_json(material: &crate::fabric::FabricMaterial) -> Value {
     json!({
         "name": material.name,
@@ -338,6 +361,39 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         let view = builder.push_view(&data, Some(34962));
         let accessor = builder.push_accessor(view, 5126, vertex_count, "VEC4", None, None);
         attributes["COLOR_0"] = json!(accessor);
+    }
+
+    // Rig skinning follows the source vertex order, so it is only attached to unprocessed meshes.
+    let rig_data = if options.include_animation && options.process.is_identity() {
+        result.rig.as_ref().filter(|rig| {
+            rig.vertex_joints.len() == vertex_count
+                && rig.vertex_weights.len() == vertex_count
+                && rig.validate(source_vertex_count).is_ok()
+        })
+    } else {
+        None
+    };
+    if let Some(rig) = rig_data {
+        let mut joints_data = Vec::with_capacity(vertex_count * 8);
+        for joints in &rig.vertex_joints {
+            for &joint in joints {
+                joints_data.extend_from_slice(&joint.to_le_bytes());
+            }
+        }
+        let joints_view = builder.push_view(&joints_data, Some(34962));
+        let joints_accessor =
+            builder.push_accessor(joints_view, 5123, vertex_count, "VEC4", None, None);
+        let mut weights_data = Vec::with_capacity(vertex_count * 16);
+        for weights in &rig.vertex_weights {
+            for &weight in weights {
+                weights_data.extend_from_slice(&weight.to_le_bytes());
+            }
+        }
+        let weights_view = builder.push_view(&weights_data, Some(34962));
+        let weights_accessor =
+            builder.push_accessor(weights_view, 5126, vertex_count, "VEC4", None, None);
+        attributes["JOINTS_0"] = json!(joints_accessor);
+        attributes["WEIGHTS_0"] = json!(weights_accessor);
     }
 
     let target_count = frames.len();
@@ -537,6 +593,149 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         }
     }
 
+    // Buttonholes are stitched frames at the final pose, in the thread accent material.
+    for hole in &result.buttonholes {
+        let vertices = &hole.vertices;
+        if vertices.len() < 3 || hole.triangles.is_empty() {
+            continue;
+        }
+        let normals = trim_vertex_normals_empty(vertices, &hole.triangles);
+        let position_accessor = builder.push_vec3(vertices, Some(34962));
+        let normal_accessor = builder.push_vec3(&normals, Some(34962));
+        let mut indices: Vec<u32> = Vec::with_capacity(hole.triangles.len() * 3);
+        for tri in &hole.triangles {
+            indices.extend_from_slice(tri);
+        }
+        let mut index_data = Vec::with_capacity(indices.len() * 4);
+        for index in &indices {
+            index_data.extend_from_slice(&index.to_le_bytes());
+        }
+        let view = builder.push_view(&index_data, Some(34963));
+        let accessor = builder.push_accessor(view, 5125, indices.len(), "SCALAR", None, None);
+        let material = *trim_thread_material.get_or_insert_with(|| {
+            if let Some(&existing) = material_lookup.get("trim_thread") {
+                return existing;
+            }
+            let idx = materials.len();
+            materials.push(json!({
+                "name": "trim_thread",
+                "doubleSided": true,
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [0.86, 0.84, 0.76, 1.0],
+                    "metallicFactor": 0.15,
+                    "roughnessFactor": 0.55,
+                }
+            }));
+            material_lookup.insert("trim_thread".to_owned(), idx);
+            idx
+        });
+        let mesh_index = root["meshes"].as_array().map(|a| a.len()).unwrap_or(1);
+        let node_index = root["nodes"].as_array().map(|a| a.len()).unwrap_or(1);
+        let mesh = json!({
+            "name": format!("buttonhole_{}", hole.id),
+            "primitives": [{
+                "attributes": {
+                    "POSITION": position_accessor,
+                    "NORMAL": normal_accessor,
+                },
+                "indices": accessor,
+                "material": material,
+                "mode": 4,
+            }],
+        });
+        root["meshes"].as_array_mut().unwrap().push(mesh);
+        root["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": format!("buttonhole_{}", hole.id), "mesh": mesh_index}));
+        root["scenes"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(node_index));
+    }
+    if !result.buttonholes.is_empty() {
+        root["materials"] = json!(materials);
+    }
+
+    // Skeleton nodes, inverse bind matrices, and the skin binding the cloth node.
+    let mut joint_node_base: Option<usize> = None;
+    if let Some(rig) = rig_data {
+        let base = root["nodes"].as_array().map(|a| a.len()).unwrap_or(1);
+        joint_node_base = Some(base);
+        let mut joint_nodes: Vec<Value> = rig
+            .joints
+            .iter()
+            .map(|joint| {
+                json!({
+                    "name": format!("joint_{}", joint.name),
+                    "translation": joint.local_translation_m,
+                })
+            })
+            .collect();
+        for (index, joint) in rig.joints.iter().enumerate() {
+            if let Some(parent) = joint.parent {
+                if let Some(parent_node) = joint_nodes.get_mut(parent) {
+                    let mut children = parent_node
+                        .get("children")
+                        .and_then(|c| c.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    children.push(json!(base + index));
+                    parent_node["children"] = json!(children);
+                }
+            }
+        }
+        let root_joint = rig
+            .joints
+            .iter()
+            .position(|joint| joint.parent.is_none())
+            .unwrap_or(0);
+        let mut ibm_data = Vec::with_capacity(rig.skin_joints.len() * 64);
+        for &joint_index in &rig.skin_joints {
+            let rest = &rig.joints[joint_index].rest_position_m;
+            let matrix: [f32; 16] = [
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                -rest[0] as f32,
+                -rest[1] as f32,
+                -rest[2] as f32,
+                1.0,
+            ];
+            for value in matrix {
+                ibm_data.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let ibm_view = builder.push_view(&ibm_data, None);
+        let ibm_accessor =
+            builder.push_accessor(ibm_view, 5126, rig.skin_joints.len(), "MAT4", None, None);
+        let joint_nodes_refs: Vec<usize> =
+            rig.skin_joints.iter().map(|&joint| base + joint).collect();
+        root["nodes"].as_array_mut().unwrap().extend(joint_nodes);
+        root["scenes"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(base + root_joint));
+        root["nodes"][0]["skin"] = json!(0);
+        root["skins"] = json!([{
+            "name": "muslin_rig",
+            "joints": joint_nodes_refs,
+            "skeleton": base + root_joint,
+            "inverseBindMatrices": ibm_accessor,
+        }]);
+        root["accessors"] = json!(builder.accessors);
+        root["bufferViews"] = json!(builder.views);
+    }
+
     if target_count > 0 {
         let mut times_data = Vec::with_capacity(frames.len() * 4);
         let mut min_time = f32::INFINITY;
@@ -574,7 +773,7 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
             None,
             None,
         );
-        root["animations"] = json!([{
+        let mut animations: Vec<Value> = vec![json!({
             "name": "cloth_baked",
             "samplers": [{
                 "input": times_accessor,
@@ -585,7 +784,109 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
                 "sampler": 0,
                 "target": {"node": 0, "path": "weights"},
             }],
-        }]);
+        })];
+        if let (Some(rig), Some(base)) = (rig_data, joint_node_base) {
+            for clip in &rig.clips {
+                let mut clip_times: Vec<f64> = clip.times_s.clone();
+                for pair in clip_times.windows(2) {
+                    if pair[1] <= pair[0] {
+                        clip_times = Vec::new();
+                        break;
+                    }
+                }
+                if clip_times.len() < 2 {
+                    continue;
+                }
+                let mut times_data = Vec::with_capacity(clip_times.len() * 4);
+                let mut min_t = f32::INFINITY;
+                let mut max_t = f32::NEG_INFINITY;
+                for t in &clip_times {
+                    let tf = *t as f32;
+                    min_t = min_t.min(tf);
+                    max_t = max_t.max(tf);
+                    times_data.extend_from_slice(&tf.to_le_bytes());
+                }
+                let times_view = builder.push_view(&times_data, None);
+                let clip_input = builder.push_accessor(
+                    times_view,
+                    5126,
+                    clip_times.len(),
+                    "SCALAR",
+                    Some(vec![min_t]),
+                    Some(vec![max_t]),
+                );
+                let mut samplers: Vec<Value> = Vec::new();
+                let mut channels: Vec<Value> = Vec::new();
+                let mut push_sampler =
+                    |output: usize, interpolation: &str, node: usize, path: &str| {
+                        let sampler = samplers.len();
+                        samplers.push(json!({
+                            "input": clip_input,
+                            "output": output,
+                            "interpolation": interpolation,
+                        }));
+                        channels.push(json!({
+                            "sampler": sampler,
+                            "target": {"node": node, "path": path},
+                        }));
+                    };
+                for track in &clip.tracks {
+                    let mut rotation_data = Vec::with_capacity(track.rotations.len() * 16);
+                    for q in &track.rotations {
+                        for &value in q {
+                            rotation_data.extend_from_slice(&(value as f32).to_le_bytes());
+                        }
+                    }
+                    let rotation_view = builder.push_view(&rotation_data, None);
+                    let rotation_accessor = builder.push_accessor(
+                        rotation_view,
+                        5126,
+                        track.rotations.len(),
+                        "VEC4",
+                        None,
+                        None,
+                    );
+                    push_sampler(rotation_accessor, "LINEAR", base + track.joint, "rotation");
+                    if !track.translations.is_empty() {
+                        let mut translation_data =
+                            Vec::with_capacity(track.translations.len() * 12);
+                        for t in &track.translations {
+                            for &value in t {
+                                translation_data.extend_from_slice(&(value as f32).to_le_bytes());
+                            }
+                        }
+                        let translation_view = builder.push_view(&translation_data, None);
+                        let translation_accessor = builder.push_accessor(
+                            translation_view,
+                            5126,
+                            track.translations.len(),
+                            "VEC3",
+                            None,
+                            None,
+                        );
+                        push_sampler(
+                            translation_accessor,
+                            "LINEAR",
+                            base + track.joint,
+                            "translation",
+                        );
+                    }
+                }
+                // Keep the cloth morph on the same clip timeline when frames were captured.
+                if target_count > 0 && clip_times.len() == frames.len() {
+                    push_sampler(weights_accessor, "STEP", 0, "weights");
+                }
+                if channels.is_empty() {
+                    continue;
+                }
+                animations.push(json!({
+                    "name": clip.name,
+                    "samplers": samplers,
+                    "channels": channels,
+                }));
+            }
+        }
+        root["animations"] = json!(animations);
         // Refresh the JSON arrays after the animation accessors were added.
         root["accessors"] = json!(builder.accessors);
         root["bufferViews"] = json!(builder.views);

@@ -259,6 +259,7 @@ fn sewing_proposal_matches_labels_lengths_and_reports_mismatches() {
         tacks: vec![],
         pleats: vec![],
         trims: Vec::new(),
+        buttonholes: Vec::new(),
     };
     let strict = propose_sewing_with_tolerance(&pattern, 2.0);
     assert_eq!(strict.pairs.len(), 0);

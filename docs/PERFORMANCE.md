@@ -3,6 +3,36 @@
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
 
+
+## v1.6.0 measurements (2026-12-22)
+
+### Machine and build
+
+- **Date:** 2026-12-22.
+- **VM/host:** `rqsekr2v1k`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, 3.8 GiB RAM class container.
+- **Build:** `cargo build --release --locked -p muslin-cli`, version 1.6.0, `--release` profile.
+- **Method:** `muslin bench --runs 3 --json docs/benchmarks/v1.6.0.json --markdown docs/benchmarks/v1.6.0.md` in one process. Wall time: `Instant`. CPU time: Linux `/proc/self/stat` utime+stime clock ticks (100 Hz ticks, so values are quantized; falls back to wall time when unavailable). Memory: Linux `/proc/self/status` VmHWM (process peak resident set size high-water mark; non-decreasing within one process, so the per-scene value is the high-water mark reached by that point in the run). Per-scene median of 3 runs; deterministic hash per scene.
+- **Not a cross-machine benchmark.** Hardware GPU performance is unmeasured (CPU only); no competitor comparison is made.
+
+### Results
+
+Machine: `rqsekr2v1k` · 2 logical CPUs · AMD Ryzen 7 3800X 8-Core Processor · linux x86_64 · Muslin 1.6.0
+
+| Scene | Steps | Particles | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tshirt_avatar_60 | 60 | 1410 | 175.9 | 170.0 | 8.4 |
+| layered_outfit_avatar_40 | 40 | 1644 | 140.4 | 140.0 | 8.6 |
+| ensemble_trims_avatar_60 | 60 | 1282 | 450.7 | 450.0 | 8.8 |
+| stack_three_layer_flat_60 | 60 | 810 | 61.3 | 60.0 | 8.8 |
+
+Runs per scene: 3. Overall peak RSS high-water mark recorded in the JSON: 8.78125 MiB. Raw per-run arrays, triangle counts, and hashes are in `docs/benchmarks/v1.6.0.json`.
+
+### Interpretation
+
+- `ensemble_trims_avatar_60` includes the ensemble sleeve, pleats, trims, buttonholes, fastened buttons, and zipper; it is the slowest scene on this host.
+- CPU medians are quantized by the 100 Hz tick source (for example 450.0 ms); wall medians are not.
+- Peak RSS is a high-water mark for the process, not isolated per-scene allocation; the near-identical values (8.4-8.8 MiB) reflect that.
+
 ## v1.5.0 measurements (2026-12-22)
 
 ### Machine and build

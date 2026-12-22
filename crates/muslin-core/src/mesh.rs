@@ -13,9 +13,10 @@ use crate::geom2d::{
 };
 use crate::math::{Vec2, Vec3};
 use crate::pattern::{
-    BezierPath, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind, TackTarget, Trim,
+    BezierPath, Buttonhole, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind,
+    TackTarget, Trim, TrimKind,
 };
-use crate::trims::{build_trim_mesh, TrimBinding};
+use crate::trims::{build_buttonhole_mesh, build_trim_mesh, TrimBinding, TrimColliderKind};
 use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,6 +157,65 @@ pub struct BuiltTrim {
     pub thread_triangles: Vec<[u32; 3]>,
     /// One binding per trim vertex, referencing global cloth triangles.
     pub bindings: Vec<TrimBinding>,
+    /// Bound collision volumes for the trim.
+    pub colliders: Vec<BuiltTrimCollider>,
+}
+
+/// A trim collision volume bound to cloth triangles so it follows the drape.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltTrimCollider {
+    /// Sphere or capsule.
+    pub kind: TrimColliderKind,
+    /// First endpoint binding (the centre for a sphere).
+    pub a: TrimBinding,
+    /// Second endpoint binding (same as `a` for a sphere).
+    pub b: TrimBinding,
+    /// Radius in metres.
+    pub radius_m: f64,
+    /// Piece index that owns the trim.
+    pub piece: usize,
+}
+
+/// A buttonhole mesh bound to cloth triangles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltButtonhole {
+    /// Buttonhole specification.
+    pub spec: Buttonhole,
+    /// Buttonhole triangle indices.
+    pub triangles: Vec<[u32; 3]>,
+    /// Thread and accent triangles for the buttonhole.
+    pub thread_triangles: Vec<[u32; 3]>,
+    /// One binding per vertex, referencing global cloth triangles.
+    pub bindings: Vec<TrimBinding>,
+}
+
+/// A fastened button closure joining a button anchor particle to a buttonhole particle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ButtonClosure {
+    /// Button trim identifier.
+    pub trim_id: String,
+    /// Buttonhole identifier.
+    pub buttonhole_id: String,
+    /// Cloth particle at the button.
+    pub button: usize,
+    /// Cloth particle at the buttonhole.
+    pub hole: usize,
+    /// True when the button is fastened through the hole.
+    pub fastened: bool,
+}
+
+/// One zipper station across a zipper line. Closed stations pull the cloth together; open
+/// stations hold the cloth apart by `open_gap_mm`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ZipperPair {
+    /// Particle on one side of the zipper line.
+    pub a: usize,
+    /// Particle on the other side of the zipper line.
+    pub b: usize,
+    /// True when this part of the zipper is open.
+    pub is_open: bool,
+    /// Separation in millimetres for an open station (zero for a closed station).
+    pub open_gap_mm: f64,
 }
 
 /// Cloth topology built from a pattern. Positions are still in pattern space.
@@ -215,6 +275,12 @@ pub struct ClothTopology {
     pub pleat_lifts_mm: Vec<f64>,
     /// Trim meshes bound to cloth triangles so they follow the drape.
     pub trims: Vec<BuiltTrim>,
+    /// Bound buttonhole meshes.
+    pub buttonholes: Vec<BuiltButtonhole>,
+    /// Button and buttonhole closure pairs.
+    pub button_closures: Vec<ButtonClosure>,
+    /// Zipper closure and opening pairs across zipper lines.
+    pub zipper_pairs: Vec<ZipperPair>,
 }
 
 struct BuiltPiece {
@@ -313,34 +379,43 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         let piece = &pattern.pieces[piece_index];
         let built = &built_pieces[piece_index];
         let mesh = build_trim_mesh(piece, trim)?;
+        let label = format!("trim '{}' on piece '{}'", trim.id, trim.piece);
         let mut bindings = Vec::with_capacity(mesh.vertices.len());
         for vertex in &mesh.vertices {
-            let (local_triangle, weights) =
-                closest_triangle_2d(vertex.pos, &built.positions_mm, &built.triangles).ok_or_else(
-                    || {
-                        MuslinError::Mesh(format!(
-                            "trim '{}': piece '{}' has no triangle near the trim edge",
-                            trim.id, trim.piece
-                        ))
-                    },
-                )?;
-            let triangle = built.triangles[local_triangle];
-            let rest = |point: Vec2| Vec3::new(point.x / 1000.0, 0.0, -point.y / 1000.0);
-            let ra = rest(built.positions_mm[triangle[0]]);
-            let rb = rest(built.positions_mm[triangle[1]]);
-            let rc = rest(built.positions_mm[triangle[2]]);
-            let e1 = (rb - ra).normalize_or_zero();
-            let normal = (rb - ra).cross(rc - ra).normalize_or_zero();
-            let e2 = normal.cross(e1);
-            let bary = ra * weights[0] + rb * weights[1] + rc * weights[2];
-            let target = rest(vertex.pos);
-            let delta = target - bary;
-            let along = delta.dot(e1);
-            let across = delta.dot(e2);
-            bindings.push(TrimBinding {
-                triangle: (piece_triangle_offsets[piece_index] + local_triangle) as u32,
-                weights,
-                offset: [along, across, vertex.height_mm / 1000.0],
+            bindings.push(bind_trim_vertex(
+                vertex.pos,
+                vertex.height_mm,
+                built,
+                piece_triangle_offsets[piece_index],
+                &label,
+            )?);
+        }
+        let mut colliders = Vec::with_capacity(mesh.colliders.len());
+        for collider in &mesh.colliders {
+            let a = bind_trim_vertex(
+                collider.a,
+                collider.height_mm,
+                built,
+                piece_triangle_offsets[piece_index],
+                &label,
+            )?;
+            let b = if collider.a.distance(collider.b) <= 1e-9 {
+                a
+            } else {
+                bind_trim_vertex(
+                    collider.b,
+                    collider.height_mm,
+                    built,
+                    piece_triangle_offsets[piece_index],
+                    &label,
+                )?
+            };
+            colliders.push(BuiltTrimCollider {
+                kind: collider.kind,
+                a,
+                b,
+                radius_m: collider.radius_mm / 1000.0,
+                piece: piece_index,
             });
         }
         trims.push(BuiltTrim {
@@ -348,7 +423,137 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             triangles: mesh.triangles,
             thread_triangles: mesh.thread_triangles,
             bindings,
+            colliders,
         });
+    }
+
+    // Buttonholes: raised stitched frames bound to their pieces.
+    let mut buttonholes: Vec<BuiltButtonhole> = Vec::with_capacity(pattern.buttonholes.len());
+    for hole in &pattern.buttonholes {
+        let piece_index = piece_index(pattern, &hole.piece)?;
+        let piece = &pattern.pieces[piece_index];
+        let built = &built_pieces[piece_index];
+        let mesh = build_buttonhole_mesh(piece, hole)?;
+        let label = format!("buttonhole '{}' on piece '{}'", hole.id, hole.piece);
+        let mut bindings = Vec::with_capacity(mesh.vertices.len());
+        for vertex in &mesh.vertices {
+            bindings.push(bind_trim_vertex(
+                vertex.pos,
+                vertex.height_mm,
+                built,
+                piece_triangle_offsets[piece_index],
+                &label,
+            )?);
+        }
+        buttonholes.push(BuiltButtonhole {
+            spec: hole.clone(),
+            triangles: mesh.triangles,
+            thread_triangles: mesh.thread_triangles,
+            bindings,
+        });
+    }
+
+    // Button closures: a fastened button joins its anchor particle to the nearest particle at
+    // the buttonhole.
+    let mut button_closures = Vec::new();
+    for trim in &pattern.trims {
+        if trim.kind != TrimKind::Button || trim.buttonhole.is_none() {
+            continue;
+        }
+        let hole_id = trim.buttonhole.as_deref().unwrap_or_default();
+        let Some(hole) = pattern.buttonholes.iter().find(|h| h.id == hole_id) else {
+            continue;
+        };
+        let trim_piece = piece_index(pattern, &trim.piece)?;
+        let hole_piece = piece_index(pattern, &hole.piece)?;
+        let points = crate::trims::trim_edge_polyline(&pattern.pieces[trim_piece], trim)?;
+        let start = trim.start_mm.clamp(0.0, polyline_length(&points));
+        let mut remaining = start;
+        let mut anchor = points[0];
+        let mut tangent = Vec2::new(1.0, 0.0);
+        for pair in points.windows(2) {
+            let segment = pair[1] - pair[0];
+            let len = segment.length();
+            if len <= 1e-9 {
+                continue;
+            }
+            tangent = segment * (1.0 / len);
+            if remaining <= len {
+                anchor = pair[0] + tangent * remaining;
+                break;
+            }
+            remaining -= len;
+            anchor = pair[1];
+        }
+        let normal = Vec2::new(-tangent.y, tangent.x);
+        let button_point = anchor + normal * trim.offset_mm;
+        let button = particle_offsets[trim_piece]
+            + nearest_vertex(&built_pieces[trim_piece].positions_mm, button_point);
+        let hole_particle = particle_offsets[hole_piece]
+            + nearest_vertex(&built_pieces[hole_piece].positions_mm, hole.at);
+        button_closures.push(ButtonClosure {
+            trim_id: trim.id.clone(),
+            buttonhole_id: hole.id.clone(),
+            button,
+            hole: hole_particle,
+            fastened: trim.fastened,
+        });
+    }
+
+    // Zipper pairs: sample across the zipper line and pair nearby particles on both sides.
+    let mut zipper_pairs = Vec::new();
+    for trim in &pattern.trims {
+        if trim.kind != TrimKind::Zipper {
+            continue;
+        }
+        let trim_piece = piece_index(pattern, &trim.piece)?;
+        let points = crate::trims::trim_edge_polyline(&pattern.pieces[trim_piece], trim)?;
+        let total = polyline_length(&points);
+        let start = trim.start_mm.clamp(0.0, total);
+        if total - start < 1e-6 {
+            continue;
+        }
+        let width = trim.size_mm.max(6.0);
+        let half_w = width * 0.5;
+        let step = (trim.spacing_mm * 2.0).clamp(6.0, 30.0);
+        let mut s = start;
+        while s <= total + 1e-6 {
+            let mut remaining = s;
+            let mut point = points[0];
+            let mut tangent = Vec2::new(1.0, 0.0);
+            for pair in points.windows(2) {
+                let segment = pair[1] - pair[0];
+                let len = segment.length();
+                if len <= 1e-9 {
+                    continue;
+                }
+                tangent = segment * (1.0 / len);
+                if remaining <= len || s >= total - 1e-6 {
+                    point = pair[0] + tangent * remaining.min(len);
+                    break;
+                }
+                remaining -= len;
+                point = pair[1];
+            }
+            let normal = Vec2::new(-tangent.y, tangent.x);
+            let center = point + normal * trim.offset_mm;
+            let built = &built_pieces[trim_piece];
+            let left_local = nearest_vertex(&built.positions_mm, center - normal * half_w);
+            let right_local = nearest_vertex(&built.positions_mm, center + normal * half_w);
+            if left_local != right_local {
+                let fraction = ((s - start) / (total - start)).clamp(0.0, 1.0);
+                zipper_pairs.push(ZipperPair {
+                    a: particle_offsets[trim_piece] + left_local,
+                    b: particle_offsets[trim_piece] + right_local,
+                    is_open: fraction > 1.0 - trim.open_fraction.clamp(0.0, 1.0),
+                    open_gap_mm: width * 0.65,
+                });
+            }
+            if total - s < 1e-6 {
+                break;
+            }
+            s = (s + step).min(total);
+        }
     }
 
     // Collect unique triangle edges and opposite-vertex pairs for bending.
@@ -629,6 +834,9 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         pleat_offsets_mm,
         pleat_lifts_mm,
         trims,
+        buttonholes,
+        button_closures,
+        zipper_pairs,
     })
 }
 
@@ -876,6 +1084,35 @@ fn build_piece(
         pleat_lifts_mm,
         crease_local_pairs,
         grain_direction,
+    })
+}
+
+fn bind_trim_vertex(
+    pos: Vec2,
+    height_mm: f64,
+    built: &BuiltPiece,
+    piece_triangle_offset: usize,
+    label: &str,
+) -> Result<TrimBinding> {
+    let (local_triangle, weights) = closest_triangle_2d(pos, &built.positions_mm, &built.triangles)
+        .ok_or_else(|| {
+            MuslinError::Mesh(format!("{label}: piece has no triangle near the trim edge"))
+        })?;
+    let triangle = built.triangles[local_triangle];
+    let rest = |point: Vec2| Vec3::new(point.x / 1000.0, 0.0, -point.y / 1000.0);
+    let ra = rest(built.positions_mm[triangle[0]]);
+    let rb = rest(built.positions_mm[triangle[1]]);
+    let rc = rest(built.positions_mm[triangle[2]]);
+    let e1 = (rb - ra).normalize_or_zero();
+    let normal = (rb - ra).cross(rc - ra).normalize_or_zero();
+    let e2 = normal.cross(e1);
+    let bary = ra * weights[0] + rb * weights[1] + rc * weights[2];
+    let target = rest(pos);
+    let delta = target - bary;
+    Ok(TrimBinding {
+        triangle: (piece_triangle_offset + local_triangle) as u32,
+        weights,
+        offset: [delta.dot(e1), delta.dot(e2), height_mm / 1000.0],
     })
 }
 

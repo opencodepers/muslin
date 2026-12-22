@@ -1159,6 +1159,9 @@ fn run() -> Result<()> {
                 offset_mm: args.offset,
                 start_mm: args.start,
                 material: args.material.into(),
+                buttonhole: None,
+                fastened: true,
+                open_fraction: 0.0,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_trim(pattern, trim.clone()).map(|_| ())
@@ -1263,6 +1266,212 @@ fn run() -> Result<()> {
             writeln!(stdout, "Moved trim '{}'", args.id)?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::AddButtonhole(args) => {
+            let hole = muslin_core::Buttonhole {
+                id: args.id.clone(),
+                name: args.name.clone().unwrap_or_else(|| args.id.clone()),
+                piece: args.piece.clone(),
+                at: muslin_core::Vec2::new(args.x, args.y),
+                angle_deg: args.angle,
+                length_mm: args.length,
+            };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::add_buttonhole(pattern, hole.clone()).map(|_| ())
+            })?;
+            writeln!(
+                stdout,
+                "Added buttonhole '{}' on piece '{}'",
+                args.id, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ListButtonholes(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            let holes: Vec<&muslin_core::Buttonhole> = pattern
+                .buttonholes
+                .iter()
+                .filter(|hole| {
+                    args.piece
+                        .as_deref()
+                        .is_none_or(|piece| hole.piece == piece)
+                })
+                .collect();
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&holes)?)?;
+            } else {
+                writeln!(stdout, "{} buttonhole(s)", holes.len())?;
+                for hole in holes {
+                    let linked = pattern
+                        .trims
+                        .iter()
+                        .find(|trim| trim.buttonhole.as_deref() == Some(hole.id.as_str()));
+                    let button = match linked {
+                        Some(trim) => format!(" button={} fastened={}", trim.id, trim.fastened),
+                        None => String::new(),
+                    };
+                    writeln!(
+                        stdout,
+                        "  {} piece={} at=({:.1}, {:.1}) angle={:.1} deg length={:.1} mm{}",
+                        hole.id,
+                        hole.piece,
+                        hole.at.x,
+                        hole.at.y,
+                        hole.angle_deg,
+                        hole.length_mm,
+                        button
+                    )?;
+                }
+                for trim in pattern
+                    .trims
+                    .iter()
+                    .filter(|t| t.kind == muslin_core::TrimKind::Zipper)
+                {
+                    writeln!(
+                        stdout,
+                        "  zipper {} piece={} open_fraction={:.2}",
+                        trim.id, trim.piece, trim.open_fraction
+                    )?;
+                }
+            }
+        }
+        Command::RemoveButtonhole(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_buttonhole(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Removed buttonhole '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::FastenButton(args) => {
+            let updated = std::cell::RefCell::new(None);
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let trim =
+                    muslin_core::fasten_button(pattern, &args.trim, Some(&args.buttonhole), true)?;
+                *updated.borrow_mut() = Some(trim);
+                Ok(())
+            })?;
+            writeln!(
+                stdout,
+                "Fastened button '{}' through buttonhole '{}'",
+                args.trim, args.buttonhole
+            )?;
+            let _ = updated;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::UnfastenButton(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::fasten_button(pattern, &args.trim, None, false).map(|_| ())
+            })?;
+            writeln!(stdout, "Unfastened button '{}'", args.trim)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetZipper(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_zipper_open(pattern, &args.trim, args.open).map(|_| ())
+            })?;
+            writeln!(
+                stdout,
+                "Set zipper '{}' open fraction to {:.2}",
+                args.trim, args.open
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SewBlock(args) => {
+            let mut created = Vec::new();
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                created = muslin_core::sew_block(pattern, &args.piece, args.target.as_deref())?;
+                Ok(())
+            })?;
+            writeln!(
+                stdout,
+                "Sewed block '{}' with {} relation(s): {}",
+                args.piece,
+                created.len(),
+                created.join(", ")
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::UnsewBlock(args) => {
+            let mut removed = Vec::new();
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                removed = muslin_core::unsew_block(pattern, &args.piece)?;
+                Ok(())
+            })?;
+            writeln!(
+                stdout,
+                "Unsewed block '{}': removed {} relation(s)",
+                args.piece,
+                removed.len()
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ExportRig(args) => {
+            let mut result = muslin_core::SimulationResult::load(&args.input)
+                .with_context(|| format!("loading result {}", args.input.display()))?;
+            if result.rig.is_none() {
+                result.rig = Some(muslin_core::generate_rig(&result));
+                result.validate()?;
+            }
+            let rig = result.rig.as_ref().expect("rig was generated");
+            if let Some(path) = &args.json {
+                std::fs::write(path, serde_json::to_string_pretty(rig)?)
+                    .with_context(|| format!("writing rig JSON {}", path.display()))?;
+                writeln!(stdout, "Wrote rig JSON: {}", path.display())?;
+            }
+            let options = muslin_core::GltfOptions::default();
+            if let Some(path) = &args.gltf {
+                let bytes = muslin_core::write_gltf(&result, path, &options)?;
+                writeln!(stdout, "Wrote rig glTF: {} ({bytes} bytes)", path.display())?;
+            }
+            if let Some(path) = &args.glb {
+                let bytes = muslin_core::write_glb(&result, path, &options)?;
+                writeln!(stdout, "Wrote rig GLB: {} ({bytes} bytes)", path.display())?;
+            }
+            let clip_names: Vec<&str> = rig.clips.iter().map(|clip| clip.name.as_str()).collect();
+            writeln!(
+                stdout,
+                "Rig: {} joints, {} skinned vertices, clips: {}",
+                rig.joints.len(),
+                rig.vertex_joints.len(),
+                clip_names.join(", ")
+            )?;
+        }
+        Command::Bench(args) => {
+            let report = muslin_core::run_benchmarks(args.runs)
+                .map_err(anyhow::Error::msg)
+                .context("running benchmarks")?;
+            if let Some(path) = &args.json {
+                report.write_json(path)?;
+            }
+            if let Some(path) = &args.markdown {
+                if let Some(parent) = path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                }
+                std::fs::write(path, report.to_markdown())
+                    .with_context(|| format!("writing markdown {}", path.display()))?;
+            }
+            if args.json_stdout {
+                writeln!(stdout, "{}", report.to_json()?)?;
+            } else {
+                write!(stdout, "{}", report.to_markdown())?;
             }
         }
         Command::Blocks(args) => match args.command {

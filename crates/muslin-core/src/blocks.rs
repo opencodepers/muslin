@@ -9,7 +9,7 @@ use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
     BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
-    SeamLine, SegmentGeometry,
+    SeamLine, SeamRef, SegmentGeometry, SewingRelation,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -665,6 +665,252 @@ fn translate_pieces(pieces: &mut [PatternPiece], dx: f64, dy: f64) {
     }
 }
 
+/// Sew a block piece into matching seam lines on the garment pieces.
+///
+/// A sleeve block pairs `cap_front` with the front armhole and `cap_back` with the back
+/// armhole, and closes its two underarm seams. Other blocks pair side and shoulder seams by
+/// name (left with right). `target` optionally limits the target pieces to identifiers that
+/// contain it (for example `shirt`). Existing identical relations are kept. Returns the new
+/// relation identifiers. On failure the pattern is unchanged.
+pub fn sew_block(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    target: Option<&str>,
+) -> Result<Vec<String>> {
+    let mut candidate = pattern.clone();
+    let block = candidate
+        .pieces
+        .iter()
+        .find(|piece| piece.id == piece_id)
+        .cloned()
+        .ok_or_else(|| MuslinError::InvalidPattern(format!("piece '{piece_id}' not found")))?;
+    let has = |seam: &str| block.seam(seam).is_some();
+    let mut created = Vec::new();
+    let mut push_relation =
+        |candidate: &mut Pattern,
+         id: String,
+         name: String,
+         a: SeamRef,
+         b: SeamRef,
+         reverse_b: bool|
+         -> Result<()> {
+            if candidate.sewing.iter().any(|existing| {
+                existing.a == a && existing.b == b && existing.reverse_b == reverse_b
+            }) {
+                return Ok(());
+            }
+            let mut unique = id.clone();
+            let mut suffix = 2u32;
+            while candidate
+                .sewing
+                .iter()
+                .any(|existing| existing.id == unique)
+            {
+                unique = format!("{id}-{suffix}");
+                suffix += 1;
+            }
+            candidate.sewing.push(SewingRelation {
+                id: unique.clone(),
+                name,
+                a,
+                b,
+                reverse_b,
+                stage: 0,
+                start_step: None,
+                release_step: None,
+            });
+            created.push(unique);
+            Ok(())
+        };
+
+    if has("cap_front") || has("cap_back") || block.id.contains("sleeve") {
+        let is_left = block.id.contains("left");
+        let filter = |piece: &PatternPiece| {
+            piece.id != block.id
+                && target.is_none_or(|t| piece.id == t || piece.id.contains(t))
+                && piece.id != "sleeve"
+        };
+        let mut fronts: Vec<PatternPiece> = candidate
+            .pieces
+            .iter()
+            .filter(|piece| filter(piece) && piece.id.contains("front"))
+            .cloned()
+            .collect();
+        let mut backs: Vec<PatternPiece> = candidate
+            .pieces
+            .iter()
+            .filter(|piece| filter(piece) && piece.id.contains("back"))
+            .cloned()
+            .collect();
+        // Prefer pieces that actually have armhole seams (bodice or shirt blocks over drape panels).
+        let has_armhole =
+            |p: &PatternPiece| p.seam_lines.iter().any(|seam| seam.id.contains("armhole"));
+        if fronts.iter().any(&has_armhole) {
+            fronts.retain(|p| has_armhole(p));
+        }
+        if backs.iter().any(&has_armhole) {
+            backs.retain(|p| has_armhole(p));
+        }
+        // Prefer the shirt or bodice pieces when the pattern also has a skirt.
+        if fronts
+            .iter()
+            .any(|p| p.id.contains("shirt") || p.id.contains("bodice"))
+        {
+            fronts.retain(|p| p.id.contains("shirt") || p.id.contains("bodice"));
+        }
+        if backs
+            .iter()
+            .any(|p| p.id.contains("shirt") || p.id.contains("bodice"))
+        {
+            backs.retain(|p| p.id.contains("shirt") || p.id.contains("bodice"));
+        }
+        let front = fronts.first();
+        let back = backs.first();
+        let armhole = |piece: &PatternPiece, wanted: &str| -> String {
+            if piece.seam(wanted).is_some() {
+                wanted.to_owned()
+            } else {
+                piece
+                    .seam_lines
+                    .iter()
+                    .find(|seam| seam.id.contains("armhole"))
+                    .map(|seam| seam.id.clone())
+                    .unwrap_or_default()
+            }
+        };
+        if let Some(front) = front {
+            let seam = if is_left {
+                "armhole_left"
+            } else {
+                "armhole_right"
+            };
+            let target_seam = armhole(front, seam);
+            if !target_seam.is_empty() && has("cap_front") {
+                push_relation(
+                    &mut candidate,
+                    format!("{}-armhole-front", block.id),
+                    format!("{} front cap to {} armhole", block.id, front.id),
+                    SeamRef {
+                        piece: front.id.clone(),
+                        seam: target_seam,
+                    },
+                    SeamRef {
+                        piece: block.id.clone(),
+                        seam: "cap_front".to_owned(),
+                    },
+                    !is_left,
+                )?;
+            }
+        }
+        if let Some(back) = back {
+            let seam = if is_left {
+                "armhole_right"
+            } else {
+                "armhole_left"
+            };
+            let target_seam = armhole(back, seam);
+            if !target_seam.is_empty() && has("cap_back") {
+                push_relation(
+                    &mut candidate,
+                    format!("{}-armhole-back", block.id),
+                    format!("{} back cap to {} armhole", block.id, back.id),
+                    SeamRef {
+                        piece: back.id.clone(),
+                        seam: target_seam,
+                    },
+                    SeamRef {
+                        piece: block.id.clone(),
+                        seam: "cap_back".to_owned(),
+                    },
+                    !is_left,
+                )?;
+            }
+        }
+        if has("underarm_left") && has("underarm_right") {
+            push_relation(
+                &mut candidate,
+                format!("{}-underarm", block.id),
+                format!("{} underarm seam", block.id),
+                SeamRef {
+                    piece: block.id.clone(),
+                    seam: "underarm_left".to_owned(),
+                },
+                SeamRef {
+                    piece: block.id.clone(),
+                    seam: "underarm_right".to_owned(),
+                },
+                true,
+            )?;
+        }
+    } else {
+        // Generic blocks: pair side and shoulder seams with the first matching target piece.
+        let targets: Vec<PatternPiece> = candidate
+            .pieces
+            .iter()
+            .filter(|piece| {
+                piece.id != block.id && target.is_none_or(|t| piece.id == t || piece.id.contains(t))
+            })
+            .cloned()
+            .collect();
+        for (seam, opposite) in [
+            ("side_left", "side_right"),
+            ("side_right", "side_left"),
+            ("shoulder_left", "shoulder_right"),
+            ("shoulder_right", "shoulder_left"),
+        ] {
+            if !has(seam) {
+                continue;
+            }
+            if let Some(other) = targets.iter().find(|other| other.seam(opposite).is_some()) {
+                push_relation(
+                    &mut candidate,
+                    format!("{}-{seam}-{}", block.id, other.id),
+                    format!("{} {seam} to {} {opposite}", block.id, other.id),
+                    SeamRef {
+                        piece: block.id.clone(),
+                        seam: seam.to_owned(),
+                    },
+                    SeamRef {
+                        piece: other.id.clone(),
+                        seam: opposite.to_owned(),
+                    },
+                    true,
+                )?;
+            }
+        }
+    }
+    if created.is_empty() {
+        return Err(MuslinError::InvalidPattern(format!(
+            "no matching seams found to sew block '{piece_id}'"
+        )));
+    }
+    candidate.validate()?;
+    *pattern = candidate;
+    Ok(created)
+}
+
+/// Remove every sewing relation that touches a block piece. Returns the removed relation ids.
+pub fn unsew_block(pattern: &mut Pattern, piece_id: &str) -> Result<Vec<String>> {
+    if pattern.piece(piece_id).is_none() {
+        return Err(MuslinError::InvalidPattern(format!(
+            "piece '{piece_id}' not found"
+        )));
+    }
+    let removed: Vec<String> = pattern
+        .sewing
+        .iter()
+        .filter(|relation| relation.a.piece == piece_id || relation.b.piece == piece_id)
+        .map(|relation| relation.id.clone())
+        .collect();
+    if removed.is_empty() {
+        return Ok(removed);
+    }
+    pattern
+        .sewing
+        .retain(|relation| !removed.contains(&relation.id));
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,6 +962,7 @@ mod tests {
             tacks: Vec::new(),
             pleats: Vec::new(),
             trims: Vec::new(),
+            buttonholes: Vec::new(),
         };
         let ids = insert_block(
             &mut pattern,

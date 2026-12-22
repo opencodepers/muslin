@@ -6,8 +6,8 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
-    Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim,
+    BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
+    PatternPiece, Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim, TrimKind,
 };
 
 /// Which point of an outline path to move.
@@ -968,6 +968,114 @@ pub fn remove_trim(pattern: &mut Pattern, trim_id: &str) -> Result<()> {
         candidate.trims.remove(position);
         Ok(())
     })
+}
+
+/// Add a buttonhole to a pattern piece.
+pub fn add_buttonhole(pattern: &mut Pattern, buttonhole: Buttonhole) -> Result<Buttonhole> {
+    if buttonhole.id.trim().is_empty() {
+        return Err(edit_error("buttonhole id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate
+            .buttonholes
+            .iter()
+            .any(|existing| existing.id == buttonhole.id)
+        {
+            return Err(edit_error(format!(
+                "a buttonhole with id '{}' already exists",
+                buttonhole.id
+            )));
+        }
+        candidate.buttonholes.push(buttonhole.clone());
+        Ok(())
+    })?;
+    Ok(buttonhole)
+}
+
+/// Remove a buttonhole by identifier.
+pub fn remove_buttonhole(pattern: &mut Pattern, buttonhole_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .buttonholes
+            .iter()
+            .position(|hole| hole.id == buttonhole_id)
+            .ok_or_else(|| edit_error(format!("buttonhole '{buttonhole_id}' not found")))?;
+        let hole = candidate.buttonholes.remove(position);
+        for trim in &mut candidate.trims {
+            if trim.buttonhole.as_deref() == Some(hole.id.as_str()) {
+                trim.buttonhole = None;
+                trim.fastened = false;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Fasten a button trim through a buttonhole, or unfasten it.
+///
+/// `buttonhole` must name the buttonhole to fasten through when `fastened` is true. When
+/// `fastened` is false the existing buttonhole link is kept but the button no longer holds the
+/// cloth. Returns the updated trim.
+pub fn fasten_button(
+    pattern: &mut Pattern,
+    trim_id: &str,
+    buttonhole: Option<&str>,
+    fastened: bool,
+) -> Result<Trim> {
+    let mut updated: Option<Trim> = None;
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .trims
+            .iter()
+            .position(|trim| trim.id == trim_id)
+            .ok_or_else(|| edit_error(format!("trim '{trim_id}' not found")))?;
+        if candidate.trims[position].kind != TrimKind::Button {
+            return Err(edit_error(format!(
+                "trim '{trim_id}' is not a button and cannot fasten through a buttonhole"
+            )));
+        }
+        if let Some(hole) = buttonhole {
+            if !candidate.buttonholes.iter().any(|h| h.id == hole) {
+                return Err(edit_error(format!("buttonhole '{hole}' not found")));
+            }
+            candidate.trims[position].buttonhole = Some(hole.to_owned());
+        }
+        if fastened && candidate.trims[position].buttonhole.is_none() {
+            return Err(edit_error(format!(
+                "button '{trim_id}' needs a buttonhole before it can be fastened"
+            )));
+        }
+        candidate.trims[position].fastened = fastened;
+        updated = Some(candidate.trims[position].clone());
+        Ok(())
+    })?;
+    Ok(updated.expect("successful fasten_button sets updated trim"))
+}
+
+/// Set how far a zipper is open, from 0 (closed) to 1 (fully open).
+pub fn set_zipper_open(pattern: &mut Pattern, trim_id: &str, open_fraction: f64) -> Result<Trim> {
+    if !open_fraction.is_finite() || !(0.0..=1.0).contains(&open_fraction) {
+        return Err(edit_error(
+            "zipper open_fraction must be finite and in [0, 1]",
+        ));
+    }
+    let mut updated: Option<Trim> = None;
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .trims
+            .iter()
+            .position(|trim| trim.id == trim_id)
+            .ok_or_else(|| edit_error(format!("trim '{trim_id}' not found")))?;
+        if candidate.trims[position].kind != TrimKind::Zipper {
+            return Err(edit_error(format!(
+                "trim '{trim_id}' is not a zipper and cannot open or close"
+            )));
+        }
+        candidate.trims[position].open_fraction = open_fraction;
+        updated = Some(candidate.trims[position].clone());
+        Ok(())
+    })?;
+    Ok(updated.expect("successful set_zipper_open sets updated trim"))
 }
 
 /// Remove a pleat by identifier.

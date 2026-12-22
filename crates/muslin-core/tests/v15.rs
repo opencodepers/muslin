@@ -18,13 +18,19 @@ fn persist_round_trip(pattern: &Pattern) -> Pattern {
 fn ensemble_template_has_blocks_pleats_trims_and_round_trips() {
     let pattern = create_pattern(TemplateKind::Ensemble, Some("Test ensemble"));
     pattern.validate().expect("ensemble validates");
-    assert_eq!(pattern.pieces.len(), 4);
+    assert_eq!(pattern.pieces.len(), 5);
     let ids: Vec<&str> = pattern.pieces.iter().map(|p| p.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["shirt_front", "shirt_back", "skirt_front", "skirt_back"]
+        [
+            "shirt_front",
+            "shirt_back",
+            "skirt_front",
+            "skirt_back",
+            "sleeve"
+        ]
     );
-    assert_eq!(pattern.sewing.len(), 6);
+    assert_eq!(pattern.sewing.len(), 9);
     assert_eq!(pattern.trims.len(), 3);
     let kinds: Vec<TrimKind> = pattern.trims.iter().map(|t| t.kind).collect();
     assert!(kinds.contains(&TrimKind::Zipper));
@@ -89,6 +95,9 @@ fn trim_edit_commands_validate_and_round_trip() {
         offset_mm: 2.0,
         start_mm: 0.0,
         material: FabricKind::Silk,
+        buttonhole: None,
+        fastened: true,
+        open_fraction: 0.0,
     };
     add_trim(&mut pattern, trim.clone()).expect("add trim");
     assert_eq!(pattern.trims.len(), 1);
@@ -124,6 +133,9 @@ fn trim_edit_commands_validate_and_round_trip() {
         offset_mm: 0.0,
         start_mm: 0.0,
         material: FabricKind::CottonPoplin,
+        buttonhole: None,
+        fastened: true,
+        open_fraction: 0.0,
         name: "Bad".to_owned(),
     };
     assert!(

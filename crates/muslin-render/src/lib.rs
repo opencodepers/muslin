@@ -650,6 +650,8 @@ pub struct ClothFrame<'a> {
     pub tacks: &'a [ResultTack],
     /// Resolved trims (buttons, zippers, piping) bound to the cloth.
     pub trims: &'a [ResultTrim],
+    /// Resolved buttonholes bound to the cloth.
+    pub buttonholes: &'a [muslin_core::ResultButtonhole],
 }
 
 /// A wgpu device, queue, and pipelines for rendering cloth plus the avatar mannequin.
@@ -1264,6 +1266,7 @@ impl ViewportRenderer {
             pinned_particles: &result.pinned_particles,
             tacks: &result.tacks,
             trims: &result.trims,
+            buttonholes: &result.buttonholes,
         };
         let mut effective = settings.clone();
         if result.config.imported_avatar.is_some() {
@@ -1787,6 +1790,54 @@ fn build_scene_vertices(
                     indices.push(thread_offset + triangle[1]);
                     indices.push(thread_offset + triangle[2]);
                 }
+            }
+        }
+        // Buttonholes follow the cloth as stitched frames in the thread colour.
+        for hole in cloth.buttonholes {
+            let hole_positions = hole.evaluated_vertices(cloth.positions, cloth.triangles);
+            if hole_positions.is_empty() || hole.triangles.is_empty() {
+                continue;
+            }
+            let mut hole_normals = vec![Vec3::zero(); hole_positions.len()];
+            for triangle in &hole.triangles {
+                let (a, b, c) = (
+                    triangle[0] as usize,
+                    triangle[1] as usize,
+                    triangle[2] as usize,
+                );
+                if a >= hole_positions.len()
+                    || b >= hole_positions.len()
+                    || c >= hole_positions.len()
+                {
+                    continue;
+                }
+                let normal = (hole_positions[b] - hole_positions[a])
+                    .cross(hole_positions[c] - hole_positions[a]);
+                hole_normals[a] += normal;
+                hole_normals[b] += normal;
+                hole_normals[c] += normal;
+            }
+            let hole_color = srgb_to_linear([0.88, 0.86, 0.78]);
+            let hole_offset = vertices.len() as u32;
+            for (index, position) in hole_positions.iter().enumerate() {
+                let unit = hole_normals[index].normalize_or_zero();
+                let unit = if unit.length_sq() > 0.5 {
+                    unit
+                } else {
+                    Vec3::up()
+                };
+                vertices.push(MeshVertex {
+                    position: [position.x as f32, position.y as f32, position.z as f32],
+                    normal: [unit.x as f32, unit.y as f32, unit.z as f32],
+                    color: [hole_color[0], hole_color[1], hole_color[2], 0.0],
+                    material: [0.55, 0.15, 0.3, 0.0],
+                    uv: [position.x as f32, position.y as f32],
+                });
+            }
+            for triangle in &hole.triangles {
+                indices.push(hole_offset + triangle[0]);
+                indices.push(hole_offset + triangle[1]);
+                indices.push(hole_offset + triangle[2]);
             }
         }
     }

@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.5.0");
+    assert_eq!(result["serverInfo"]["version"], "1.6.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.5.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.6.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.5.0");
+    assert_eq!(tools["server"]["version"], "1.6.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1754,14 +1754,14 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
 #[test]
 fn v15_trim_and_block_tools_work() {
     let mut server = McpServer::new();
-    assert_eq!(TOOL_NAMES.len(), 35);
+    assert_eq!(TOOL_NAMES.len(), 43);
     let ensemble = ok_tool(
         &mut server,
         1,
         "create_pattern",
         json!({ "template": "ensemble", "name": "MCP ensemble" }),
     );
-    assert_eq!(ensemble["pattern"]["piece_count"], 4);
+    assert_eq!(ensemble["pattern"]["piece_count"], 5);
     assert_eq!(ensemble["pattern"]["pleat_count"], 6);
     assert_eq!(ensemble["pattern"]["trim_count"], 3);
 
@@ -1783,7 +1783,7 @@ fn v15_trim_and_block_tools_work() {
         json!({ "kind": "sleeve", "size": "m", "x_mm": 1400.0, "prefix": "extra" }),
     );
     assert_eq!(inserted["inserted"], json!(["extra_sleeve"]));
-    assert_eq!(inserted["pattern"]["piece_count"], 5);
+    assert_eq!(inserted["pattern"]["piece_count"], 6);
     assert_eq!(inserted["stale"], false);
     let dup = tool_error(
         &mut server,
@@ -1950,4 +1950,99 @@ fn v15_trim_and_block_tools_work() {
     );
     assert_eq!(sim["summary"]["trim_count"], 4);
     let _ = pattern;
+}
+
+#[test]
+fn v16_buttonholes_fastened_buttons_zipper_sew_and_rig_tools_work() {
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "ensemble", "name": "MCP v16" }),
+    );
+    let hole = ok_tool(
+        &mut server,
+        2,
+        "add_buttonhole",
+        json!({
+            "id": "mcp-hole",
+            "name": "MCP hole",
+            "piece": "shirt_front",
+            "x_mm": 120.0,
+            "y_mm": 240.0,
+            "angle_deg": 0.0,
+            "length_mm": 22.0
+        }),
+    );
+    assert_eq!(hole["buttonhole"]["id"], "mcp-hole");
+    assert_eq!(hole["pattern"]["buttonhole_count"], 6);
+    let list = ok_tool(
+        &mut server,
+        3,
+        "list_buttonholes",
+        json!({ "piece": "shirt_front" }),
+    );
+    assert_eq!(list["count"], 6);
+    let fastened = ok_tool(
+        &mut server,
+        4,
+        "fasten_button",
+        json!({ "trim": "front-buttons", "buttonhole": "mcp-hole" }),
+    );
+    assert_eq!(fastened["trim"]["buttonhole"], "mcp-hole");
+    assert_eq!(fastened["trim"]["fastened"], true);
+    let unfastened = ok_tool(
+        &mut server,
+        5,
+        "unfasten_button",
+        json!({ "trim": "front-buttons" }),
+    );
+    assert_eq!(unfastened["trim"]["fastened"], false);
+    let removed = ok_tool(
+        &mut server,
+        6,
+        "remove_buttonhole",
+        json!({ "id": "mcp-hole" }),
+    );
+    assert_eq!(removed["pattern"]["buttonhole_count"], 5);
+    let refastened = ok_tool(
+        &mut server,
+        11,
+        "fasten_button",
+        json!({ "trim": "front-buttons", "buttonhole": "placket-hole-1" }),
+    );
+    assert_eq!(refastened["trim"]["buttonhole"], "placket-hole-1");
+    assert_eq!(refastened["trim"]["fastened"], true);
+    let zipper = ok_tool(
+        &mut server,
+        7,
+        "set_zipper",
+        json!({ "trim": "front-zipper", "open_fraction": 0.5 }),
+    );
+    assert_eq!(zipper["trim"]["open_fraction"], 0.5);
+    let unsewn = ok_tool(&mut server, 8, "unsew_block", json!({ "piece": "sleeve" }));
+    assert_eq!(unsewn["removed"].as_array().unwrap().len(), 3);
+    let sewn = ok_tool(&mut server, 9, "sew_block", json!({ "piece": "sleeve" }));
+    assert_eq!(sewn["created"].as_array().unwrap().len(), 3);
+    assert_eq!(sewn["pattern"]["sewing_count"], 9);
+    let sim = ok_tool(
+        &mut server,
+        10,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 8,
+            "spacing_mm": 75.0,
+            "substeps": 1,
+            "iterations": 4,
+            "rig_animation": true
+        }),
+    );
+    assert_eq!(sim["rig"]["joints"], 13);
+    assert_eq!(sim["rig"]["clips"], json!(["walk", "turn"]));
+    assert_eq!(sim["summary"]["buttonhole_count"], 5);
+    assert!(sim["summary"]["fastened_button_count"].as_u64().unwrap() >= 1);
+    assert!(sim["summary"]["zipper_open_count"].as_u64().unwrap() > 0);
+    assert!(sim["frames_captured"].as_u64().unwrap() >= 2);
 }

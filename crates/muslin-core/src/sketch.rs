@@ -250,6 +250,7 @@ fn build_sketch_draft(
         tacks: Vec::new(),
         pleats: Vec::new(),
         trims: Vec::new(),
+        buttonholes: Vec::new(),
     };
     let mut repairs = repair_and_validate(&mut pattern)?;
     let sewing_plan = propose_sewing(&pattern);

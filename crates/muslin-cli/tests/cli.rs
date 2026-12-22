@@ -57,7 +57,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 1.5.0");
+    assert_eq!(version.trim(), "muslin 1.6.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "1.5.0");
+    assert_eq!(summary["muslin_version"], "1.6.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -202,7 +202,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 1.5.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.6.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -217,7 +217,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v1.5.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.6.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -422,11 +422,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.5.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.6.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        35
+        43
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1206,7 +1206,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "1.5.0");
+    assert_eq!(report["muslin_version"], "1.6.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1233,7 +1233,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 1.5.0 cloth mesh"));
+        .starts_with("# Muslin 1.6.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1460,7 +1460,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "1.5.0");
+    assert_eq!(report["muslin_version"], "1.6.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -2209,7 +2209,7 @@ fn v10_core_loop_without_json_edits_works() {
     assert_eq!(responses.len(), 14, "{stdout}");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        35
+        43
     );
     for (index, response) in responses.iter().enumerate().skip(2).take(12) {
         assert_eq!(
@@ -2826,7 +2826,7 @@ fn v15_trims_blocks_ensemble_and_pleats_work_end_to_end() {
         &dir,
         &["new", pattern.to_str().unwrap(), "--template", "ensemble"],
     );
-    assert!(created.contains("Pieces: 4"), "{created}");
+    assert!(created.contains("Pieces: 5"), "{created}");
     assert!(created.contains("pleats: 6 | trims: 3"), "{created}");
 
     let listed = run_ok(&dir, &["list-trims", pattern.to_str().unwrap(), "--json"]);
@@ -2942,15 +2942,17 @@ fn v15_trims_blocks_ensemble_and_pleats_work_end_to_end() {
             "1500",
             "--y",
             "0",
+            "--prefix",
+            "extra",
         ],
     );
     assert!(
-        inserted.contains("Inserted sleeve block (M): sleeve"),
+        inserted.contains("Inserted sleeve block (M): extra_sleeve"),
         "{inserted}"
     );
     let open_json = run_ok(&dir, &["open", pattern.to_str().unwrap(), "--json"]);
     let summary: Value = serde_json::from_str(&open_json).unwrap();
-    assert_eq!(summary["piece_count"], 5);
+    assert_eq!(summary["piece_count"], 6);
     assert_eq!(summary["trim_count"], 3);
 
     let pleat = run_ok(
@@ -3040,5 +3042,199 @@ fn v15_trims_blocks_ensemble_and_pleats_work_end_to_end() {
     assert_eq!(&glb_bytes[..4], b"glTF");
     let report: Value = serde_json::from_str(&fs::read_to_string(&sim_summary).unwrap()).unwrap();
     assert_eq!(report["simulation"]["trim_count"], 3);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v16_buttonholes_fastened_buttons_zipper_sewn_block_and_rig_work_end_to_end() {
+    let dir = temp_dir("v16-flow");
+    let pattern = dir.join("ensemble.muslin");
+    let created = run_ok(
+        &dir,
+        &["new", pattern.to_str().unwrap(), "--template", "ensemble"],
+    );
+    assert!(created.contains("Pieces: 5"), "{created}");
+
+    let added = run_ok(
+        &dir,
+        &[
+            "add-buttonhole",
+            pattern.to_str().unwrap(),
+            "--id",
+            "extra-hole",
+            "--piece",
+            "shirt_front",
+            "--x",
+            "120",
+            "--y",
+            "240",
+            "--angle",
+            "10",
+            "--length",
+            "20",
+        ],
+    );
+    assert!(added.contains("Added buttonhole 'extra-hole'"), "{added}");
+    let listed = run_ok(
+        &dir,
+        &["list-buttonholes", pattern.to_str().unwrap(), "--json"],
+    );
+    let holes: Value = serde_json::from_str(&listed).unwrap();
+    let holes = holes.as_array().unwrap();
+    assert_eq!(holes.len(), 6);
+    assert!(holes.iter().any(|h| h["id"] == "extra-hole"));
+
+    let fastened = run_ok(
+        &dir,
+        &[
+            "fasten-button",
+            pattern.to_str().unwrap(),
+            "--trim",
+            "front-buttons",
+            "--buttonhole",
+            "extra-hole",
+        ],
+    );
+    assert!(
+        fastened.contains("Fastened button 'front-buttons'"),
+        "{fastened}"
+    );
+    let listed = run_ok(
+        &dir,
+        &["list-buttonholes", pattern.to_str().unwrap(), "--json"],
+    );
+    let holes: Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(holes[4]["id"], "placket-hole-5");
+    let unfastened = run_ok(
+        &dir,
+        &[
+            "unfasten-button",
+            pattern.to_str().unwrap(),
+            "--trim",
+            "front-buttons",
+        ],
+    );
+    assert!(unfastened.contains("Unfastened button"), "{unfastened}");
+    let listed = run_ok(&dir, &["list-buttonholes", pattern.to_str().unwrap()]);
+    assert!(listed.contains("fastened=false"), "{listed}");
+    let removed = run_ok(
+        &dir,
+        &[
+            "remove-buttonhole",
+            pattern.to_str().unwrap(),
+            "--id",
+            "extra-hole",
+        ],
+    );
+    assert!(
+        removed.contains("Removed buttonhole 'extra-hole'"),
+        "{removed}"
+    );
+
+    let zipper = run_ok(
+        &dir,
+        &[
+            "set-zipper",
+            pattern.to_str().unwrap(),
+            "--trim",
+            "front-zipper",
+            "--open",
+            "0.5",
+        ],
+    );
+    assert!(
+        zipper.contains("Set zipper 'front-zipper' open fraction to 0.50"),
+        "{zipper}"
+    );
+
+    let unsewn = run_ok(
+        &dir,
+        &[
+            "unsew-block",
+            pattern.to_str().unwrap(),
+            "--piece",
+            "sleeve",
+        ],
+    );
+    assert!(
+        unsewn.contains("Unsewed block 'sleeve': removed 3 relation(s)"),
+        "{unsewn}"
+    );
+    let sewn = run_ok(
+        &dir,
+        &["sew-block", pattern.to_str().unwrap(), "--piece", "sleeve"],
+    );
+    assert!(
+        sewn.contains("Sewed block 'sleeve' with 3 relation(s)"),
+        "{sewn}"
+    );
+    assert!(sewn.contains("sewing: 9"), "{sewn}");
+
+    let result = dir.join("rig.json");
+    let glb = dir.join("rig.glb");
+    let gltf = dir.join("rig.gltf");
+    let rig_json = dir.join("rig-skeleton.json");
+    let sim = run_ok(
+        &dir,
+        &[
+            "simulate",
+            pattern.to_str().unwrap(),
+            "--avatar",
+            "--steps",
+            "10",
+            "--spacing",
+            "80",
+            "--iterations",
+            "4",
+            "--substeps",
+            "1",
+            "--rig-animation",
+            "--save-result",
+            result.to_str().unwrap(),
+            "--glb",
+            glb.to_str().unwrap(),
+        ],
+    );
+    assert!(sim.contains("Simulated 'Shirt and pleated skirt'"), "{sim}");
+    let saved = SimulationResult::load(&result).unwrap();
+    assert!(saved.rig.is_some());
+    assert_eq!(saved.buttonholes.len(), 5);
+    assert!(saved.summary.zipper_open_count > 0);
+    assert!(saved.summary.zipper_open_count < saved.summary.zipper_constraint_count);
+    assert!(
+        saved
+            .trims
+            .iter()
+            .find(|t| t.id == "front-zipper")
+            .unwrap()
+            .open_fraction
+            > 0.4
+    );
+    assert_eq!(&fs::read(&glb).unwrap()[..4], b"glTF");
+
+    let exported = run_ok(
+        &dir,
+        &[
+            "export-rig",
+            result.to_str().unwrap(),
+            "--gltf",
+            gltf.to_str().unwrap(),
+            "--json",
+            rig_json.to_str().unwrap(),
+        ],
+    );
+    assert!(exported.contains("Rig: 13 joints"), "{exported}");
+    assert!(exported.contains("clips: walk, turn"), "{exported}");
+    let doc: Value = serde_json::from_str(&fs::read_to_string(&gltf).unwrap()).unwrap();
+    assert_eq!(doc["skins"][0]["joints"].as_array().unwrap().len(), 13);
+    let names: Vec<&str> = doc["animations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"walk") && names.contains(&"turn") && names.contains(&"cloth_baked"));
+    let rig: Value = serde_json::from_str(&fs::read_to_string(&rig_json).unwrap()).unwrap();
+    assert_eq!(rig["clips"].as_array().unwrap().len(), 2);
     let _ = fs::remove_dir_all(&dir);
 }

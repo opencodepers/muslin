@@ -629,3 +629,53 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 - **D-83 - Pleat `count` repeats parallel pleats at the width pitch; box spreads both sides.** One `Pleat` with count N generates N fold lines offset along the fold-line normal by `width_mm`. Knife folds to one side of each line (interior particles only); box folds symmetrically about the line, includes boundary particles, and lifts both halves. This closes the "depth and count" request without a new array of pleat objects. Validation limits count to 1..=64.
 - **D-84 - Blocks are full front/back panels drafted from fixed size charts.** Blocks are meant to be inserted into Muslin patterns and simulated directly, so the bodice and skirt blocks use full front and back panels sized from half-chest/half-hip plus ease, not quarter-pattern drafting halves. Sizes XS-S-M-L-XL use one fixed chart each; no grading rules or custom measurements are added. Inserted pieces are ordinary pattern pieces with seams, darts, and grainlines, so every edit command works on them. The sleeve is a standalone piece; the ensemble template sews bodice and skirt seams and waist tacks but not sleeves.
 - **D-85 - `.muslin` and result schema stay `1`; `ensemble` uses existing tacks and layers.** New fields (`Pattern.trims`, `Pleat.kind`, `Pleat.count`, `Trim.*` defaults, `SimulationResult.trims` default empty) use serde defaults so v0.1-v1.4 files still load. In the `ensemble` template the shirt sits on layer 1 and the skirt on layer 0 so the shirt hem lies over the skirt, and two waist tacks hold the skirt to the shirt hem so it does not slide down the mannequin. No new schema bump was needed.
+
+## v1.6.0 decisions
+
+## D-86: Trim colliders are simple volumes evaluated on non-owning cloth particles
+
+**Context.** v1.5.0 trims followed cloth triangles but had no physics, so buttons and zippers could pass through cloth.
+
+**Decision.** Each `TrimMesh` carries `TrimCollider` volumes: spheres for buttons and capsules for zippers. `project_trim_collisions` pushes cloth particles that do not belong to the trim's owning piece out of those volumes with a 0.4 mm margin and returns the hit count. The result JSON records `collides`, `trim_collider_count`, and `trim_collision_count`. This is a projection step, not a rigid-body solver: trims have no mass and do not react to cloth.
+
+**Consequences.** Buttons and zippers visibly keep cloth away from them and no longer pass through cloth. Trim motion still comes from barycentric bindings, not from collision response.
+
+## D-87: Buttonholes are pattern entities; fastening projects the button particle to the hole
+
+**Context.** A buttonhole needs to exist on a pattern piece before any cloth is simulated, and a fastened button must visibly close through it.
+
+**Decision.** Add `Buttonhole { id, name, piece, at, angle_deg, length_mm }` with `Pattern.buttonholes` (schema `1`, serde default empty) and `PatternSummary.buttonhole_count`. A button trim links to a hole with `Trim.buttonhole` and `Trim.fastened` (default true). Topology creates a `ButtonClosure` that projects the button-bound particle to the hole particle at rest length 0 and excludes that pair from self-collision. Unfastening removes the closure. The result JSON and CLI/MCP expose the hole, link, and state.
+
+**Consequences.** Buttonholes are editable, validated (piece, range, angle, length, unique id, optional button link cleared when a hole is removed), and work in simulation, UI, CLI, MCP, and exports.
+
+## D-88: Opening a zipper changes rest geometry at open stations
+
+**Context.** A zipper must open and close and change the garment shape, not only change a visual parameter.
+
+**Decision.** `Trim.open_fraction` (0..=1) is evaluated per zipper station. A station is open when `open_fraction > 1 - open_fraction`; consecutive stations on opposite sides get a rest constraint of `open_gap_mm / 1000` (65% of `size_mm`) instead of 0. Closed zippers keep rest 0. Result summaries record `zipper_constraint_count` and `zipper_open_count`, and the open geometry is visible in the viewport, renders, and exports.
+
+**Consequences.** Opening a zipper spreads the cloth at the open stations and changes drape. The gap is a fixed geometric opening, not a per-tooth slider model.
+
+## D-89: Blocks sew by role mapping, reversible and non-destructive
+
+**Context.** Inserted blocks had editable seams but no way to connect them to a garment at the seam lines.
+
+**Decision.** `sew_block(pattern, piece_id, target)` maps a sleeve block's `cap_front` to the target front armhole, `cap_back` to the back armhole, and its underarms to the target underarms; generic blocks pair matching side and shoulder seams. It prefers target pieces with armhole seams, then shirt/bodice pieces, and adds ordinary sewing relations. `unsew_block` removes the relations created by sewing that block. Darts and seam lines are untouched, and failure leaves the pattern unchanged. The `ensemble` template now has a sleeve piece, three sleeve relations, and five buttonholes.
+
+**Consequences.** Sleeve and body stay sewn through drape and simulation while remaining editable. Sewing is role-based, not a general seam-pairing editor.
+
+## D-90: Generated rig is a 13-joint humanoid with two-joint inverse-square skin weights
+
+**Context.** Cudic asked for a generated skeleton bound to the garment, walk and turn clips baked from the solver, and glTF/GLB export that loads without errors.
+
+**Decision.** New `rig.rs` fits a 13-joint humanoid skeleton to the garment bounding box and skins each vertex to its two nearest joints with normalized inverse-square distance weights. Clips `walk` (arm, leg, forearm rotation plus root bob) and `turn` (root Y rotation) are keyed on solver frame times; `SimConfig.rig_animation` forces frame capture. glTF/GLB writes `JOINTS_0`/`WEIGHTS_0`, joint nodes, a skin with inverse bind matrices, and animations `cloth_baked`, `walk`, and `turn` (morph weights stay on rig clip timelines). The rig is attached only when `include_animation` is true and the cloth mesh is not decimated/remeshed. Khronos glTF-Validator 2.0.0-dev.3.10 reports 0 errors and 0 warnings on an ensemble `.glb`/`.gltf` (5 infos, 13 hints, `animationCount: 3`, `hasSkins: true`).
+
+**Consequences.** Exported garments load in glTF viewers with a skeleton and baked clips. The skeleton is fitted, not a general humanoid rig editor, and there is no inverse kinematics.
+
+## D-91: Benchmark harness uses fixed scenes and Linux `/proc` metrics
+
+**Context.** v1.5.0 timed individual commands by hand; Cudic asked for one command with wall, CPU, and peak memory, written to JSON and docs with the VM name and CPU count.
+
+**Decision.** `muslin bench --runs N --json PATH --markdown PATH [--json-stdout]` runs four fixed scenes (`tshirt_avatar_60`, `layered_outfit_avatar_40`, `ensemble_trims_avatar_60`, `stack_three_layer_flat_60`), records wall time with `Instant`, CPU time from `/proc/self/stat` utime+stime, peak memory from `/proc/self/status` VmHWM, hostname from `/etc/hostname`, CPU count and model from `/proc/cpuinfo`, per-run arrays, medians, and a deterministic hash. The first measured report is `docs/benchmarks/v1.6.0.json` on host `rqsekr2v1k`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, Linux x86_64, 3 runs.
+
+**Consequences.** Numbers are same-process and same-host; peak RSS is a process high-water mark (non-decreasing within one process), CPU ticks are quantized to 100 Hz, and no competitor or cross-machine comparison is claimed.

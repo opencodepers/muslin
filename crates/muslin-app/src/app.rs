@@ -16,19 +16,20 @@ use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
 use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, add_trim,
-    auto_fit_pattern, default_library_dir, get_block, insert_block, list_library,
-    load_from_library, remove_from_library, remove_internal_line, remove_piece, remove_pleat,
-    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece, rotate_dart,
-    save_to_library, seam_length_report, set_dart_intake, set_outline_point, set_piece_layer,
-    set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim,
-    simulate_with_frames, sketch_to_draft, update_dart, validation_issues, AutoFitOptions,
-    AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind, BlockSize, BodyPose,
-    BodySize, DesignDraft, FabricKind, InternalLineKind, LibraryEntry, ObjOptions, PathSegment,
-    Pattern, PinTarget, Pleat, PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions,
-    SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
-    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim,
-    TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+    add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing,
+    add_tack, add_trim, auto_fit_pattern, default_library_dir, fasten_button, get_block,
+    insert_block, list_library, load_from_library, remove_buttonhole, remove_from_library,
+    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, remove_trim, rename_piece, rotate_dart, save_to_library, seam_length_report,
+    set_dart_intake, set_outline_point, set_piece_layer, set_pleat, set_segment_kind,
+    set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block,
+    simulate_with_frames, sketch_to_draft, unsew_block, update_dart, validation_issues,
+    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
+    BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, InternalLineKind,
+    LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PleatKind, PointField,
+    PoseBlend, PressureMode, RetopoOptions, SeamRef, SegmentGeometry, SegmentKind, SewingRelation,
+    SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
+    TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -340,6 +341,8 @@ pub struct AppSimSettings {
     pub pressure_mode: PressureMode,
     /// Constraint solver variant.
     pub solver: SolverKind,
+    /// Generate skeleton, skin weights, and baked walk/turn clips for the result.
+    pub rig_animation: bool,
 }
 
 impl Default for AppSimSettings {
@@ -362,6 +365,7 @@ impl Default for AppSimSettings {
             piece_fabrics: BTreeMap::new(),
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
+            rig_animation: false,
         }
     }
 }
@@ -483,6 +487,10 @@ struct TrimForm {
     offset: f64,
     start: f64,
     material: FabricKind,
+    hole_x: f64,
+    hole_y: f64,
+    hole_angle: f64,
+    hole_length: f64,
 }
 
 pub struct MuslinApp {
@@ -889,6 +897,10 @@ impl MuslinApp {
                 offset: 0.0,
                 start: 0.0,
                 material: FabricKind::Leather,
+                hole_x: 0.0,
+                hole_y: 190.0,
+                hole_angle: 0.0,
+                hole_length: 22.0,
             };
         }
         if headless.ui_demo.as_deref() == Some("blocks") {
@@ -1333,6 +1345,7 @@ impl MuslinApp {
                     pinned_particles: &result.pinned_particles,
                     tacks: &result.tacks,
                     trims: &result.trims,
+                    buttonholes: &result.buttonholes,
                 };
                 renderer.render_rgba(Some(&frame), &settings)
             }
@@ -1478,6 +1491,7 @@ impl MuslinApp {
             piece_fabrics: self.settings.piece_fabrics.clone(),
             pressure_mode: self.settings.pressure_mode,
             solver: self.settings.solver,
+            rig_animation: self.settings.rig_animation,
             ..SimConfig::default()
         };
         config.apply_fabric(self.settings.fabric);
@@ -1610,7 +1624,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_prompt)
                 .hint_text("pleated midi skirt in denim")
-                .desired_width(f32::INFINITY),
+                .desired_width(INSPECTOR_WIDTH - 36.0),
         );
         ui.add_space(2.0);
         ui.label(
@@ -1621,7 +1635,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_sketch)
                 .hint_text("examples/sketch-dress.png")
-                .desired_width(f32::INFINITY),
+                .desired_width(INSPECTOR_WIDTH - 36.0),
         );
         ui.add_space(4.0);
         if action_button(ui, "sparkles", "Generate draft", true, true).clicked() {
@@ -2383,6 +2397,18 @@ impl MuslinApp {
     fn export_to(&mut self, format: ExportFormat, path: &Path) -> Result<String, String> {
         let Some(result) = &self.result else {
             return Err("Run a simulation before exporting.".to_owned());
+        };
+        let rigged;
+        let result = if self.settings.rig_animation
+            && result.rig.is_none()
+            && matches!(format, ExportFormat::Gltf | ExportFormat::Glb)
+        {
+            let mut copy = result.clone();
+            copy.rig = Some(muslin_core::generate_rig(&copy));
+            rigged = copy;
+            &rigged
+        } else {
+            result
         };
         let display = path.display();
         let message = match format {
@@ -3159,6 +3185,14 @@ impl MuslinApp {
                                 .size(12.0)
                                 .color(muted()),
                         );
+                        if matches!(self.export_format, ExportFormat::Gltf | ExportFormat::Glb) {
+                            ui.add_space(4.0);
+                            checkbox(
+                                ui,
+                                &mut self.settings.rig_animation,
+                                "Include rig skeleton, skin weights, and walk/turn clips",
+                            );
+                        }
                         ui.add_space(4.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.modal_path)
@@ -3676,11 +3710,15 @@ impl MuslinApp {
                     .inner_margin(egui::Margin::symmetric(12, 12)),
             )
             .show(ctx, |ui| {
-                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                let mut area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_width(INSPECTOR_WIDTH - 36.0);
                 if self.headless_scroll_offset > 0.0 {
                     area = area.vertical_scroll_offset(self.headless_scroll_offset);
                 }
                 area.show(ui, |ui| {
+                    ui.set_width(INSPECTOR_WIDTH - 36.0);
+                    ui.set_max_width(INSPECTOR_WIDTH - 36.0);
                     self.inspector_contents(ui);
                 });
                 let panel = ui.max_rect();
@@ -3720,6 +3758,10 @@ impl MuslinApp {
             offset: 0.0,
             start: 0.0,
             material: FabricKind::CottonPoplin,
+            hole_x: 0.0,
+            hole_y: 100.0,
+            hole_angle: 0.0,
+            hole_length: 22.0,
         }
     }
 
@@ -3804,7 +3846,12 @@ impl MuslinApp {
         let mut remove_id: Option<String> = None;
         let mut move_offset: Option<(String, f64)> = None;
         let trims = self.pattern.trims.clone();
-        let trim_content_w = (ui.available_width() - 22.0).max(140.0);
+        let holes = self.pattern.buttonholes.clone();
+        let mut add_hole_requested = false;
+        let mut remove_hole_id: Option<String> = None;
+        let mut fasten_action: Option<(String, Option<String>, bool)> = None;
+        let mut zipper_change: Option<(String, f64)> = None;
+        let trim_content_w = (INSPECTOR_WIDTH - 58.0).max(140.0);
         let trim_frame = egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -3814,6 +3861,8 @@ impl MuslinApp {
                 ui.set_width(trim_content_w);
                 ui.set_max_width(trim_content_w);
                 ui.spacing_mut().item_spacing.y = 5.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().button_padding.x = 6.0;
                 ui.horizontal(|ui| {
                     draw_icon(
                         ui.painter(),
@@ -3825,20 +3874,14 @@ impl MuslinApp {
                     ui.add_space(18.0);
                     ui.label(RichText::new("Trim and hardware").size(12.0).color(muted()));
                 });
-                ui.horizontal(|ui| {
-                    for (kind, label) in [
-                        (TrimKind::Button, "Button"),
-                        (TrimKind::Zipper, "Zipper"),
-                        (TrimKind::Piping, "Piping"),
-                    ] {
-                        let active = self.trim_form.kind == kind;
-                        if action_button(ui, Self::trim_kind_icon(kind), label, active, true)
-                            .clicked()
-                        {
-                            self.trim_form.kind = kind;
-                        }
-                    }
-                });
+                let kind_options = [
+                    (TrimKind::Button, "Button"),
+                    (TrimKind::Zipper, "Zipper"),
+                    (TrimKind::Piping, "Piping"),
+                ];
+                if let Some(kind) = segmented(ui, &kind_options, self.trim_form.kind) {
+                    self.trim_form.kind = kind;
+                }
                 ui.label(RichText::new("Piece").size(11.0).color(faint()));
                 egui::ComboBox::from_id_salt("trim-piece")
                     .selected_text(if self.trim_form.piece.is_empty() {
@@ -3846,7 +3889,7 @@ impl MuslinApp {
                     } else {
                         self.trim_form.piece.as_str()
                     })
-                    .width(f32::INFINITY)
+                    .width(trim_content_w)
                     .show_ui(ui, |ui| {
                         for id in &pieces {
                             if ui
@@ -3865,7 +3908,7 @@ impl MuslinApp {
                 };
                 egui::ComboBox::from_id_salt("trim-edge-kind")
                     .selected_text(edge)
-                    .width(f32::INFINITY)
+                    .width(trim_content_w)
                     .show_ui(ui, |ui| {
                         if ui
                             .selectable_value(&mut self.trim_form.line_edge, false, "Seam line")
@@ -3894,7 +3937,7 @@ impl MuslinApp {
                         .unwrap_or_else(|| self.trim_form.edge.clone());
                     egui::ComboBox::from_id_salt("trim-edge")
                         .selected_text(selected_name)
-                        .width(f32::INFINITY)
+                        .width(trim_content_w)
                         .show_ui(ui, |ui| {
                             for (id, name) in choices {
                                 ui.selectable_value(
@@ -3908,7 +3951,7 @@ impl MuslinApp {
                 ui.label(RichText::new("Name").size(11.0).color(faint()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.trim_form.name)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(trim_content_w)
                         .hint_text("Optional display name"),
                 );
                 ui.horizontal(|ui| {
@@ -3954,7 +3997,7 @@ impl MuslinApp {
                 ui.label(RichText::new("Material").size(11.0).color(faint()));
                 egui::ComboBox::from_id_salt("trim-material")
                     .selected_text(self.trim_form.material.label())
-                    .width(f32::INFINITY)
+                    .width(trim_content_w)
                     .show_ui(ui, |ui| {
                         for kind in FabricKind::ALL {
                             ui.selectable_value(&mut self.trim_form.material, kind, kind.label());
@@ -3972,6 +4015,143 @@ impl MuslinApp {
                 {
                     add_requested = true;
                 }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "circle-dot",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("Buttonholes").size(12.0).color(muted()));
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("X").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.hole_x)
+                                .range(-5000.0..=5000.0)
+                                .speed(1.0)
+                                .suffix(" mm"),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Y").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.hole_y)
+                                .range(-5000.0..=5000.0)
+                                .speed(1.0)
+                                .suffix(" mm"),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Angle").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.hole_angle)
+                                .range(-180.0..=180.0)
+                                .speed(1.0)
+                                .suffix(" deg"),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Length").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.hole_length)
+                                .range(2.0..=100.0)
+                                .speed(0.5)
+                                .suffix(" mm"),
+                        );
+                    });
+                });
+                if action_button(ui, "plus", "Add buttonhole", false, !pieces.is_empty()).clicked()
+                {
+                    add_hole_requested = true;
+                }
+                for trim in trims.iter().filter(|trim| trim.kind == TrimKind::Zipper) {
+                    ui.label(
+                        RichText::new(format!("{} open {:.2}", trim.name, trim.open_fraction))
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                    let mut open = trim.open_fraction;
+                    if ui
+                        .add(egui::Slider::new(&mut open, 0.0..=1.0).show_value(false))
+                        .changed()
+                    {
+                        zipper_change = Some((trim.id.clone(), open));
+                    }
+                }
+                if !holes.is_empty() {
+                    for hole in &holes {
+                        let button_trim = trims
+                            .iter()
+                            .find(|trim| trim.buttonhole.as_deref() == Some(hole.id.as_str()));
+                        egui::Frame::new()
+                            .fill(surface())
+                            .stroke(Stroke::new(1.0_f32, line()))
+                            .corner_radius(CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(7, 4))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    draw_icon(
+                                        ui.painter(),
+                                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                                        "circle-dot",
+                                        muted(),
+                                        1.5,
+                                    );
+                                    ui.add_space(16.0);
+                                    ui.label(RichText::new(&hole.name).size(12.0).color(text()));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if icon_button(
+                                            ui,
+                                            "trash-2",
+                                            "Remove buttonhole",
+                                            false,
+                                            true,
+                                        )
+                                        .clicked()
+                                        {
+                                            remove_hole_id = Some(hole.id.clone());
+                                        }
+                                    });
+                                });
+                                ui.horizontal(|ui| {
+                                    let state = match button_trim {
+                                        Some(trim) if trim.fastened => "Fastened".to_owned(),
+                                        Some(_) => "Unfastened".to_owned(),
+                                        None => "No button linked".to_owned(),
+                                    };
+                                    ui.label(RichText::new(state).size(11.0).color(faint()));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if let Some(trim) = button_trim {
+                                            let label =
+                                                if trim.fastened { "Unfasten" } else { "Fasten" };
+                                            let icon = if trim.fastened { "pin" } else { "check" };
+                                            if action_button(ui, icon, label, trim.fastened, true)
+                                                .clicked()
+                                            {
+                                                fasten_action = Some((
+                                                    trim.id.clone(),
+                                                    if trim.fastened {
+                                                        None
+                                                    } else {
+                                                        Some(hole.id.clone())
+                                                    },
+                                                    !trim.fastened,
+                                                ));
+                                            }
+                                        }
+                                    });
+                                });
+                            });
+                    }
+                }
+                ui.separator();
                 if trims.is_empty() {
                     ui.label(
                         RichText::new("No trims yet. Pick an edge and add one.")
@@ -4011,9 +4191,8 @@ impl MuslinApp {
                                         );
                                         ui.label(
                                             RichText::new(format!(
-                                                "{} · {} → {}",
+                                                "{} · {}",
                                                 trim.kind.as_str(),
-                                                trim.piece,
                                                 edge_id
                                             ))
                                             .size(11.0)
@@ -4050,6 +4229,45 @@ impl MuslinApp {
         if self.headless_ui.as_deref() == Some("trim") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
                 (trim_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+        if add_hole_requested {
+            let n = self.pattern.buttonholes.len() + 1;
+            let hole = Buttonhole {
+                id: format!("buttonhole-{n}"),
+                name: format!("Buttonhole {n}"),
+                piece: self.trim_form.piece.clone(),
+                at: PVec2::new(self.trim_form.hole_x, self.trim_form.hole_y),
+                angle_deg: self.trim_form.hole_angle,
+                length_mm: self.trim_form.hole_length,
+            };
+            match add_buttonhole(&mut self.pattern, hole) {
+                Ok(added) => self.on_pattern_edited(&format!("Added buttonhole '{}'", added.id)),
+                Err(err) => self.status_message = format!("Could not add buttonhole: {err}"),
+            }
+        }
+        if let Some(id) = remove_hole_id {
+            match remove_buttonhole(&mut self.pattern, &id) {
+                Ok(()) => self.on_pattern_edited(&format!("Removed buttonhole '{id}'")),
+                Err(err) => self.status_message = format!("Could not remove buttonhole: {err}"),
+            }
+        }
+        if let Some((trim_id, hole, fastened)) = fasten_action {
+            match fasten_button(&mut self.pattern, &trim_id, hole.as_deref(), fastened) {
+                Ok(_) => self.on_pattern_edited(&if fastened {
+                    format!("Fastened button '{}'", trim_id)
+                } else {
+                    format!("Unfastened button '{}'", trim_id)
+                }),
+                Err(err) => self.status_message = format!("Could not change button: {err}"),
+            }
+        }
+        if let Some((trim_id, open)) = zipper_change {
+            match set_zipper_open(&mut self.pattern, &trim_id, open) {
+                Ok(_) => {
+                    self.on_pattern_edited(&format!("Set zipper '{}' open to {:.2}", trim_id, open))
+                }
+                Err(err) => self.status_message = format!("Could not set zipper: {err}"),
+            }
         }
         if let Some((id, offset)) = move_offset {
             if let Some(mut trim) = self
@@ -4103,6 +4321,9 @@ impl MuslinApp {
                 offset_mm: form.offset,
                 start_mm: form.start,
                 material: form.material,
+                buttonhole: None,
+                fastened: true,
+                open_fraction: 0.0,
             };
             match add_trim(&mut self.pattern, trim) {
                 Ok(_) => {
@@ -4117,7 +4338,13 @@ impl MuslinApp {
     fn blocks_panel(&mut self, ui: &mut Ui) {
         section_label(ui, "Blocks");
         let mut insert_requested = false;
-        let block_content_w = 268.0_f32;
+        let mut sew_requested = false;
+        let mut unsew_requested = false;
+        let selected_block = self
+            .selected_piece
+            .and_then(|index| self.pattern.pieces.get(index))
+            .map(|piece| piece.id.clone());
+        let block_content_w = (INSPECTOR_WIDTH - 58.0).max(160.0);
         let block_frame = egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -4141,7 +4368,7 @@ impl MuslinApp {
                 });
                 egui::ComboBox::from_id_salt("block-kind")
                     .selected_text(Self::block_kind_label(self.block_kind))
-                    .width(f32::INFINITY)
+                    .width(block_content_w)
                     .show_ui(ui, |ui| {
                         for kind in BlockKind::ALL {
                             ui.selectable_value(
@@ -4227,10 +4454,48 @@ impl MuslinApp {
                 if action_button(ui, "plus", "Insert block", true, true).clicked() {
                     insert_requested = true;
                 }
+                ui.horizontal(|ui| {
+                    let enabled = selected_block.is_some();
+                    if action_button(ui, "scissors", "Sew block", false, enabled).clicked() {
+                        sew_requested = true;
+                    }
+                    if action_button(ui, "x", "Unsew block", false, enabled).clicked() {
+                        unsew_requested = true;
+                    }
+                });
+                let help = match &selected_block {
+                    Some(id) => format!("Selected: {id}\nSew pairs its seams with the garment."),
+                    None => "Select a block piece to sew or unsew.".to_owned(),
+                };
+                ui.label(RichText::new(help).size(11.0).color(faint()));
             });
         if self.headless_ui.as_deref() == Some("blocks") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
                 (block_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+        if sew_requested {
+            if let Some(id) = &selected_block {
+                match sew_block(&mut self.pattern, id, None) {
+                    Ok(created) => self.on_pattern_edited(&format!(
+                        "Sewed block '{}' with {} relation(s)",
+                        id,
+                        created.len()
+                    )),
+                    Err(err) => self.status_message = format!("Could not sew block: {err}"),
+                }
+            }
+        }
+        if unsew_requested {
+            if let Some(id) = &selected_block {
+                match unsew_block(&mut self.pattern, id) {
+                    Ok(removed) => self.on_pattern_edited(&format!(
+                        "Unsewed block '{}': removed {} relation(s)",
+                        id,
+                        removed.len()
+                    )),
+                    Err(err) => self.status_message = format!("Could not unsew block: {err}"),
+                }
+            }
         }
         if insert_requested {
             let max_x = self
@@ -4886,7 +5151,7 @@ impl MuslinApp {
                 });
                 ui.add(
                     egui::TextEdit::singleline(&mut self.fabric_search)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(INSPECTOR_WIDTH - 36.0)
                         .hint_text("Search presets by name, category, or tag"),
                 );
                 let matches = muslin_core::search_fabrics(&self.fabric_search);
@@ -5287,7 +5552,7 @@ impl MuslinApp {
                 });
                 ui.add(
                     egui::TextEdit::singleline(&mut self.turntable_dir)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(INSPECTOR_WIDTH - 36.0)
                         .hint_text("Turntable output folder"),
                 );
             });
@@ -5608,6 +5873,8 @@ impl MuslinApp {
             .corner_radius(CornerRadius::same(6))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
+                ui.set_width(INSPECTOR_WIDTH - 56.0);
+                ui.set_max_width(INSPECTOR_WIDTH - 56.0);
                 ui.spacing_mut().item_spacing.y = 5.0;
                 let mut changed = false;
                 let mut size_changed = false;
@@ -5828,7 +6095,7 @@ impl MuslinApp {
                 });
                 ui.add(
                     egui::TextEdit::singleline(&mut self.avatar_import_path)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(INSPECTOR_WIDTH - 36.0)
                         .hint_text("path/to/avatar.obj or avatar.glb"),
                 );
                 let import_clicked = action_button(

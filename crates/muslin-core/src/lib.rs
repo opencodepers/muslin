@@ -5,6 +5,7 @@
 //! the headless renderer, and the desktop editor.
 
 pub mod avatar;
+pub mod bench;
 pub mod blocks;
 pub mod body;
 pub mod decimate;
@@ -26,6 +27,7 @@ pub mod pattern;
 pub mod pipeline;
 pub mod regression;
 pub mod retopo;
+pub mod rig;
 pub mod sewing;
 pub mod sim;
 pub mod sketch;
@@ -39,9 +41,13 @@ pub use avatar::{
     mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
     BodyPrimitive, BodySize, PoseBlend,
 };
+pub use bench::{
+    benchmark_scenes, machine_info, run_benchmark_scenes, run_benchmarks, BenchmarkMachine,
+    BenchmarkReport, BenchmarkScene, BenchmarkSceneResult,
+};
 pub use blocks::{
-    block_measurements, block_pieces, get_block, insert_block, list_blocks, translate_piece,
-    BlockInfo, BlockKind, BlockMeasurements, BlockSize,
+    block_measurements, block_pieces, get_block, insert_block, list_blocks, sew_block,
+    translate_piece, unsew_block, BlockInfo, BlockKind, BlockMeasurements, BlockSize,
 };
 pub use body::{
     import_avatar_gltf_bytes, import_avatar_obj_str, load_avatar_file, load_avatar_file_with_clip,
@@ -57,12 +63,12 @@ pub use design::{
     SleeveLength, UnderstandingField,
 };
 pub use edit::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, add_trim,
-    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, remove_trim, rename_piece, rotate_dart, set_dart_intake, set_outline_point,
-    set_piece_layer, set_pin_release, set_pleat, set_segment_kind, set_sewing_stage,
-    set_sewing_timing, set_tack, set_tack_release, set_trim, transfer_dart, update_dart,
-    upsert_piece, PointField, SegmentKind,
+    add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing,
+    add_tack, add_trim, fasten_button, remove_buttonhole, remove_internal_line, remove_piece,
+    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece,
+    rotate_dart, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
+    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_tack_release, set_trim,
+    set_zipper_open, transfer_dart, update_dart, upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -92,9 +98,10 @@ pub use meshio::{
 };
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
-    BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
-    PatternSummary, PinGroup, PinTarget, Pleat, PleatKind, SeamLine, SeamRef, SegmentGeometry,
-    SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
+    BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
+    PatternPiece, PatternSummary, PinGroup, PinTarget, Pleat, PleatKind, SeamLine, SeamRef,
+    SegmentGeometry, SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind,
+    SCHEMA_VERSION, UNITS_MM,
 };
 pub use pipeline::{
     auto_fit_pattern, run_pipeline, AutoFitOptions, AutoFitResult, DesignFlowOptions,
@@ -108,18 +115,22 @@ pub use retopo::{
     retopo_obj_string, retopo_obj_string_with_options, retopologize, retopologize_with_options,
     write_retopo_obj, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
 };
+pub use rig::{generate_rig, RigClip, RigData, RigJoint, RigTrack, RIG_SCHEMA_VERSION};
 pub use sewing::{
     apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, seam_length_report,
     LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
 };
 pub use sim::{
-    simulate, simulate_with_frames, PressureMode, ResultPieceRegion, ResultSeamLine, ResultTack,
-    ResultTackTarget, ResultTrim, SimConfig, SimulationFrame, SimulationResult, SimulationSummary,
-    SolverKind, RESULT_SCHEMA_VERSION,
+    simulate, simulate_with_frames, PressureMode, ResultButtonhole, ResultPieceRegion,
+    ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, SimConfig, SimulationFrame,
+    SimulationResult, SimulationSummary, SolverKind, RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
-pub use trims::{build_trim_mesh, trim_edge_polyline, TrimBinding, TrimMesh, TrimVertex};
+pub use trims::{
+    build_buttonhole_mesh, build_trim_mesh, trim_edge_polyline, TrimBinding, TrimCollider,
+    TrimColliderKind, TrimMesh, TrimVertex,
+};
 pub use uv::{
     compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
     UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,

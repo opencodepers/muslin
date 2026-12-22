@@ -48,6 +48,9 @@ pub struct Pattern {
     /// Sewn-on trims: buttons, zippers, and piping attached to a seam or internal line.
     #[serde(default)]
     pub trims: Vec<Trim>,
+    /// Buttonholes marked on pattern pieces. A button trim can fasten through one.
+    #[serde(default)]
+    pub buttonholes: Vec<Buttonhole>,
 }
 
 /// A single pattern piece with a closed Bezier outline.
@@ -514,6 +517,20 @@ pub struct Trim {
     /// Fabric preset that supplies the trim's colour and material.
     #[serde(default)]
     pub material: crate::fabric::FabricKind,
+    /// Buttonhole identifier that a button trim can fasten through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttonhole: Option<String>,
+    /// True when the button is fastened through its buttonhole in the simulation.
+    #[serde(default = "default_true")]
+    pub fastened: bool,
+    /// How far a zipper is open, from 0 (closed) to 1 (fully open). Opening changes the
+    /// garment shape in the simulation.
+    #[serde(default)]
+    pub open_fraction: f64,
+}
+
+pub(crate) fn default_true() -> bool {
+    true
 }
 
 fn default_trim_spacing() -> f64 {
@@ -522,6 +539,30 @@ fn default_trim_spacing() -> f64 {
 
 fn default_trim_size() -> f64 {
     18.0
+}
+
+fn default_buttonhole_length() -> f64 {
+    18.0
+}
+
+/// A buttonhole marked on a pattern piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Buttonhole {
+    /// Identifier, unique in the pattern.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece identifier that owns the buttonhole.
+    pub piece: String,
+    /// Centre of the buttonhole in the piece's pattern millimetres.
+    pub at: Vec2,
+    /// Direction of the buttonhole in degrees, measured from +X.
+    #[serde(default)]
+    pub angle_deg: f64,
+    /// Length of the buttonhole slit in millimetres.
+    #[serde(default = "default_buttonhole_length")]
+    pub length_mm: f64,
 }
 
 /// Counts and area for a validated pattern.
@@ -552,6 +593,9 @@ pub struct PatternSummary {
     /// Number of trims.
     #[serde(default)]
     pub trim_count: usize,
+    /// Number of buttonholes.
+    #[serde(default)]
+    pub buttonhole_count: usize,
     /// Total pattern area in square metres, computed from flattened outlines.
     pub total_area_m2: f64,
 }
@@ -728,6 +772,7 @@ impl Pattern {
             tack_count: self.tacks.len(),
             pleat_count: self.pleats.len(),
             trim_count: self.trims.len(),
+            buttonhole_count: self.buttonholes.len(),
             total_area_m2: area_mm2 / 1_000_000.0,
         })
     }
