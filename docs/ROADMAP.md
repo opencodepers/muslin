@@ -242,11 +242,27 @@ Closed the next four open rows end to end: trim physics and closures, blocks tha
 
 Decisions D-86 to D-91 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.6.0.md](releases/v1.6.0.md).
 
+## v1.7.0 - Rigid trims, per-tooth zipper, arbitrary seams, rig editor, and live window check (shipped 2026-12-22)
+
+Closed the open trim-hardware, seam-sewing, rig-editing, and live-interaction rows end to end.
+
+- [x] Rigid trim bodies: buttons, zipper sliders, and pulls solve as bodies with gravity, tether spring, triangle collision/friction, and cloth push-out; they stay on the surface through a full drape and no longer pass through fabric. Result JSON reports body counts, contacts solved, and validation.
+- [x] Per-tooth zipper slider and pull animation: full-length teeth carry per-tooth open/side state; opening follows slider position tooth by tooth; result exposes teeth, slider travel, and pull travel.
+- [x] Arbitrary seam sewing: `sew_seams`/`unsew_seams`/`list_sewing` sew any seam to any seam (including same-piece), survive a drape, unsew, and list their seams; editor Blocks combos/list, CLI, and MCP.
+- [x] Rig editor: joint add/remove/move/rename/parent, IK handles with CCD solve, clip retargeting by joint names; exports keep skin/animation valid (Khronos glTF-Validator 0 errors, 0 warnings; 4 infos, 9 hints; `animationCount: 4`, `hasSkins: true`). Editor Rig panel, CLI `rig ...`, MCP `edit_rig`/`retarget_rig`/`export_rig`.
+- [x] Live window check: real `muslin-editor` window under Xvfb with xdotool on `rqsekr2v1k`; typed fields, dragged controls, combo popups, zipper slider, Add trim, Sew seams, Update joint, Add/Solve IK, Retarget; captures in `assets/showcase/v17-live-*.png`.
+- [x] Full-quality UI: Primer tokens light/dark, Octicon SVGs only, no typed glyphs or emoji, nothing below the fold at 1440 x 900; six new headless screenshots in both themes (`assets/showcase/v17-*.png`).
+- [x] Measured cost on the fixed scene: `ensemble_trims_avatar_60` 612.0 ms wall / 610.0 ms CPU / 8.5 MiB on `rqsekr2v1k` (3 runs), vs 450.7 ms / 450.0 ms / 8.8 MiB v1.6.0 baseline on the same VM (+161.3 ms wall, +35.8%); report `docs/benchmarks/v1.7.0.json`.
+- [x] Tests, fmt, clippy `-D warnings`, full workspace suite, docs and version 1.7.0, tag `v1.7.0`, GitHub Release with all nine assets verified.
+
+Decisions D-92 to D-97 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.7.0.md](releases/v1.7.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count. Offsets and curved internal shapes remain open.
-- [x] Trim, buttons, zippers, piping, and hardware: v1.5.0 ships 3D buttons (disc, shank, thread), zippers (tape, teeth, slider), and rounded piping attached to seams or internal lines, following the cloth, in UI/CLI/MCP/exports.
-- [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator).
+- [x] Trim, buttons, zippers, piping, and hardware: v1.5.0 ships 3D buttons (disc, shank, thread), zippers (tape, teeth, slider), and rounded piping attached to seams or internal lines, following the cloth, in UI/CLI/MCP/exports; v1.7.0 adds rigid trim bodies with collision/friction/cloth push-out and per-tooth zipper opening.
+- [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator); v1.7.0 adds joint editing, IK handles, clip retargeting, and valid rig/GLB export from the editor and CLI/MCP.
+- [x] Arbitrary seam sewing: v1.7.0 `sew_seams`/`unsew_seams`/`list_sewing` sew and unsew any seam pair on any pieces (editor, CLI, MCP), including same-piece seams, and relations survive drape.
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [ ] Industry interchange and pipeline integrations.
 - [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`); further optimisation remains open.

@@ -2,6 +2,27 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [1.7.0] - 2026-12-22
+
+Adds **rigid trim bodies** (buttons, zipper sliders, and pulls collide with cloth and stay on the surface), a **per-tooth zipper animation** driven by slider position, **arbitrary seam sewing**, a **rig editor** (joint add/remove/move/rename/parent, CCD IK handles, clip retargeting, GLB export validation), a real **Xvfb + xdotool live window check** of the Trim, Blocks, and Rig panels, and finished Primer UI for the Rig panel and trim readouts. MCP has 49 tools (six new); pattern schema and result schema stay `1`.
+
+### Added
+
+- **Rigid trim bodies (`trims.rs`, `mesh.rs`, `sim.rs`, result JSON):** `TrimBodyKind`, `TrimBodySpec`, `TrimToothSpec`; `TrimMesh.bodies`/`teeth`; button bodies, zipper slider and pull bodies, and full-length zipper teeth with per-tooth open/side state. Runtime `TrimBodyRuntime` integrates each body with gravity, a tether spring to its cloth bindings, triangle collision and friction, and push-out on nearby cloth particles. Result JSON adds `trims[].bodies/teeth/slider_travel/...`, public `ResultTrimBody`/`ResultZipperTooth`, and summary counts `trim_body_count`, `trim_body_collision_count`, `zipper_tooth_count`, `zipper_open_tooth_count`.
+- **Per-tooth zipper slider and pull (`trims.rs`, `sim.rs`, editor):** zipper teeth are generated along the full length and open tooth by tooth as the slider moves; fully-open marks all teeth open. Editor Trim panel shows zipper open fraction, teeth open/total, slider and pull positions, rigid trim body counts and contacts solved.
+- **Arbitrary seam sewing (`edit.rs`, CLI, MCP, editor):** `sew_seams`, `unsew_seams`; any seam line can sew to any other seam line on any piece (including two seams on one piece), independent of sleeve/armhole/side/shoulder roles; relations survive a drape and can be unsewn and listed with both seams, stage, timing, and seam existence. CLI `sew-seams`, `unsew-seams`, `list-sewing`; MCP `sew_seams`, `unsew_seams`, `list_sewing`; editor Blocks panel Seam A / Seam B combos, Sew seams, list with unsew.
+- **Rig editor and IK/retarget (`rig.rs`, CLI, MCP, editor):** `RigIkHandle`, `RigData.ik_handles` (serde default), joint `add_joint`, `remove_joint`, `move_joint`, `rename_joint`, `set_joint_parent`, `ik_chain`, `add_ik_handle`, `solve_ik_handle` (CCD), `apply_ik_handle`, `retarget_clip`. Joint removal remaps skin weights, clip tracks, and handles and keeps skin joint indices `0..n` in order. Editor Rig panel (joint combo/name/parent/XYZ/Update/Add/Remove, IK add/solve, retarget, Export GLB / Rig JSON); CLI `rig list|add-joint|remove-joint|move-joint|rename-joint|set-parent|add-ik|solve-ik|retarget` and `export-rig`; MCP `edit_rig`, `retarget_rig`, `export_rig`.
+- **Live window check (`muslin-editor`, Xvfb, xdotool):** the real editor window ran under Xvfb with llvmpipe Vulkan and was driven with xdotool: typing in trim/joint fields, DragValue drags, combo popups, zipper slider drag, Add trim, Sew seams, Add/Solve IK, Update joint, and Retarget. Captures: `assets/showcase/v17-live-trim-slider.png`, `v17-live-blocks-sewn.png`, `v17-live-rig-retarget.png`.
+- **UI:** Rig panel and trim readouts use Primer tokens light/dark and existing Octicon SVGs only (no typed glyphs or emoji), fit at 900 px with nothing below the fold. New headless screenshots in both themes: `assets/showcase/v17-trim-light.png`, `v17-trim-dark.png`, `v17-blocks-light.png`, `v17-blocks-dark.png`, `v17-rig-light.png`, `v17-rig-dark.png`.
+- **Tests:** core `tests/v17.rs` (six tests: rigid trim bodies and no pass-through, per-tooth zipper/slider travel, arbitrary seams survive drape/unsew/list, same-piece seam, rig editing keeps export valid, IK/retarget/export).
+
+### Changed
+
+- Schema stays `1`: all new fields use serde defaults so older `.muslin`, rig, and result JSON files load.
+- MCP has 49 tools (was 43; six new); workspace version is 1.7.0; README, CHANGELOG, ROADMAP, MATRIX, CLI, MCP, DECISIONS, SPEC, EXPORT, FABRIC, PERFORMANCE, and `docs/releases/v1.7.0.md` updated.
+- **Measured cost (release build, host `rqsekr2v1k`, 2 logical CPUs, AMD Ryzen 7 3800X, linux x86_64, 3 runs):** `ensemble_trims_avatar_60` 612.0 ms wall / 610.0 ms CPU / 8.5 MiB peak RSS, against 450.7 ms / 450.0 ms / 8.8 MiB in v1.6.0 on the same VM and scene: +161.3 ms wall (+35.8%) for rigid trim bodies and per-tooth zippers. Other scenes: `tshirt_avatar_60` 181.4 ms / 8.3 MiB, `layered_outfit_avatar_40` 152.6 ms / 8.5 MiB, `stack_three_layer_flat_60` 62.0 ms / 8.5 MiB. Report: `docs/benchmarks/v1.7.0.json`.
+- Khronos glTF-Validator 2.0.0-dev.3.10 on exported rigged GLB: 0 errors, 0 warnings (4 infos, 9 hints; `animationCount: 4`, `hasSkins: true`).
+
 ## [1.6.0] - 2026-12-22
 
 Adds **trim simulation and closures** (trim colliders, buttonholes with fastening, opening zippers), **sewn blocks** (`sew_block`/`unsew_block`, ensemble sleeve sewn into the armhole), **rigging and animation export** (generated skeleton, skin weights, baked walk/turn clips in glTF/GLB), a **benchmark harness** with wall/CPU/peak-RSS JSON and docs table, and full Primer UI for the new controls. MCP has 43 tools (eight new); pattern schema and result schema stay `1`.

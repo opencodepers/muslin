@@ -42,6 +42,59 @@ pub struct TrimCollider {
     pub radius_mm: f64,
 }
 
+/// Kind of rigid hardware body simulated on a trim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrimBodyKind {
+    /// A button disc/shank.
+    Button,
+    /// The zipper slider body.
+    Slider,
+    /// The zipper pull tab.
+    Pull,
+}
+
+impl TrimBodyKind {
+    /// Identifier used in result JSON and reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Slider => "slider",
+            Self::Pull => "pull",
+        }
+    }
+}
+
+/// One rigid hardware body generated with a trim, before binding to cloth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrimBodySpec {
+    /// Button, slider, or pull.
+    pub kind: TrimBodyKind,
+    /// Centre in pattern space.
+    pub a: Vec2,
+    /// Height of the centre above the cloth, in millimetres.
+    pub height_mm: f64,
+    /// Collision radius in millimetres.
+    pub radius_mm: f64,
+    /// Mass in grams.
+    pub mass_g: f64,
+    /// Coulomb-style friction coefficient against cloth (0..=1).
+    pub friction: f64,
+}
+
+/// Per-tooth state of a zipper along its edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrimToothSpec {
+    /// Tooth index from the start of the zipper edge.
+    pub index: usize,
+    /// Arc length along the edge in millimetres.
+    pub s_mm: f64,
+    /// True when the slider has passed this tooth and it is open.
+    pub open: bool,
+    /// Side of the open tooth: -1, +1, or 0 while closed.
+    pub side: i8,
+}
+
 /// Trim geometry in pattern space, ready to bind to the cloth mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrimMesh {
@@ -53,6 +106,10 @@ pub struct TrimMesh {
     pub thread_triangles: Vec<[u32; 3]>,
     /// Collision volumes used by the solver so cloth does not pass through the trim.
     pub colliders: Vec<TrimCollider>,
+    /// Rigid hardware bodies (buttons, zipper slider, zipper pull).
+    pub bodies: Vec<TrimBodySpec>,
+    /// Per-tooth zipper states; empty for buttons and piping.
+    pub teeth: Vec<TrimToothSpec>,
 }
 
 /// Binding of one trim vertex to a cloth triangle. The vertex follows that triangle as the
@@ -188,6 +245,8 @@ struct Builder {
     triangles: Vec<[u32; 3]>,
     thread_triangles: Vec<[u32; 3]>,
     colliders: Vec<TrimCollider>,
+    bodies: Vec<TrimBodySpec>,
+    teeth: Vec<TrimToothSpec>,
 }
 
 impl Builder {
@@ -197,6 +256,8 @@ impl Builder {
             triangles: Vec::new(),
             thread_triangles: Vec::new(),
             colliders: Vec::new(),
+            bodies: Vec::new(),
+            teeth: Vec::new(),
         }
     }
 
@@ -304,6 +365,8 @@ impl Builder {
             triangles: self.triangles,
             thread_triangles: self.thread_triangles,
             colliders: self.colliders,
+            bodies: self.bodies,
+            teeth: self.teeth,
         }
     }
 }
@@ -347,6 +410,14 @@ fn build_buttons(points: &[Vec2], trim: &Trim) -> TrimMesh {
             b: center,
             height_mm: base_h + thickness * 0.5,
             radius_mm: radius,
+        });
+        builder.bodies.push(TrimBodySpec {
+            kind: TrimBodyKind::Button,
+            a: center,
+            height_mm: base_h + thickness * 0.5,
+            radius_mm: radius,
+            mass_g: 0.05 * radius * radius * thickness,
+            friction: 0.45,
         });
         // Shank: a narrower post under the disc.
         builder.cylinder(center, radius * 0.38, 0.0, base_h, 10, false);
@@ -408,24 +479,29 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
             previous = Some((a, b));
         }
     }
-    // Teeth along the closed part, alternating height so the chain reads as interlocking teeth.
+    // Teeth run along the whole edge. Closed teeth sit in the middle; teeth the slider
+    // has passed move to alternating sides by the open gap so opening changes tooth by tooth.
     let tooth_half_along = (pitch * 0.30).clamp(0.5, 2.2);
     let tooth_half_across = (width * 0.10).clamp(0.8, 2.5);
-    let teeth = if closed_end > start + 1e-6 {
-        path_stations(points, start, pitch, false)
-            .into_iter()
-            .filter(|s| *s <= closed_end + 1e-6)
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    let teeth: Vec<f64> = path_stations(points, start, pitch, false)
+        .into_iter()
+        .filter(|s| *s <= end + 1e-6)
+        .collect();
     for (index, s) in teeth.iter().enumerate() {
         let (point, tangent) = sample_polyline(points, *s);
         let normal = left_normal(tangent);
         let center = point + normal * trim.offset_mm;
         let h1 = if index % 2 == 0 { 2.5 } else { 2.9 };
+        let side = if index % 2 == 0 { -1.0 } else { 1.0 };
+        let is_open = (open >= 1.0 - 1e-6) || (open > 0.0 && *s > closed_end + 1e-6);
+        let spread = if is_open {
+            open_gap * ((*s - closed_end) / (end - closed_end).max(1e-6)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let tooth_center = center + normal * (spread * side);
         builder.bar(
-            center,
+            tooth_center,
             tangent,
             tooth_half_along,
             tooth_half_across,
@@ -433,6 +509,12 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
             h1,
             true,
         );
+        builder.teeth.push(TrimToothSpec {
+            index,
+            s_mm: *s,
+            open: is_open,
+            side: if is_open { side as i8 } else { 0 },
+        });
     }
     // Slider at the closed boundary, with a small pull tab.
     let slider_s = if open > 0.0 { closed_end } else { start };
@@ -450,6 +532,14 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
         4.8,
         true,
     );
+    builder.bodies.push(TrimBodySpec {
+        kind: TrimBodyKind::Slider,
+        a: center,
+        height_mm: 3.0,
+        radius_mm: slider_half_across.max(2.0),
+        mass_g: 8.0,
+        friction: 0.55,
+    });
     let pull_center = center + tangent * (slider_half_along + slider_half_across * 0.8);
     builder.bar(
         pull_center,
@@ -460,6 +550,14 @@ fn build_zipper(points: &[Vec2], trim: &Trim) -> TrimMesh {
         4.4,
         true,
     );
+    builder.bodies.push(TrimBodySpec {
+        kind: TrimBodyKind::Pull,
+        a: pull_center,
+        height_mm: 3.9,
+        radius_mm: (slider_half_across * 0.45).max(1.5),
+        mass_g: 3.0,
+        friction: 0.5,
+    });
     // Capsule colliders along the tape, so cloth cannot pass through the zipper.
     let collision_samples = path_stations(points, start, (width * 0.8).max(6.0), true);
     let collision_radius = (width * 0.5).max(3.0);

@@ -19,7 +19,7 @@ use crate::fabric::{FabricKind, FabricParams};
 use crate::math::{Vec2, Vec3};
 use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport, TackTargetPair};
 use crate::pattern::{Pattern, TrimKind};
-use crate::trims::TrimBinding;
+use crate::trims::{TrimBinding, TrimBodyKind};
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -621,6 +621,18 @@ pub struct SimulationSummary {
     /// Number of trim collision volumes active in the solver.
     #[serde(default)]
     pub trim_collider_count: usize,
+    /// Number of rigid trim bodies solved against cloth.
+    #[serde(default)]
+    pub trim_body_count: usize,
+    /// Number of cloth contacts resolved for rigid trim bodies during the run.
+    #[serde(default)]
+    pub trim_body_collision_count: usize,
+    /// Number of zipper teeth in all zippers.
+    #[serde(default)]
+    pub zipper_tooth_count: usize,
+    /// Number of zipper teeth passed by the slider (open).
+    #[serde(default)]
+    pub zipper_open_tooth_count: usize,
     /// Fabric preset that produced the material values.
     #[serde(default)]
     pub fabric: FabricKind,
@@ -705,6 +717,42 @@ pub struct ResultTack {
     pub target: ResultTackTarget,
 }
 
+/// Per-tooth zipper state stored in the result.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultZipperTooth {
+    /// Tooth index from the start of the zipper edge.
+    pub index: usize,
+    /// Arc length along the edge in millimetres.
+    pub s_mm: f64,
+    /// True when the slider has passed this tooth.
+    pub open: bool,
+    /// Side of an open tooth (-1, +1) or 0 when closed.
+    #[serde(default)]
+    pub side: i8,
+}
+
+/// One rigid hardware body state at the final simulation pose.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultTrimBody {
+    /// Button, slider, or pull.
+    pub kind: TrimBodyKind,
+    /// Final body centre in metres.
+    pub position_m: Vec3,
+    /// Cloth anchor position the body is tethered to, in metres.
+    pub anchor_m: Vec3,
+    /// Collision radius in metres.
+    pub radius_m: f64,
+    /// Mass in kilograms.
+    pub mass_kg: f64,
+    /// Friction coefficient against cloth.
+    pub friction: f64,
+    /// Number of cloth contacts resolved for this body.
+    #[serde(default)]
+    pub contacts: usize,
+}
+
 /// One resolved trim with its mesh and bindings to the cloth triangles.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -740,6 +788,12 @@ pub struct ResultTrim {
     /// True when this trim has collision volumes active in the solver.
     #[serde(default)]
     pub collides: bool,
+    /// Per-tooth zipper states; empty for buttons and piping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub teeth: Vec<ResultZipperTooth>,
+    /// Rigid hardware bodies solved against cloth; empty for piping.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<ResultTrimBody>,
 }
 
 fn default_true_value() -> bool {
@@ -817,6 +871,27 @@ impl ResultTrim {
             {
                 return Err(sim_error(format!(
                     "result trim '{}' has a non-finite binding",
+                    self.id
+                )));
+            }
+        }
+        if self.teeth.iter().any(|tooth| !tooth.s_mm.is_finite()) {
+            return Err(sim_error(format!(
+                "result trim '{}' has a non-finite zipper tooth",
+                self.id
+            )));
+        }
+        for body in &self.bodies {
+            if !body.position_m.is_finite()
+                || !body.anchor_m.is_finite()
+                || !body.radius_m.is_finite()
+                || !body.mass_kg.is_finite()
+                || !body.friction.is_finite()
+                || body.radius_m <= 0.0
+                || body.mass_kg <= 0.0
+            {
+                return Err(sim_error(format!(
+                    "result trim '{}' has an invalid rigid body",
                     self.id
                 )));
             }
@@ -1152,6 +1227,20 @@ struct DistanceConstraint {
     a: usize,
     b: usize,
     rest: f64,
+}
+
+#[derive(Clone, Copy)]
+struct TrimBodyRuntime {
+    trim_index: usize,
+    owner_piece: usize,
+    kind: TrimBodyKind,
+    binding: TrimBinding,
+    position: Vec3,
+    velocity: Vec3,
+    radius: f64,
+    mass: f64,
+    friction: f64,
+    contacts: usize,
 }
 
 /// Run a cloth simulation for a pattern with the given configuration.
@@ -1583,6 +1672,31 @@ where
         })
         .collect();
     let mut trim_collision_count = 0usize;
+    let mut trim_body_collision_count = 0usize;
+    let mut trim_bodies: Vec<TrimBodyRuntime> = Vec::new();
+    for (trim_index, trim) in topology.trims.iter().enumerate() {
+        let owner_piece = topology
+            .pieces
+            .iter()
+            .position(|piece| piece.piece_id == trim.spec.piece)
+            .unwrap_or(usize::MAX);
+        for body in &trim.bodies {
+            let position =
+                trim_binding_position(&body.binding, &positions, topology).unwrap_or(Vec3::zero());
+            trim_bodies.push(TrimBodyRuntime {
+                trim_index,
+                owner_piece,
+                kind: body.kind,
+                binding: body.binding,
+                position,
+                velocity: Vec3::zero(),
+                radius: body.radius_m,
+                mass: body.mass_kg.max(1e-6),
+                friction: body.friction.clamp(0.0, 1.0),
+                contacts: 0,
+            });
+        }
+    }
     let wind_direction = config.wind_direction.normalize_or_zero();
     let pressure_active = config.pressure_pa.abs() > 0.0;
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
@@ -1813,6 +1927,13 @@ where
                 for &(a, b, rest) in &active_zippers {
                     project_distance(&mut positions, &inv_mass, a, b, rest, 1.0);
                 }
+                trim_body_collision_count += solve_trim_bodies(
+                    topology,
+                    &mut trim_bodies,
+                    &mut positions,
+                    dt,
+                    config.gravity_m_s2,
+                );
                 trim_collision_count = project_trim_collisions(topology, &mut positions);
                 clamp_ground(&mut positions, config.ground_y_m);
                 if avatar_mode {
@@ -1930,6 +2051,8 @@ where
         &crease,
         initial_mean_y,
         trim_collision_count,
+        trim_bodies.len(),
+        trim_body_collision_count,
     );
 
     let pieces: Vec<ResultPieceRegion> = topology
@@ -1980,8 +2103,19 @@ where
     let trims: Vec<ResultTrim> = topology
         .trims
         .iter()
-        .map(|built| {
+        .enumerate()
+        .map(|(trim_index, built)| {
             let bindings = built.bindings.clone();
+            let teeth: Vec<ResultZipperTooth> = built
+                .teeth
+                .iter()
+                .map(|tooth| ResultZipperTooth {
+                    index: tooth.index,
+                    s_mm: tooth.s_mm,
+                    open: tooth.open,
+                    side: tooth.side,
+                })
+                .collect();
             let provisional = ResultTrim {
                 id: built.spec.id.clone(),
                 name: built.spec.name.clone(),
@@ -1996,10 +2130,27 @@ where
                 fastened: built.spec.fastened,
                 open_fraction: built.spec.open_fraction,
                 collides: !built.colliders.is_empty(),
+                teeth,
+                bodies: Vec::new(),
             };
             let vertices = provisional.evaluated_vertices(&positions, &triangles);
+            let bodies: Vec<ResultTrimBody> = trim_bodies
+                .iter()
+                .filter(|body| body.trim_index == trim_index)
+                .map(|body| ResultTrimBody {
+                    kind: body.kind,
+                    position_m: body.position,
+                    anchor_m: trim_binding_position(&body.binding, &positions, topology)
+                        .unwrap_or(body.position),
+                    radius_m: body.radius,
+                    mass_kg: body.mass,
+                    friction: body.friction,
+                    contacts: body.contacts,
+                })
+                .collect();
             ResultTrim {
                 vertices,
+                bodies,
                 ..provisional
             }
         })
@@ -2164,6 +2315,142 @@ fn trim_binding_position(
     let e2 = normal.cross(e1);
     let bary = pa * binding.weights[0] + pb * binding.weights[1] + pc * binding.weights[2];
     Some(bary + e1 * binding.offset[0] + e2 * binding.offset[1] + normal * binding.offset[2])
+}
+
+fn closest_point_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3).max(1e-15);
+        return a + ab * v;
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6).max(1e-15);
+        return a + ac * w;
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6)).max(1e-15);
+        return b + (c - b) * w;
+    }
+    let denom = 1.0 / (va + vb + vc).max(1e-15);
+    let v = vb * denom;
+    let w = vc * denom;
+    a + ab * v + ac * w
+}
+
+/// Solve rigid trim hardware bodies against the cloth. Each body integrates gravity and a
+/// tether spring to its cloth anchor, collides with non-owning cloth triangles, applies
+/// tangential friction, and pushes non-owning cloth particles out of its sphere.
+fn solve_trim_bodies(
+    topology: &ClothTopology,
+    bodies: &mut [TrimBodyRuntime],
+    positions: &mut [Vec3],
+    dt: f64,
+    gravity_m_s2: f64,
+) -> usize {
+    let mut hits = 0usize;
+    for body in bodies.iter_mut() {
+        let anchor =
+            trim_binding_position(&body.binding, positions, topology).unwrap_or(body.position);
+        let stiffness = 320.0;
+        let damping = 22.0;
+        let accel = Vec3::new(0.0, -gravity_m_s2, 0.0) + (anchor - body.position) * stiffness
+            - body.velocity * damping;
+        body.velocity += accel * dt;
+        body.velocity = body.velocity * (1.0 / (1.0 + body.friction * 2.5 * dt));
+        body.position += body.velocity * dt;
+        let tether = (body.radius * 1.35 + 0.006).max(0.008);
+        let offset = body.position - anchor;
+        let distance = offset.length();
+        if distance > tether {
+            let normal = offset * (1.0 / distance);
+            body.position = anchor + normal * tether;
+            let outward = body.velocity.dot(normal);
+            if outward > 0.0 {
+                body.velocity -= normal * outward;
+            }
+        }
+        let owner_range = if body.owner_piece < topology.pieces.len() {
+            topology.pieces[body.owner_piece].triangle_range.clone()
+        } else {
+            0..0
+        };
+        for (triangle_index, triangle) in topology.triangles.iter().enumerate() {
+            if owner_range.contains(&triangle_index) {
+                continue;
+            }
+            let a = positions[triangle[0]];
+            let b = positions[triangle[1]];
+            let c = positions[triangle[2]];
+            let closest = closest_point_on_triangle(body.position, a, b, c);
+            let delta = body.position - closest;
+            let distance = delta.length();
+            if distance >= body.radius {
+                continue;
+            }
+            let triangle_normal = (b - a).cross(c - a).normalize_or_zero();
+            let normal = if distance > 1e-9 {
+                delta * (1.0 / distance)
+            } else if triangle_normal.dot(body.position - anchor) >= 0.0 {
+                triangle_normal
+            } else {
+                -triangle_normal
+            };
+            body.position += normal * (body.radius - distance);
+            let vn = body.velocity.dot(normal);
+            if vn < 0.0 {
+                body.velocity -= normal * vn;
+            }
+            let vn = body.velocity.dot(normal);
+            let tangent = body.velocity - normal * vn;
+            body.velocity -= tangent * body.friction.clamp(0.0, 1.0);
+            body.contacts += 1;
+            hits += 1;
+        }
+        if body.owner_piece < topology.pieces.len() {
+            let owner = &topology.pieces[body.owner_piece];
+            for (index, position) in positions.iter_mut().enumerate() {
+                if owner.particle_range.contains(&index) {
+                    continue;
+                }
+                let delta = *position - body.position;
+                let distance = delta.length();
+                let radius = body.radius + 0.0004;
+                if distance >= radius {
+                    continue;
+                }
+                let normal = if distance > 1e-9 {
+                    delta * (1.0 / distance)
+                } else {
+                    Vec3::up()
+                };
+                *position += normal * (radius - distance);
+                hits += 1;
+            }
+        }
+    }
+    hits
 }
 
 fn project_trim_collisions(topology: &ClothTopology, positions: &mut [Vec3]) -> usize {
@@ -2629,6 +2916,8 @@ fn summarize(
     crease: &[DistanceConstraint],
     initial_mean_y: f64,
     trim_collision_count: usize,
+    trim_body_count: usize,
+    trim_body_collision_count: usize,
 ) -> SimulationSummary {
     let n = positions.len();
     let mut bounds_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -2742,6 +3031,15 @@ fn summarize(
             .count(),
         trim_collision_count,
         trim_collider_count: topology.trims.iter().map(|trim| trim.colliders.len()).sum(),
+        trim_body_count,
+        trim_body_collision_count,
+        zipper_tooth_count: topology.trims.iter().map(|trim| trim.teeth.len()).sum(),
+        zipper_open_tooth_count: topology
+            .trims
+            .iter()
+            .flat_map(|trim| trim.teeth.iter())
+            .filter(|tooth| tooth.open)
+            .count(),
         fabric: config.fabric,
         self_collision: config.self_collision,
         body_size: config.body_size,

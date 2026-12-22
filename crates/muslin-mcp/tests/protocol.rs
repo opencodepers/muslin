@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.6.0");
+    assert_eq!(result["serverInfo"]["version"], "1.7.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.6.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.7.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.6.0");
+    assert_eq!(tools["server"]["version"], "1.7.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1754,7 +1754,7 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
 #[test]
 fn v15_trim_and_block_tools_work() {
     let mut server = McpServer::new();
-    assert_eq!(TOOL_NAMES.len(), 43);
+    assert_eq!(TOOL_NAMES.len(), 49);
     let ensemble = ok_tool(
         &mut server,
         1,

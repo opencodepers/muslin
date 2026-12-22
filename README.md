@@ -10,22 +10,50 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.6.0"><img src="https://img.shields.io/badge/version-v1.6.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.6.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.7.0"><img src="https://img.shields.io/badge/version-v1.7.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.7.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v1.6.0 adds trim physics and closures, sewn blocks, rigging export, and a benchmark harness with memory.** Buttons and zippers **collide with cloth** through sphere/capsule collider projection; **buttonholes** fasten buttons through pieces; an **opening zipper** changes the garment shape. **Blocks sew at seam lines** (`sew_block`/`unsew_block`; ensemble sleeve into armhole) while darts and seams stay editable. A generated 13-joint **skeleton with skin weights and baked walk/turn clips** exports to glTF/GLB with zero glTF-Validator errors. `muslin bench` writes wall, CPU, and peak RSS with the VM name and CPU count. New Trim and Blocks controls use GitHub Primer tokens in light and dark with real Octicons. MCP has **43 tools**; schemas stay `1`, older files still load. The loop stays offline and deterministic with no network, API key, or cost per run.
+> **v1.7.0 turns trims into rigid bodies, opens zipper teeth tooth by tooth, sews any seam to any seam, and adds a real rig editor.** Buttons, zipper sliders, and pulls now solve as **rigid bodies** with gravity, tether springs, triangle collision and friction, and cloth push-out. A **per-tooth zipper** opens tooth by tooth with the slider position and reports slider/pull travel. **Arbitrary seams** (`sew_seams`/`unsew_seams`/`list_sewing`) sew any seam line to any other, survive a drape, unsew, and are listed. The **Rig panel** edits joints (add, remove, move, rename, parent), adds and solves **IK handles**, and **retargets clips** between rigs; exported GLB validates with 0 errors and 0 warnings in Khronos glTF-Validator. Primer UI Rig panel and trim controls use Octicons only, with new light and dark screenshots. A real window under Xvfb was driven with xdotool in the Trim, Blocks, and Rig panels. MCP has **49 tools**; schemas stay `1`, older files still load. The loop stays offline and deterministic with no network, API key, or cost per run.
 ## Showcase
 
-### v1.6.0 Trim closures, sewn blocks, rigging, and benchmarks
+### v1.7.0 Rigid trims, per-tooth zipper, arbitrary seams, and rig editor
 
-![Trim panel with buttonholes, zipper slider, and Fasten/Unfasten in Primer light mode](assets/showcase/v16-trim-light.png)
+![Rig panel in Primer light mode](assets/showcase/v17-rig-light.png)
 
-*Trim and hardware panel in Primer light mode (`--ui-demo trim --theme light`, 1600 x 900). The Buttonholes subsection adds holes with X/Y/angle/length; the hole card shows Fastened/Unfastened with a Fasten/Unfasten action; the zipper open slider sits above the hole list.*
+*Rig panel in Primer light mode (`--ui-demo rig --theme light`, 1440 x 900): joint selector, name and parent, XYZ rest position, Update/Add/Remove joint, IK handle selector and target with Add IK / Solve IK, Retarget clip, Export GLB / Rig JSON, all above the fold.*
 
-![Blocks panel with Sew block and Unsew block in Primer dark mode](assets/showcase/v16-blocks-dark.png)
+![Rig panel in Primer dark mode](assets/showcase/v17-rig-dark.png)
 
-*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`, 1600 x 900) with Sew block and Unsew block for the selected piece; the avatar and block controls remain visible with no new control below the fold.*
+*Rig panel in Primer dark mode (`--ui-demo rig --theme dark`, 1440 x 900).*
+
+![Trim panel with per-tooth zipper readout and rigid trim bodies in Primer light mode](assets/showcase/v17-trim-light.png)
+
+*Trim and hardware panel in Primer light mode (`--ui-demo trim --theme light`, 1440 x 900): the per-tooth zipper slider and open readout, tooth counts, and rigid trim body counts/contacts sit above the trim list and above the fold.*
+
+![Trim panel in Primer dark mode](assets/showcase/v17-trim-dark.png)
+
+*Trim and hardware panel in Primer dark mode (`--ui-demo trim --theme dark`, 1440 x 900).*
+
+![Blocks panel with any-seam-to-any-seam controls in Primer light mode](assets/showcase/v17-blocks-light.png)
+
+*Blocks panel in Primer light mode (`--ui-demo blocks --theme light`, 1440 x 900) with the Any seam to any seam combos, Sew seams, and unsew actions.*
+
+![Blocks panel with any-seam-to-any-seam controls in Primer dark mode](assets/showcase/v17-blocks-dark.png)
+
+*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`, 1440 x 900).*
+
+![Live Xvfb window with zipper slider dragged open](assets/showcase/v17-live-trim-slider.png)
+
+*Real Xvfb window driven by xdotool (`rqsekr2v1k`, llvmpipe Vulkan): Trim zipper slider dragged to open 1.00, status "Set zipper 'front-zipper' open to 1.00".*
+
+![Live Xvfb window with arbitrary seam sewn](assets/showcase/v17-live-blocks-sewn.png)
+
+*Real Xvfb window driven by xdotool: Blocks Seam A/Seam B combo popups selected `shirt_front / hem` and `shirt_front / side_right`, Sew seams added a relation (cues 10 -> 11) and reported it in the status bar.*
+
+![Live Xvfb window with rig IK and retarget](assets/showcase/v17-live-rig-retarget.png)
+
+*Real Xvfb window driven by xdotool: Rig panel added an IK handle, solved it into `walk`, and retargeted `walk` as `walk_template` (clips 2 -> 3, 10 tracks).*
 
 ### v1.6.0 Trim closures, sewn blocks, rigging, and benchmarks
 
@@ -278,8 +306,13 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v1.6.0
+## What works in v1.7.0
 
+- **Rigid trim bodies and per-tooth zipper (v1.7.0):** `TrimBodySpec`/`TrimBodyKind` generate rigid button bodies, zipper sliders, and pulls bound to cloth triangles; the solver integrates each body with gravity, a tether spring to its bound points, triangle collision and friction against cloth, and push-out on nearby cloth particles (reported as `trim_body_count`, `trim_body_collision_count`, `contacts_solved`). Zipper mesh now generates every tooth with per-tooth open/side state; `ResultTrim.teeth` reports each tooth and slider travel, opening follows the slider position tooth by tooth, and `ResultZipperTooth`/`ResultTrimBody` are public result fields. Editor Trim panel shows zipper open/tooth counts, slider, rigid trim body counts and contacts; result summary and validation cover the new fields.
+- **Arbitrary seam sewing (v1.7.0):** `sew_seams(pattern, piece_a, seam_a, piece_b, seam_b, name, reverse_b)` sews any seam line to any other seam line on any piece (including two seams on the same piece) regardless of sleeve/armhole/side/shoulder roles; `unsew_seams` removes a relation; `list_sewing` lists every relation with both seam lines, stage, timing, and whether both seams exist. Sewn seams survive a drape, leave the pattern unchanged on failure, and are exposed in the editor Blocks panel (Seam A / Seam B combos, Sew seams, list with unsew), CLI `sew-seams`/`unsew-seams`/`list-sewing`, and MCP `sew_seams`/`unsew_seams`/`list_sewing`.
+- **Rig editor (v1.7.0):** `rig.rs` adds `add_joint`, `remove_joint`, `move_joint`, `rename_joint`, `set_joint_parent`, `add_ik_handle`, `solve_ik_handle` (CCD), `apply_ik_handle`, and `retarget_clip`, plus `RigData.ik_handles` (serde default) and validation. Removing a joint remaps skin weights, clip tracks, and IK handles, and skin joint indices stay `0..n` in order for glTF validity. Editor Rig panel edits joints, IK handles, retargets clips, and exports GLB/rig JSON; CLI `rig list|add-joint|remove-joint|move-joint|rename-joint|set-parent|add-ik|solve-ik|retarget` and `export-rig`; MCP `edit_rig`, `retarget_rig`, `export_rig`. Exported GLB checked with Khronos glTF-Validator 2.0.0-dev.3.10: 0 errors, 0 warnings (4 infos, 9 hints; `animationCount: 4`, `hasSkins: true`).
+- **Live window check (v1.7.0):** a real `muslin-editor` window ran under Xvfb on `rqsekr2v1k` with llvmpipe Vulkan and was driven with xdotool: typed a trim name, dragged the spacing control and zipper slider, opened and selected Material/Piece combos, added a trim, opened Seam A/Seam B combos and sewed a relation, typed a joint name, dragged a joint coordinate, opened the joint combo, added/solved an IK handle, and retargeted a clip. Captures are in `assets/showcase/v17-live-*.png`; see release notes for the exact recipe.
+- **Measured cost (v1.7.0, release build, host `rqsekr2v1k`, 2 logical CPUs, AMD Ryzen 7 3800X):** `ensemble_trims_avatar_60` **612.0 ms wall / 610.0 ms CPU / 8.5 MiB peak RSS** (median of 3 runs), against the v1.6.0 baseline **450.7 ms / 450.0 ms / 8.8 MiB** measured on the same VM and scene. The difference is +161.3 ms wall (+35.8%) for rigid trim bodies and per-tooth zippers. Other v1.7.0 scenes: `tshirt_avatar_60` 181.4 ms / 8.3 MiB, `layered_outfit_avatar_40` 152.6 ms / 8.5 MiB, `stack_three_layer_flat_60` 62.0 ms / 8.5 MiB. Report: `docs/benchmarks/v1.7.0.json`.
 - **Trim physics and closures (v1.6.0):** buttons and zippers carry collider volumes (`TrimCollider::Sphere`/`Capsule`) that project non-owning cloth particles out, so trims no longer pass through cloth. Pattern pieces hold `Buttonhole { id, name, piece, at, angle_deg, length_mm }`; a button trim links to a hole and fastens/unfastens through it (projected closure excluded from self-collision). A zipper has `open_fraction`; open stations get an open rest gap (`0.65 * size_mm`) and change garment shape in simulation, viewport, renders, exports, and result JSON (`buttonholes[]`, trim closure fields, and summary counts). Editor Trim panel adds Buttonholes controls, hole list with Fasten/Unfasten, and zipper open slider. CLI `add-buttonhole`, `list-buttonholes`, `remove-buttonhole`, `fasten-button`, `unfasten-button`, `set-zipper`; MCP `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`.
 - **Blocks that sew (v1.6.0):** `sew_block(pattern, piece_id, target)` and `unsew_block` connect block seams at seam lines; a sleeve block maps `cap_front`/`cap_back` to the front/back armholes and underarms pair; generic blocks pair side/shoulder seams. Darts and seam lines stay editable and failure leaves the pattern unchanged. The `ensemble` template now includes a sleeve block with three sleeve relations and five buttonholes (front buttons fastened through `placket-hole-1`). Editor Blocks panel Sew block/Unsew block; CLI `sew-block`, `unsew-block`; MCP `sew_block`, `unsew_block`.
 - **Rigging and animation export (v1.6.0):** `rig.rs` fits a generated 13-joint humanoid skeleton to the garment bounds, computes two-nearest-joint inverse-square skin weights, and bakes `walk` and `turn` clips on solver frame times. glTF/GLB export writes `JOINTS_0`/`WEIGHTS_0`, joint nodes, a skin with inverse bind matrices, and `cloth_baked`/`walk`/`turn` animations; Khronos glTF-Validator reports 0 errors and 0 warnings. `simulate --rig-animation`, `export-rig`, MCP `run_simulation.rig_animation`/`rig`, and the export modal rig checkbox expose it.
@@ -297,7 +330,7 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 - **Sewing order:** every sewing relation has a stage (0 = sewn first, up to 999). Stage 0 is held from step 1; stage k starts at step `1 + ceil(ramp * k / (max_stage + 1))`, where `ramp` is the step count or `--sewing-ramp-steps`. Editor: Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ controls for the selected relation; v1.3.0 adds explicit start/release step timing (above). CLI: `add-sewing --stage N`, `set-sewing-stage --id ID --stage N`, `simulate --sewing-ramp-steps N`. MCP: `add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`. Batch: `add_sewing ... stage=N`, `set_sewing_stage`, `simulate ... sewing_ramp_steps=N`. All-zero stages keep v1.0.0 behaviour bit-identical; the summary records `sewing_max_stage` and `sewing_ramp_steps`.
 - **Auto-fit for any pattern:** the editor **Auto-fit pattern** button runs the fit loop in a worker (baseline plus up to 2 candidates, keeps the best fit score, applies the best pattern through undo, refreshes fit metrics and reports the kept iteration and score). CLI `auto-fit` writes the best pattern, result, and fit report; MCP `auto_fit_pattern` commits the best pattern and result. Width ease is uniform about X = 0 and length scales about the Y origin; pins, tacks, internal lines, and pleats transform with the pattern. It is uniform resizing, not point-level tailoring, and uses the same heuristic fit score as the design flow.
 - **Core loop without JSON:** draft a T-shirt from a template, edit curves, points, internal lines, seams, pieces, layers, tacks, pleats, and sewing, set sewing stages, validate, save/open the pattern library, set avatar measurements and pose, simulate with staged sewing, review fit, auto-fit, switch materials, render, retopo/decimate, and export through the CLI, batch, MCP, and the headless editor UI. Run `./scripts/core-loop.sh`; recorded output is in [docs/CORE_LOOP.md](docs/CORE_LOOP.md).
-- **Task matrix and gap list:** [docs/MATRIX.md](docs/MATRIX.md) lists 46 core-loop tasks with status (**46 yes, 0 partial, 0 no**), UI/CLI/MCP paths, evidence, and Marvelous Designer comparison notes. The gap list is empty.
+- **Task matrix and gap list:** [docs/MATRIX.md](docs/MATRIX.md) lists 51 core-loop tasks with status (**51 yes, 0 partial, 0 no**), UI/CLI/MCP paths, evidence, and Marvelous Designer comparison notes. The gap list is empty.
 - **Editor additions:** validation banner and red piece/segment highlight (ring and alert icon for zero-length segments), unsaved-changes prompt on New/Open/close, mm rulers and 5 mm snapping (`N`), pattern library and Save As with "Save to library", piece delete/rename/layer controls, segment Line/Cubic toggle, cubic handle dragging, internal line list with delete, remove sewing, fit readout (fit score, fit ok, body penetration, silhouette coverage), FBX in the export modal, and new `--ui-demo` states `validation`, `library`, `save-as`, `dirty`.
 - **CLI, batch, and MCP parity:** `validate`, `remove-sewing`, `library list|save|open|remove`; batch `validate`, `library`, and all pattern edit commands plus avatar measurements/pose blend/per-piece fabrics/pressure mode/solver and `no_avatar`/`no_floor`; MCP had 25 tools at v1.0.0; v1.1.0 added `set_sewing_stage` and `auto_fit_pattern` (27), and v1.3.0 adds `set_sewing_timing` (28).
 - **All v0.7.0 features remain:** seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export/import, per-fabric glTF materials, Blender 4.2.9 load check, and the v0.6.0 3D studio, v0.5.0 solver hardening, v0.4.0 design assistant, and v0.3.0 physics.
@@ -329,9 +362,13 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 - **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
 - **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v1.6.0
+## What the assistant and UI cannot do in v1.7.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
+
+- **Trims are simplified rigid bodies, not full rigid-body dynamics.** Rigid trim bodies integrate gravity, a tether spring, triangle collision/friction, and cloth push-out per step; they do not use a full constraint solver, jointed cloth contacts, or per-tooth collision between adjacent teeth. Zipper opening is a per-tooth state driven by slider position, not a tearable zipper tape.
+- **Rig editing acts on the generated rig and result JSON.** The Rig panel edits joints, IK handles, clips, and retargeting on the generated 13-joint skeleton; it does not paint skin weights, edit keyframes, create arbitrary skeletons, or retarget between unrelated skeletons without matching joint names. IK is CCD against handle targets, not a physics-based solver.
+- **Live Xvfb input was tested through xdotool, not a hardware mouse or window manager.** The live check ran without a window manager; window focus was set explicitly with X11 calls. Menu/dialog keyboard navigation, multi-touch, drag-and-drop, and resizing were not exercised.
 
 - **It is not a neural model or LLM.** It is a rule-based grammar plus parametric blocks; arbitrary prose is rejected or falls back to defaults with ignored words listed. It cannot invent new garment types.
 - **The generated blocks are simple garment studies**, not tailored production patterns: no built-in dart drafting, grading, lining, closures, pockets, or fitted sleeve shaping (you can add full darts to any piece after the draft). The prompt skirt pools at the floor and the sketch dress wraps as a simple poncho-like block (see the showcase images).
@@ -373,7 +410,7 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v1.6.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.6.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v1.7.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.7.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
 
 ### Primer UI and theme selection (v1.2.0)
 
@@ -589,13 +626,13 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools (43): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `list_blocks`, `insert_block`, `sew_block`, `unsew_block`, `add_sewing`, `remove_sewing`, `set_sewing_stage`, `set_sewing_timing`, `validate_pattern`, `pattern_library`, `run_simulation`, `auto_fit_pattern`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`, `search_fabrics`.
+Tools (49): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `list_blocks`, `insert_block`, `sew_block`, `unsew_block`, `sew_seams`, `unsew_seams`, `list_sewing`, `edit_rig`, `retarget_rig`, `export_rig`, `add_sewing`, `remove_sewing`, `set_sewing_stage`, `set_sewing_timing`, `validate_pattern`, `pattern_library`, `run_simulation`, `auto_fit_pattern`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`, `search_fabrics`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
 ## Measured on this machine
 
-v1.6.0 benchmark measured on host `rqsekr2v1k` (2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, release build, 3 runs, `muslin bench`): `tshirt_avatar_60` **175.9 ms wall / 170.0 ms CPU / 8.4 MiB peak RSS** (1410 particles); `layered_outfit_avatar_40` **140.4 ms / 140.0 ms / 8.6 MiB** (1644 particles); `ensemble_trims_avatar_60` **450.7 ms / 450.0 ms / 8.8 MiB** (1282 particles); `stack_three_layer_flat_60` **61.3 ms / 60.0 ms / 8.8 MiB** (810 particles). CPU is `/proc/self/stat` 100 Hz ticks; peak RSS is `/proc/self/status` VmHWM. Report JSON: `docs/benchmarks/v1.6.0.json`; commands and caveats are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md#v160-measurements-2026-12-22).
+v1.7.0 benchmark measured on host `rqsekr2v1k` (2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, release build, 3 runs, `muslin bench`): `tshirt_avatar_60` **181.4 ms wall / 180.0 ms CPU / 8.3 MiB peak RSS** (1410 particles); `layered_outfit_avatar_40` **152.6 ms / 150.0 ms / 8.5 MiB** (1644 particles); `ensemble_trims_avatar_60` **612.0 ms / 610.0 ms / 8.5 MiB** (1282 particles); `stack_three_layer_flat_60` **62.0 ms / 60.0 ms / 8.5 MiB** (810 particles). Same VM and scene v1.6.0 baseline: `ensemble_trims_avatar_60` 450.7 ms / 450.0 ms / 8.8 MiB (measured on `rqsekr2v1k` in v1.6.0), so the v1.7.0 measured cost is +161.3 ms wall (+35.8%) for rigid trim bodies and per-tooth zippers. CPU is `/proc/self/stat` 100 Hz ticks; peak RSS is `/proc/self/status` VmHWM. Report JSON: `docs/benchmarks/v1.7.0.json`; commands and caveats are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md#v170-measurements-2026-12-22).
 
 
 These are local numbers from small runs, not a benchmark or a cross-machine claim. v1.3.0 numbers were measured on **2026-12-20** on the same **Freebuff cloud VM, host `67qoucsytw`** as v1.1.0 and v1.2.0 (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an Intel Xeon E-2386G with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (llvmpipe 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding. v1.2.0 numbers were measured on the same VM before the v1.3 features, so differences are standalone numbers with no speedup claim; earlier numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
@@ -618,7 +655,7 @@ No FPS value is derived from these numbers. Windowed frame rate and hardware GPU
 crates/muslin-core   pattern model, trims, buttonholes, trim colliders, blocks/sew_block, pleats, rig, bench, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
 crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/trim/blocks/export + design assistant inspector
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 43 tools, protocol tests
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 49 tools, protocol tests
 crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, bench, export-rig, pattern edits (including trims, buttonholes, blocks, sew-block, set-sewing-stage), batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
@@ -687,10 +724,11 @@ The snippet is abridged. The full schema, validation rules, mesh algorithm, solv
 - **Done, v1.1.0**: sewing order — sewing relation stages (0..=999) with staged activation in PBD/XPBD, editor Stage field/rows/controls, CLI/batch/MCP parity; auto-fit any pattern — `auto_fit_pattern` reuses the critique/retry loop, editor Auto-fit button with worker and undo, CLI `auto-fit`, MCP `auto_fit_pattern`; matrix 31 yes, 2 partial, 0 no (gap list: darts, retopology); MCP 27 tools; measured v1.1.0 run; real showcase images.
 - **Done, v1.3.0**: full two-leg darts (apex/legs/intake, rest-shape wedge closure, Dart tool + drag handles + intake/rotate controls, CLI/MCP add/set/rotate/transfer), all-quad linear QEM + Catmull-Clark retopology with optional quad budget, explicit per-relation sewing start/release timing (CLI/MCP/UI/batch), OBJ `.mtl` material sidecars; matrix 33 yes, 0 partial, 0 no; MCP 28 tools; measured v1.3.0 run; real v1.3 showcase captures.
 - **Done, v1.2.0**: GitHub Primer UI — real `@primer/primitives` 11.10.1 light/dark tokens, type scale, 4 px spacing, radii, and control sizes ported to `primer.rs`; every panel, menu, button, input, list, table, tab, toggle, slider, dialog, and modal restyled; 38 real `@primer/octicons` 19.44.0 SVG icons; System/Light/Dark theme setting saved to `~/.muslin/ui-theme` plus CLI `--theme`; real Xvfb + llvmpipe window captures in both modes; brand/UI docs rewritten; matrix unchanged at 31 yes, 2 partial, 0 no.
+- **Done, v1.7.0**: rigid trim bodies with collision/friction/cloth push-out, per-tooth zipper slider/pull animation, arbitrary seam sewing with CLI/MCP/editor, rig editor with joint editing/IK/retargeting and valid GLB export, live Xvfb+xdotool window drive of Trim/Blocks/Rig, Primer Rig panel and trim controls with Octicon SVGs only, measured benchmark on `rqsekr2v1k`; MCP 49 tools; docs, showcase, and release.
 - **Done, v1.6.0**: trim physics and closures (colliders, buttonholes/fastening, opening zippers), sewn blocks, rigging and animation export with skin weights and baked walk/turn clips, benchmark harness with CPU and peak memory, Primer UI for the new controls; MCP 43 tools; docs, showcase, and release.
 - **Next, beyond 60%**: collaboration and plugin surfaces, industry interchange, signed/notarised installers, further solver optimisation. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57; v1.0.0 decisions are D-58 to D-61; v1.1.0 decisions are D-62 to D-64; v1.2.0 decisions are D-65 to D-67; v1.3.0 decisions are D-68 to D-72; v1.5.0 decisions are D-81 to D-85; v1.6.0 decisions are D-86 to D-91.
+Tick boxes and exit criteria are in [docs/ROADMAP.md](docs/ROADMAP.md). The AI reorder is explained in [docs/DECISIONS.md](docs/DECISIONS.md#d-34-v040-pulls-the-ai-workflow-forward-and-renumbers-the-roadmap); v0.5.0 decisions are D-41 to D-46; v0.6.0 decisions are D-47 to D-52; v0.7.0 decisions are D-53 to D-57; v1.0.0 decisions are D-58 to D-61; v1.1.0 decisions are D-62 to D-64; v1.2.0 decisions are D-65 to D-67; v1.3.0 decisions are D-68 to D-72; v1.5.0 decisions are D-81 to D-85; v1.6.0 decisions are D-86 to D-91; v1.7.0 decisions are D-92 to D-97.
 
 ## Decisions, brand, and status
 

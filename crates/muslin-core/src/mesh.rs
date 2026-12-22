@@ -16,7 +16,9 @@ use crate::pattern::{
     BezierPath, Buttonhole, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind,
     TackTarget, Trim, TrimKind,
 };
-use crate::trims::{build_buttonhole_mesh, build_trim_mesh, TrimBinding, TrimColliderKind};
+use crate::trims::{
+    build_buttonhole_mesh, build_trim_mesh, TrimBinding, TrimBodyKind, TrimColliderKind,
+};
 use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +161,38 @@ pub struct BuiltTrim {
     pub bindings: Vec<TrimBinding>,
     /// Bound collision volumes for the trim.
     pub colliders: Vec<BuiltTrimCollider>,
+    /// Rigid hardware bodies bound to the cloth surface (buttons, zipper slider, pull).
+    pub bodies: Vec<BuiltTrimBody>,
+    /// Per-tooth zipper states for the result JSON.
+    pub teeth: Vec<BuiltTrimTooth>,
+}
+
+/// A rigid trim body bound to an anchor on the cloth.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltTrimBody {
+    /// Button, slider, or pull.
+    pub kind: TrimBodyKind,
+    /// Anchor binding on the cloth triangle under the body.
+    pub binding: TrimBinding,
+    /// Collision radius in metres.
+    pub radius_m: f64,
+    /// Mass in kilograms.
+    pub mass_kg: f64,
+    /// Friction coefficient against cloth.
+    pub friction: f64,
+}
+
+/// One per-tooth zipper state after meshing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltTrimTooth {
+    /// Tooth index.
+    pub index: usize,
+    /// Arc length along the edge in millimetres.
+    pub s_mm: f64,
+    /// True when the slider has passed the tooth.
+    pub open: bool,
+    /// Side of an open tooth (-1, +1) or 0 when closed.
+    pub side: i8,
 }
 
 /// A trim collision volume bound to cloth triangles so it follows the drape.
@@ -418,12 +452,41 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                 piece: piece_index,
             });
         }
+        let mut bodies = Vec::with_capacity(mesh.bodies.len());
+        for body in &mesh.bodies {
+            let binding = bind_trim_vertex(
+                body.a,
+                body.height_mm,
+                built,
+                piece_triangle_offsets[piece_index],
+                &label,
+            )?;
+            bodies.push(BuiltTrimBody {
+                kind: body.kind,
+                binding,
+                radius_m: body.radius_mm / 1000.0,
+                mass_kg: body.mass_g / 1000.0,
+                friction: body.friction,
+            });
+        }
+        let teeth = mesh
+            .teeth
+            .iter()
+            .map(|tooth| BuiltTrimTooth {
+                index: tooth.index,
+                s_mm: tooth.s_mm,
+                open: tooth.open,
+                side: tooth.side,
+            })
+            .collect();
         trims.push(BuiltTrim {
             spec: trim.clone(),
             triangles: mesh.triangles,
             thread_triangles: mesh.thread_triangles,
             bindings,
             colliders,
+            bodies,
+            teeth,
         });
     }
 

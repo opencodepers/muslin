@@ -1421,6 +1421,218 @@ fn run() -> Result<()> {
                 writeln!(stdout, "{line}")?;
             }
         }
+        Command::SewSeams(args) => {
+            let mut created = None;
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let relation = muslin_core::sew_seams(
+                    pattern,
+                    &args.piece_a,
+                    &args.seam_a,
+                    &args.piece_b,
+                    &args.seam_b,
+                    args.name.as_deref(),
+                    args.reverse_b,
+                )?;
+                writeln!(
+                    stdout,
+                    "Sewed '{}': {}.{} <-> {}.{}",
+                    relation.id,
+                    relation.a.piece,
+                    relation.a.seam,
+                    relation.b.piece,
+                    relation.b.seam
+                )?;
+                created = Some(relation.id);
+                Ok(())
+            })?;
+            let _ = created;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::UnsewSeams(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::unsew_seams(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Unsewed seam relation '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ListSewing(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "count": pattern.sewing.len(),
+                        "sewing": pattern.sewing,
+                    }))?
+                )?;
+            } else {
+                writeln!(stdout, "{} sewing relation(s)", pattern.sewing.len())?;
+                for relation in &pattern.sewing {
+                    writeln!(
+                        stdout,
+                        "  {}: {}.{} <-> {}.{} (stage {}, reverse_b={})",
+                        relation.id,
+                        relation.a.piece,
+                        relation.a.seam,
+                        relation.b.piece,
+                        relation.b.seam,
+                        relation.stage,
+                        relation.reverse_b
+                    )?;
+                }
+            }
+        }
+        Command::Rig(args) => match args.command {
+            cli::RigCommand::List(list) => {
+                let mut doc = load_rig_doc(&list.input)?;
+                ensure_rig_doc(&mut doc)?;
+                let rig = rig_doc_ref(&doc);
+                if list.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(rig)?)?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "Rig: {} joints, {} clips, {} IK handle(s)",
+                        rig.joints.len(),
+                        rig.clips.len(),
+                        rig.ik_handles.len()
+                    )?;
+                    for (index, joint) in rig.joints.iter().enumerate() {
+                        writeln!(
+                            stdout,
+                            "  [{index}] {} parent={:?} at ({:.3}, {:.3}, {:.3})",
+                            joint.name,
+                            joint.parent,
+                            joint.rest_position_m[0],
+                            joint.rest_position_m[1],
+                            joint.rest_position_m[2]
+                        )?;
+                    }
+                    for handle in &rig.ik_handles {
+                        writeln!(
+                            stdout,
+                            "  IK {} -> joint {} ({}) chain_root {} target ({:.3}, {:.3}, {:.3})",
+                            handle.id,
+                            handle.joint,
+                            rig.joints[handle.joint].name,
+                            handle.chain_root,
+                            handle.target_position_m[0],
+                            handle.target_position_m[1],
+                            handle.target_position_m[2]
+                        )?;
+                    }
+                    for clip in &rig.clips {
+                        writeln!(
+                            stdout,
+                            "  clip {}: {} key(s), {} track(s)",
+                            clip.name,
+                            clip.times_s.len(),
+                            clip.tracks.len()
+                        )?;
+                    }
+                }
+            }
+            cli::RigCommand::AddJoint(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    let index = muslin_core::add_joint(
+                        rig,
+                        &args.name,
+                        args.parent,
+                        [args.x, args.y, args.z],
+                    )?;
+                    Ok(format!("Added joint [{index}] '{}'", args.name))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::RemoveJoint(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    let index = rig_joint_index(rig, &args.joint)?;
+                    let name = rig.joints[index].name.clone();
+                    muslin_core::remove_joint(rig, index)?;
+                    Ok(format!("Removed joint [{index}] '{name}'"))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::MoveJoint(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    muslin_core::move_joint(rig, &args.joint, [args.x, args.y, args.z])?;
+                    Ok(format!(
+                        "Moved joint '{}' to ({:.3}, {:.3}, {:.3})",
+                        args.joint, args.x, args.y, args.z
+                    ))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::RenameJoint(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    muslin_core::rename_joint(rig, &args.joint, &args.name)?;
+                    Ok(format!("Renamed joint '{}' to '{}'", args.joint, args.name))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::SetParent(args) => {
+                if args.parent.is_none() && !args.root {
+                    bail!("rig set-parent needs --parent or --root");
+                }
+                let parent = if args.root { None } else { args.parent };
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    muslin_core::set_joint_parent(rig, &args.joint, parent)?;
+                    Ok(format!(
+                        "Set parent of joint '{}' to {:?}",
+                        args.joint, parent
+                    ))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::AddIk(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    let handle = muslin_core::add_ik_handle(
+                        rig,
+                        &args.id,
+                        &args.joint,
+                        [args.x, args.y, args.z],
+                        args.chain_root,
+                    )?;
+                    Ok(format!(
+                        "Added IK handle '{}' on joint {} chain root {}",
+                        handle.id, handle.joint, handle.chain_root
+                    ))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::SolveIk(args) => {
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    let clip = muslin_core::apply_ik_handle(rig, &args.id, args.clip.as_deref())?;
+                    Ok(format!("Solved IK handle '{}' into clip '{clip}'", args.id))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+            cli::RigCommand::Retarget(args) => {
+                let source_doc = load_rig_doc(&args.source)?;
+                let source_rig = rig_doc_ref(&source_doc).clone();
+                let message = edit_rig_doc(&args.input, args.output.as_deref(), |rig| {
+                    let clip = muslin_core::retarget_clip(
+                        &source_rig,
+                        &args.clip,
+                        rig,
+                        args.name.as_deref(),
+                    )?;
+                    Ok(format!(
+                        "Retargeted clip '{}' as '{}' ({} tracks)",
+                        args.clip,
+                        clip.name,
+                        clip.tracks.len()
+                    ))
+                })?;
+                writeln!(stdout, "{message}")?;
+            }
+        },
         Command::ExportRig(args) => {
             let mut result = muslin_core::SimulationResult::load(&args.input)
                 .with_context(|| format!("loading result {}", args.input.display()))?;
@@ -1674,4 +1886,82 @@ fn run() -> Result<()> {
         }
     }
     Ok(())
+}
+
+enum RigDoc {
+    Result(Box<muslin_core::SimulationResult>),
+    Rig(muslin_core::RigData),
+}
+
+fn load_rig_doc(path: &std::path::Path) -> Result<RigDoc> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading rig file {}", path.display()))?;
+    if let Ok(result) = serde_json::from_str::<muslin_core::SimulationResult>(&text) {
+        return Ok(RigDoc::Result(Box::new(result)));
+    }
+    let rig = serde_json::from_str::<muslin_core::RigData>(&text)
+        .with_context(|| format!("parsing rig file {}", path.display()))?;
+    Ok(RigDoc::Rig(rig))
+}
+
+fn ensure_rig_doc(doc: &mut RigDoc) -> Result<()> {
+    if let RigDoc::Result(result) = doc {
+        if result.rig.is_none() {
+            if result.frames.len() < 2 {
+                bail!("result has no rig and fewer than two captured frames; simulate with --rig-animation first");
+            }
+            let rig = muslin_core::generate_rig(result);
+            result.rig = Some(rig);
+        }
+    }
+    Ok(())
+}
+
+fn rig_doc_ref(doc: &RigDoc) -> &muslin_core::RigData {
+    match doc {
+        RigDoc::Result(result) => result.rig.as_ref().expect("rig ensured"),
+        RigDoc::Rig(rig) => rig,
+    }
+}
+
+fn rig_joint_index(rig: &muslin_core::RigData, joint: &str) -> Result<usize> {
+    if let Ok(index) = joint.parse::<usize>() {
+        if index < rig.joints.len() {
+            return Ok(index);
+        }
+    }
+    rig.joints
+        .iter()
+        .position(|candidate| candidate.name == joint)
+        .ok_or_else(|| anyhow::anyhow!("rig joint '{joint}' not found"))
+}
+
+fn edit_rig_doc(
+    input: &std::path::Path,
+    output: Option<&std::path::Path>,
+    edit: impl FnOnce(&mut muslin_core::RigData) -> Result<String>,
+) -> Result<String> {
+    let mut doc = load_rig_doc(input)?;
+    ensure_rig_doc(&mut doc)?;
+    let message = match &mut doc {
+        RigDoc::Result(result) => {
+            let rig = result.rig.as_mut().expect("rig ensured");
+            let message = edit(rig)?;
+            result.validate()?;
+            message
+        }
+        RigDoc::Rig(rig) => {
+            let message = edit(rig)?;
+            rig.validate(rig.vertex_joints.len())?;
+            message
+        }
+    };
+    let output = output.unwrap_or(input);
+    let text = match &doc {
+        RigDoc::Result(result) => serde_json::to_string_pretty(result)?,
+        RigDoc::Rig(rig) => serde_json::to_string_pretty(rig)?,
+    };
+    std::fs::write(output, text)
+        .with_context(|| format!("writing rig file {}", output.display()))?;
+    Ok(message)
 }

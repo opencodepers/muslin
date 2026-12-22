@@ -82,3 +82,7 @@ Trim `material` (CLI `--material`, MCP `material`, editor Material combo) accept
 ## v1.6.0 note
 
 No fabric presets were added or changed in v1.6.0. Trim materials still select one of the 20 presets for rendered trim bodies; trim collision volumes and zipper opening are geometric and do not depend on the trim material. Button and zipper colliders push cloth particles out by projection with a 0.4 mm margin; fabric stretch/bend/shear drive the cloth response around them.
+
+## v1.7.0 note
+
+No fabric presets were added or changed in v1.7.0. Rigid trim bodies use fixed solver constants for gravity, tether spring, and collision/friction; the cloth response around them still comes from the active fabric's stretch/bend/shear/friction values. Zipper per-tooth opening is geometric and independent of trim material. The measured v1.7.0 trim cost on the `ensemble` scene is in [PERFORMANCE.md](PERFORMANCE.md#v170-measurements-2026-12-22) and does not claim fabric-lab accuracy.

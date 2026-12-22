@@ -4,6 +4,39 @@ This page records only measurements taken on this build machine. It is not a ben
 
 
 
+## v1.7.0 measurements (2026-12-22)
+
+### Machine and build
+
+- **Date:** 2026-12-22.
+- **VM/host:** `rqsekr2v1k`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, 3.8 GiB RAM class container.
+- **Build:** `cargo build --release -p muslin-app -p muslin-cli`, version 1.7.0, `--release` profile.
+- **Method:** `muslin bench --runs 3 --json docs/benchmarks/v1.7.0.json --markdown docs/benchmarks/v1.7.0.md` in one process. Wall time: `Instant`. CPU time: Linux `/proc/self/stat` utime+stime clock ticks (100 Hz ticks, so values are quantized; falls back to wall time when unavailable). Memory: Linux `/proc/self/status` VmHWM (process peak resident set size high-water mark; non-decreasing within one process, so the per-scene value is the high-water mark reached by that point in the run). Per-scene median of 3 runs; deterministic hash per scene.
+- **Not a cross-machine benchmark.** Hardware GPU performance is unmeasured (CPU only); no competitor comparison is made.
+
+### Results
+
+Machine: `rqsekr2v1k` · 2 logical CPUs · AMD Ryzen 7 3800X 8-Core Processor · linux x86_64 · Muslin 1.7.0
+
+| Scene | Steps | Particles | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tshirt_avatar_60 | 60 | 1410 | 181.4 | 180.0 | 8.3 |
+| layered_outfit_avatar_40 | 40 | 1644 | 152.6 | 150.0 | 8.5 |
+| ensemble_trims_avatar_60 | 60 | 1282 | 612.0 | 610.0 | 8.5 |
+| stack_three_layer_flat_60 | 60 | 810 | 62.0 | 60.0 | 8.5 |
+
+Runs per scene: 3. Raw per-run arrays, triangle counts, and hashes are in `docs/benchmarks/v1.7.0.json`.
+
+### Measured cost of rigid trims and per-tooth zipper (before/after, same VM and scene)
+
+| Build | Scene | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | --- | ---: | ---: | ---: |
+| v1.6.0 (same host `rqsekr2v1k`, v1.6.0 run) | ensemble_trims_avatar_60 | 450.7 | 450.0 | 8.8 |
+| v1.7.0 (this run) | ensemble_trims_avatar_60 | 612.0 | 610.0 | 8.5 |
+| Difference | ensemble_trims_avatar_60 | +161.3 (+35.8%) | +160.0 (+35.6%) | -0.3 |
+
+The v1.6.0 450.7 ms number is the earlier v1.6.0 measurement on the same VM (`docs/benchmarks/v1.6.0.json`), not a same-process A/B rerun; treat the delta as the measured cost on this host and scene with that caveat. The v1.7.0 `ensemble_trims_avatar_60` scene now includes 6 rigid trim bodies (button, slider, and pull bodies), 89 zipper teeth, and per-step body collision/friction and cloth push-out, in addition to the v1.6.0 ensemble geometry. No competitor or speedup claim is made.
+
 ## v1.6.0 measurements (2026-12-22)
 
 ### Machine and build

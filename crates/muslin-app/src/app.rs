@@ -16,20 +16,22 @@ use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
 use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing,
-    add_tack, add_trim, auto_fit_pattern, default_library_dir, fasten_button, get_block,
-    insert_block, list_library, load_from_library, remove_buttonhole, remove_from_library,
-    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, remove_trim, rename_piece, rotate_dart, save_to_library, seam_length_report,
-    set_dart_intake, set_outline_point, set_piece_layer, set_pleat, set_segment_kind,
-    set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block,
-    simulate_with_frames, sketch_to_draft, unsew_block, update_dart, validation_issues,
-    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
-    BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, InternalLineKind,
-    LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PleatKind, PointField,
-    PoseBlend, PressureMode, RetopoOptions, SeamRef, SegmentGeometry, SegmentKind, SewingRelation,
-    SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
-    TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+    add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
+    add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern,
+    default_library_dir, fasten_button, get_block, insert_block, list_library, load_from_library,
+    move_joint, remove_buttonhole, remove_from_library, remove_internal_line, remove_joint,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
+    rename_joint, rename_piece, retarget_clip, rotate_dart, save_to_library, seam_length_report,
+    set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
+    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open,
+    sew_block, sew_seams, simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams,
+    update_dart, validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec,
+    BezierPath, BlockKind, BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind,
+    InternalLineKind, LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PleatKind,
+    PointField, PoseBlend, PressureMode, RetopoOptions, RigData, SeamRef, SegmentGeometry,
+    SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
+    SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue,
+    Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -493,6 +495,57 @@ struct TrimForm {
     hole_length: f64,
 }
 
+#[derive(Clone)]
+struct RigForm {
+    selected_joint: usize,
+    joint_name: String,
+    parent: Option<usize>,
+    x: f64,
+    y: f64,
+    z: f64,
+    handle_id: String,
+    selected_handle: String,
+    target_x: f64,
+    target_y: f64,
+    target_z: f64,
+    source_clip: String,
+    target_clip: String,
+    sync_joint: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+enum RigAction {
+    UpdateJoint,
+    AddJoint,
+    RemoveJoint,
+    AddIk,
+    SolveIk,
+    Retarget,
+    ExportGlb,
+    ExportRigJson,
+}
+
+impl Default for RigForm {
+    fn default() -> Self {
+        Self {
+            selected_joint: 0,
+            joint_name: String::new(),
+            parent: None,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            handle_id: "ik_limb".to_owned(),
+            selected_handle: String::new(),
+            target_x: 0.0,
+            target_y: 0.0,
+            target_z: 0.0,
+            source_clip: "walk".to_owned(),
+            target_clip: "walk_template".to_owned(),
+            sync_joint: None,
+        }
+    }
+}
+
 pub struct MuslinApp {
     pattern: Pattern,
     pattern_path: Option<PathBuf>,
@@ -523,6 +576,8 @@ pub struct MuslinApp {
     tack_form: TackForm,
     pleat_form: PleatForm,
     trim_form: TrimForm,
+    rig_form: RigForm,
+    rig_source: Option<RigData>,
     block_kind: BlockKind,
     block_size: BlockSize,
     frames: Vec<SimulationFrame>,
@@ -650,6 +705,8 @@ impl MuslinApp {
             tack_form,
             pleat_form,
             trim_form: initial_trim,
+            rig_form: RigForm::default(),
+            rig_source: None,
             block_kind: BlockKind::Bodice,
             block_size: BlockSize::M,
             frames: Vec::new(),
@@ -721,6 +778,75 @@ impl MuslinApp {
     }
 
     /// Set the UI theme preference (System, Light or Dark).
+    /// Configure a live window demo state (used by `muslin-editor --ui-demo trim|blocks|rig`).
+    pub fn configure_live_demo(&mut self, demo: &str) {
+        if !matches!(demo, "trim" | "blocks" | "rig") {
+            self.start_simulation();
+            return;
+        }
+        self.pattern = create_pattern(TemplateKind::Ensemble, None);
+        self.pattern_path = None;
+        self.history = vec![self.pattern.clone()];
+        self.history_index = 0;
+        self.result = None;
+        self.frames.clear();
+        self.current_frame = 0;
+        self.selected_piece = Some(0);
+        self.selected_sewing = None;
+        self.selected_vertex = None;
+        self.view.initialized = false;
+        self.headless_ui = Some(demo.to_owned());
+        self.headless_scroll_offset = 0.0;
+        self.trim_form = TrimForm {
+            kind: TrimKind::Button,
+            piece: "shirt_front".to_owned(),
+            line_edge: true,
+            edge: "button_placket".to_owned(),
+            name: "Placket buttons".to_owned(),
+            spacing: 70.0,
+            size: 17.0,
+            offset: 0.0,
+            start: 0.0,
+            material: FabricKind::Leather,
+            hole_x: 0.0,
+            hole_y: 190.0,
+            hole_angle: 0.0,
+            hole_length: 22.0,
+        };
+        self.block_kind = BlockKind::Bodice;
+        self.block_size = BlockSize::M;
+        if demo == "blocks" {
+            let seam_refs: Vec<(String, String)> = self
+                .pattern
+                .pieces
+                .iter()
+                .flat_map(|piece| {
+                    piece
+                        .seam_lines
+                        .iter()
+                        .map(move |seam| (piece.id.clone(), seam.id.clone()))
+                })
+                .collect();
+            if seam_refs.len() >= 2 {
+                let _ = sew_seams(
+                    &mut self.pattern,
+                    &seam_refs[0].0,
+                    &seam_refs[0].1,
+                    &seam_refs[1].0,
+                    &seam_refs[1].1,
+                    Some("Any seam pair"),
+                    false,
+                );
+            }
+            self.history = vec![self.pattern.clone()];
+            self.history_index = 0;
+        }
+        if demo == "rig" {
+            self.settings.rig_animation = true;
+        }
+        self.start_simulation();
+    }
+
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.theme_mode = mode;
     }
@@ -876,7 +1002,10 @@ impl MuslinApp {
             self.selected_piece = Some(0);
             self.view.initialized = false;
         }
-        if matches!(headless.ui_demo.as_deref(), Some("trim") | Some("blocks")) {
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("trim") | Some("blocks") | Some("rig")
+        ) {
             self.pattern = create_pattern(TemplateKind::Ensemble, None);
             self.result = None;
             self.frames.clear();
@@ -904,6 +1033,32 @@ impl MuslinApp {
             };
         }
         if headless.ui_demo.as_deref() == Some("blocks") {
+            self.block_kind = BlockKind::Bodice;
+            self.block_size = BlockSize::M;
+            let seam_refs: Vec<(String, String)> = self
+                .pattern
+                .pieces
+                .iter()
+                .flat_map(|piece| {
+                    piece
+                        .seam_lines
+                        .iter()
+                        .map(move |seam| (piece.id.clone(), seam.id.clone()))
+                })
+                .collect();
+            if seam_refs.len() >= 2 {
+                let _ = sew_seams(
+                    &mut self.pattern,
+                    &seam_refs[0].0,
+                    &seam_refs[0].1,
+                    &seam_refs[1].0,
+                    &seam_refs[1].1,
+                    Some("Any seam pair"),
+                    false,
+                );
+            }
+        }
+        if headless.ui_demo.as_deref() == Some("rig") {
             self.block_kind = BlockKind::Bodice;
             self.block_size = BlockSize::M;
         }
@@ -971,6 +1126,12 @@ impl MuslinApp {
         let mut config = self.sim_config_for(&self.pattern);
         if let Some(steps) = headless.steps {
             config.steps = steps.max(1);
+        }
+        if headless.ui_demo.as_deref() == Some("rig") {
+            config.rig_animation = true;
+            if headless.steps.is_none() {
+                config.steps = config.steps.min(90);
+            }
         }
         let mut frames = Vec::new();
         let result = simulate_with_frames(&self.pattern, &config, 30, |frame| {
@@ -1095,6 +1256,42 @@ impl MuslinApp {
                         .iter()
                         .position(|piece| piece.id == "shirt_front");
                     self.selected_sewing = None;
+                }
+                "rig" => {
+                    self.selected_piece = self
+                        .pattern
+                        .pieces
+                        .iter()
+                        .position(|piece| piece.id == "shirt_front");
+                    self.selected_sewing = None;
+                    if let Some(result) = self.result.as_mut() {
+                        if let Some(rig) = result.rig.as_mut() {
+                            if let Some(joint) = rig
+                                .joints
+                                .iter()
+                                .position(|joint| joint.name == "left_forearm")
+                            {
+                                let target = rig.joints[joint].rest_position_m;
+                                let _ = add_ik_handle(
+                                    rig,
+                                    "ik_hand_left",
+                                    "left_forearm",
+                                    [target[0] - 0.06, target[1] + 0.05, target[2]],
+                                    None,
+                                );
+                                let _ = apply_ik_handle(rig, "ik_hand_left", Some("walk"));
+                            }
+                            let template = template_rig(rig);
+                            let _ = retarget_clip(&template, "walk", rig, Some("walk_template"));
+                            self.rig_source = Some(template);
+                            self.rig_form.selected_handle = rig
+                                .ik_handles
+                                .first()
+                                .map(|handle| handle.id.clone())
+                                .unwrap_or_default();
+                        }
+                        let _ = result.validate();
+                    }
                 }
                 "export-dialog" | "export-retopo" => {
                     self.export_format = if demo == "export-retopo" {
@@ -1732,6 +1929,8 @@ impl MuslinApp {
         if let Some(cancel) = self.sim_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
+        self.rig_source = None;
+        self.rig_form.sync_joint = None;
         self.sim_generation = self.sim_generation.wrapping_add(1);
         let generation = self.sim_generation;
         let pattern = self.pattern.clone();
@@ -3856,11 +4055,11 @@ impl MuslinApp {
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
             .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
+            .inner_margin(egui::Margin::symmetric(8, 7))
             .show(ui, |ui| {
                 ui.set_width(trim_content_w);
                 ui.set_max_width(trim_content_w);
-                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.spacing_mut().item_spacing.y = 2.0;
                 ui.spacing_mut().item_spacing.x = 5.0;
                 ui.spacing_mut().button_padding.x = 6.0;
                 ui.horizontal(|ui| {
@@ -4072,6 +4271,19 @@ impl MuslinApp {
                     add_hole_requested = true;
                 }
                 for trim in trims.iter().filter(|trim| trim.kind == TrimKind::Zipper) {
+                    let tooth_state = self
+                        .result
+                        .as_ref()
+                        .and_then(|result| result.trims.iter().find(|item| item.id == trim.id))
+                        .map(|item| {
+                            let open_count = item.teeth.iter().filter(|tooth| tooth.open).count();
+                            format!(
+                                "{} of {} teeth open, {} rigid bodies",
+                                open_count,
+                                item.teeth.len(),
+                                item.bodies.len()
+                            )
+                        });
                     ui.label(
                         RichText::new(format!("{} open {:.2}", trim.name, trim.open_fraction))
                             .size(11.0)
@@ -4084,72 +4296,122 @@ impl MuslinApp {
                     {
                         zipper_change = Some((trim.id.clone(), open));
                     }
+                    if let Some(state) = tooth_state {
+                        ui.label(RichText::new(state).size(11.0).color(faint()));
+                    }
+                }
+                if let Some(result) = self.result.as_ref() {
+                    if result.summary.trim_body_count > 0 {
+                        ui.label(
+                            RichText::new(format!(
+                                "Rigid trim bodies: {}, contacts solved {}",
+                                result.summary.trim_body_count,
+                                result.summary.trim_body_collision_count
+                            ))
+                            .size(11.0)
+                            .color(faint()),
+                        );
+                    }
                 }
                 if !holes.is_empty() {
-                    for hole in &holes {
-                        let button_trim = trims
-                            .iter()
-                            .find(|trim| trim.buttonhole.as_deref() == Some(hole.id.as_str()));
-                        egui::Frame::new()
-                            .fill(surface())
-                            .stroke(Stroke::new(1.0_f32, line()))
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(egui::Margin::symmetric(7, 4))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    draw_icon(
-                                        ui.painter(),
-                                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                                        "circle-dot",
-                                        muted(),
-                                        1.5,
-                                    );
-                                    ui.add_space(16.0);
-                                    ui.label(RichText::new(&hole.name).size(12.0).color(text()));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if icon_button(
-                                            ui,
-                                            "trash-2",
-                                            "Remove buttonhole",
-                                            false,
-                                            true,
-                                        )
-                                        .clicked()
-                                        {
-                                            remove_hole_id = Some(hole.id.clone());
-                                        }
-                                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt("trim-holes-scroll")
+                        .max_height(38.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for hole in &holes {
+                                let button_trim = trims.iter().find(|trim| {
+                                    trim.buttonhole.as_deref() == Some(hole.id.as_str())
                                 });
-                                ui.horizontal(|ui| {
-                                    let state = match button_trim {
-                                        Some(trim) if trim.fastened => "Fastened".to_owned(),
-                                        Some(_) => "Unfastened".to_owned(),
-                                        None => "No button linked".to_owned(),
-                                    };
-                                    ui.label(RichText::new(state).size(11.0).color(faint()));
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if let Some(trim) = button_trim {
-                                            let label =
-                                                if trim.fastened { "Unfasten" } else { "Fasten" };
-                                            let icon = if trim.fastened { "pin" } else { "check" };
-                                            if action_button(ui, icon, label, trim.fastened, true)
-                                                .clicked()
-                                            {
-                                                fasten_action = Some((
-                                                    trim.id.clone(),
-                                                    if trim.fastened {
-                                                        None
-                                                    } else {
-                                                        Some(hole.id.clone())
-                                                    },
-                                                    !trim.fastened,
-                                                ));
-                                            }
-                                        }
+                                egui::Frame::new()
+                                    .fill(surface())
+                                    .stroke(Stroke::new(1.0_f32, line()))
+                                    .corner_radius(CornerRadius::same(5))
+                                    .inner_margin(egui::Margin::symmetric(7, 4))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            draw_icon(
+                                                ui.painter(),
+                                                Rect::from_min_size(
+                                                    ui.cursor().min,
+                                                    Vec2::splat(14.0),
+                                                ),
+                                                "circle-dot",
+                                                muted(),
+                                                1.5,
+                                            );
+                                            ui.add_space(16.0);
+                                            ui.label(
+                                                RichText::new(&hole.name).size(12.0).color(text()),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if icon_button(
+                                                        ui,
+                                                        "trash-2",
+                                                        "Remove buttonhole",
+                                                        false,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        remove_hole_id = Some(hole.id.clone());
+                                                    }
+                                                },
+                                            );
+                                        });
+                                        ui.horizontal(|ui| {
+                                            let state = match button_trim {
+                                                Some(trim) if trim.fastened => {
+                                                    "Fastened".to_owned()
+                                                }
+                                                Some(_) => "Unfastened".to_owned(),
+                                                None => "No button linked".to_owned(),
+                                            };
+                                            ui.label(
+                                                RichText::new(state).size(11.0).color(faint()),
+                                            );
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if let Some(trim) = button_trim {
+                                                        let label = if trim.fastened {
+                                                            "Unfasten"
+                                                        } else {
+                                                            "Fasten"
+                                                        };
+                                                        let icon = if trim.fastened {
+                                                            "pin"
+                                                        } else {
+                                                            "check"
+                                                        };
+                                                        if action_button(
+                                                            ui,
+                                                            icon,
+                                                            label,
+                                                            trim.fastened,
+                                                            true,
+                                                        )
+                                                        .clicked()
+                                                        {
+                                                            fasten_action = Some((
+                                                                trim.id.clone(),
+                                                                if trim.fastened {
+                                                                    None
+                                                                } else {
+                                                                    Some(hole.id.clone())
+                                                                },
+                                                                !trim.fastened,
+                                                            ));
+                                                        }
+                                                    }
+                                                },
+                                            );
+                                        });
                                     });
-                                });
-                            });
-                    }
+                            }
+                        });
                 }
                 ui.separator();
                 if trims.is_empty() {
@@ -4165,65 +4427,87 @@ impl MuslinApp {
                             .size(11.0)
                             .color(faint()),
                     );
-                    for trim in &trims {
-                        let edge_id = match &trim.attachment {
-                            TrimAttachment::Seam { seam } => seam.clone(),
-                            TrimAttachment::InternalLine { line } => line.clone(),
-                        };
-                        egui::Frame::new()
-                            .fill(surface())
-                            .stroke(Stroke::new(1.0_f32, line()))
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(egui::Margin::symmetric(7, 5))
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    draw_icon(
-                                        ui.painter(),
-                                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                                        Self::trim_kind_icon(trim.kind),
-                                        muted(),
-                                        1.5,
-                                    );
-                                    ui.add_space(18.0);
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            RichText::new(&trim.name).size(12.0).color(text()),
-                                        );
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} · {}",
-                                                trim.kind.as_str(),
-                                                edge_id
-                                            ))
-                                            .size(11.0)
-                                            .color(faint()),
-                                        );
+                    egui::ScrollArea::vertical()
+                        .id_salt("trim-list-scroll")
+                        .max_height(34.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for trim in &trims {
+                                let edge_id = match &trim.attachment {
+                                    TrimAttachment::Seam { seam } => seam.clone(),
+                                    TrimAttachment::InternalLine { line } => line.clone(),
+                                };
+                                egui::Frame::new()
+                                    .fill(surface())
+                                    .stroke(Stroke::new(1.0_f32, line()))
+                                    .corner_radius(CornerRadius::same(5))
+                                    .inner_margin(egui::Margin::symmetric(7, 5))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            draw_icon(
+                                                ui.painter(),
+                                                Rect::from_min_size(
+                                                    ui.cursor().min,
+                                                    Vec2::splat(14.0),
+                                                ),
+                                                Self::trim_kind_icon(trim.kind),
+                                                muted(),
+                                                1.5,
+                                            );
+                                            ui.add_space(18.0);
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    RichText::new(&trim.name)
+                                                        .size(12.0)
+                                                        .color(text()),
+                                                );
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} · {}",
+                                                        trim.kind.as_str(),
+                                                        edge_id
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(faint()),
+                                                );
+                                            });
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new("Offset").size(11.0).color(faint()),
+                                            );
+                                            let mut offset = trim.offset_mm;
+                                            if ui
+                                                .add(
+                                                    egui::DragValue::new(&mut offset)
+                                                        .range(-200.0..=200.0)
+                                                        .speed(0.5)
+                                                        .suffix(" mm"),
+                                                )
+                                                .changed()
+                                            {
+                                                move_offset = Some((trim.id.clone(), offset));
+                                            }
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    if icon_button(
+                                                        ui,
+                                                        "trash-2",
+                                                        "Remove trim",
+                                                        false,
+                                                        true,
+                                                    )
+                                                    .clicked()
+                                                    {
+                                                        remove_id = Some(trim.id.clone());
+                                                    }
+                                                },
+                                            );
+                                        });
                                     });
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new("Offset").size(11.0).color(faint()));
-                                    let mut offset = trim.offset_mm;
-                                    if ui
-                                        .add(
-                                            egui::DragValue::new(&mut offset)
-                                                .range(-200.0..=200.0)
-                                                .speed(0.5)
-                                                .suffix(" mm"),
-                                        )
-                                        .changed()
-                                    {
-                                        move_offset = Some((trim.id.clone(), offset));
-                                    }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if icon_button(ui, "trash-2", "Remove trim", false, true)
-                                            .clicked()
-                                        {
-                                            remove_id = Some(trim.id.clone());
-                                        }
-                                    });
-                                });
-                            });
-                    }
+                            }
+                        });
                 }
             });
         if self.headless_ui.as_deref() == Some("trim") && self.headless_scroll_offset == 0.0 {
@@ -4340,6 +4624,35 @@ impl MuslinApp {
         let mut insert_requested = false;
         let mut sew_requested = false;
         let mut unsew_requested = false;
+        let mut sew_seams_requested = false;
+        let mut unsew_seam_id: Option<String> = None;
+        let seam_choices: Vec<(String, String, String)> = self
+            .pattern
+            .pieces
+            .iter()
+            .flat_map(|piece| {
+                piece.seam_lines.iter().map(|seam| {
+                    (
+                        piece.id.clone(),
+                        seam.id.clone(),
+                        format!("{} / {}", piece.id, seam.id),
+                    )
+                })
+            })
+            .collect();
+        let has_seam =
+            |piece: &str, seam: &str| seam_choices.iter().any(|(p, s, _)| p == piece && s == seam);
+        if !seam_choices.is_empty() {
+            if !has_seam(&self.sewing_form.piece_a, &self.sewing_form.seam_a) {
+                self.sewing_form.piece_a = seam_choices[0].0.clone();
+                self.sewing_form.seam_a = seam_choices[0].1.clone();
+            }
+            if !has_seam(&self.sewing_form.piece_b, &self.sewing_form.seam_b) {
+                let fallback = seam_choices.get(1).unwrap_or(&seam_choices[0]);
+                self.sewing_form.piece_b = fallback.0.clone();
+                self.sewing_form.seam_b = fallback.1.clone();
+            }
+        }
         let selected_block = self
             .selected_piece
             .and_then(|index| self.pattern.pieces.get(index))
@@ -4468,10 +4781,139 @@ impl MuslinApp {
                     None => "Select a block piece to sew or unsew.".to_owned(),
                 };
                 ui.label(RichText::new(help).size(11.0).color(faint()));
+                ui.add_space(4.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "scissors",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Any seam to any seam")
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                });
+                if seam_choices.is_empty() {
+                    ui.label(
+                        RichText::new("No seam lines on the pattern.")
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                } else {
+                    let label_for = |piece: &str, seam: &str| {
+                        seam_choices
+                            .iter()
+                            .find(|(p, s, _)| p == piece && s == seam)
+                            .map(|(_, _, label)| label.clone())
+                            .unwrap_or_else(|| format!("{piece}.{seam}"))
+                    };
+                    ui.label(RichText::new("Seam A").size(11.0).color(faint()));
+                    egui::ComboBox::from_id_salt("blocks-seam-a")
+                        .selected_text(label_for(
+                            &self.sewing_form.piece_a,
+                            &self.sewing_form.seam_a,
+                        ))
+                        .width(block_content_w)
+                        .show_ui(ui, |ui| {
+                            for (piece, seam, label) in &seam_choices {
+                                let selected = self.sewing_form.piece_a == *piece
+                                    && self.sewing_form.seam_a == *seam;
+                                if ui.selectable_label(selected, label).clicked() {
+                                    self.sewing_form.piece_a = piece.clone();
+                                    self.sewing_form.seam_a = seam.clone();
+                                }
+                            }
+                        });
+                    ui.label(RichText::new("Seam B").size(11.0).color(faint()));
+                    egui::ComboBox::from_id_salt("blocks-seam-b")
+                        .selected_text(label_for(
+                            &self.sewing_form.piece_b,
+                            &self.sewing_form.seam_b,
+                        ))
+                        .width(block_content_w)
+                        .show_ui(ui, |ui| {
+                            for (piece, seam, label) in &seam_choices {
+                                let selected = self.sewing_form.piece_b == *piece
+                                    && self.sewing_form.seam_b == *seam;
+                                if ui.selectable_label(selected, label).clicked() {
+                                    self.sewing_form.piece_b = piece.clone();
+                                    self.sewing_form.seam_b = seam.clone();
+                                }
+                            }
+                        });
+                    if action_button(ui, "scissors", "Sew seams", false, true).clicked() {
+                        sew_seams_requested = true;
+                    }
+                }
+                if !self.pattern.sewing.is_empty() {
+                    egui::ScrollArea::vertical()
+                        .id_salt("blocks-sewing-scroll")
+                        .max_height(52.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for relation in &self.pattern.sewing {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{}.{} <-> {}.{}",
+                                            relation.a.piece,
+                                            relation.a.seam,
+                                            relation.b.piece,
+                                            relation.b.seam
+                                        ))
+                                        .size(11.0)
+                                        .color(faint()),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if icon_button(ui, "trash-2", "Unsew seam", false, true)
+                                            .clicked()
+                                        {
+                                            unsew_seam_id = Some(relation.id.clone());
+                                        }
+                                    });
+                                });
+                            }
+                        });
+                }
             });
         if self.headless_ui.as_deref() == Some("blocks") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
                 (block_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+        if sew_seams_requested {
+            let form = self.sewing_form.clone();
+            match sew_seams(
+                &mut self.pattern,
+                &form.piece_a,
+                &form.seam_a,
+                &form.piece_b,
+                &form.seam_b,
+                None,
+                form.reverse_b,
+            ) {
+                Ok(relation) => {
+                    self.on_pattern_edited(&format!(
+                        "Sewed {}.{} to {}.{} ({})",
+                        relation.a.piece,
+                        relation.a.seam,
+                        relation.b.piece,
+                        relation.b.seam,
+                        relation.id
+                    ));
+                }
+                Err(err) => self.status_message = format!("Could not sew seams: {err}"),
+            }
+        }
+        if let Some(id) = unsew_seam_id {
+            match unsew_seams(&mut self.pattern, &id) {
+                Ok(()) => self.on_pattern_edited(&format!("Unsewed seam relation '{id}'")),
+                Err(err) => self.status_message = format!("Could not unsew seam: {err}"),
+            }
         }
         if sew_requested {
             if let Some(id) = &selected_block {
@@ -4524,6 +4966,368 @@ impl MuslinApp {
                     ));
                 }
                 Err(err) => self.status_message = format!("Could not insert block: {err}"),
+            }
+        }
+    }
+
+    fn rig_panel(&mut self, ui: &mut Ui) {
+        section_label(ui, "Rig");
+        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let rig_snapshot = self.result.as_ref().and_then(|result| result.rig.clone());
+        if let Some(rig) = &rig_snapshot {
+            if !rig.joints.is_empty() {
+                self.rig_form.selected_joint =
+                    self.rig_form.selected_joint.min(rig.joints.len() - 1);
+                if self.rig_form.sync_joint != Some(self.rig_form.selected_joint) {
+                    let index = self.rig_form.selected_joint;
+                    let joint = &rig.joints[index];
+                    self.rig_form.joint_name = joint.name.clone();
+                    self.rig_form.parent = joint.parent;
+                    self.rig_form.x = joint.rest_position_m[0];
+                    self.rig_form.y = joint.rest_position_m[1];
+                    self.rig_form.z = joint.rest_position_m[2];
+                    self.rig_form.sync_joint = Some(index);
+                }
+            }
+            if self.rig_form.selected_handle.is_empty() {
+                self.rig_form.selected_handle = rig
+                    .ik_handles
+                    .first()
+                    .map(|handle| handle.id.clone())
+                    .unwrap_or_default();
+            }
+            if self.rig_source.is_none() {
+                self.rig_source = Some(template_rig(rig));
+            }
+        }
+        let mut action: Option<RigAction> = None;
+        let rig_frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.set_max_width(content_w);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "move",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Skeleton, IK and retarget")
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                });
+                let Some(rig) = &rig_snapshot else {
+                    ui.label(
+                        RichText::new(
+                            "Run a simulation with Rig animation enabled to edit joints and clips.",
+                        )
+                        .size(12.0)
+                        .color(faint()),
+                    );
+                    return;
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{} joints, {} clips, {} IK handle(s)",
+                        rig.joints.len(),
+                        rig.clips.len(),
+                        rig.ik_handles.len()
+                    ))
+                    .size(11.0)
+                    .color(faint()),
+                );
+                ui.label(RichText::new("Joint").size(11.0).color(faint()));
+                let selected_label = rig
+                    .joints
+                    .get(self.rig_form.selected_joint)
+                    .map(|joint| format!("{}: {}", self.rig_form.selected_joint, joint.name))
+                    .unwrap_or_else(|| "No joint".to_owned());
+                egui::ComboBox::from_id_salt("rig-joint-select")
+                    .selected_text(selected_label)
+                    .width(content_w)
+                    .show_ui(ui, |ui| {
+                        for (index, joint) in rig.joints.iter().enumerate() {
+                            if ui
+                                .selectable_value(
+                                    &mut self.rig_form.selected_joint,
+                                    index,
+                                    format!("{index}: {}", joint.name),
+                                )
+                                .changed()
+                            {
+                                self.rig_form.sync_joint = None;
+                            }
+                        }
+                    });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Name").size(11.0).color(faint()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.rig_form.joint_name)
+                                .desired_width(142.0),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Parent").size(11.0).color(faint()));
+                        let parent_label = self
+                            .rig_form
+                            .parent
+                            .and_then(|parent| rig.joints.get(parent))
+                            .map(|joint| joint.name.clone())
+                            .unwrap_or_else(|| "Root".to_owned());
+                        egui::ComboBox::from_id_salt("rig-parent-select")
+                            .selected_text(parent_label)
+                            .width(100.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.rig_form.parent, None, "Root");
+                                for (index, joint) in rig.joints.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.parent,
+                                        Some(index),
+                                        format!("{index}: {}", joint.name),
+                                    );
+                                }
+                            });
+                    });
+                });
+                ui.horizontal(|ui| {
+                    for (axis, value) in [
+                        ("X", &mut self.rig_form.x),
+                        ("Y", &mut self.rig_form.y),
+                        ("Z", &mut self.rig_form.z),
+                    ] {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(axis).size(11.0).color(faint()));
+                            ui.add(
+                                egui::DragValue::new(value)
+                                    .range(-5.0..=5.0)
+                                    .speed(0.005)
+                                    .max_decimals(3),
+                            );
+                        });
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if action_button(ui, "check", "Update joint", false, true).clicked() {
+                        action = Some(RigAction::UpdateJoint);
+                    }
+                    if icon_button(ui, "plus", "Add joint", false, true).clicked() {
+                        action = Some(RigAction::AddJoint);
+                    }
+                    if icon_button(ui, "trash-2", "Remove joint", false, true).clicked() {
+                        action = Some(RigAction::RemoveJoint);
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new("IK handles").size(11.0).color(faint()));
+                if rig.ik_handles.is_empty() {
+                    ui.label(
+                        RichText::new("No IK handles yet.")
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                } else {
+                    if !rig
+                        .ik_handles
+                        .iter()
+                        .any(|h| h.id == self.rig_form.selected_handle)
+                    {
+                        self.rig_form.selected_handle = rig.ik_handles[0].id.clone();
+                    }
+                    egui::ComboBox::from_id_salt("rig-handle-select")
+                        .selected_text(self.rig_form.selected_handle.clone())
+                        .width(content_w)
+                        .show_ui(ui, |ui| {
+                            for handle in &rig.ik_handles {
+                                ui.selectable_value(
+                                    &mut self.rig_form.selected_handle,
+                                    handle.id.clone(),
+                                    &handle.id,
+                                );
+                            }
+                        });
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Handle").size(11.0).color(faint()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.rig_form.handle_id)
+                                .desired_width(140.0),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Target X").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.target_x)
+                                .range(-5.0..=5.0)
+                                .speed(0.005)
+                                .max_decimals(3),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Target Y").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.target_y)
+                                .range(-5.0..=5.0)
+                                .speed(0.005)
+                                .max_decimals(3),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Target Z").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.target_z)
+                                .range(-5.0..=5.0)
+                                .speed(0.005)
+                                .max_decimals(3),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    if action_button(ui, "plus", "Add IK", false, true).clicked() {
+                        action = Some(RigAction::AddIk);
+                    }
+                    if action_button(ui, "play", "Solve IK", false, !rig.ik_handles.is_empty())
+                        .clicked()
+                    {
+                        action = Some(RigAction::SolveIk);
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new("Retarget clip").size(11.0).color(faint()));
+                let source_clips: Vec<String> = self
+                    .rig_source
+                    .as_ref()
+                    .map(|source| source.clips.iter().map(|clip| clip.name.clone()).collect())
+                    .unwrap_or_default();
+                if !source_clips
+                    .iter()
+                    .any(|clip| clip == &self.rig_form.source_clip)
+                {
+                    if let Some(first) = source_clips.first() {
+                        self.rig_form.source_clip = first.clone();
+                    }
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Source clip").size(11.0).color(faint()));
+                        egui::ComboBox::from_id_salt("rig-source-clip")
+                            .selected_text(self.rig_form.source_clip.clone())
+                            .width(120.0)
+                            .show_ui(ui, |ui| {
+                                for clip in &source_clips {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.source_clip,
+                                        clip.clone(),
+                                        clip,
+                                    );
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("New clip").size(11.0).color(faint()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.rig_form.target_clip)
+                                .desired_width(112.0),
+                        );
+                    });
+                });
+                if action_button(
+                    ui,
+                    "rotate-ccw",
+                    "Retarget",
+                    false,
+                    !source_clips.is_empty(),
+                )
+                .clicked()
+                {
+                    action = Some(RigAction::Retarget);
+                }
+                ui.horizontal(|ui| {
+                    if action_button(ui, "download", "Export GLB", false, true).clicked() {
+                        action = Some(RigAction::ExportGlb);
+                    }
+                    if action_button(ui, "save", "Rig JSON", false, true).clicked() {
+                        action = Some(RigAction::ExportRigJson);
+                    }
+                });
+            });
+        if self.headless_ui.as_deref() == Some("rig") && self.headless_scroll_offset == 0.0 {
+            self.headless_scroll_offset =
+                (rig_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+        }
+        let Some(action) = action else {
+            return;
+        };
+        match action {
+            RigAction::ExportGlb => {
+                let base = self
+                    .pattern_path
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("muslin-rig"));
+                let path = base.with_extension("glb");
+                match self.export_to(ExportFormat::Glb, &path) {
+                    Ok(message) => self.status_message = message,
+                    Err(err) => self.status_message = err,
+                }
+            }
+            RigAction::ExportRigJson => {
+                let base = self
+                    .pattern_path
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("muslin-rig"));
+                let path = base.with_extension("rig.json");
+                if let Some(rig) = self.result.as_ref().and_then(|result| result.rig.as_ref()) {
+                    match serde_json::to_string_pretty(rig)
+                        .map_err(|err| err.to_string())
+                        .and_then(|text| {
+                            std::fs::write(&path, text)
+                                .map(|()| path.display().to_string())
+                                .map_err(|err| err.to_string())
+                        }) {
+                        Ok(path) => self.status_message = format!("Exported rig JSON to {path}"),
+                        Err(err) => self.status_message = format!("Could not export rig: {err}"),
+                    }
+                }
+            }
+            other => {
+                let form = self.rig_form.clone();
+                if let Some(result) = self.result.as_mut() {
+                    match perform_rig_action(result, &form, other) {
+                        Ok(message) => self.status_message = message,
+                        Err(err) => self.status_message = format!("Rig edit failed: {err}"),
+                    }
+                    self.rig_form.sync_joint = None;
+                    if let Some(rig) = result.rig.as_ref() {
+                        self.rig_form.selected_joint = self
+                            .rig_form
+                            .selected_joint
+                            .min(rig.joints.len().saturating_sub(1));
+                        if !rig
+                            .ik_handles
+                            .iter()
+                            .any(|h| h.id == self.rig_form.selected_handle)
+                        {
+                            self.rig_form.selected_handle = rig
+                                .ik_handles
+                                .last()
+                                .map(|handle| handle.id.clone())
+                                .unwrap_or_default();
+                        }
+                    }
+                }
             }
         }
     }
@@ -5864,6 +6668,9 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         self.blocks_panel(ui);
+
+        ui.add_space(10.0);
+        self.rig_panel(ui);
 
         ui.add_space(10.0);
         section_label(ui, "Avatar");
@@ -8606,6 +9413,158 @@ fn stroke_polyline_dashed(painter: &egui::Painter, points: &[Pos2], stroke: Stro
         }
     }
     let _ = distance_point_to_segment;
+}
+
+fn perform_rig_action(
+    result: &mut SimulationResult,
+    form: &RigForm,
+    action: RigAction,
+) -> Result<String, String> {
+    if result.rig.is_none() {
+        if result.frames.len() < 2 {
+            return Err("result has no rig and fewer than two captured frames".to_owned());
+        }
+        result.rig = Some(muslin_core::generate_rig(result));
+    }
+    let message = {
+        let rig = result.rig.as_mut().expect("rig ensured");
+        match action {
+            RigAction::UpdateJoint => {
+                let index = form.selected_joint.min(rig.joints.len().saturating_sub(1));
+                let old_name = rig.joints[index].name.clone();
+                let new_name = if form.joint_name.trim().is_empty() {
+                    old_name.clone()
+                } else {
+                    form.joint_name.trim().to_owned()
+                };
+                if new_name != old_name {
+                    rename_joint(rig, &old_name, &new_name).map_err(|err| err.to_string())?;
+                }
+                let current = rig.joints[index].rest_position_m;
+                let desired = [form.x, form.y, form.z];
+                if current
+                    .iter()
+                    .zip(desired.iter())
+                    .any(|(a, b)| (a - b).abs() > 1e-9)
+                {
+                    move_joint(rig, &new_name, desired).map_err(|err| err.to_string())?;
+                }
+                if rig.joints[index].parent != form.parent {
+                    set_joint_parent(rig, &new_name, form.parent).map_err(|err| err.to_string())?;
+                }
+                format!("Updated joint [{index}] '{new_name}'")
+            }
+            RigAction::AddJoint => {
+                let base = if form.joint_name.trim().is_empty() {
+                    format!("joint_{}", rig.joints.len())
+                } else {
+                    form.joint_name.trim().to_owned()
+                };
+                let mut name = base.clone();
+                let mut suffix = 2usize;
+                while rig.joints.iter().any(|joint| joint.name == name) {
+                    name = format!("{base}_{suffix}");
+                    suffix += 1;
+                }
+                let index = add_joint(rig, &name, form.parent, [form.x, form.y, form.z])
+                    .map_err(|err| err.to_string())?;
+                format!("Added joint [{index}] '{name}'")
+            }
+            RigAction::RemoveJoint => {
+                let index = form.selected_joint.min(rig.joints.len().saturating_sub(1));
+                let name = rig.joints[index].name.clone();
+                remove_joint(rig, index).map_err(|err| err.to_string())?;
+                format!("Removed joint [{index}] '{name}' and remapped skin and clips")
+            }
+            RigAction::AddIk => {
+                let index = form.selected_joint.min(rig.joints.len().saturating_sub(1));
+                let joint = rig.joints[index].name.clone();
+                let base = if form.handle_id.trim().is_empty() {
+                    format!("ik_{}", rig.ik_handles.len() + 1)
+                } else {
+                    form.handle_id.trim().to_owned()
+                };
+                let mut id = base.clone();
+                let mut suffix = 2usize;
+                while rig.ik_handles.iter().any(|handle| handle.id == id) {
+                    id = format!("{base}_{suffix}");
+                    suffix += 1;
+                }
+                let handle = add_ik_handle(
+                    rig,
+                    &id,
+                    &joint,
+                    [form.target_x, form.target_y, form.target_z],
+                    None,
+                )
+                .map_err(|err| err.to_string())?;
+                format!(
+                    "Added IK handle '{}' on {} chain root {}",
+                    handle.id, joint, handle.chain_root
+                )
+            }
+            RigAction::SolveIk => {
+                let id = if form.selected_handle.trim().is_empty() {
+                    rig.ik_handles
+                        .last()
+                        .map(|handle| handle.id.clone())
+                        .ok_or_else(|| "Add an IK handle first".to_owned())?
+                } else {
+                    form.selected_handle.clone()
+                };
+                let clip = apply_ik_handle(rig, &id, None).map_err(|err| err.to_string())?;
+                format!("Solved IK handle '{id}' into clip '{clip}'")
+            }
+            RigAction::Retarget => {
+                let source = template_rig(rig);
+                let clip_name = if form.target_clip.trim().is_empty() {
+                    None
+                } else {
+                    Some(form.target_clip.trim())
+                };
+                let clip = retarget_clip(&source, &form.source_clip, rig, clip_name)
+                    .map_err(|err| err.to_string())?;
+                format!(
+                    "Retargeted '{}' as '{}' ({} tracks)",
+                    form.source_clip,
+                    clip.name,
+                    clip.tracks.len()
+                )
+            }
+            RigAction::ExportGlb | RigAction::ExportRigJson => String::new(),
+        }
+    };
+    result.validate().map_err(|err| err.to_string())?;
+    Ok(message)
+}
+
+/// Build a second template rig with the same joint names but slightly shorter proportions, so the
+/// editor can demonstrate retargeting a clip from one rig to another.
+fn template_rig(rig: &RigData) -> RigData {
+    let mut source = rig.clone();
+    source.ik_handles.clear();
+    let pivot_y = rig
+        .joints
+        .iter()
+        .map(|joint| joint.rest_position_m[1])
+        .fold(f64::INFINITY, f64::min);
+    for joint in &mut source.joints {
+        joint.rest_position_m[1] = pivot_y + (joint.rest_position_m[1] - pivot_y) * 0.92;
+        joint.rest_position_m[0] *= 0.94;
+        joint.rest_position_m[2] *= 0.94;
+    }
+    for index in 0..source.joints.len() {
+        let world = source.joints[index].rest_position_m;
+        let local = match source.joints[index].parent {
+            Some(parent) => {
+                let p = source.joints[parent].rest_position_m;
+                [world[0] - p[0], world[1] - p[1], world[2] - p[2]]
+            }
+            None => world,
+        };
+        source.joints[index].local_translation_m = local;
+    }
+    source
 }
 
 #[cfg(test)]

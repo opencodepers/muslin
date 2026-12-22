@@ -134,6 +134,17 @@ pub enum Command {
     /// Remove every sewing relation that touches a block piece.
     #[command(name = "unsew-block")]
     UnsewBlock(UnsewBlockArgs),
+    /// Sew any seam line to any other seam line.
+    #[command(name = "sew-seams")]
+    SewSeams(SewSeamsArgs),
+    /// Unsew a seam relation by id.
+    #[command(name = "unsew-seams")]
+    UnsewSeams(UnsewSeamsArgs),
+    /// List sewing relations and the seam lines they join.
+    #[command(name = "list-sewing")]
+    ListSewing(ListSewingArgs),
+    /// Edit a rig (joints, IK handles) or retarget a clip between rigs.
+    Rig(RigArgs),
     /// Export the rig, skin, and baked walk/turn clips from a simulation result.
     #[command(name = "export-rig")]
     ExportRig(ExportRigArgs),
@@ -2347,6 +2358,256 @@ pub struct UnsewBlockArgs {
     /// Block piece identifier to unsew.
     #[arg(long)]
     pub piece: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin sew-seams`.
+#[derive(Debug, Args)]
+pub struct SewSeamsArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// First piece identifier.
+    #[arg(long)]
+    pub piece_a: String,
+    /// Seam line identifier on piece A.
+    #[arg(long)]
+    pub seam_a: String,
+    /// Second piece identifier.
+    #[arg(long)]
+    pub piece_b: String,
+    /// Seam line identifier on piece B.
+    #[arg(long)]
+    pub seam_b: String,
+    /// Optional display name (defaults to `pieceA.seamA to pieceB.seamB`).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Reverse seam B before pairing points.
+    #[arg(long)]
+    pub reverse_b: bool,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin unsew-seams`.
+#[derive(Debug, Args)]
+pub struct UnsewSeamsArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Sewing relation identifier to remove.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin list-sewing`.
+#[derive(Debug, Args)]
+pub struct ListSewingArgs {
+    /// Pattern file to read.
+    pub input: PathBuf,
+    /// Print as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin rig`.
+#[derive(Debug, Args)]
+pub struct RigArgs {
+    /// Rig subcommand.
+    #[command(subcommand)]
+    pub command: RigCommand,
+}
+
+/// Rig editing subcommands.
+#[derive(Debug, Subcommand)]
+pub enum RigCommand {
+    /// List joints, IK handles, and clips.
+    List(RigListArgs),
+    /// Add a joint under an optional parent.
+    AddJoint(RigAddJointArgs),
+    /// Remove a joint and remap skin, clips, and handles.
+    RemoveJoint(RigRemoveJointArgs),
+    /// Move a joint to a new rest position.
+    MoveJoint(RigMoveJointArgs),
+    /// Rename a joint.
+    RenameJoint(RigRenameJointArgs),
+    /// Change a joint's parent.
+    SetParent(RigSetParentArgs),
+    /// Add an IK handle on a limb.
+    AddIk(RigAddIkArgs),
+    /// Solve an IK handle and write the pose into a clip.
+    SolveIk(RigSolveIkArgs),
+    /// Retarget a clip from another rig by joint names.
+    Retarget(RigRetargetArgs),
+}
+
+/// Arguments for `muslin rig list`.
+#[derive(Debug, Args)]
+pub struct RigListArgs {
+    /// Result JSON with an embedded rig, or a rig JSON file.
+    pub input: PathBuf,
+    /// Print as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin rig add-joint`.
+#[derive(Debug, Args)]
+pub struct RigAddJointArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// New joint name.
+    #[arg(long)]
+    pub name: String,
+    /// Parent joint index (defaults to a root joint).
+    #[arg(long)]
+    pub parent: Option<usize>,
+    /// Rest X in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub x: f64,
+    /// Rest Y in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub y: f64,
+    /// Rest Z in metres.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub z: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig remove-joint`.
+#[derive(Debug, Args)]
+pub struct RigRemoveJointArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Joint name or index.
+    #[arg(long)]
+    pub joint: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig move-joint`.
+#[derive(Debug, Args)]
+pub struct RigMoveJointArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Joint name or index.
+    #[arg(long)]
+    pub joint: String,
+    /// New X in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub x: f64,
+    /// New Y in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub y: f64,
+    /// New Z in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub z: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig rename-joint`.
+#[derive(Debug, Args)]
+pub struct RigRenameJointArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Joint name or index.
+    #[arg(long)]
+    pub joint: String,
+    /// New name.
+    #[arg(long)]
+    pub name: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig set-parent`.
+#[derive(Debug, Args)]
+pub struct RigSetParentArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Joint name or index.
+    #[arg(long)]
+    pub joint: String,
+    /// New parent joint index.
+    #[arg(long, conflicts_with = "root")]
+    pub parent: Option<usize>,
+    /// Make the joint a root.
+    #[arg(long, conflicts_with = "parent")]
+    pub root: bool,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig add-ik`.
+#[derive(Debug, Args)]
+pub struct RigAddIkArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Handle id.
+    #[arg(long)]
+    pub id: String,
+    /// End joint name or index.
+    #[arg(long)]
+    pub joint: String,
+    /// Target X in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub x: f64,
+    /// Target Y in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub y: f64,
+    /// Target Z in metres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub z: f64,
+    /// Optional first joint of the IK chain.
+    #[arg(long)]
+    pub chain_root: Option<usize>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig solve-ik`.
+#[derive(Debug, Args)]
+pub struct RigSolveIkArgs {
+    /// Result JSON or rig JSON.
+    pub input: PathBuf,
+    /// IK handle id.
+    #[arg(long)]
+    pub id: String,
+    /// Clip to write (defaults to the first clip, or `ik`).
+    #[arg(long)]
+    pub clip: Option<String>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin rig retarget`.
+#[derive(Debug, Args)]
+pub struct RigRetargetArgs {
+    /// Target result JSON or rig JSON.
+    pub input: PathBuf,
+    /// Source result JSON or rig JSON to take the clip from.
+    #[arg(long)]
+    pub source: PathBuf,
+    /// Source clip name.
+    #[arg(long)]
+    pub clip: String,
+    /// New clip name on the target (defaults to the source clip name).
+    #[arg(long)]
+    pub name: Option<String>,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,

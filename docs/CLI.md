@@ -700,3 +700,15 @@ status
 - `muslin simulate ... --rig-animation` forces frame capture and builds `SimulationResult.rig`; `export-rig <RESULT.json> --out PATH [--format json|gltf|glb]` writes rig data or an animated garment export.
 - `muslin bench [--runs N] [--json PATH] [--markdown PATH] [--json-stdout]` runs the four fixed benchmark scenes and reports wall ms, CPU ms, peak RSS MiB, host, CPU count/model, and hashes. Measured report: `docs/benchmarks/v1.6.0.json`.
 - MCP has 43 tools (eight new: `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `sew_block`, `unsew_block`); `run_simulation` accepts `rig_animation` and returns `rig`.
+
+## v1.7.0 commands and options
+
+- `muslin sew-seams <PATTERN> --piece-a PIECE --seam-a SEAM --piece-b PIECE --seam-b SEAM [--name NAME] [--reverse-b] [--output PATH]` sews any seam line to any other seam line on any piece (including two seams on one piece). `unsew-seams <PATTERN> --id ID` removes the relation. `list-sewing <PATTERN> [--json]` lists every relation with both seam lines, stage, timing, and whether both seams exist.
+- `muslin rig list <RESULT.json|RIG.json>` lists joints, IK handles, and clips.
+- `muslin rig add-joint <FILE> --name NAME --x X --y Y [--z Z] [--parent INDEX] [--output PATH]`; `remove-joint <FILE> --joint NAME|INDEX [--output PATH]` remaps skin, clips, and handles; `move-joint <FILE> --joint NAME|INDEX --x X --y Y --z Z`; `rename-joint <FILE> --joint NAME|INDEX --name NAME`; `set-parent <FILE> --joint NAME|INDEX [--parent INDEX] [--root]`. Negative coordinates are accepted.
+- `muslin rig add-ik <FILE> --id ID --joint NAME|INDEX --x X --y Y --z Z [--chain-root INDEX]`; `solve-ik <FILE> --id ID [--clip CLIP]` solves the CCD IK handle and writes the pose into the clip.
+- `muslin rig retarget <TARGET> --source SOURCE_FILE --clip CLIP [--name NEW] [--output PATH]` retargets a clip from another rig by matching joint names.
+- `muslin export-rig <RESULT.json> --out PATH [--format json|gltf|glb]` exports the edited rig (skin and clips) after rig edits; glTF/GLB export stays valid.
+- Editor `--ui-demo rig` opens the Rig panel; `--ui-demo trim`, `--ui-demo blocks`, and `--ui-demo rig` work in the live window too. The Trim panel shows zipper teeth open/total, slider and pull positions, rigid trim body counts and contacts solved; the Blocks panel has Seam A / Seam B arbitrary seam combos, Sew seams, and unsew; the Rig panel edits joints, IK handles, retargets, and exports.
+- MCP has 49 tools (six new: `sew_seams`, `unsew_seams`, `list_sewing`, `edit_rig`, `retarget_rig`, `export_rig`).
+- Benchmark report for v1.7.0: `docs/benchmarks/v1.7.0.json` (same fixed scenes; `ensemble_trims_avatar_60` 612.0 ms wall on `rqsekr2v1k`, vs 450.7 ms v1.6.0 baseline on the same VM).

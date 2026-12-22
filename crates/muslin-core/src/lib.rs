@@ -68,7 +68,8 @@ pub use edit::{
     remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece,
     rotate_dart, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
     set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_tack_release, set_trim,
-    set_zipper_open, transfer_dart, update_dart, upsert_piece, PointField, SegmentKind,
+    set_zipper_open, sew_seams, transfer_dart, unsew_seams, update_dart, upsert_piece, PointField,
+    SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -88,8 +89,8 @@ pub use library::{
 };
 pub use math::{Vec2, Vec3};
 pub use mesh::{
-    build_topology, BuiltTrim, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain,
-    SewingMeshReport, TackPair, TackTargetPair,
+    build_topology, BuiltTrim, BuiltTrimBody, BuiltTrimTooth, ClothTopology, MeshConfig,
+    PieceRegion, SeamParticleChain, SewingMeshReport, TackPair, TackTargetPair,
 };
 pub use meshio::{
     document_usage, export_obj_document, import_mesh_file, import_obj_string,
@@ -115,21 +116,26 @@ pub use retopo::{
     retopo_obj_string, retopo_obj_string_with_options, retopologize, retopologize_with_options,
     write_retopo_obj, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
 };
-pub use rig::{generate_rig, RigClip, RigData, RigJoint, RigTrack, RIG_SCHEMA_VERSION};
+pub use rig::{
+    add_ik_handle, add_joint, apply_ik_handle, generate_rig, ik_chain, move_joint, remove_joint,
+    rename_joint, retarget_clip, set_joint_parent, solve_ik_handle, RigClip, RigData, RigIkHandle,
+    RigJoint, RigTrack, RIG_SCHEMA_VERSION,
+};
 pub use sewing::{
     apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, seam_length_report,
     LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
 };
 pub use sim::{
     simulate, simulate_with_frames, PressureMode, ResultButtonhole, ResultPieceRegion,
-    ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, SimConfig, SimulationFrame,
-    SimulationResult, SimulationSummary, SolverKind, RESULT_SCHEMA_VERSION,
+    ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, ResultTrimBody, ResultZipperTooth,
+    SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
+    RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
 pub use trims::{
-    build_buttonhole_mesh, build_trim_mesh, trim_edge_polyline, TrimBinding, TrimCollider,
-    TrimColliderKind, TrimMesh, TrimVertex,
+    build_buttonhole_mesh, build_trim_mesh, trim_edge_polyline, TrimBinding, TrimBodyKind,
+    TrimBodySpec, TrimCollider, TrimColliderKind, TrimMesh, TrimToothSpec, TrimVertex,
 };
 pub use uv::{
     compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,

@@ -178,8 +178,11 @@ fn zipper_open_fraction_changes_simulation_shape_and_reports() {
         max_delta > 0.0005,
         "open zipper must change the simulated garment shape, delta={max_delta}"
     );
-    // Open zipper geometry: teeth stop early and the slider sits inside the opened span.
-    assert!(open_zip.vertices.len() < closed_zip.vertices.len());
+    // Open zipper geometry: every tooth is listed and the open fraction opens teeth tooth by tooth.
+    assert!(!closed_zip.teeth.is_empty());
+    assert_eq!(closed_zip.teeth.len(), open_zip.teeth.len());
+    assert!(closed_zip.teeth.iter().all(|tooth| !tooth.open));
+    assert!(open_zip.teeth.iter().all(|tooth| tooth.open));
 }
 
 #[test]

@@ -678,6 +678,74 @@ pub fn add_sewing(
     Ok(relation)
 }
 
+/// Sew any seam line to any other seam line, regardless of piece roles. Creates a new
+/// [`SewingRelation`] with a unique id and returns it after validation.
+pub fn sew_seams(
+    pattern: &mut Pattern,
+    piece_a: &str,
+    seam_a: &str,
+    piece_b: &str,
+    seam_b: &str,
+    name: Option<&str>,
+    reverse_b: bool,
+) -> Result<crate::pattern::SewingRelation> {
+    let check = |piece_id: &str, seam_id: &str| -> Result<()> {
+        let piece = pattern
+            .pieces
+            .iter()
+            .find(|piece| piece.id == piece_id)
+            .ok_or_else(|| edit_error(format!("piece '{piece_id}' not found")))?;
+        if !piece.seam_lines.iter().any(|seam| seam.id == seam_id) {
+            return Err(edit_error(format!(
+                "piece '{piece_id}' has no seam line '{seam_id}'"
+            )));
+        }
+        Ok(())
+    };
+    check(piece_a, seam_a)?;
+    check(piece_b, seam_b)?;
+    if piece_a == piece_b && seam_a == seam_b {
+        return Err(edit_error("a seam cannot be sewn to itself"));
+    }
+    let mut suffix = 1usize;
+    let id = loop {
+        let candidate = format!("seam_{suffix}");
+        if !pattern
+            .sewing
+            .iter()
+            .any(|relation| relation.id == candidate)
+        {
+            break candidate;
+        }
+        suffix += 1;
+    };
+    let relation = crate::pattern::SewingRelation {
+        id,
+        name: name
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{piece_a}.{seam_a} to {piece_b}.{seam_b}")),
+        a: crate::pattern::SeamRef {
+            piece: piece_a.to_owned(),
+            seam: seam_a.to_owned(),
+        },
+        b: crate::pattern::SeamRef {
+            piece: piece_b.to_owned(),
+            seam: seam_b.to_owned(),
+        },
+        reverse_b,
+        stage: 0,
+        start_step: None,
+        release_step: None,
+    };
+    add_sewing(pattern, relation)
+}
+
+/// Unsew a seam relation created by [`sew_seams`] (or any sewing relation id).
+pub fn unsew_seams(pattern: &mut Pattern, relation_id: &str) -> Result<()> {
+    remove_sewing(pattern, relation_id)
+}
+
 /// Replace one piece with a new piece definition, keeping the same id, or append when new.
 ///
 /// This is used by the editor for rectangle/polygon tools and rollback-safe whole-piece edits.

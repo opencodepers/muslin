@@ -10,19 +10,21 @@ use muslin_core::export::{
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack,
-    add_trim, apply_sewing_plan, auto_fit_pattern, export_fbx_string, export_obj_document,
-    fasten_button, get_block, import_mesh_file, insert_block, list_blocks, mesh_document_summary,
-    propose_sewing, propose_sewing_with_tolerance, remove_buttonhole, remove_internal_line,
+    add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
+    add_seam, add_tack, add_trim, apply_ik_handle, apply_sewing_plan, auto_fit_pattern,
+    export_fbx_string, export_obj_document, fasten_button, get_block, import_mesh_file,
+    insert_block, list_blocks, mesh_document_summary, move_joint, propose_sewing,
+    propose_sewing_with_tolerance, remove_buttonhole, remove_internal_line, remove_joint,
     remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
-    rename_piece, rotate_dart, run_pipeline, run_regression_dir, set_dart_intake,
-    set_outline_point, set_piece_layer, set_pin_release, set_segment_kind, set_sewing_stage,
-    set_sewing_timing, set_tack_release, set_trim, set_zipper_open, sew_block, simulate,
-    simulate_with_frames, sketch_to_draft, transfer_dart, unsew_block, update_dart,
-    write_fbx_with_options, write_glb, write_gltf, write_mesh_document_json, write_obj,
-    write_obj_with_options, write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements,
-    BlockKind, BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions,
-    DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
+    rename_joint, rename_piece, retarget_clip, rotate_dart, run_pipeline, run_regression_dir,
+    set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer, set_pin_release,
+    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release, set_trim,
+    set_zipper_open, sew_block, sew_seams, simulate, simulate_with_frames, sketch_to_draft,
+    transfer_dart, unsew_block, unsew_seams, update_dart, write_fbx_with_options, write_glb,
+    write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
+    write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
+    BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions, DesignSource,
+    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
     MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind, PointField,
     PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
     SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
@@ -34,6 +36,20 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::Path;
+
+fn rig_joint_index(rig: &muslin_core::RigData, joint: &str) -> Result<usize> {
+    if let Ok(index) = joint.parse::<usize>() {
+        if index < rig.joints.len() {
+            return Ok(index);
+        }
+    }
+    rig.joints
+        .iter()
+        .position(|candidate| candidate.name == joint)
+        .ok_or_else(|| {
+            muslin_core::MuslinError::Simulation(format!("rig joint '{joint}' not found"))
+        })
+}
 
 fn write_text_file(path: &Path, text: &str) -> Result<usize> {
     if let Some(parent) = path.parent() {
@@ -109,6 +125,12 @@ pub const TOOL_NAMES: &[&str] = &[
     "unfasten_button",
     "set_zipper",
     "sew_block",
+    "sew_seams",
+    "unsew_seams",
+    "list_sewing",
+    "edit_rig",
+    "retarget_rig",
+    "export_rig",
     "unsew_block",
 ];
 
@@ -681,6 +703,342 @@ impl McpServer {
                 Ok(
                     json!({ "piece": args.piece, "removed": removed, "pattern": summary, "stale": self.simulation_stale }),
                 )
+            }
+            "sew_seams" => {
+                let args: SewSeamsArgs = parse_tool_args(name, arguments)?;
+                for (field, value) in [
+                    ("piece_a", &args.piece_a),
+                    ("seam_a", &args.seam_a),
+                    ("piece_b", &args.piece_b),
+                    ("seam_b", &args.seam_b),
+                ] {
+                    require_non_empty(name, field, value)?;
+                }
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let relation = sew_seams(
+                    pattern,
+                    &args.piece_a,
+                    &args.seam_a,
+                    &args.piece_b,
+                    &args.seam_b,
+                    args.name.as_deref(),
+                    args.reverse_b.unwrap_or(false),
+                )
+                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "sewing": relation, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "unsew_seams" => {
+                let args: UnsewSeamsArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                unsew_seams(pattern, &args.id).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "removed": args.id, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "list_sewing" => {
+                let pattern = self
+                    .pattern
+                    .as_ref()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let seams: Vec<Value> = pattern
+                    .sewing
+                    .iter()
+                    .map(|relation| {
+                        let found = |reference: &SeamRef| -> bool {
+                            pattern.pieces.iter().any(|piece| {
+                                piece.id == reference.piece && piece.seam(&reference.seam).is_some()
+                            })
+                        };
+                        json!({
+                            "id": relation.id,
+                            "name": relation.name,
+                            "a": relation.a,
+                            "b": relation.b,
+                            "reverse_b": relation.reverse_b,
+                            "stage": relation.stage,
+                            "start_step": relation.start_step,
+                            "release_step": relation.release_step,
+                            "seams_present": found(&relation.a) && found(&relation.b),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "count": seams.len(), "sewing": seams }))
+            }
+            "edit_rig" => {
+                let args: EditRigArgs = parse_tool_args(name, arguments)?;
+                let result = self
+                    .last_result
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_SIMULATION_MESSAGE.to_owned()))?;
+                if result.rig.is_none() {
+                    if result.frames.len() < 2 {
+                        return Err(ToolFailure::Tool(
+                            "result has no rig and fewer than two captured frames; run_simulation with frames first"
+                                .to_owned(),
+                        ));
+                    }
+                    result.rig = Some(muslin_core::generate_rig(result));
+                }
+                let rig = result.rig.as_mut().expect("rig ensured");
+                let action = args.action.as_str();
+                let message = match action {
+                    "list" => "listed rig".to_owned(),
+                    "add_joint" => {
+                        let joint_name = args.name.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("name is required for add_joint".to_owned())
+                        })?;
+                        let index = add_joint(
+                            rig,
+                            joint_name,
+                            args.parent,
+                            [
+                                args.x.unwrap_or(0.0),
+                                args.y.unwrap_or(0.0),
+                                args.z.unwrap_or(0.0),
+                            ],
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("added joint [{index}] '{joint_name}'")
+                    }
+                    "remove_joint" => {
+                        let joint = args.joint.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("joint is required for remove_joint".to_owned())
+                        })?;
+                        let index = rig_joint_index(rig, joint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let joint_name = rig.joints[index].name.clone();
+                        remove_joint(rig, index)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("removed joint [{index}] '{joint_name}'")
+                    }
+                    "move_joint" => {
+                        let joint = args.joint.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("joint is required for move_joint".to_owned())
+                        })?;
+                        let x = args.x.ok_or_else(|| {
+                            ToolFailure::Tool("x is required for move_joint".to_owned())
+                        })?;
+                        let y = args.y.ok_or_else(|| {
+                            ToolFailure::Tool("y is required for move_joint".to_owned())
+                        })?;
+                        let z = args.z.unwrap_or(0.0);
+                        move_joint(rig, joint, [x, y, z])
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("moved joint '{joint}' to ({x:.3}, {y:.3}, {z:.3})")
+                    }
+                    "rename_joint" => {
+                        let joint = args.joint.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("joint is required for rename_joint".to_owned())
+                        })?;
+                        let joint_name = args.name.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("name is required for rename_joint".to_owned())
+                        })?;
+                        rename_joint(rig, joint, joint_name)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("renamed joint '{joint}' to '{joint_name}'")
+                    }
+                    "set_parent" => {
+                        let joint = args.joint.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("joint is required for set_parent".to_owned())
+                        })?;
+                        let parent = if args.root.unwrap_or(false) {
+                            None
+                        } else {
+                            Some(args.parent.ok_or_else(|| {
+                                ToolFailure::Tool(
+                                    "parent or root is required for set_parent".to_owned(),
+                                )
+                            })?)
+                        };
+                        set_joint_parent(rig, joint, parent)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("set parent of joint '{joint}' to {parent:?}")
+                    }
+                    "add_ik" => {
+                        let id = args.id.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("id is required for add_ik".to_owned())
+                        })?;
+                        let joint = args.joint.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("joint is required for add_ik".to_owned())
+                        })?;
+                        let handle = add_ik_handle(
+                            rig,
+                            id,
+                            joint,
+                            [
+                                args.x.unwrap_or(0.0),
+                                args.y.unwrap_or(0.0),
+                                args.z.unwrap_or(0.0),
+                            ],
+                            args.chain_root,
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!(
+                            "added IK handle '{}' on joint {} chain root {}",
+                            handle.id, handle.joint, handle.chain_root
+                        )
+                    }
+                    "solve_ik" => {
+                        let id = args.id.as_deref().ok_or_else(|| {
+                            ToolFailure::Tool("id is required for solve_ik".to_owned())
+                        })?;
+                        let clip = apply_ik_handle(rig, id, args.clip.as_deref())
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        format!("solved IK handle '{id}' into clip '{clip}'")
+                    }
+                    other => {
+                        return Err(ToolFailure::Tool(format!(
+                            "unknown edit_rig action '{other}'"
+                        )))
+                    }
+                };
+                let (joints, ik_handles, clips) = {
+                    let rig = result.rig.as_ref().expect("rig ensured");
+                    (
+                        rig.joints.len(),
+                        rig.ik_handles.len(),
+                        rig.clips
+                            .iter()
+                            .map(|clip| clip.name.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                result
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let rig = result.rig.as_ref().expect("rig ensured");
+                Ok(json!({
+                    "action": action,
+                    "message": message,
+                    "joints": joints,
+                    "ik_handles": ik_handles,
+                    "clips": clips,
+                    "rig": rig,
+                }))
+            }
+            "retarget_rig" => {
+                let args: RetargetRigArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "clip", &args.clip)?;
+                let source_text = if let Some(path) = &args.source_path {
+                    std::fs::read_to_string(path).map_err(|err| {
+                        ToolFailure::Tool(format!("cannot read source rig {path}: {err}"))
+                    })?
+                } else if let Some(value) = &args.source_rig {
+                    value.to_string()
+                } else {
+                    return Err(ToolFailure::Tool(
+                        "source_path or source_rig is required for retarget_rig".to_owned(),
+                    ));
+                };
+                let source_rig: muslin_core::RigData =
+                    if let Ok(result) = serde_json::from_str::<SimulationResult>(&source_text) {
+                        result.rig.ok_or_else(|| {
+                            ToolFailure::Tool("source result has no embedded rig".to_owned())
+                        })?
+                    } else {
+                        serde_json::from_str(&source_text).map_err(|err| {
+                            ToolFailure::Tool(format!("cannot parse source rig: {err}"))
+                        })?
+                    };
+                let result = self
+                    .last_result
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_SIMULATION_MESSAGE.to_owned()))?;
+                if result.rig.is_none() {
+                    if result.frames.len() < 2 {
+                        return Err(ToolFailure::Tool(
+                            "result has no rig and fewer than two captured frames; run_simulation with frames first"
+                                .to_owned(),
+                        ));
+                    }
+                    result.rig = Some(muslin_core::generate_rig(result));
+                }
+                let (clip_name, tracks, keys, clips) = {
+                    let rig = result.rig.as_mut().expect("rig ensured");
+                    let clip = retarget_clip(&source_rig, &args.clip, rig, args.name.as_deref())
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    (
+                        clip.name.clone(),
+                        clip.tracks.len(),
+                        clip.times_s.len(),
+                        rig.clips
+                            .iter()
+                            .map(|clip| clip.name.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                result
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                Ok(json!({
+                    "clip": clip_name,
+                    "tracks": tracks,
+                    "keys": keys,
+                    "clips": clips,
+                }))
+            }
+            "export_rig" => {
+                let args: ExportRigArgs = parse_tool_args(name, arguments)?;
+                let result = self
+                    .last_result
+                    .as_ref()
+                    .ok_or_else(|| ToolFailure::Tool(NO_SIMULATION_MESSAGE.to_owned()))?;
+                let mut result = result.clone();
+                if result.rig.is_none() {
+                    if result.frames.len() < 2 {
+                        return Err(ToolFailure::Tool(
+                            "result has no rig and fewer than two captured frames; run_simulation with frames first"
+                                .to_owned(),
+                        ));
+                    }
+                    result.rig = Some(muslin_core::generate_rig(&result));
+                }
+                result
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let rig = result.rig.as_ref().expect("rig ensured");
+                let options = GltfOptions::default();
+                let mut written = Vec::new();
+                if let Some(path) = &args.json_path {
+                    let text = serde_json::to_string_pretty(rig)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    let bytes = write_text_file(Path::new(path), &text)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    written.push(json!({ "kind": "rig_json", "path": path, "bytes": bytes }));
+                }
+                if let Some(path) = &args.gltf_path {
+                    let bytes = write_gltf(&result, Path::new(path), &options)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    written.push(json!({ "kind": "gltf", "path": path, "bytes": bytes }));
+                }
+                if let Some(path) = &args.glb_path {
+                    let bytes = write_glb(&result, Path::new(path), &options)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    written.push(json!({ "kind": "glb", "path": path, "bytes": bytes }));
+                }
+                Ok(json!({
+                    "joints": rig.joints.len(),
+                    "clips": rig.clips.iter().map(|clip| clip.name.clone()).collect::<Vec<_>>(),
+                    "ik_handles": rig.ik_handles.len(),
+                    "written": written,
+                }))
             }
             "list_blocks" => {
                 let args: ListBlocksArgs = parse_tool_args(name, arguments)?;
@@ -2495,6 +2853,74 @@ struct AddSewingArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SewSeamsArgs {
+    piece_a: String,
+    seam_a: String,
+    piece_b: String,
+    seam_b: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    reverse_b: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnsewSeamsArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditRigArgs {
+    action: String,
+    #[serde(default)]
+    joint: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    parent: Option<usize>,
+    #[serde(default)]
+    root: Option<bool>,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+    #[serde(default)]
+    z: Option<f64>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    chain_root: Option<usize>,
+    #[serde(default)]
+    clip: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetargetRigArgs {
+    clip: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    source_path: Option<String>,
+    #[serde(default)]
+    source_rig: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportRigArgs {
+    #[serde(default)]
+    glb_path: Option<String>,
+    #[serde(default)]
+    gltf_path: Option<String>,
+    #[serde(default)]
+    json_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SetSewingStageArgs {
     id: String,
     stage: u32,
@@ -3430,6 +3856,66 @@ pub fn tool_definitions() -> Vec<Value> {
                 "piece": { "type": "string", "description": "Block piece identifier to sew." },
                 "target": { "type": "string", "description": "Optional target piece identifier text, for example 'shirt'." }
             }), &["piece"])
+        }),
+        json!({
+            "name": "sew_seams",
+            "description": "Sew any seam line on any piece to any other seam line, regardless of piece roles. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "piece_a": { "type": "string", "description": "First piece identifier." },
+                "seam_a": { "type": "string", "description": "Seam line identifier on piece_a." },
+                "piece_b": { "type": "string", "description": "Second piece identifier." },
+                "seam_b": { "type": "string", "description": "Seam line identifier on piece_b." },
+                "name": { "type": "string", "description": "Optional display name." },
+                "reverse_b": { "type": "boolean", "default": false, "description": "Reverse seam B before pairing points." }
+            }), &["piece_a", "seam_a", "piece_b", "seam_b"])
+        }),
+        json!({
+            "name": "unsew_seams",
+            "description": "Unsew a seam relation created by sew_seams by relation id. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Sewing relation identifier." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "list_sewing",
+            "description": "List every sewing relation with the two seam lines it joins, its stage, timing, and whether both seam lines exist.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "edit_rig",
+            "description": "Edit the rig attached to the last simulation result: list, add_joint, remove_joint, move_joint, rename_joint, set_parent, add_ik, or solve_ik. Skin weights, clip tracks, and vertex joint indices stay valid.",
+            "inputSchema": object_schema(json!({
+                "action": { "type": "string", "enum": ["list", "add_joint", "remove_joint", "move_joint", "rename_joint", "set_parent", "add_ik", "solve_ik"], "description": "Rig edit action." },
+                "joint": { "type": "string", "description": "Joint name or index." },
+                "name": { "type": "string", "description": "Joint name for add_joint or rename_joint." },
+                "parent": { "type": "integer", "minimum": 0, "description": "Parent joint index for add_joint or set_parent." },
+                "root": { "type": "boolean", "default": false, "description": "Make the joint a root for set_parent." },
+                "x": { "type": "number", "description": "X in metres." },
+                "y": { "type": "number", "description": "Y in metres." },
+                "z": { "type": "number", "description": "Z in metres." },
+                "id": { "type": "string", "description": "IK handle id for add_ik or solve_ik." },
+                "chain_root": { "type": "integer", "minimum": 0, "description": "Optional first joint of the IK chain." },
+                "clip": { "type": "string", "description": "Clip name for solve_ik (defaults to the first clip or ik)." }
+            }), &["action"])
+        }),
+        json!({
+            "name": "retarget_rig",
+            "description": "Retarget a clip from another rig to the rig attached to the last simulation result, matching joints by name.",
+            "inputSchema": object_schema(json!({
+                "clip": { "type": "string", "description": "Source clip name." },
+                "name": { "type": "string", "description": "New clip name on the target (defaults to the source clip name)." },
+                "source_path": { "type": "string", "description": "Path to a result JSON with an embedded rig, or a rig JSON file." },
+                "source_rig": { "type": "object", "description": "Inline source rig JSON object." }
+            }), &["clip"])
+        }),
+        json!({
+            "name": "export_rig",
+            "description": "Export the skinned rig and animation clips from the last simulation result to rig JSON, glTF, and/or GLB.",
+            "inputSchema": object_schema(json!({
+                "json_path": { "type": "string", "description": "Output rig JSON path." },
+                "gltf_path": { "type": "string", "description": "Output glTF path." },
+                "glb_path": { "type": "string", "description": "Output GLB path." }
+            }), &[])
         }),
         json!({
             "name": "unsew_block",

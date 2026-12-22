@@ -52,6 +52,28 @@ pub struct RigClip {
     pub tracks: Vec<RigTrack>,
 }
 
+/// An IK handle attached to a limb joint. Solving moves the chain so the end joint reaches the
+/// target position and writes the solved rotations into a clip.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RigIkHandle {
+    /// Handle identifier, unique in the rig.
+    pub id: String,
+    /// End-effector joint index that reaches the target.
+    pub joint: usize,
+    /// First joint of the IK chain (an ancestor of `joint`).
+    pub chain_root: usize,
+    /// Target position in world metres.
+    pub target_position_m: [f64; 3],
+    /// CCD iterations used when solving.
+    #[serde(default = "default_ik_iterations")]
+    pub iterations: u32,
+}
+
+fn default_ik_iterations() -> u32 {
+    16
+}
+
 /// Skeleton, skin weights, and clips attached to a simulation result.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,6 +92,9 @@ pub struct RigData {
     pub clips: Vec<RigClip>,
     /// Number of solver frames the clips were baked from.
     pub source_frame_count: usize,
+    /// IK handles on limbs. Empty for a freshly generated rig.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ik_handles: Vec<RigIkHandle>,
 }
 
 fn quat_axis_angle(axis: Vec3, angle: f64) -> [f64; 4] {
@@ -255,6 +280,7 @@ pub fn generate_rig(result: &SimulationResult) -> RigData {
             },
         ],
         source_frame_count: result.frames.len(),
+        ik_handles: Vec::new(),
     }
 }
 
@@ -269,6 +295,62 @@ impl RigData {
         }
         if self.joints.is_empty() {
             return Err(MuslinError::Simulation("rig has no joints".to_owned()));
+        }
+        for (index, joint) in self.joints.iter().enumerate() {
+            if joint.name.trim().is_empty() {
+                return Err(MuslinError::Simulation(format!(
+                    "rig joint {index} has an empty name"
+                )));
+            }
+            if let Some(parent) = joint.parent {
+                if parent >= self.joints.len() || parent == index {
+                    return Err(MuslinError::Simulation(format!(
+                        "rig joint {index} has an invalid parent"
+                    )));
+                }
+            }
+            if joint.rest_position_m.iter().any(|v| !v.is_finite())
+                || joint.local_translation_m.iter().any(|v| !v.is_finite())
+            {
+                return Err(MuslinError::Simulation(format!(
+                    "rig joint {index} has a non-finite position"
+                )));
+            }
+        }
+        for (index, joint) in self.joints.iter().enumerate() {
+            let mut cursor = joint.parent;
+            let mut steps = 0usize;
+            while let Some(parent) = cursor {
+                if parent >= self.joints.len() || parent == index || steps > self.joints.len() {
+                    return Err(MuslinError::Simulation(format!(
+                        "rig joint {index} has a parent cycle"
+                    )));
+                }
+                cursor = self.joints[parent].parent;
+                steps += 1;
+            }
+        }
+        if self.skin_joints.len() != self.joints.len()
+            || self
+                .skin_joints
+                .iter()
+                .enumerate()
+                .any(|(slot, &joint)| joint != slot)
+        {
+            return Err(MuslinError::Simulation(
+                "rig skin_joints must list every joint in order".to_owned(),
+            ));
+        }
+        for handle in &self.ik_handles {
+            if handle.joint >= self.joints.len()
+                || handle.chain_root >= self.joints.len()
+                || handle.id.trim().is_empty()
+                || handle.target_position_m.iter().any(|v| !v.is_finite())
+            {
+                return Err(MuslinError::Simulation(
+                    "rig has an invalid IK handle".to_owned(),
+                ));
+            }
         }
         if self.vertex_joints.len() != vertex_count || self.vertex_weights.len() != vertex_count {
             return Err(MuslinError::Simulation(format!(
@@ -325,4 +407,521 @@ pub fn joint_world(joint: &RigJoint) -> Vec3 {
         joint.rest_position_m[1],
         joint.rest_position_m[2],
     )
+}
+
+fn vec3_from_array(value: [f64; 3]) -> Vec3 {
+    Vec3::new(value[0], value[1], value[2])
+}
+
+fn array_from_vec3(value: Vec3) -> [f64; 3] {
+    [value.x, value.y, value.z]
+}
+
+fn recompute_local_translations(rig: &mut RigData) {
+    for index in 0..rig.joints.len() {
+        let parent = rig.joints[index].parent;
+        let world = vec3_from_array(rig.joints[index].rest_position_m);
+        let local = match parent {
+            Some(parent) => world - vec3_from_array(rig.joints[parent].rest_position_m),
+            None => world,
+        };
+        rig.joints[index].local_translation_m = array_from_vec3(local);
+    }
+}
+
+fn joint_index(rig: &RigData, name_or_index: &str) -> Result<usize> {
+    if let Ok(index) = name_or_index.parse::<usize>() {
+        if index < rig.joints.len() {
+            return Ok(index);
+        }
+    }
+    rig.joints
+        .iter()
+        .position(|joint| joint.name == name_or_index)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig joint '{name_or_index}' not found")))
+}
+
+/// Add a joint under an optional parent and return its index. The new joint joins the skin's
+/// joint list, so exports stay valid; existing vertex weights are unchanged.
+pub fn add_joint(
+    rig: &mut RigData,
+    name: &str,
+    parent: Option<usize>,
+    position_m: [f64; 3],
+) -> Result<usize> {
+    if name.trim().is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig joint name must not be empty".to_owned(),
+        ));
+    }
+    if rig.joints.iter().any(|joint| joint.name == name) {
+        return Err(MuslinError::Simulation(format!(
+            "rig joint '{name}' already exists"
+        )));
+    }
+    if let Some(parent) = parent {
+        if parent >= rig.joints.len() {
+            return Err(MuslinError::Simulation(format!(
+                "rig parent joint {parent} is out of range"
+            )));
+        }
+    }
+    if position_m.iter().any(|value| !value.is_finite()) {
+        return Err(MuslinError::Simulation(
+            "rig joint position must be finite".to_owned(),
+        ));
+    }
+    let world = vec3_from_array(position_m);
+    let local = match parent {
+        Some(parent) => world - vec3_from_array(rig.joints[parent].rest_position_m),
+        None => world,
+    };
+    let index = rig.joints.len();
+    rig.joints.push(RigJoint {
+        name: name.to_owned(),
+        parent,
+        rest_position_m: position_m,
+        local_translation_m: array_from_vec3(local),
+    });
+    rig.skin_joints.push(index);
+    Ok(index)
+}
+
+/// Remove a joint and reparent its children to its parent. Skin weights, clip tracks, and
+/// vertex joint indices are remapped to the remaining joints.
+pub fn remove_joint(rig: &mut RigData, index: usize) -> Result<()> {
+    if index >= rig.joints.len() {
+        return Err(MuslinError::Simulation(format!(
+            "rig joint {index} is out of range"
+        )));
+    }
+    if rig.joints.len() <= 1 {
+        return Err(MuslinError::Simulation(
+            "cannot remove the last rig joint".to_owned(),
+        ));
+    }
+    let removed_parent = rig.joints[index].parent;
+    for (joint_index, joint) in rig.joints.iter_mut().enumerate() {
+        if joint_index != index && joint.parent == Some(index) {
+            joint.parent = removed_parent;
+        }
+    }
+    rig.joints.remove(index);
+    let remap = |old: usize| -> usize {
+        if old == index {
+            removed_parent
+                .map(|parent| if parent > index { parent - 1 } else { parent })
+                .unwrap_or(0)
+        } else if old > index {
+            old - 1
+        } else {
+            old
+        }
+    };
+    for joint in &mut rig.joints {
+        joint.parent = joint.parent.map(remap);
+    }
+    let fallback = remap(index).min(rig.joints.len().saturating_sub(1));
+    for joints in &mut rig.vertex_joints {
+        for slot in joints.iter_mut() {
+            let old = *slot as usize;
+            let new = if old == index { fallback } else { remap(old) };
+            *slot = new.min(rig.joints.len().saturating_sub(1)) as u16;
+        }
+    }
+    for clip in &mut rig.clips {
+        for track in &mut clip.tracks {
+            track.joint = if track.joint == index {
+                fallback
+            } else {
+                remap(track.joint)
+            };
+        }
+        clip.tracks.retain(|track| track.joint < rig.joints.len());
+    }
+    for handle in &mut rig.ik_handles {
+        handle.joint = if handle.joint == index {
+            fallback
+        } else {
+            remap(handle.joint)
+        };
+        handle.chain_root = if handle.chain_root == index {
+            fallback
+        } else {
+            remap(handle.chain_root)
+        };
+    }
+    rig.skin_joints = (0..rig.joints.len()).collect();
+    recompute_local_translations(rig);
+    Ok(())
+}
+
+/// Move a joint to a new world rest position. Child local translations are recomputed.
+pub fn move_joint(rig: &mut RigData, joint: &str, position_m: [f64; 3]) -> Result<()> {
+    if position_m.iter().any(|value| !value.is_finite()) {
+        return Err(MuslinError::Simulation(
+            "rig joint position must be finite".to_owned(),
+        ));
+    }
+    let index = joint_index(rig, joint)?;
+    rig.joints[index].rest_position_m = position_m;
+    recompute_local_translations(rig);
+    Ok(())
+}
+
+/// Rename a joint. Names must be non-empty and unique in the rig.
+pub fn rename_joint(rig: &mut RigData, joint: &str, new_name: &str) -> Result<()> {
+    if new_name.trim().is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig joint name must not be empty".to_owned(),
+        ));
+    }
+    let index = joint_index(rig, joint)?;
+    if rig
+        .joints
+        .iter()
+        .enumerate()
+        .any(|(other, candidate)| other != index && candidate.name == new_name)
+    {
+        return Err(MuslinError::Simulation(format!(
+            "rig joint '{new_name}' already exists"
+        )));
+    }
+    rig.joints[index].name = new_name.to_owned();
+    Ok(())
+}
+
+/// Set the parent of a joint. Passing `None` makes it a root joint. Cycles are rejected.
+pub fn set_joint_parent(rig: &mut RigData, joint: &str, parent: Option<usize>) -> Result<()> {
+    let index = joint_index(rig, joint)?;
+    if let Some(parent) = parent {
+        if parent >= rig.joints.len() {
+            return Err(MuslinError::Simulation(format!(
+                "rig parent joint {parent} is out of range"
+            )));
+        }
+        if parent == index {
+            return Err(MuslinError::Simulation(
+                "a rig joint cannot be its own parent".to_owned(),
+            ));
+        }
+        let mut cursor = Some(parent);
+        let mut steps = 0usize;
+        while let Some(candidate) = cursor {
+            if candidate == index {
+                return Err(MuslinError::Simulation(
+                    "rig parent change would create a cycle".to_owned(),
+                ));
+            }
+            cursor = rig.joints[candidate].parent;
+            steps += 1;
+            if steps > rig.joints.len() {
+                return Err(MuslinError::Simulation(
+                    "rig parent chain has a cycle".to_owned(),
+                ));
+            }
+        }
+    }
+    rig.joints[index].parent = parent;
+    recompute_local_translations(rig);
+    Ok(())
+}
+
+/// List the joint indices from `chain_root` down to `joint`, in parent-to-child order.
+pub fn ik_chain(rig: &RigData, chain_root: usize, joint: usize) -> Result<Vec<usize>> {
+    if chain_root >= rig.joints.len() || joint >= rig.joints.len() {
+        return Err(MuslinError::Simulation(
+            "rig IK joint is out of range".to_owned(),
+        ));
+    }
+    let mut chain = vec![joint];
+    let mut cursor = joint;
+    while cursor != chain_root {
+        cursor = rig.joints[cursor].parent.ok_or_else(|| {
+            MuslinError::Simulation(
+                "rig IK chain_root is not an ancestor of the end joint".to_owned(),
+            )
+        })?;
+        chain.push(cursor);
+        if chain.len() > rig.joints.len() {
+            return Err(MuslinError::Simulation(
+                "rig IK chain has a cycle".to_owned(),
+            ));
+        }
+    }
+    chain.reverse();
+    Ok(chain)
+}
+
+fn quat_normalize(q: [f64; 4]) -> [f64; 4] {
+    let len = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+    if len <= 1e-12 {
+        IDENTITY
+    } else {
+        [q[0] / len, q[1] / len, q[2] / len, q[3] / len]
+    }
+}
+
+fn quat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+
+fn quat_inverse(q: [f64; 4]) -> [f64; 4] {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
+fn quat_rotate(q: [f64; 4], v: Vec3) -> Vec3 {
+    let u = Vec3::new(q[0], q[1], q[2]);
+    let s = q[3];
+    u * (2.0 * u.dot(v)) + v * (s * s - u.dot(u)) + u.cross(v) * (2.0 * s)
+}
+
+/// Add an IK handle on a limb. `chain_root` defaults to the joint's grandparent when present,
+/// otherwise its parent or the joint itself.
+pub fn add_ik_handle(
+    rig: &mut RigData,
+    id: &str,
+    joint: &str,
+    target_position_m: [f64; 3],
+    chain_root: Option<usize>,
+) -> Result<RigIkHandle> {
+    if id.trim().is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig IK handle id must not be empty".to_owned(),
+        ));
+    }
+    if rig.ik_handles.iter().any(|handle| handle.id == id) {
+        return Err(MuslinError::Simulation(format!(
+            "rig IK handle '{id}' already exists"
+        )));
+    }
+    if target_position_m.iter().any(|value| !value.is_finite()) {
+        return Err(MuslinError::Simulation(
+            "rig IK target must be finite".to_owned(),
+        ));
+    }
+    let end = joint_index(rig, joint)?;
+    let root = match chain_root {
+        Some(root) => root,
+        None => {
+            let parent = rig.joints[end].parent;
+            parent
+                .and_then(|parent| rig.joints[parent].parent)
+                .or(parent)
+                .unwrap_or(end)
+        }
+    };
+    let _ = ik_chain(rig, root, end)?;
+    let handle = RigIkHandle {
+        id: id.to_owned(),
+        joint: end,
+        chain_root: root,
+        target_position_m,
+        iterations: default_ik_iterations(),
+    };
+    rig.ik_handles.push(handle.clone());
+    Ok(handle)
+}
+
+/// Solve one IK handle with cyclic coordinate descent on the rest pose. Returns the local
+/// rotation quaternion for each joint in the chain, in parent-to-child order.
+pub fn solve_ik_handle(rig: &RigData, handle: &RigIkHandle) -> Result<Vec<(usize, [f64; 4])>> {
+    let chain = ik_chain(rig, handle.chain_root, handle.joint)?;
+    let end = handle.joint;
+    let target = vec3_from_array(handle.target_position_m);
+    let mut world_positions: Vec<Vec3> = rig
+        .joints
+        .iter()
+        .map(|joint| vec3_from_array(joint.rest_position_m))
+        .collect();
+    let mut world_quats = vec![IDENTITY; rig.joints.len()];
+    let mut rotating_chain = vec![false; chain.len()];
+    for &joint in &chain {
+        if let Some(slot) = chain.iter().position(|&candidate| candidate == joint) {
+            rotating_chain[slot] = true;
+        }
+    }
+    let subtree = |rig: &RigData, root: usize| -> Vec<usize> {
+        let mut result = Vec::new();
+        for index in 0..rig.joints.len() {
+            let mut cursor = Some(index);
+            while let Some(candidate) = cursor {
+                if candidate == root {
+                    result.push(index);
+                    break;
+                }
+                cursor = rig.joints[candidate].parent;
+            }
+        }
+        result
+    };
+    let subtrees: Vec<Vec<usize>> = chain.iter().map(|&joint| subtree(rig, joint)).collect();
+    for _ in 0..handle.iterations.max(1) {
+        for slot in (0..chain.len().saturating_sub(0)).rev() {
+            let joint = chain[slot];
+            let pivot = world_positions[joint];
+            let end_position = world_positions[end];
+            let to_end = end_position - pivot;
+            let to_target = target - pivot;
+            if to_end.length_sq() <= 1e-12 || to_target.length_sq() <= 1e-12 {
+                continue;
+            }
+            let axis = to_end.cross(to_target);
+            let axis_len = axis.length();
+            if axis_len <= 1e-12 {
+                continue;
+            }
+            let angle = to_end.dot(to_target).clamp(-1.0, 1.0).acos();
+            let delta = quat_axis_angle(axis, angle);
+            for &descendant in &subtrees[slot] {
+                world_positions[descendant] =
+                    pivot + quat_rotate(delta, world_positions[descendant] - pivot);
+                world_quats[descendant] = quat_normalize(quat_mul(delta, world_quats[descendant]));
+            }
+        }
+        let _ = &rotating_chain;
+    }
+    let mut out = Vec::with_capacity(chain.len());
+    for &joint in &chain {
+        let parent_world = rig.joints[joint]
+            .parent
+            .map(|parent| world_quats[parent])
+            .unwrap_or(IDENTITY);
+        let local = quat_normalize(quat_mul(quat_inverse(parent_world), world_quats[joint]));
+        out.push((joint, local));
+    }
+    Ok(out)
+}
+
+/// Solve an IK handle and write the solved rotations into a clip (or a new `ik` clip).
+pub fn apply_ik_handle(
+    rig: &mut RigData,
+    handle_id: &str,
+    clip_name: Option<&str>,
+) -> Result<String> {
+    let handle = rig
+        .ik_handles
+        .iter()
+        .find(|handle| handle.id == handle_id)
+        .cloned()
+        .ok_or_else(|| MuslinError::Simulation(format!("rig IK handle '{handle_id}' not found")))?;
+    let solved = solve_ik_handle(rig, &handle)?;
+    let name = clip_name
+        .map(str::to_owned)
+        .or_else(|| rig.clips.first().map(|clip| clip.name.clone()))
+        .unwrap_or_else(|| "ik".to_owned());
+    let clip_index = if let Some(index) = rig.clips.iter().position(|clip| clip.name == name) {
+        index
+    } else {
+        rig.clips.push(RigClip {
+            name: name.clone(),
+            times_s: vec![0.0, 0.5],
+            tracks: Vec::new(),
+        });
+        rig.clips.len() - 1
+    };
+    let key_count = rig.clips[clip_index].times_s.len();
+    for (joint, rotation) in solved {
+        let track = if let Some(track) = rig.clips[clip_index]
+            .tracks
+            .iter_mut()
+            .find(|track| track.joint == joint)
+        {
+            track
+        } else {
+            rig.clips[clip_index].tracks.push(RigTrack {
+                joint,
+                rotations: vec![IDENTITY; key_count],
+                translations: Vec::new(),
+            });
+            rig.clips[clip_index].tracks.last_mut().unwrap()
+        };
+        track.rotations = vec![rotation; key_count];
+    }
+    Ok(name)
+}
+
+/// Retarget a clip from one rig to another by matching joint names. Rotations are copied and
+/// root translations are scaled by the height ratio of the two rigs. Returns the new clip.
+pub fn retarget_clip(
+    source: &RigData,
+    clip_name: &str,
+    target: &mut RigData,
+    new_name: Option<&str>,
+) -> Result<RigClip> {
+    let clip = source
+        .clips
+        .iter()
+        .find(|clip| clip.name == clip_name)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig clip '{clip_name}' not found")))?;
+    let height = |rig: &RigData| -> f64 {
+        let min = rig
+            .joints
+            .iter()
+            .map(|joint| joint.rest_position_m[1])
+            .fold(f64::INFINITY, f64::min);
+        let max = rig
+            .joints
+            .iter()
+            .map(|joint| joint.rest_position_m[1])
+            .fold(f64::NEG_INFINITY, f64::max);
+        (max - min).max(0.05)
+    };
+    let scale = height(target) / height(source);
+    let mut tracks = Vec::new();
+    for source_track in &clip.tracks {
+        let Some(source_joint) = source.joints.get(source_track.joint) else {
+            continue;
+        };
+        let Some(target_joint) = target
+            .joints
+            .iter()
+            .position(|joint| joint.name == source_joint.name)
+        else {
+            continue;
+        };
+        let mut track = RigTrack {
+            joint: target_joint,
+            rotations: source_track.rotations.clone(),
+            translations: Vec::new(),
+        };
+        if !source_track.translations.is_empty() {
+            let target_base = target.joints[target_joint].local_translation_m;
+            let source_base = source.joints[source_track.joint].local_translation_m;
+            track.translations = source_track
+                .translations
+                .iter()
+                .map(|t| {
+                    [
+                        target_base[0] + (t[0] - source_base[0]) * scale,
+                        target_base[1] + (t[1] - source_base[1]) * scale,
+                        target_base[2] + (t[2] - source_base[2]) * scale,
+                    ]
+                })
+                .collect();
+        }
+        tracks.push(track);
+    }
+    if tracks.is_empty() {
+        return Err(MuslinError::Simulation(format!(
+            "retargeting clip '{clip_name}' found no matching joints"
+        )));
+    }
+    let name = new_name.unwrap_or(clip_name).to_owned();
+    let retargeted = RigClip {
+        name: name.clone(),
+        times_s: clip.times_s.clone(),
+        tracks,
+    };
+    if let Some(existing) = target.clips.iter_mut().find(|clip| clip.name == name) {
+        *existing = retargeted.clone();
+    } else {
+        target.clips.push(retargeted.clone());
+    }
+    Ok(retargeted)
 }
