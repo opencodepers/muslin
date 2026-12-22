@@ -1564,6 +1564,7 @@ fn build_folds_and_grain(
                     );
                 }
             }
+            InternalLineKind::Hole => continue,
             InternalLineKind::Guide => {
                 add_fold_line(
                     points,

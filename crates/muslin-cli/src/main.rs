@@ -1664,6 +1664,46 @@ fn run() -> Result<()> {
                 clip_names.join(", ")
             )?;
         }
+        Command::ImportPattern(args) => {
+            let options = muslin_core::PatternImportOptions {
+                scale: args.scale,
+                layer: args.layer,
+                sew_matching_edges: !args.no_sew,
+            };
+            let (pattern, report) = muslin_core::import_pattern_file(&args.input, &options)
+                .with_context(|| format!("importing pattern {}", args.input.display()))?;
+            let mut pattern = pattern;
+            if let Some(name) = &args.name {
+                pattern.name = name.clone();
+            }
+            pattern.validate()?;
+            if let Some(output) = &args.output {
+                pattern
+                    .save(output)
+                    .with_context(|| format!("saving pattern {}", output.display()))?;
+            }
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&report)?)?;
+            } else {
+                writeln!(
+                    stdout,
+                    "Imported {} pattern '{}': {} pieces, {} holes, {} grain lines, {} seam lines, {} sewing relations ({:.3} ms, {:.3} mm/unit, source units {})",
+                    report.format,
+                    args.input.display(),
+                    report.piece_count,
+                    report.hole_count,
+                    report.grainline_count,
+                    report.seam_count,
+                    report.sewing_relation_count,
+                    report.elapsed_ms,
+                    report.mm_per_unit,
+                    report.source_units
+                )?;
+                if let Some(output) = &args.output {
+                    writeln!(stdout, "Saved {}", output.display())?;
+                }
+            }
+        }
         Command::Bench(args) => {
             let report = muslin_core::run_benchmarks(args.runs)
                 .map_err(anyhow::Error::msg)

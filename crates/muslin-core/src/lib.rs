@@ -24,6 +24,7 @@ pub mod mesh;
 pub mod meshio;
 pub mod patch;
 pub mod pattern;
+pub mod pattern_import;
 pub mod pipeline;
 pub mod regression;
 pub mod retopo;
@@ -38,8 +39,8 @@ pub mod validation;
 
 pub use avatar::{
     inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for, mannequin,
-    mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
-    BodyPrimitive, BodySize, PoseBlend,
+    mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec,
+    BodyMotion, BodyPose, BodyPrimitive, BodySize, PoseBlend,
 };
 pub use bench::{
     benchmark_scenes, machine_info, run_benchmark_scenes, run_benchmarks, BenchmarkMachine,
@@ -104,6 +105,10 @@ pub use pattern::{
     SegmentGeometry, SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind,
     SCHEMA_VERSION, UNITS_MM,
 };
+pub use pattern_import::{
+    import_pattern_file, import_pattern_str, PatternFormat, PatternImportOptions,
+    PatternImportReport,
+};
 pub use pipeline::{
     auto_fit_pattern, run_pipeline, AutoFitOptions, AutoFitResult, DesignFlowOptions,
     DesignFlowResult, FitAdjustment, FitIteration, FitReport, FitSimConfig,
@@ -126,9 +131,9 @@ pub use sewing::{
     LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
 };
 pub use sim::{
-    simulate, simulate_with_frames, PressureMode, ResultButtonhole, ResultPieceRegion,
-    ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, ResultTrimBody, ResultZipperTooth,
-    SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
+    simulate, simulate_with_frames, LayerSetting, PressureMode, ResultButtonhole,
+    ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, ResultTrimBody,
+    ResultZipperTooth, SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
     RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};

@@ -18,16 +18,17 @@ use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern,
-    default_library_dir, fasten_button, get_block, insert_block, list_library, load_from_library,
-    move_joint, remove_buttonhole, remove_from_library, remove_internal_line, remove_joint,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
-    rename_joint, rename_piece, retarget_clip, rotate_dart, save_to_library, seam_length_report,
-    set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
-    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open,
-    sew_block, sew_seams, simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams,
-    update_dart, validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec,
-    BezierPath, BlockKind, BlockSize, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind,
-    InternalLineKind, LibraryEntry, ObjOptions, PathSegment, Pattern, PinTarget, Pleat, PleatKind,
+    default_library_dir, fasten_button, get_block, import_pattern_file, insert_block, list_library,
+    load_from_library, move_joint, remove_buttonhole, remove_from_library, remove_internal_line,
+    remove_joint, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, remove_trim, rename_joint, rename_piece, retarget_clip, rotate_dart,
+    save_to_library, seam_length_report, set_dart_intake, set_joint_parent, set_outline_point,
+    set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack,
+    set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames, sketch_to_draft,
+    unsew_block, unsew_seams, update_dart, validation_issues, AutoFitOptions, AutoFitResult,
+    AvatarMeasurements, AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose,
+    BodySize, Buttonhole, DesignDraft, FabricKind, InternalLineKind, LayerSetting, LibraryEntry,
+    ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind,
     PointField, PoseBlend, PressureMode, RetopoOptions, RigData, SeamRef, SegmentGeometry,
     SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
     SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue,
@@ -126,6 +127,7 @@ enum ModalKind {
     AddTack,
     AddPleat,
     Library,
+    ImportPattern,
     ConfirmDiscard,
 }
 
@@ -345,6 +347,12 @@ pub struct AppSimSettings {
     pub solver: SolverKind,
     /// Generate skeleton, skin weights, and baked walk/turn clips for the result.
     pub rig_animation: bool,
+    /// Per-layer fabric and pressure settings.
+    pub layer_settings: Vec<LayerSetting>,
+    /// Built-in procedural body motion cycle.
+    pub body_motion: BodyMotion,
+    /// Number of full body motion cycles over the run.
+    pub body_motion_cycles: u32,
 }
 
 impl Default for AppSimSettings {
@@ -368,6 +376,9 @@ impl Default for AppSimSettings {
             pressure_mode: PressureMode::Direct,
             solver: SolverKind::Pbd,
             rig_animation: false,
+            layer_settings: Vec::new(),
+            body_motion: BodyMotion::None,
+            body_motion_cycles: 1,
         }
     }
 }
@@ -591,6 +602,13 @@ pub struct MuslinApp {
     sim_cancel: Option<Arc<AtomicBool>>,
     playing: bool,
     play_accum: f32,
+    playback_speed: f32,
+    loop_playback: bool,
+    pattern_import_path: String,
+    pattern_import_scale: f64,
+    pattern_import_layer: i32,
+    pattern_import_sew: bool,
+    pattern_import_error: Option<String>,
     viewport_renderer: Option<Result<ViewportRenderer, String>>,
     viewport_texture: Option<TextureHandle>,
     viewport_texture_size: [u32; 2],
@@ -720,6 +738,13 @@ impl MuslinApp {
             sim_cancel: None,
             playing: false,
             play_accum: 0.0,
+            playback_speed: 1.0,
+            loop_playback: true,
+            pattern_import_path: "examples/patterns/muslin_sample_tee.svg".to_owned(),
+            pattern_import_scale: 1.0,
+            pattern_import_layer: 0,
+            pattern_import_sew: true,
+            pattern_import_error: None,
             viewport_renderer: None,
             viewport_texture: None,
             viewport_texture_size: [0, 0],
@@ -780,11 +805,27 @@ impl MuslinApp {
     /// Set the UI theme preference (System, Light or Dark).
     /// Configure a live window demo state (used by `muslin-editor --ui-demo trim|blocks|rig`).
     pub fn configure_live_demo(&mut self, demo: &str) {
-        if !matches!(demo, "trim" | "blocks" | "rig") {
+        if !matches!(
+            demo,
+            "trim" | "blocks" | "rig" | "pattern" | "layer-stack" | "motion"
+        ) {
             self.start_simulation();
             return;
         }
-        self.pattern = create_pattern(TemplateKind::Ensemble, None);
+        self.pattern = match demo {
+            "pattern" => {
+                let options = PatternImportOptions::default();
+                import_pattern_file(
+                    Path::new("examples/patterns/muslin_sample_tee.svg"),
+                    &options,
+                )
+                .map(|(pattern, _)| pattern)
+                .unwrap_or_else(|_| create_pattern(TemplateKind::Tshirt, None))
+            }
+            "layer-stack" => create_pattern(TemplateKind::Layered, None),
+            "motion" => create_pattern(TemplateKind::Tshirt, None),
+            _ => create_pattern(TemplateKind::Ensemble, None),
+        };
         self.pattern_path = None;
         self.history = vec![self.pattern.clone()];
         self.history_index = 0;
@@ -843,6 +884,19 @@ impl MuslinApp {
         }
         if demo == "rig" {
             self.settings.rig_animation = true;
+        }
+        if demo == "pattern" {
+            self.modal = Some(ModalKind::ImportPattern);
+            self.pattern_import_path = "examples/patterns/muslin_sample_tee.svg".to_owned();
+            self.pattern_import_error = None;
+        }
+        if demo == "layer-stack" {
+            self.sync_layer_settings();
+            apply_demo_layer_settings(&mut self.settings);
+        }
+        if demo == "motion" {
+            self.settings.body_motion = BodyMotion::Walk;
+            self.settings.body_motion_cycles = 1;
         }
         self.start_simulation();
     }
@@ -1123,9 +1177,47 @@ impl MuslinApp {
                 }
             }
         }
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("pattern") | Some("pattern-dialog")
+        ) {
+            if let Ok((pattern, _)) = import_pattern_file(
+                Path::new("examples/patterns/muslin_sample_tee.svg"),
+                &PatternImportOptions::default(),
+            ) {
+                self.pattern = pattern;
+                self.selected_piece = Some(0);
+                self.selected_sewing = None;
+                self.view.initialized = false;
+            }
+            self.pattern_import_path = "examples/patterns/muslin_sample_tee.svg".to_owned();
+            self.pattern_import_error = None;
+            self.modal = Some(ModalKind::ImportPattern);
+        }
+        if headless.ui_demo.as_deref() == Some("layer-stack") {
+            self.pattern = create_pattern(TemplateKind::Layered, None);
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.view.initialized = false;
+            self.settings.pressure_pa = 12.0;
+            self.sync_layer_settings();
+            apply_demo_layer_settings(&mut self.settings);
+        }
+        if headless.ui_demo.as_deref() == Some("motion") {
+            self.pattern = create_pattern(TemplateKind::Tshirt, None);
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.view.initialized = false;
+            self.settings.body_motion = BodyMotion::Walk;
+            self.settings.body_motion_cycles = 1;
+        }
+        self.sync_layer_settings();
         let mut config = self.sim_config_for(&self.pattern);
         if let Some(steps) = headless.steps {
             config.steps = steps.max(1);
+        }
+        if matches!(headless.ui_demo.as_deref(), Some("motion")) && headless.steps.is_none() {
+            config.steps = config.steps.min(120);
         }
         if headless.ui_demo.as_deref() == Some("rig") {
             config.rig_animation = true;
@@ -1689,6 +1781,9 @@ impl MuslinApp {
             pressure_mode: self.settings.pressure_mode,
             solver: self.settings.solver,
             rig_animation: self.settings.rig_animation,
+            layer_settings: self.settings.layer_settings.clone(),
+            body_motion: self.settings.body_motion,
+            body_motion_cycles: self.settings.body_motion_cycles,
             ..SimConfig::default()
         };
         config.apply_fabric(self.settings.fabric);
@@ -1925,7 +2020,40 @@ impl MuslinApp {
         ui.add_space(8.0);
     }
 
+    fn sync_layer_settings(&mut self) {
+        let mut layers: Vec<i32> = self
+            .pattern
+            .pieces
+            .iter()
+            .map(|piece| piece.layer)
+            .collect();
+        layers.sort_unstable();
+        layers.dedup();
+        let fallback = self.settings.fabric;
+        self.settings
+            .layer_settings
+            .retain(|setting| layers.contains(&setting.layer));
+        for layer in layers {
+            if !self
+                .settings
+                .layer_settings
+                .iter()
+                .any(|setting| setting.layer == layer)
+            {
+                self.settings.layer_settings.push(LayerSetting {
+                    layer,
+                    fabric: Some(fallback),
+                    pressure_scale: 1.0,
+                });
+            }
+        }
+        self.settings
+            .layer_settings
+            .sort_by_key(|setting| setting.layer);
+    }
+
     fn start_simulation(&mut self) {
+        self.sync_layer_settings();
         if let Some(cancel) = self.sim_cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -2172,10 +2300,17 @@ impl MuslinApp {
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
         self.play_accum += dt;
-        let interval = 1.0 / 12.0;
-        if self.play_accum >= interval {
+        let interval = 1.0 / (12.0 * self.playback_speed.max(0.25));
+        while self.play_accum >= interval {
             self.play_accum -= interval;
-            self.current_frame = (self.current_frame + 1) % self.frames.len();
+            if self.current_frame + 1 < self.frames.len() {
+                self.current_frame += 1;
+            } else if self.loop_playback {
+                self.current_frame = 0;
+            } else {
+                self.playing = false;
+                break;
+            }
             self.viewport_dirty = true;
         }
     }
@@ -3065,6 +3200,7 @@ impl MuslinApp {
             ConfirmSave,
             ConfirmDiscard,
             ConfirmCancel,
+            ImportPattern,
         }
         let mut action = Action::None;
         let title = match kind {
@@ -3076,6 +3212,7 @@ impl MuslinApp {
             ModalKind::AddTack => "Add tack",
             ModalKind::AddPleat => "Add pleat",
             ModalKind::Library => "Pattern library",
+            ModalKind::ImportPattern => "Import SVG or DXF pattern",
             ModalKind::ConfirmDiscard => "Unsaved changes",
         };
         let screen = ctx.screen_rect();
@@ -3287,6 +3424,58 @@ impl MuslinApp {
                         if action_button(ui, "x", "Close", false, true).clicked() {
                             action = Action::Close;
                         }
+                    }
+                    ModalKind::ImportPattern => {
+                        ui.label(
+                            RichText::new(
+                                "Read pattern pieces, holes, and grain lines from an SVG or DXF file. Matching piece edges become seam lines and sewing relations.",
+                            )
+                            .size(12.0)
+                            .color(muted()),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Source file (.svg or .dxf)").size(12.0).color(faint()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.pattern_import_path)
+                                .desired_width(f32::INFINITY)
+                                .font(FontId::new(12.0, FontFamily::Monospace)),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Scale").size(12.0).color(faint()));
+                            ui.add(
+                                egui::DragValue::new(&mut self.pattern_import_scale)
+                                    .speed(0.05)
+                                    .range(0.1..=100.0)
+                                    .suffix("x"),
+                            );
+                            ui.add_space(12.0);
+                            ui.label(RichText::new("Layer").size(12.0).color(faint()));
+                            ui.add(
+                                egui::DragValue::new(&mut self.pattern_import_layer)
+                                    .speed(1.0)
+                                    .range(0..=15),
+                            );
+                        });
+                        ui.add_space(4.0);
+                        checkbox(
+                            ui,
+                            &mut self.pattern_import_sew,
+                            "Find matching piece edges and sew them",
+                        );
+                        if let Some(error) = &self.pattern_import_error {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(error).size(12.0).color(danger()));
+                        }
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "upload", "Import", true, true).clicked() {
+                                action = Action::ImportPattern;
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::Close;
+                            }
+                        });
                     }
                     ModalKind::ConfirmDiscard => {
                         ui.label(
@@ -3660,6 +3849,35 @@ impl MuslinApp {
                     self.library_name = self.pattern.name.clone();
                 }
             }
+            Action::ImportPattern => {
+                let options = PatternImportOptions {
+                    scale: self.pattern_import_scale,
+                    layer: self.pattern_import_layer,
+                    sew_matching_edges: self.pattern_import_sew,
+                };
+                match import_pattern_file(Path::new(&self.pattern_import_path), &options) {
+                    Ok((pattern, report)) => {
+                        self.pattern_path = None;
+                        self.modal = None;
+                        self.pattern_import_error = None;
+                        self.replace_pattern(pattern, !self.headless);
+                        self.view.initialized = false;
+                        self.status_message = format!(
+                            "Imported {}: {} pieces, {} holes, {} grain lines, {} seam lines, {} seams ({:.2} ms)",
+                            report.format,
+                            report.piece_count,
+                            report.hole_count,
+                            report.grainline_count,
+                            report.seam_count,
+                            report.sewing_relation_count,
+                            report.elapsed_ms
+                        );
+                    }
+                    Err(err) => {
+                        self.pattern_import_error = Some(format!("Import failed: {err}"));
+                    }
+                }
+            }
             Action::ConfirmDiscard => self.run_pending_action(ctx),
             Action::ConfirmCancel => {
                 self.pending_action = None;
@@ -3770,6 +3988,12 @@ impl MuslinApp {
                                     .map(|p| p.display().to_string())
                                     .unwrap_or_else(|| "examples/tshirt.muslin".to_owned());
                                 self.library_name = self.pattern.name.clone();
+                            }
+                            if icon_button(ui, "upload", "Import SVG or DXF pattern", false, true)
+                                .clicked()
+                            {
+                                self.modal = Some(ModalKind::ImportPattern);
+                                self.pattern_import_error = None;
                             }
                             if icon_button(ui, "folder-open", "Open pattern", false, true).clicked()
                             {
@@ -5332,7 +5556,120 @@ impl MuslinApp {
         }
     }
 
+    fn layer_panel(&mut self, ui: &mut Ui) {
+        section_label(ui, "Layer stack");
+        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.set_max_width(content_w);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                let mut changed = false;
+                if self.settings.layer_settings.is_empty() {
+                    ui.label(
+                        RichText::new("No layers in this pattern yet.")
+                            .size(12.0)
+                            .color(faint()),
+                    );
+                }
+                let count = self.settings.layer_settings.len();
+                for index in 0..count {
+                    let layer = self.settings.layer_settings[index].layer;
+                    ui.horizontal(|ui| {
+                        pill(ui, &format!("L{layer}"), muted());
+                        let current = self.settings.layer_settings[index]
+                            .fabric
+                            .unwrap_or(self.settings.fabric);
+                        let mut chosen: Option<FabricKind> = None;
+                        egui::ComboBox::from_id_salt(("layer-fabric-select", layer))
+                            .selected_text(current.label())
+                            .width(118.0)
+                            .show_ui(ui, |ui| {
+                                for fabric in FabricKind::ALL {
+                                    if ui
+                                        .selectable_label(current == fabric, fabric.label())
+                                        .clicked()
+                                    {
+                                        chosen = Some(fabric);
+                                    }
+                                }
+                            });
+                        if let Some(fabric) = chosen {
+                            self.settings.layer_settings[index].fabric = Some(fabric);
+                            changed = true;
+                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.settings.layer_settings[index].pressure_scale;
+                            ui.add(
+                                egui::DragValue::new(
+                                    &mut self.settings.layer_settings[index].pressure_scale,
+                                )
+                                .speed(0.05)
+                                .range(0.0..=2.0)
+                                .suffix("x"),
+                            );
+                            if (before - self.settings.layer_settings[index].pressure_scale).abs()
+                                > 1e-9
+                            {
+                                changed = true;
+                            }
+                        });
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Body motion").size(12.0).color(muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.body_motion;
+                        egui::ComboBox::from_id_salt("body-motion-select")
+                            .selected_text(self.settings.body_motion.label())
+                            .width(124.0)
+                            .show_ui(ui, |ui| {
+                                for motion in [BodyMotion::None, BodyMotion::Walk, BodyMotion::Turn]
+                                {
+                                    ui.selectable_value(
+                                        &mut self.settings.body_motion,
+                                        motion,
+                                        motion.label(),
+                                    );
+                                }
+                            });
+                        if before != self.settings.body_motion {
+                            changed = true;
+                        }
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Cycles").size(12.0).color(muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let before = self.settings.body_motion_cycles;
+                        ui.add(
+                            egui::DragValue::new(&mut self.settings.body_motion_cycles)
+                                .speed(1.0)
+                                .range(1..=10),
+                        );
+                        if before != self.settings.body_motion_cycles {
+                            changed = true;
+                        }
+                    });
+                });
+                if changed {
+                    self.mark_config_changed(
+                        "Layer or motion settings changed. Simulate to update the drape."
+                            .to_owned(),
+                    );
+                }
+            });
+    }
+
     fn inspector_contents(&mut self, ui: &mut Ui) {
+        self.sync_layer_settings();
+        self.layer_panel(ui);
+        ui.add_space(10.0);
         self.design_panel(ui);
         let selected_key = self
             .selected_piece
@@ -7557,6 +7894,33 @@ impl MuslinApp {
                 self.playing = false;
                 self.viewport_dirty = true;
             }
+            if icon_button(
+                ui,
+                "rotate-ccw",
+                "Loop playback",
+                self.loop_playback,
+                true,
+            )
+            .clicked()
+            {
+                self.loop_playback = !self.loop_playback;
+            }
+            if action_button(
+                ui,
+                "clock",
+                &format!("{:.1}x", self.playback_speed),
+                false,
+                true,
+            )
+            .on_hover_text("Playback speed (click to cycle 0.5x, 1x, 2x)")
+            .clicked()
+            {
+                self.playback_speed = match self.playback_speed {
+                    speed if speed < 0.75 => 1.0,
+                    speed if speed < 1.5 => 2.0,
+                    _ => 0.5,
+                };
+            }
             let label = if has_frames {
                 let frame = &self.frames[self.current_frame.min(self.frames.len() - 1)];
                 format!(
@@ -7931,6 +8295,7 @@ impl MuslinApp {
                     InternalLineKind::Grainline => (faint(), 1.2_f32),
                     InternalLineKind::Dart => (warning(), 1.6_f32),
                     InternalLineKind::Guide => (info(), 1.4_f32),
+                    InternalLineKind::Hole => (danger(), 1.6_f32),
                 };
                 if let Some(dart) = line.dart {
                     let apex = self.world_to_screen(rect, dart.apex);
@@ -9565,6 +9930,20 @@ fn template_rig(rig: &RigData) -> RigData {
         source.joints[index].local_translation_m = local;
     }
     source
+}
+
+fn apply_demo_layer_settings(settings: &mut AppSimSettings) {
+    let fabrics = [
+        FabricKind::CottonPoplin,
+        FabricKind::Wool,
+        FabricKind::Denim,
+        FabricKind::KnitJersey,
+    ];
+    let scales = [1.0, 1.4, 1.8, 1.2];
+    for (index, setting) in settings.layer_settings.iter_mut().enumerate() {
+        setting.fabric = Some(fabrics[index % fabrics.len()]);
+        setting.pressure_scale = scales[index % scales.len()];
+    }
 }
 
 #[cfg(test)]

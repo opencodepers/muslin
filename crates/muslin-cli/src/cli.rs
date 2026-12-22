@@ -148,6 +148,9 @@ pub enum Command {
     /// Export the rig, skin, and baked walk/turn clips from a simulation result.
     #[command(name = "export-rig")]
     ExportRig(ExportRigArgs),
+    /// Import pattern outlines, holes, grain lines, and matching-edge seams from SVG or DXF.
+    #[command(name = "import-pattern")]
+    ImportPattern(ImportPatternArgs),
     /// Run the fixed benchmark scenes and report wall time, CPU time, and peak memory.
     Bench(BenchArgs),
     /// List, show, or insert garment blocks (bodice, sleeve, skirt) in standard sizes.
@@ -640,6 +643,18 @@ pub struct SimulateArgs {
     /// Generate a skeleton, skin weights, and walk/turn clips and save them in the result.
     #[arg(long)]
     pub rig_animation: bool,
+    /// Per-layer fabric override as LAYER=FABRIC (repeatable).
+    #[arg(long = "layer-fabric", value_name = "LAYER=FABRIC")]
+    pub layer_fabrics: Vec<String>,
+    /// Per-layer pressure multiplier as LAYER=SCALE in 0..=2 (repeatable).
+    #[arg(long = "layer-pressure", value_name = "LAYER=SCALE")]
+    pub layer_pressures: Vec<String>,
+    /// Built-in body motion cycle on the avatar: walk or turn.
+    #[arg(long)]
+    pub body_motion: Option<String>,
+    /// Number of full body motion cycles over the run (default 1).
+    #[arg(long)]
+    pub motion_cycles: Option<u32>,
     /// Capture a frame every N steps (0 disables frame capture; 1 captures every step).
     #[arg(long, default_value_t = 0)]
     pub frames: usize,
@@ -840,6 +855,78 @@ impl SimulateArgs {
             config.sewing_ramp_steps = Some(ramp);
         }
         config.rig_animation = self.rig_animation;
+        for spec in &self.layer_fabrics {
+            let (layer, fabric) = spec
+                .split_once('=')
+                .or_else(|| spec.split_once(':'))
+                .ok_or_else(|| format!("invalid layer-fabric '{spec}' (expected LAYER=FABRIC)"))?;
+            let layer = layer
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("invalid layer '{layer}' in layer-fabric '{spec}'"))?;
+            let kind = fabric
+                .trim()
+                .parse::<muslin_core::FabricKind>()
+                .map_err(|err| format!("invalid layer-fabric '{spec}': {err}"))?;
+            let entry = match config
+                .layer_settings
+                .iter_mut()
+                .find(|setting| setting.layer == layer)
+            {
+                Some(setting) => setting,
+                None => {
+                    config.layer_settings.push(muslin_core::LayerSetting {
+                        layer,
+                        ..muslin_core::LayerSetting::default()
+                    });
+                    config
+                        .layer_settings
+                        .last_mut()
+                        .expect("just pushed layer setting")
+                }
+            };
+            entry.fabric = Some(kind);
+        }
+        for spec in &self.layer_pressures {
+            let (layer, scale) = spec
+                .split_once('=')
+                .or_else(|| spec.split_once(':'))
+                .ok_or_else(|| format!("invalid layer-pressure '{spec}' (expected LAYER=SCALE)"))?;
+            let layer = layer
+                .trim()
+                .parse::<i32>()
+                .map_err(|_| format!("invalid layer '{layer}' in layer-pressure '{spec}'"))?;
+            let scale = scale.trim().parse::<f64>().map_err(|_| {
+                format!("invalid pressure scale '{scale}' in layer-pressure '{spec}'")
+            })?;
+            let entry = match config
+                .layer_settings
+                .iter_mut()
+                .find(|setting| setting.layer == layer)
+            {
+                Some(setting) => setting,
+                None => {
+                    config.layer_settings.push(muslin_core::LayerSetting {
+                        layer,
+                        ..muslin_core::LayerSetting::default()
+                    });
+                    config
+                        .layer_settings
+                        .last_mut()
+                        .expect("just pushed layer setting")
+                }
+            };
+            entry.pressure_scale = scale;
+        }
+        if let Some(motion) = &self.body_motion {
+            config.body_motion = motion
+                .trim()
+                .parse::<muslin_core::BodyMotion>()
+                .map_err(|err| err.to_string())?;
+        }
+        if let Some(cycles) = self.motion_cycles {
+            config.body_motion_cycles = cycles;
+        }
         Ok(config)
     }
 }
@@ -2627,6 +2714,31 @@ pub struct ExportRigArgs {
     /// Output rig JSON path.
     #[arg(long)]
     pub json: Option<PathBuf>,
+}
+
+/// Arguments for `muslin import-pattern`.
+#[derive(Debug, Args)]
+pub struct ImportPatternArgs {
+    /// Source SVG or DXF pattern file.
+    pub input: PathBuf,
+    /// Destination .muslin pattern file. Prints the report only when omitted.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+    /// Pattern name override.
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Extra scale multiplier applied after the file's own unit conversion.
+    #[arg(long, default_value_t = 1.0)]
+    pub scale: f64,
+    /// Collision layer assigned to imported pieces.
+    #[arg(long, default_value_t = 0)]
+    pub layer: i32,
+    /// Do not create seam lines and sewing relations from matching piece edges.
+    #[arg(long)]
+    pub no_sew: bool,
+    /// Print the import report as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Arguments for `muslin bench`.

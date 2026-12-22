@@ -13,18 +13,18 @@ use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_tack, add_trim, apply_ik_handle, apply_sewing_plan, auto_fit_pattern,
     export_fbx_string, export_obj_document, fasten_button, get_block, import_mesh_file,
-    insert_block, list_blocks, mesh_document_summary, move_joint, propose_sewing,
-    propose_sewing_with_tolerance, remove_buttonhole, remove_internal_line, remove_joint,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
-    rename_joint, rename_piece, retarget_clip, rotate_dart, run_pipeline, run_regression_dir,
-    set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer, set_pin_release,
-    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release, set_trim,
-    set_zipper_open, sew_block, sew_seams, simulate, simulate_with_frames, sketch_to_draft,
-    transfer_dart, unsew_block, unsew_seams, update_dart, write_fbx_with_options, write_glb,
-    write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
+    import_pattern_file, insert_block, list_blocks, mesh_document_summary, move_joint,
+    propose_sewing, propose_sewing_with_tolerance, remove_buttonhole, remove_internal_line,
+    remove_joint, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, remove_trim, rename_joint, rename_piece, retarget_clip, rotate_dart, run_pipeline,
+    run_regression_dir, set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer,
+    set_pin_release, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release,
+    set_trim, set_zipper_open, sew_block, sew_seams, simulate, simulate_with_frames,
+    sketch_to_draft, transfer_dart, unsew_block, unsew_seams, update_dart, write_fbx_with_options,
+    write_glb, write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
     write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
-    BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions, DesignSource,
-    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
+    BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions, DesignSource,
+    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind, LayerSetting,
     MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind, PointField,
     PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
     SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
@@ -132,6 +132,7 @@ pub const TOOL_NAMES: &[&str] = &[
     "retarget_rig",
     "export_rig",
     "unsew_block",
+    "import_pattern",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -703,6 +704,35 @@ impl McpServer {
                 Ok(
                     json!({ "piece": args.piece, "removed": removed, "pattern": summary, "stale": self.simulation_stale }),
                 )
+            }
+            "import_pattern" => {
+                let args: ImportPatternArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let options = muslin_core::PatternImportOptions {
+                    scale: args.scale.unwrap_or(1.0),
+                    layer: args.layer.unwrap_or(0),
+                    sew_matching_edges: args.sew_matching_edges.unwrap_or(true),
+                };
+                let (mut pattern, report) = import_pattern_file(Path::new(&args.path), &options)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                if let Some(new_name) = &args.name {
+                    pattern.name = new_name.clone();
+                }
+                pattern
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                if let Some(output) = &args.output {
+                    pattern
+                        .save(Path::new(output))
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                self.pattern = Some(pattern);
+                self.last_result = None;
+                self.simulation_stale = false;
+                Ok(json!({ "report": report, "pattern": summary, "output": args.output }))
             }
             "sew_seams" => {
                 let args: SewSeamsArgs = parse_tool_args(name, arguments)?;
@@ -1696,6 +1726,15 @@ impl McpServer {
                 }
                 if let Some(value) = args.rig_animation {
                     config.rig_animation = value;
+                }
+                if let Some(value) = args.layer_settings {
+                    config.layer_settings = value;
+                }
+                if let Some(value) = args.body_motion {
+                    config.body_motion = value;
+                }
+                if let Some(value) = args.body_motion_cycles {
+                    config.body_motion_cycles = value;
                 }
                 config
                     .validate()
@@ -3102,6 +3141,28 @@ struct RunSimulationArgs {
     sewing_ramp_steps: Option<usize>,
     #[serde(default)]
     rig_animation: Option<bool>,
+    #[serde(default)]
+    layer_settings: Option<Vec<LayerSetting>>,
+    #[serde(default)]
+    body_motion: Option<BodyMotion>,
+    #[serde(default)]
+    body_motion_cycles: Option<u32>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportPatternArgs {
+    path: String,
+    #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    scale: Option<f64>,
+    #[serde(default)]
+    layer: Option<i32>,
+    #[serde(default)]
+    sew_matching_edges: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -3648,6 +3709,9 @@ pub fn tool_definitions() -> Vec<Value> {
                 "solver": { "type": "string", "enum": ["pbd", "xpbd"], "default": "pbd", "description": "Constraint solver variant; xpbd is an evaluation option." },
                 "sewing_ramp_steps": { "type": "integer", "minimum": 1, "description": "Steps over which sewing stages activate one by one when the pattern has several stages (default: spread over all steps)." },
                 "rig_animation": { "type": "boolean", "default": false, "description": "Generate a skeleton, skin weights, and walk/turn clips baked from the solver and include them in glTF/GLB exports." },
+                "layer_settings": { "type": "array", "description": "Per-layer fabric and pressure overrides. Each entry has layer, optional fabric preset, and pressure_scale in 0..2.", "items": { "type": "object", "properties": { "layer": { "type": "integer" }, "fabric": { "type": "string" }, "pressure_scale": { "type": "number", "minimum": 0, "maximum": 2 } }, "required": ["layer"] } },
+                "body_motion": { "type": "string", "enum": ["none", "walk", "turn"], "default": "none", "description": "Built-in procedural body motion cycle on the avatar (requires avatar = true)." },
+                "body_motion_cycles": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Number of full motion cycles over the run." },
                 "frame_stride": { "type": "integer", "minimum": 0, "description": "Capture a frame every N steps (0 disables frame capture)." }
             }), &[])
         }),
@@ -3923,6 +3987,18 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "piece": { "type": "string", "description": "Block piece identifier to unsew." }
             }), &["piece"])
+        }),
+        json!({
+            "name": "import_pattern",
+            "description": "Import SVG or DXF pattern outlines, holes, and grain lines as a validated pattern, with seam lines and sewing relations found from matching piece edges. Replaces the current pattern and clears any simulation.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Source .svg or .dxf pattern file." },
+                "output": { "type": "string", "description": "Optional .muslin output path to save the imported pattern." },
+                "name": { "type": "string", "description": "Optional pattern name override." },
+                "scale": { "type": "number", "minimum": 0.001, "description": "Extra scale multiplier after unit conversion (default 1)." },
+                "layer": { "type": "integer", "description": "Collision layer for imported pieces (default 0)." },
+                "sew_matching_edges": { "type": "boolean", "default": true, "description": "Create seam lines and sewing relations from matching piece edges." }
+            }), &["path"])
         }),
     ]
 }

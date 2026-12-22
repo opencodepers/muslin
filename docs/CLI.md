@@ -1,4 +1,4 @@
-# Muslin CLI reference (v1.2.0)
+# Muslin CLI reference (v1.8.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -25,6 +25,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `regression` | Run a directory of regression scenes several times and check deterministic hashes and stability |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
 | `export` | Write OBJ, retopologised OBJ, FBX, glTF, GLB, OBJ frames, or an animation cache from a saved result |
+| `import-pattern` | Import an SVG or DXF pattern file as a validated pattern with matching-edge seam lines and sewing relations |
 | `import-mesh` | Import an OBJ, ASCII FBX, or mesh JSON file, print a summary, and optionally rewrite it |
 | `render` | Write an SVG preview from a saved simulation result |
 | `render-3d` | Render the 3D viewport (avatar and cloth) to a PNG headlessly with wgpu |
@@ -55,7 +56,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (27 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (50 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -249,6 +250,10 @@ Runs the solver on the pattern and prints a summary. All outputs are optional. F
 | `--thickness MM` | preset | Cloth thickness in millimetres, overrides the preset. |
 | `--shear-stiffness X` | preset | Shear projection stiffness on bias edges, overrides the preset. |
 | `--no-self-collision` | self-collision on | Disable spatial-hash cloth self-collision. |
+| `--layer-fabric LAYER=FABRIC` | none | Repeatable per-layer fabric override; `FABRIC` is any fabric preset name. A per-piece fabric override still takes precedence. |
+| `--layer-pressure LAYER=SCALE` | 1.0 | Repeatable per-layer pressure multiplier `0..=2` applied to `pressure_pa` (padded puffer-style inflation). |
+| `--body-motion walk\|turn` | off (still) | Built-in procedural body motion cycle on the avatar; requires `--avatar` and no imported avatar. |
+| `--motion-cycles N` | 1 | Number of full body motion cycles over the run. |
 | `--self-collision-margin MM` | 4.0 | Base self-collision separation margin. |
 | `--layer-gap MM` | 2.0 | Extra separation per layer difference; target is `margin + thickness + layer_gap * layer_difference` (layer difference capped at 8). |
 | `--wind-speed M/S` | 0 | Constant wind speed. |
@@ -355,6 +360,24 @@ Loads a result saved by `simulate --save-result`, validates it, and writes one o
 | `--remesh-edge-mm L` | Target edge length in millimetres for uniform remesh. |
 | `--mesh-report PATH` | Write JSON diagnostics: `uv_shelf`, `uv`, and `mesh` before/after quality. |
 | `--no-animation`, `--no-uvs`, `--no-colors`, `--no-materials` | Omit those parts from glTF/GLB output. |
+
+## `muslin import-pattern`
+
+```text
+muslin import-pattern <INPUT.svg|.dxf> [--output PATH] [--name NAME] [--scale X] [--layer N] [--no-sew] [--json]
+```
+
+Imports an SVG or DXF pattern file into a validated `.muslin` pattern: closed outlines become pieces, circular/closed holes become closed internal cut lines (`InternalLineKind::Hole`), grain lines are archived as grain internal lines, and matching piece edges within 0.5 mm become seam lines plus ordinary sewing relations (v1.7 arbitrary seam sewing, so imported pieces survive a drape). SVG user units are read as millimetres using the viewBox width; DXF uses its `$INSUNITS` declaration. `--scale` (default 1.0) applies an extra multiplier after unit conversion, `--layer` (default 0) assigns the collision layer, and `--no-sew` skips matching-edge seam lines and sewing relations. With `--output` the pattern is saved; with `--json` the import report prints as JSON.
+
+Sample round-trip files are kept in the repository: `examples/patterns/muslin_sample_tee.svg` and `examples/patterns/muslin_sample_tee.dxf` (2 pieces, 1 hole, 2 grain lines, 2 sewing relations each).
+
+```sh
+muslin import-pattern examples/patterns/muslin_sample_tee.svg --output /tmp/tee-from-svg.muslin --json
+muslin import-pattern examples/patterns/muslin_sample_tee.dxf --scale 1.0 --layer 0
+muslin simulate /tmp/tee-from-svg.muslin --avatar --steps 60 --spacing 30
+```
+
+Measured import time on host `k11fifbu5e` (Muslin 1.8.0, release CLI, median of 10 runs): SVG 0.069 ms (range 0.062–0.088 ms), DXF 0.048 ms (range 0.045–0.081 ms); process wall median including startup 1.70 ms SVG and 1.48 ms DXF. No cross-machine comparison is claimed.
 
 ## `muslin import-mesh`
 
@@ -712,3 +735,11 @@ status
 - Editor `--ui-demo rig` opens the Rig panel; `--ui-demo trim`, `--ui-demo blocks`, and `--ui-demo rig` work in the live window too. The Trim panel shows zipper teeth open/total, slider and pull positions, rigid trim body counts and contacts solved; the Blocks panel has Seam A / Seam B arbitrary seam combos, Sew seams, and unsew; the Rig panel edits joints, IK handles, retargets, and exports.
 - MCP has 49 tools (six new: `sew_seams`, `unsew_seams`, `list_sewing`, `edit_rig`, `retarget_rig`, `export_rig`).
 - Benchmark report for v1.7.0: `docs/benchmarks/v1.7.0.json` (same fixed scenes; `ensemble_trims_avatar_60` 612.0 ms wall on `rqsekr2v1k`, vs 450.7 ms v1.6.0 baseline on the same VM).
+
+## v1.8.0 commands and options
+
+- `muslin import-pattern` reads SVG and DXF pattern files (pieces, holes, grain lines), creates matching-edge seam lines and sewing relations, and writes a `.muslin` pattern. See the section above and [EXPORT.md](EXPORT.md#v180-pattern-import-and-export).
+- `muslin simulate` accepts repeatable `--layer-fabric LAYER=FABRIC` and `--layer-pressure LAYER=SCALE` (0..=2) for layered garments with independent per-layer fabric and padded-pressure scaling, plus `--body-motion walk|turn` and `--motion-cycles N` for the procedural walk/turn rig cycle. `--frames N` captures every N steps for before/after frame inspection; use `--save-result` and `--summary` to read `layer_settings` and `body_motion_*` fields.
+- The editor adds the pattern import dialog, the Layer stack panel (per-layer fabric combo, pressure drag value 0..2x, Body motion combo and Cycles), and timeline playback controls (play/pause, previous/next frame, loop, speed cycle 0.5x/1x/2x). New live/headless demo states: `--ui-demo pattern`, `--ui-demo layer-stack`, `--ui-demo motion`.
+- MCP has 50 tools: `import_pattern` is new, and `run_simulation` accepts `layer_settings`, `body_motion`, and `body_motion_cycles`.
+- Benchmark report for v1.8.0: `docs/benchmarks/v1.8.0.json` (five runs per scene on host `k11fifbu5e`; includes `pressure_layers_1/2/3` and `motion_still_45`/`motion_walk_45`/`motion_turn_45`; self-collision before/after is in [PERFORMANCE.md](PERFORMANCE.md#v180-measurements-2026-12-22)).

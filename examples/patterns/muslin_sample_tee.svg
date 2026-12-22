@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700mm" height="400mm" viewBox="0 0 700 400">
+  <title>Muslin sample: front and back pieces with a hole and grain lines</title>
+  <path id="front" data-name="Front" data-role="piece" d="M 50 50 L 300 50 L 300 350 L 50 350 Z"/>
+  <path id="front_hole" data-name="Front hole" data-role="hole" data-piece="front" d="M 120 150 L 170 150 L 170 200 L 120 200 Z"/>
+  <line id="front_grain" data-role="grain" data-piece="front" x1="175" y1="90" x2="175" y2="310"/>
+  <path id="back" data-name="Back" data-role="piece" d="M 380 50 L 630 50 L 630 330 L 380 330 Z"/>
+  <line id="back_grain" data-role="grain" data-piece="back" x1="505" y1="90" x2="505" y2="300"/>
+</svg>

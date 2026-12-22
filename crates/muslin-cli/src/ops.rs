@@ -984,11 +984,39 @@ pub fn simulation_lines(report: &SummaryReport) -> Vec<String> {
             "Final max speed: {:.3} m/s | kinetic energy: {:.4} J",
             s.max_speed_m_s, s.kinetic_energy_j
         ),
-        format!(
-            "Measured local time: simulation {:.2} ms, total {:.2} ms (not a cross-machine benchmark)",
-            report.timings_ms.simulation, report.timings_ms.total
-        ),
     ];
+    if s.body_motion != muslin_core::BodyMotion::None {
+        lines.push(format!(
+            "Body motion: {} x{} cycle(s), frames {}..{} | peak cloth displacement {:.3} m",
+            s.body_motion.as_str(),
+            s.body_motion_cycles,
+            s.body_motion_start_step,
+            s.body_motion_end_step,
+            s.body_motion_peak_displacement_m
+        ));
+    }
+    if !s.layer_settings.is_empty() {
+        let parts: Vec<String> = s
+            .layer_settings
+            .iter()
+            .map(|setting| {
+                format!(
+                    "L{} {} {:.2}x",
+                    setting.layer,
+                    setting
+                        .fabric
+                        .map(|fabric| format!("{fabric:?}"))
+                        .unwrap_or_else(|| "default".to_owned()),
+                    setting.pressure_scale
+                )
+            })
+            .collect();
+        lines.push(format!("Layers: {}", parts.join(", ")));
+    }
+    lines.push(format!(
+        "Measured local time: simulation {:.2} ms, total {:.2} ms (not a cross-machine benchmark)",
+        report.timings_ms.simulation, report.timings_ms.total
+    ));
     if let Some(path) = &report.outputs.result {
         lines.push(format!("Result: {path}"));
     }

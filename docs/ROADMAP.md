@@ -257,6 +257,18 @@ Closed the open trim-hardware, seam-sewing, rig-editing, and live-interaction ro
 
 Decisions D-92 to D-97 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.7.0.md](releases/v1.7.0.md).
 
+## v1.8.0 - Real SVG/DXF pattern import, layered pressure garments, walk/turn body motion, and compact self-collision (shipped 2026-12-22)
+
+- [x] Real SVG and DXF pattern import: outlines, closed holes (as `InternalLineKind::Hole` cut lines), grain lines, matching-edge seam lines and v1.7 arbitrary sewing relations; correct unit scale; survives a drape; round-trip samples in `examples/patterns/muslin_sample_tee.svg` and `.dxf` (2 pieces, 1 hole, 2 grain lines, 2 sewing relations); measured SVG 0.069 ms / DXF 0.048 ms import median on `k11fifbu5e`; CLI `import-pattern`, MCP `import_pattern`, editor upload button and dialog.
+- [x] Layered garments with per-layer fabric and pressure (0..2x): `SimConfig.layer_settings`, inter-layer collision through a full drape, editor Layer stack panel, CLI `--layer-fabric`/`--layer-pressure`, MCP `run_simulation.layer_settings`; fixed `pressure_layers_1/2/3` bench on `k11fifbu5e`: 72.7 / 146.9 / 218.0 ms wall median (2.02x / 3.00x single layer).
+- [x] Body motion in the sim: `BodyMotion {None, Walk, Turn}` + cycles, procedural rig walk/turn on the avatar, cloth follows and stays sewn; frames 0/15/30/45 at 45 steps spacing 40 on `k11fifbu5e`; max stitch gap walk 0.65 mm / turn 3.80 mm; bench 52.4 / 52.4 / 52.9 ms (still/walk/turn); CLI, MCP, editor Body motion + timeline play/pause, loop, speed.
+- [x] Faster self-collision broad phase: compact packed-key spatial hash with contiguous buckets preserving particle order; before/after on `pressure_layers_3` on `k11fifbu5e`: 223.5 ms (legacy, 3 runs) -> 218.0 ms (5 runs), -5.5 ms (-2.5%); all four reference scene hashes unchanged; report `docs/benchmarks/v1.8.0.json`.
+- [x] Full-quality UI: Pattern import dialog, Layer stack panel with per-layer pressure/fabric, Body motion/Cycles, timeline playback controls; Primer tokens light/dark, Octicon SVGs only, no typed glyphs or emoji, above the fold at 1440 x 900; six new headless screenshots (`assets/showcase/v18-*.png`) and three live captures (`assets/showcase/v18-live-*.png`).
+- [x] Live window check: real `muslin-editor` window under Xvfb + xdotool on `k11fifbu5e` opened the pattern dialog, typed the DXF path, clicked Import, changed L1 fabric, dragged L0 pressure to 2.00x, selected Walk cycle, and clicked speed 2.0x/loop/play.
+- [x] Tests, fmt, clippy `-D warnings`, full workspace suite, docs and version 1.8.0, tag `v1.8.0`, GitHub Release with all nine assets verified.
+
+Decisions D-98 to D-103 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.8.0.md](releases/v1.8.0.md).
+
 ## Beyond 60% - Toward parity
 
 - [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count. Offsets and curved internal shapes remain open.
@@ -265,7 +277,7 @@ Decisions D-92 to D-97 are recorded in [DECISIONS.md](DECISIONS.md); release not
 - [x] Arbitrary seam sewing: v1.7.0 `sew_seams`/`unsew_seams`/`list_sewing` sew and unsew any seam pair on any pieces (editor, CLI, MCP), including same-piece seams, and relations survive drape.
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [ ] Industry interchange and pipeline integrations.
-- [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`); further optimisation remains open.
+- [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`; v1.8.0: compact spatial-hash self-collision on `k11fifbu5e`); further optimisation remains open.
 
 ## Cross-cutting work
 

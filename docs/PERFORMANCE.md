@@ -4,6 +4,61 @@ This page records only measurements taken on this build machine. It is not a ben
 
 
 
+## v1.8.0 measurements (2026-12-22)
+
+### Machine and build
+
+- **Date:** 2026-12-22.
+- **VM/host:** `k11fifbu5e`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, 3.8 GiB RAM class container.
+- **Build:** `cargo build --release --locked --workspace`, version 1.8.0, `--release` profile.
+- **Method:** `target/release/muslin bench --runs 5 --json docs/benchmarks/v1.8.0.json --markdown docs/benchmarks/v1.8.0.md` in one process. Wall time: `Instant`. CPU time: Linux `/proc/self/stat` utime+stime clock ticks (100 Hz ticks, so values are quantized; falls back to wall time when unavailable). Memory: Linux `/proc/self/status` VmHWM (process peak resident set size high-water mark; non-decreasing within one process). Per-scene median of 5 runs; deterministic hash per scene.
+- **Not a cross-machine benchmark.** The v1.7.0 results in this file were measured on a different host (`rqsekr2v1k`) and are not used here for a speed claim. Hardware GPU performance is unmeasured (CPU only); no competitor comparison is made.
+
+### Results (10 fixed scenes, 5 runs)
+
+Machine: `k11fifbu5e` · 2 logical CPUs · AMD Ryzen 7 3800X 8-Core Processor · linux x86_64 · Muslin 1.8.0
+
+| Scene | Steps | Particles | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tshirt_avatar_60 | 60 | 1410 | 177.8 | 180.0 | 8.6 |
+| layered_outfit_avatar_40 | 40 | 1644 | 140.7 | 140.0 | 8.8 |
+| ensemble_trims_avatar_60 | 60 | 1282 | 596.8 | 600.0 | 8.9 |
+| stack_three_layer_flat_60 | 60 | 810 | 61.2 | 60.0 | 8.9 |
+| pressure_layers_1 | 45 | 772 | 72.7 | 70.0 | 8.9 |
+| pressure_layers_2 | 45 | 1544 | 146.9 | 150.0 | 9.0 |
+| pressure_layers_3 | 45 | 2316 | 218.0 | 220.0 | 10.0 |
+| motion_still_45 | 45 | 585 | 52.4 | 50.0 | 10.0 |
+| motion_walk_45 | 45 | 585 | 52.4 | 50.0 | 10.0 |
+| motion_turn_45 | 45 | 585 | 52.9 | 50.0 | 10.0 |
+
+Raw per-run arrays, triangle counts, and hashes are in `docs/benchmarks/v1.8.0.json`.
+
+### Measured cost of layered garments with pressure (same host and fixed scene)
+
+The three `pressure_layers_*` scenes build 1, 2, or 3 sewn duplicated T-shirt layers from the same geometry, with pressure 12 Pa and 45 steps; layer settings are cotton poplin 1.0x, wool 1.5x, and denim 2.0x.
+
+| Layers | Particles | Wall ms (median) | Difference vs single layer |
+| ---: | ---: | ---: | ---: |
+| 1 | 772 | 72.7 | baseline |
+| 2 | 1544 | 146.9 | +74.2 ms (2.02x) |
+| 3 | 2316 | 218.0 | +145.3 ms (3.00x) |
+
+### Measured cost of body motion (same host)
+
+Fixed scenes at 45 steps, 585 particles: `motion_still_45` 52.4 ms, `motion_walk_45` 52.4 ms, `motion_turn_45` 52.9 ms wall median (5 runs each). In a separate release CLI run on the same host (45 steps, spacing 40, substeps 1, iterations 8, avatar, frames every 15 steps), captured frames are steps 0, 15, 30, 45 and motion runs over steps 1..=45 for one cycle: still 0.53 mm max stitch gap, walk 0.65 mm (peak centroid displacement 1.48 mm), turn 3.80 mm (peak centroid displacement 6.67 mm); mean stitch gaps 0.045 mm, 0.044 mm, and 0.209 mm. Single-run simulation local times were still 53.10 ms, walk 52.94 ms, turn 53.52 ms.
+
+### Self-collision broad phase before/after (same host and fixed scene)
+
+The legacy `HashMap` grid was temporarily restored from the same tree and measured on the same VM in release builds against the compact packed-key spatial hash. On the fixed `pressure_layers_3` scene (3 layers, 12 Pa, 45 steps, 2316 particles): legacy 223.5 ms wall median (3 runs) vs compact spatial hash 218.0 ms wall median (5 runs), a difference of -5.5 ms (-2.5%). All four v1.7 reference scene hashes are unchanged: `tshirt_avatar_60` `3ab2837072a18f9a`, `layered_outfit_avatar_40` `70f381628236a3d7`, `ensemble_trims_avatar_60` `2ece042284727d65`, `stack_three_layer_flat_60` `e97757c3dc0e5c79`.
+
+### Pattern import time (same host)
+
+Release CLI `muslin import-pattern <file> --json`, median of 10 runs on `k11fifbu5e`: SVG `examples/patterns/muslin_sample_tee.svg` 0.069 ms reported import time (range 0.062–0.088 ms), process wall median 1.70 ms; DXF `examples/patterns/muslin_sample_tee.dxf` 0.048 ms reported import time (range 0.045–0.081 ms), process wall median 1.48 ms. Both files import 2 pieces, 1 hole, 2 grain lines, and 2 sewing relations. No competitor comparison is made.
+
+### UI live check
+
+The new Pattern, Layer stack, and playback controls were driven in a real 1440 x 900 X window using Xvfb and xdotool pointer/keyboard events on host `k11fifbu5e` (llvmpipe Vulkan, release editor); captures are in `assets/showcase/v18-live-*.png` and the procedure is recorded in `docs/releases/v1.8.0.md`. This is a functional live-window check, not a hardware-mouse or window-manager test.
+
 ## v1.7.0 measurements (2026-12-22)
 
 ### Machine and build

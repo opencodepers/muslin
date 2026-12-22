@@ -54,7 +54,7 @@ BezierPath
              | cubic { c1, c2, to }
 
 SeamLine   { id, name, segment_ids: Vec<String> }
-InternalLine { id, name, kind: guide|dart|grainline, path: BezierPath }
+InternalLine { id, name, kind: guide|dart|grainline|hole, path: BezierPath }
 
 SewingRelation { id, name, a: {piece, seam}, b: {piece, seam}, reverse_b: bool }
 PinGroup { id, piece, target }
@@ -81,7 +81,7 @@ Trim { id, name, piece, kind: button|zipper|piping, attachment: seam{seam} | int
 - a pin group referencing an unknown piece or seam, or a non-finite pin point.
 - unknown JSON fields (deserialisation is strict).
 
-Internal lines are validated as paths but are not cut, sewn, or simulated in v0.1.0.
+Internal lines are validated as paths but are not cut, sewn, or simulated in v0.1.0. From v1.8.0, `kind: hole` must be a closed simple path with at least three points; it is archived as a pattern cut line, the mesh ignores the cutout, and the editor draws it in the danger colour.
 
 ### 3.2 Seam direction and `reverse_b`
 
@@ -820,3 +820,21 @@ Self-collision reuses `SelfCollisionScratch` (vertex grid, pair set with FNV `Gr
 - **Arbitrary seam sewing.** `sew_seams(pattern, piece_a, seam_a, piece_b, seam_b, name, reverse_b)` accepts any existing seam line on any existing piece, including both seams on one piece, and adds a normal `SewingRelation` with a unique id; validation rejects missing pieces/seams and self-referential seams that do not exist, and failure leaves the pattern unchanged. `unsew_seams(pattern, id)` removes the relation. `list_sewing(pattern)` returns every relation with both seam lines, stage, timing, and whether both seams exist. Schema stays `1`.
 - **Rig editing.** `RigData` carries `ik_handles` (serde default empty) and optional clip tracks; `add_joint`, `remove_joint`, `move_joint`, `rename_joint`, `set_joint_parent`, `ik_chain`, `add_ik_handle`, `solve_ik_handle` (CCD), `apply_ik_handle`, and `retarget_clip` preserve validity: joint indices in skin weights, clip tracks, and handles are remapped on removal, weights renormalized, skin joint indices kept `0..n` in order, and validation rejects invalid parents, duplicate names, cycles, non-finite coordinates, or out-of-range joints. Retargeting matches joints by name from a source rig/result and writes a target clip. glTF/GLB export after editing stays valid.
 - **Live check and UI.** `muslin-editor --ui-demo trim|blocks|rig` configures the live window for those panels; `--theme light|dark` selects Primer palettes. Icons remain Octicon SVGs only (no typed glyphs or emoji), and panels fit at 1440 x 900 with nothing below the fold. Xvfb + xdotool verification is recorded in `docs/releases/v1.7.0.md` and `assets/showcase/v17-live-*.png`.
+
+## 22. v1.8.0 pattern import, layered pressure, body motion, and spatial hash
+
+### 22.1 Pattern import (`muslin-core::pattern_import`)
+
+`import_pattern_file(path, &PatternImportOptions)` and `import_pattern_str(text, format, name, &options)` return `(Pattern, PatternImportReport)`. Options are `scale` (extra multiplier after unit conversion, default 1.0), `layer` (piece collision layer, default 0), and `sew_matching_edges` (default true). SVG reads `viewBox`/width/height user units as millimetres and supports `path`, `polygon`, `polyline`, `line`, `circle`, and `rect`; DXF reads LINE, LWPOLYLINE, and CIRCLE entities and converts with `$INSUNITS`. Closed outlines become pieces; holes become closed `InternalLineKind::Hole` cut lines; grain lines become `InternalLineKind::Grainline` internal lines. Matching piece edges within 0.5 mm create seam lines and then ordinary v1.7 arbitrary-seam sewing relations. `PatternImportReport` carries `format`, `source_units`, `mm_per_unit`, `piece_count`, `hole_count`, `grainline_count`, `seam_count`, `sewing_relation_count`, and `elapsed_ms`. Samples: `examples/patterns/muslin_sample_tee.svg` and `.dxf` (2 pieces, 1 hole, 2 grain lines, 2 sewing relations). Measured import time on host `k11fifbu5e` (release CLI, median of 10 runs): SVG 0.069 ms, DXF 0.048 ms.
+
+### 22.2 Layers and pressure
+
+`SimConfig.layer_settings: Vec<LayerSetting>` where `LayerSetting { layer: i32, fabric: Option<FabricKind>, pressure_scale: f64 }`. `pressure_scale` is clamped to 0..=2 and multiplies `pressure_pa` for particles on that layer; a layer fabric applies to pieces on that layer unless `piece_fabrics` overrides the piece. Existing layer-difference self-collision (`layer_gap_mm` and per-piece thickness) keeps the inner layer from passing through the outer layer through a full drape. CLI uses repeatable `--layer-fabric LAYER=FABRIC` and `--layer-pressure LAYER=SCALE`; MCP uses `run_simulation.layer_settings`.
+
+### 22.3 Body motion
+
+`BodyMotion { None, Walk, Turn }` plus `SimConfig.body_motion_cycles` (>= 1). Walk applies deterministic limb-swing rotations and root bob; turn applies a yaw oscillation (±0.85 rad). Motion is applied once per simulation step, requires `avatar = true` and `imported_avatar = None`. Summary fields: `body_motion`, `body_motion_start_step`, `body_motion_end_step`, `body_motion_cycles`, `body_motion_peak_displacement_m`. CLI flags: `--body-motion walk|turn`, `--motion-cycles N`. On host `k11fifbu5e` (release, 45 steps, spacing 40, avatar, frames every 15 steps), captured frames are steps 0, 15, 30, 45, motion runs steps 1..=45 for one cycle, max stitch gaps are 0.65 mm (walk) and 3.80 mm (turn), and peak centroid displacements are 1.48 mm (walk) and 6.67 mm (turn).
+
+### 22.4 Self-collision and UI
+
+The solver self-collision broad phase uses a compact packed-key open-addressed spatial hash with contiguous, index-ordered particle buckets. Pair visit order is preserved, so the v1.7 reference scene hashes are unchanged: `tshirt_avatar_60` `3ab2837072a18f9a`, `layered_outfit_avatar_40` `70f381628236a3d7`, `ensemble_trims_avatar_60` `2ece042284727d65`, `stack_three_layer_flat_60` `e97757c3dc0e5c79`. The editor adds an SVG/DXF import modal (top-bar upload button), a Layer stack panel at the top of the inspector (per-layer fabric combo, pressure drag value 0..2x, Body motion combo and Cycles), and timeline playback controls (play/pause, previous/next, loop, speed 0.5x/1x/2x). New demo states are `--ui-demo pattern`, `layer-stack`, and `motion`; screenshots are `assets/showcase/v18-*.png`.

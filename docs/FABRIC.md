@@ -86,3 +86,7 @@ No fabric presets were added or changed in v1.6.0. Trim materials still select o
 ## v1.7.0 note
 
 No fabric presets were added or changed in v1.7.0. Rigid trim bodies use fixed solver constants for gravity, tether spring, and collision/friction; the cloth response around them still comes from the active fabric's stretch/bend/shear/friction values. Zipper per-tooth opening is geometric and independent of trim material. The measured v1.7.0 trim cost on the `ensemble` scene is in [PERFORMANCE.md](PERFORMANCE.md#v170-measurements-2026-12-22) and does not claim fabric-lab accuracy.
+
+## v1.8.0 note: per-layer fabric and pressure
+
+No fabric preset values changed in v1.8.0. Layers can now override the active fabric preset independently in `SimConfig.layer_settings` (`LayerSetting { layer, fabric, pressure_scale }`), through CLI `--layer-fabric LAYER=FABRIC` / `--layer-pressure LAYER=SCALE`, MCP `run_simulation.layer_settings`, or the editor Layer stack panel. A per-piece fabric override (`piece_fabrics`) still takes precedence over its layer fabric. Layer pressure is a multiplier in 0..=2 applied to `pressure_pa` (`pressure_pa * pressure_scale`) for particles on that layer, giving padded, puffer-style inflation while the layer gap and thickness keep layers separated in collision. Layer settings live in simulation configuration, not in the `.muslin` pattern schema. The fixed layered benchmark `pressure_layers_1/2/3` uses cotton poplin 1.0x, wool 1.5x, and denim 2.0x at 12 Pa; measured cost is in [PERFORMANCE.md](PERFORMANCE.md#v180-measurements-2026-12-22).

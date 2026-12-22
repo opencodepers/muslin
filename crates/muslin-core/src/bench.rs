@@ -27,6 +27,9 @@ pub struct BenchmarkScene {
     pub template: TemplateKind,
     /// Simulation configuration for the scene.
     pub config: SimConfig,
+    /// Optional layer count for the layered pressure T-shirt scene. When set, the T-shirt
+    /// template is duplicated onto layers `0..layer_count` with per-layer fabric and pressure.
+    pub layer_count: Option<u8>,
 }
 
 /// Machine metadata stored with every benchmark report.
@@ -243,6 +246,82 @@ fn median(values: &[f64]) -> f64 {
     }
 }
 
+/// Build the fixed layered-pressure T-shirt scene: `layers` copies of the T-shirt template on
+/// collision layers 0..layers, each with its own fabric and pressure multiplier.
+pub fn pressure_layer_pattern(layers: u8) -> Pattern {
+    let base = create_pattern(TemplateKind::Tshirt, None);
+    let mut pattern = base.clone();
+    pattern.name = format!("Pressure layers ({layers})");
+    pattern.pieces.clear();
+    for layer in 0..layers {
+        for piece in &base.pieces {
+            let mut copy = piece.clone();
+            copy.id = format!("{}_l{}", piece.id, layer);
+            copy.name = format!("{} (layer {})", piece.name, layer);
+            copy.layer = layer as i32;
+            pattern.pieces.push(copy);
+        }
+    }
+    pattern.sewing.clear();
+    for layer in 0..layers {
+        for relation in &base.sewing {
+            let mut copy = relation.clone();
+            copy.id = format!("{}_l{}", relation.id, layer);
+            copy.a.piece = format!("{}_l{}", relation.a.piece, layer);
+            copy.b.piece = format!("{}_l{}", relation.b.piece, layer);
+            pattern.sewing.push(copy);
+        }
+    }
+    pattern.pins.clear();
+    pattern.tacks.clear();
+    pattern.pleats.clear();
+    pattern.trims.clear();
+    pattern.buttonholes.clear();
+    pattern
+}
+
+fn motion_config(motion: crate::avatar::BodyMotion) -> SimConfig {
+    let mut config = SimConfig {
+        avatar: true,
+        steps: 45,
+        spacing_mm: 40.0,
+        substeps: 1,
+        iterations: 8,
+        body_motion: motion,
+        body_motion_cycles: 1,
+        ..SimConfig::with_fabric(FabricKind::CottonPoplin)
+    };
+    config.fabric = FabricKind::CottonPoplin;
+    config
+}
+
+fn pressure_layer_config(layers: u8) -> SimConfig {
+    let mut config = SimConfig {
+        avatar: true,
+        steps: 45,
+        spacing_mm: 35.0,
+        substeps: 1,
+        iterations: 8,
+        pressure_pa: 12.0,
+        ..SimConfig::with_fabric(FabricKind::CottonPoplin)
+    };
+    config.fabric = FabricKind::CottonPoplin;
+    let fabrics = [
+        FabricKind::CottonPoplin,
+        FabricKind::Wool,
+        FabricKind::Denim,
+    ];
+    let scales = [1.0, 1.5, 2.0];
+    config.layer_settings = (0..layers)
+        .map(|layer| crate::sim::LayerSetting {
+            layer: layer as i32,
+            fabric: Some(fabrics[layer as usize % fabrics.len()]),
+            pressure_scale: scales[layer as usize % scales.len()],
+        })
+        .collect();
+    config
+}
+
 /// Fixed set of benchmark scenes used by `muslin bench`.
 pub fn benchmark_scenes() -> Vec<BenchmarkScene> {
     let mut tshirt = SimConfig {
@@ -287,24 +366,70 @@ pub fn benchmark_scenes() -> Vec<BenchmarkScene> {
             description: "T-shirt template on the avatar mannequin, 60 steps, spacing 25 mm".to_owned(),
             template: TemplateKind::Tshirt,
             config: tshirt,
+            layer_count: None,
         },
         BenchmarkScene {
             name: "layered_outfit_avatar_40".to_owned(),
             description: "Four-layer layered outfit template on the avatar, 40 steps, spacing 35 mm".to_owned(),
             template: TemplateKind::Layered,
             config: layered,
+            layer_count: None,
         },
         BenchmarkScene {
             name: "ensemble_trims_avatar_60".to_owned(),
             description: "Ensemble template with blocks, pleats, trims, buttonholes and zipper on the avatar, 60 steps, spacing 32 mm".to_owned(),
             template: TemplateKind::Ensemble,
             config: ensemble,
+            layer_count: None,
         },
         BenchmarkScene {
             name: "stack_three_layer_flat_60".to_owned(),
             description: "Three stacked cloth panels falling flat, 60 steps, spacing 30 mm".to_owned(),
             template: TemplateKind::Stack,
             config: stack,
+            layer_count: None,
+        },
+        BenchmarkScene {
+            name: "pressure_layers_1".to_owned(),
+            description: "One T-shirt layer on the avatar with 12 Pa pressure and 1x pressure scale, 45 steps, spacing 35 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: pressure_layer_config(1),
+            layer_count: Some(1),
+        },
+        BenchmarkScene {
+            name: "pressure_layers_2".to_owned(),
+            description: "Two layered T-shirts on the avatar (cotton 1x, wool 1.5x; 12 Pa), 45 steps, spacing 35 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: pressure_layer_config(2),
+            layer_count: Some(2),
+        },
+        BenchmarkScene {
+            name: "pressure_layers_3".to_owned(),
+            description: "Three layered T-shirts on the avatar (cotton 1x, wool 1.5x, denim 2x; 12 Pa), 45 steps, spacing 35 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: pressure_layer_config(3),
+            layer_count: Some(3),
+        },
+        BenchmarkScene {
+            name: "motion_still_45".to_owned(),
+            description: "T-shirt on the avatar with no body motion, 45 steps, spacing 40 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: motion_config(crate::avatar::BodyMotion::None),
+            layer_count: None,
+        },
+        BenchmarkScene {
+            name: "motion_walk_45".to_owned(),
+            description: "T-shirt on the avatar with one walk body motion cycle, 45 steps, spacing 40 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: motion_config(crate::avatar::BodyMotion::Walk),
+            layer_count: None,
+        },
+        BenchmarkScene {
+            name: "motion_turn_45".to_owned(),
+            description: "T-shirt on the avatar with one turn body motion cycle, 45 steps, spacing 40 mm".to_owned(),
+            template: TemplateKind::Tshirt,
+            config: motion_config(crate::avatar::BodyMotion::Turn),
+            layer_count: None,
         },
     ]
 }
@@ -321,7 +446,11 @@ pub fn run_benchmark_scenes(scenes: &[BenchmarkScene], runs: usize) -> Result<Be
     let mut results = Vec::with_capacity(scenes.len());
     let mut report_peak = 0.0_f64;
     for scene in scenes {
-        let pattern: Pattern = create_pattern(scene.template, None);
+        let pattern: Pattern = match scene.layer_count {
+            Some(layers) if layers > 0 => pressure_layer_pattern(layers),
+            _ => create_pattern(scene.template, None),
+        };
+        pattern.validate()?;
         scene.config.validate()?;
         let mut wall_ms = Vec::with_capacity(runs);
         let mut cpu_ms = Vec::with_capacity(runs);
@@ -393,10 +522,11 @@ mod tests {
             description: "Small fixed panel".to_owned(),
             template: TemplateKind::Panel,
             config: SimConfig {
-                steps: 4,
-                spacing_mm: 50.0,
+                steps: 20,
+                spacing_mm: 35.0,
                 ..SimConfig::default()
             },
+            layer_count: None,
         }];
         let report = run_benchmark_scenes(&scenes, 1).unwrap();
         assert_eq!(report.scenes.len(), 1);

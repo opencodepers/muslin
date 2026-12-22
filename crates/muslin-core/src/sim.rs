@@ -10,8 +10,8 @@
 //! for the same input and build target.
 
 use crate::avatar::{
-    inflated_mannequin_custom, project_out_of_body, AvatarMeasurements, AvatarSpec, BodyPose,
-    BodySize, PoseBlend,
+    inflated_mannequin_custom, project_out_of_body, AvatarMeasurements, AvatarSpec, BodyMotion,
+    BodyPose, BodySize, PoseBlend,
 };
 use crate::body::{AvatarCollider, ImportedAvatar};
 use crate::error::{MuslinError, Result};
@@ -22,7 +22,7 @@ use crate::pattern::{Pattern, TrimKind};
 use crate::trims::{TrimBinding, TrimBodyKind};
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::path::Path;
@@ -181,6 +181,52 @@ impl FromStr for SolverKind {
     }
 }
 
+/// Per-layer material and pressure override for layered garments.
+///
+/// Layer numbers match [`crate::pattern::PatternPiece::layer`] and higher layers sit outside
+/// lower layers. A layer setting overrides the global fabric for pieces on that layer that do
+/// not have an explicit `piece_fabrics` entry, and scales `pressure_pa` by `pressure_scale`
+/// (0 = uninflated, 1 = base pressure, 2 = double pressure).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerSetting {
+    /// Collision layer number matching the pattern pieces.
+    pub layer: i32,
+    /// Fabric preset for this layer. `None` uses the global fabric.
+    #[serde(default)]
+    pub fabric: Option<FabricKind>,
+    /// Pressure multiplier in `[0, 2]`.
+    #[serde(default = "default_pressure_scale")]
+    pub pressure_scale: f64,
+}
+
+fn default_pressure_scale() -> f64 {
+    1.0
+}
+
+impl Default for LayerSetting {
+    fn default() -> Self {
+        Self {
+            layer: 0,
+            fabric: None,
+            pressure_scale: 1.0,
+        }
+    }
+}
+
+impl LayerSetting {
+    /// Validate the pressure multiplier.
+    pub fn validate(&self) -> Result<()> {
+        if !self.pressure_scale.is_finite() || !(0.0..=2.0).contains(&self.pressure_scale) {
+            return Err(sim_error(format!(
+                "layer {} pressure_scale must be finite and in [0, 2]",
+                self.layer
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Configuration for one simulation run. All fields are public and serialisable.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -291,6 +337,21 @@ pub struct SimConfig {
     /// instead of the parametric mannequin, and an animation clip is played over the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub imported_avatar: Option<ImportedAvatar>,
+    /// Per-layer fabric and pressure settings for layered garments. Empty uses the global
+    /// fabric and pressure scale 1.0 for every layer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_settings: Vec<LayerSetting>,
+    /// Built-in procedural body motion played during the run (requires `avatar = true` and no
+    /// imported avatar).
+    #[serde(default)]
+    pub body_motion: BodyMotion,
+    /// Number of full motion cycles over the run when `body_motion` is not `None`.
+    #[serde(default = "default_motion_cycles")]
+    pub body_motion_cycles: u32,
+}
+
+fn default_motion_cycles() -> u32 {
+    1
 }
 
 fn default_thickness() -> f64 {
@@ -338,6 +399,9 @@ impl Default for SimConfig {
             sewing_ramp_steps: None,
             rig_animation: false,
             imported_avatar: None,
+            layer_settings: Vec::new(),
+            body_motion: BodyMotion::None,
+            body_motion_cycles: default_motion_cycles(),
         }
     }
 }
@@ -513,6 +577,31 @@ impl SimConfig {
                 ));
             }
         }
+        let mut seen_layers = std::collections::BTreeSet::new();
+        for setting in &self.layer_settings {
+            setting.validate()?;
+            if !seen_layers.insert(setting.layer) {
+                return Err(MuslinError::Simulation(format!(
+                    "duplicate layer setting for layer {}",
+                    setting.layer
+                )));
+            }
+        }
+        if self.body_motion_cycles == 0 || self.body_motion_cycles > 100 {
+            return Err(MuslinError::Simulation(
+                "body_motion_cycles must be in [1, 100]".to_owned(),
+            ));
+        }
+        if self.body_motion != BodyMotion::None && self.imported_avatar.is_some() {
+            return Err(MuslinError::Simulation(
+                "body_motion cannot be combined with an imported_avatar".to_owned(),
+            ));
+        }
+        if self.body_motion != BodyMotion::None && !self.avatar {
+            return Err(MuslinError::Simulation(
+                "body_motion requires avatar = true".to_owned(),
+            ));
+        }
         Ok(())
     }
 }
@@ -657,6 +746,25 @@ pub struct SimulationSummary {
     /// Constraint solver used.
     #[serde(default)]
     pub solver: SolverKind,
+    /// Per-layer fabric and pressure settings used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layer_settings: Vec<LayerSetting>,
+    /// Built-in body motion played during the run.
+    #[serde(default)]
+    pub body_motion: BodyMotion,
+    /// First step of the body motion cycle (1 when body motion is active, 0 otherwise).
+    #[serde(default)]
+    pub body_motion_start_step: usize,
+    /// Last step of the body motion cycle (0 when body motion is inactive).
+    #[serde(default)]
+    pub body_motion_end_step: usize,
+    /// Number of full motion cycles over the run.
+    #[serde(default)]
+    pub body_motion_cycles: u32,
+    /// Largest horizontal displacement of the cloth centroid from its initial position during
+    /// the motion run, in metres.
+    #[serde(default)]
+    pub body_motion_peak_displacement_m: f64,
 }
 
 /// One captured snapshot of a simulation, used for timeline playback in the editor.
@@ -1421,6 +1529,12 @@ where
     let mut friction_particle = vec![config.friction; n];
     let mut drag_particle = vec![config.drag_per_s; n];
     let mut thickness_particle = vec![config.thickness_mm; n];
+    let mut pressure_scale_particle = vec![1.0_f64; n];
+    let layer_settings: BTreeMap<i32, &LayerSetting> = config
+        .layer_settings
+        .iter()
+        .map(|setting| (setting.layer, setting))
+        .collect();
     let default_params = FabricParams {
         density_g_m2: config.areal_density_g_m2,
         thickness_mm: config.thickness_mm,
@@ -1438,11 +1552,21 @@ where
                 piece.piece_id
             )));
         }
+        let piece_layer = topology
+            .layer_of_particle
+            .get(piece.particle_range.start)
+            .copied()
+            .unwrap_or(0);
+        let layer_setting = layer_settings.get(&piece_layer).copied();
         let params = config
             .piece_fabrics
             .get(&piece.piece_id)
             .map(|kind| kind.params())
+            .or_else(|| layer_setting.and_then(|setting| setting.fabric.map(|kind| kind.params())))
             .unwrap_or(default_params);
+        let pressure_scale = layer_setting
+            .map(|setting| setting.pressure_scale)
+            .unwrap_or(1.0);
         let density_kg_m2 = params.density_g_m2 / 1000.0;
         let mass = (piece.area_m2 * density_kg_m2) / count as f64;
         let area = piece.area_m2 / count as f64;
@@ -1458,6 +1582,7 @@ where
             friction_particle[i] = params.friction;
             drag_particle[i] = params.drag_per_s;
             thickness_particle[i] = params.thickness_mm;
+            pressure_scale_particle[i] = pressure_scale;
         }
     }
     let mut inv_mass: Vec<f64> = (0..n)
@@ -1541,7 +1666,7 @@ where
     let mut previous = positions.clone();
     let mut velocities = vec![Vec3::zero(); n];
     let mut body_contact = vec![false; n];
-    let body = if config.avatar && config.imported_avatar.is_none() {
+    let base_body = if config.avatar && config.imported_avatar.is_none() {
         // Keep the cloth mesh a few millimetres above the visible mannequin so triangle chords
         // do not cut into curved body parts.
         inflated_mannequin_custom(
@@ -1554,6 +1679,7 @@ where
     } else {
         Vec::new()
     };
+    let mut body = base_body.clone();
     let mut avatar_collider: Option<AvatarCollider> = match &config.imported_avatar {
         Some(imported) => {
             Some(imported.collider_at(body_positions.as_deref().unwrap_or(&imported.vertices_m))?)
@@ -1698,8 +1824,13 @@ where
         }
     }
     let wind_direction = config.wind_direction.normalize_or_zero();
-    let pressure_active = config.pressure_pa.abs() > 0.0;
+    let pressure_active = config.pressure_pa.abs() > 0.0
+        && pressure_scale_particle
+            .iter()
+            .any(|scale| scale.abs() > 0.0);
     let mut self_contacts: Vec<(usize, usize, Vec3)> = Vec::new();
+    let initial_centroid = centroid_xz(&positions);
+    let mut motion_peak_displacement = 0.0_f64;
 
     for step in 1..=config.steps {
         if let Some(imported) = &config.imported_avatar {
@@ -1711,6 +1842,15 @@ where
                         .collider_at(body_positions.as_deref().unwrap_or(&imported.vertices_m))?,
                 );
             }
+        }
+        if config.body_motion != BodyMotion::None && !base_body.is_empty() {
+            let progress = if config.steps > 1 {
+                (step as f64 - 1.0) / (config.steps as f64 - 1.0)
+            } else {
+                0.0
+            };
+            let phase = std::f64::consts::TAU * config.body_motion_cycles as f64 * progress;
+            body = animate_body_primitives(&base_body, config.body_motion, phase);
         }
         let active_sewing_stage = active_sewing_stage(step);
         for i in 0..n {
@@ -1781,7 +1921,9 @@ where
                 if pressure_active && pressure_particle[i] {
                     let normal = normals[i];
                     if normal.length_sq() > 0.25 {
-                        let coefficient = config.pressure_pa * particle_area[i] / masses[i];
+                        let coefficient =
+                            config.pressure_pa * pressure_scale_particle[i] * particle_area[i]
+                                / masses[i];
                         let impulse = coefficient * dt;
                         match config.pressure_mode {
                             PressureMode::Direct => {
@@ -2018,6 +2160,12 @@ where
                 }
             }
         }
+        if config.body_motion != BodyMotion::None {
+            let centroid = centroid_xz(&positions);
+            let dx = centroid.x - initial_centroid.x;
+            let dz = centroid.y - initial_centroid.y;
+            motion_peak_displacement = motion_peak_displacement.max((dx * dx + dz * dz).sqrt());
+        }
         if frame_stride > 0 && (step % frame_stride == 0 || step == config.steps) {
             let frame_body = if let Some(imported) = &config.imported_avatar {
                 if imported.is_animated() {
@@ -2053,6 +2201,7 @@ where
         trim_collision_count,
         trim_bodies.len(),
         trim_body_collision_count,
+        motion_peak_displacement,
     );
 
     let pieces: Vec<ResultPieceRegion> = topology
@@ -2563,13 +2712,117 @@ impl std::hash::Hasher for GridHasher {
         self.0 = hash;
     }
 }
-type GridMap<V> = HashMap<(i32, i32, i32), V, std::hash::BuildHasherDefault<GridHasher>>;
 type PairSet = std::collections::HashSet<(usize, usize), std::hash::BuildHasherDefault<GridHasher>>;
 
+/// Reusable compact spatial hash for self-collision broad phase.
+///
+/// Cell coordinates are packed into one `u64` key and mapped through an open-addressed table to
+/// contiguous particle buckets. Particle order inside each bucket is the ascending particle
+/// index, so the contact pairs are visited in the same order as the original hash-map grid and
+/// the projection result stays bit-identical.
 #[derive(Default)]
 struct SelfCollisionScratch {
-    grid: GridMap<Vec<u32>>,
     cells: Vec<(i32, i32, i32)>,
+    particle_buckets: Vec<u32>,
+    table_keys: Vec<u64>,
+    table_buckets: Vec<u32>,
+    counts: Vec<u32>,
+    offsets: Vec<u32>,
+    cursor: Vec<u32>,
+    particles: Vec<u32>,
+}
+
+impl SelfCollisionScratch {
+    const EMPTY: u64 = u64::MAX;
+
+    fn pack(cell: (i32, i32, i32)) -> u64 {
+        let x = (cell.0 as i64 + 1_048_576) as u64 & 0x1f_ffff;
+        let y = (cell.1 as i64 + 1_048_576) as u64 & 0x1f_ffff;
+        let z = (cell.2 as i64 + 1_048_576) as u64 & 0x1f_ffff;
+        (x << 42) | (y << 21) | z
+    }
+
+    fn hash(key: u64) -> usize {
+        let mut h = key.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^= h >> 29;
+        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        (h ^ (h >> 32)) as usize
+    }
+
+    fn prepare(&mut self, n: usize) {
+        let wanted = (n * 2).max(16).next_power_of_two();
+        if self.table_keys.len() < wanted {
+            self.table_keys.resize(wanted, Self::EMPTY);
+        }
+        self.table_keys.fill(Self::EMPTY);
+        self.table_buckets.clear();
+        self.table_buckets.resize(self.table_keys.len(), 0);
+        self.counts.clear();
+        self.cells.clear();
+        self.cells.reserve(n);
+        self.particle_buckets.clear();
+        self.particle_buckets.reserve(n);
+    }
+
+    fn insert_particle(&mut self, key: u64) {
+        let mask = self.table_keys.len() - 1;
+        let mut slot = Self::hash(key) & mask;
+        loop {
+            let entry = self.table_keys[slot];
+            if entry == key {
+                let bucket = self.table_buckets[slot];
+                self.particle_buckets.push(bucket);
+                self.counts[bucket as usize] += 1;
+                return;
+            }
+            if entry == Self::EMPTY {
+                let bucket = self.counts.len() as u32;
+                self.table_keys[slot] = key;
+                self.table_buckets[slot] = bucket;
+                self.counts.push(1);
+                self.particle_buckets.push(bucket);
+                return;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+
+    fn finish(&mut self, n: usize) {
+        self.offsets.clear();
+        self.offsets.reserve(self.counts.len() + 1);
+        let mut total = 0u32;
+        self.offsets.push(0);
+        for &count in &self.counts {
+            total += count;
+            self.offsets.push(total);
+        }
+        self.cursor.clear();
+        self.cursor
+            .extend_from_slice(&self.offsets[..self.counts.len()]);
+        self.particles.clear();
+        self.particles.resize(n, 0);
+        for particle in 0..n {
+            let bucket = self.particle_buckets[particle] as usize;
+            let slot = self.cursor[bucket] as usize;
+            self.particles[slot] = particle as u32;
+            self.cursor[bucket] += 1;
+        }
+    }
+
+    fn lookup(&self, key: u64) -> Option<u32> {
+        let mask = self.table_keys.len() - 1;
+        let mut slot = Self::hash(key) & mask;
+        loop {
+            let entry = self.table_keys[slot];
+            if entry == key {
+                return Some(self.table_buckets[slot]);
+            }
+            if entry == Self::EMPTY {
+                return None;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2606,8 +2859,7 @@ fn project_self_collision(
         }
         (v / cell_size).floor().clamp(-1_000_000.0, 1_000_000.0) as i32
     };
-    scratch.cells.clear();
-    scratch.cells.reserve(n);
+    scratch.prepare(n);
     for position in positions.iter() {
         scratch.cells.push((
             clamp_cell(position.x),
@@ -2615,26 +2867,31 @@ fn project_self_collision(
             clamp_cell(position.z),
         ));
     }
-    // Clear keys as well as buckets so cells visited earlier in the run do not accumulate.
-    scratch.grid.clear();
-    for (index, &cell) in scratch.cells.iter().enumerate() {
-        scratch.grid.entry(cell).or_default().push(index as u32);
+    for index in 0..n {
+        let key = SelfCollisionScratch::pack(scratch.cells[index]);
+        scratch.insert_particle(key);
     }
+    scratch.finish(n);
     let piece_of = &topology.piece_of_particle;
+    let max_target = margin_m + max_thickness + layer_gap_m * max_diff;
+    let max_target_sq = max_target * max_target;
     for i in 0..n {
         let movable_i = inv_mass[i] > 0.0;
         let (cx, cy, cz) = scratch.cells[i];
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
-                    let Some(bucket) = scratch.grid.get(&(
+                    let key = SelfCollisionScratch::pack((
                         cx.saturating_add(dx),
                         cy.saturating_add(dy),
                         cz.saturating_add(dz),
-                    )) else {
+                    ));
+                    let Some(bucket) = scratch.lookup(key) else {
                         continue;
                     };
-                    for &j_u32 in bucket {
+                    let start = scratch.offsets[bucket as usize] as usize;
+                    let end = scratch.offsets[bucket as usize + 1] as usize;
+                    for &j_u32 in &scratch.particles[start..end] {
                         let j = j_u32 as usize;
                         if j <= i || j >= n {
                             continue;
@@ -2650,8 +2907,7 @@ fn project_self_collision(
                         // target, so most candidate pairs stop here.
                         let delta = positions[i] - positions[j];
                         let dist_sq = delta.length_sq();
-                        let max_target = margin_m + max_thickness + layer_gap_m * max_diff;
-                        if dist_sq >= max_target * max_target {
+                        if dist_sq >= max_target_sq {
                             continue;
                         }
                         let layer_diff = (layers[i] - layers[j]).abs().min(8);
@@ -2918,6 +3174,7 @@ fn summarize(
     trim_collision_count: usize,
     trim_body_count: usize,
     trim_body_collision_count: usize,
+    body_motion_peak_displacement_m: f64,
 ) -> SimulationSummary {
     let n = positions.len();
     let mut bounds_min = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
@@ -3048,6 +3305,146 @@ fn summarize(
         wind_speed_m_s: config.wind_speed_m_s,
         pressure_mode: config.pressure_mode,
         solver: config.solver,
+        layer_settings: config.layer_settings.clone(),
+        body_motion: config.body_motion,
+        body_motion_start_step: if config.body_motion == BodyMotion::None {
+            0
+        } else {
+            1
+        },
+        body_motion_end_step: if config.body_motion == BodyMotion::None {
+            0
+        } else {
+            config.steps
+        },
+        body_motion_cycles: config.body_motion_cycles,
+        body_motion_peak_displacement_m,
+    }
+}
+
+fn centroid_xz(positions: &[Vec3]) -> Vec2 {
+    if positions.is_empty() {
+        return Vec2::zero();
+    }
+    let mut sum = Vec2::zero();
+    for p in positions {
+        sum.x += p.x;
+        sum.y += p.z;
+    }
+    sum * (1.0 / positions.len() as f64)
+}
+
+/// Apply a procedural walk or turn pose to the inflated mannequin primitives. Limb parts are
+/// classified by their anchor position, so no per-pose index table is needed.
+fn animate_body_primitives(
+    base: &[crate::avatar::BodyPrimitive],
+    motion: BodyMotion,
+    phase: f64,
+) -> Vec<crate::avatar::BodyPrimitive> {
+    use crate::avatar::BodyPrimitive;
+    let anchor = |part: &BodyPrimitive| -> Vec3 {
+        match part {
+            BodyPrimitive::Ellipsoid { center, .. } => *center,
+            BodyPrimitive::Capsule { a, b, .. } => (*a + *b) * 0.5,
+        }
+    };
+    let rotate_x = |point: Vec3, pivot: Vec3, angle: f64| -> Vec3 {
+        let local = point - pivot;
+        let (s, c) = angle.sin_cos();
+        pivot
+            + Vec3::new(
+                local.x,
+                local.y * c - local.z * s,
+                local.y * s + local.z * c,
+            )
+    };
+    let rotate_y = |point: Vec3, angle: f64| -> Vec3 {
+        let (s, c) = angle.sin_cos();
+        Vec3::new(
+            point.x * c + point.z * s,
+            point.y,
+            -point.x * s + point.z * c,
+        )
+    };
+    match motion {
+        BodyMotion::None => base.to_vec(),
+        BodyMotion::Walk => {
+            let swing = 0.38 * phase.sin();
+            let bob = 0.004 * (1.0 - (2.0 * phase).cos());
+            base.iter()
+                .map(|part| {
+                    let a = anchor(part);
+                    let y_shift = Vec3::new(0.0, bob, 0.0);
+                    if a.y < 0.90 && a.x.abs() > 0.02 {
+                        // Leg: rotate about the hip joint on its side.
+                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
+                        let hip = Vec3::new(side * 0.085, 0.88 + bob, 0.0);
+                        let angle = side * swing;
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: rotate_x(*center, hip, angle),
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: rotate_x(*a, hip, angle),
+                                b: rotate_x(*b, hip, angle),
+                                radius: *radius,
+                            },
+                        }
+                    } else if a.y > 1.02 && a.x.abs() > 0.20 {
+                        // Arm: swing opposite the same-side leg from the shoulder.
+                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
+                        let shoulder = Vec3::new(side * 0.205, 1.39 + bob, 0.0);
+                        let angle = -side * 0.55 * swing;
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: rotate_x(*center, shoulder, angle),
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: rotate_x(*a, shoulder, angle),
+                                b: rotate_x(*b, shoulder, angle),
+                                radius: *radius,
+                            },
+                        }
+                    } else {
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: *center + y_shift,
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: *a + y_shift,
+                                b: *b + y_shift,
+                                radius: *radius,
+                            },
+                        }
+                    }
+                })
+                .collect()
+        }
+        BodyMotion::Turn => {
+            let yaw = 0.85 * phase.sin();
+            base.iter()
+                .map(|part| match part {
+                    BodyPrimitive::Ellipsoid { center, radii } => BodyPrimitive::Ellipsoid {
+                        center: rotate_y(*center, yaw),
+                        radii: *radii,
+                    },
+                    BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                        a: rotate_y(*a, yaw),
+                        b: rotate_y(*b, yaw),
+                        radius: *radius,
+                    },
+                })
+                .collect()
+        }
     }
 }
 

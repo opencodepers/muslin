@@ -157,6 +157,8 @@ pub enum InternalLineKind {
     Dart,
     /// Grain line.
     Grainline,
+    /// Closed hole / cutout outline inside the piece, stored as an internal cut line.
+    Hole,
 }
 
 /// A line drawn inside a pattern piece. Internal lines are stored and validated, but v0.1.0
@@ -869,7 +871,12 @@ impl PatternPiece {
                 )));
             }
             let line_label = format!("{label} internal line '{}'", line.id);
-            validate_path(&line.path, false, false, &line_label)?;
+            validate_path(
+                &line.path,
+                line.kind == InternalLineKind::Hole,
+                line.kind == InternalLineKind::Hole,
+                &line_label,
+            )?;
             if let Some(dart) = line.dart {
                 if line.kind != InternalLineKind::Dart {
                     return Err(MuslinError::InvalidPattern(format!(

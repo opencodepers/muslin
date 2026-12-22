@@ -1,7 +1,7 @@
-# Muslin MCP server (v1.7.0)
+# Muslin MCP server (v1.8.0)
 
 Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. v1.4.0 adds `search_fabrics` and avatar import/animation arguments (29 tools). v1.5.0 adds `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, and `insert_block`, plus `pleat_kind`/`pleat_count` on `edit_piece add_pleat`, for 35 tools total. v1.6.0 adds `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `sew_block`, and `unsew_block`, plus `run_simulation` `rig_animation` and the `rig` response block, for 43 tools total. v1.7.0 adds `sew_seams`, `unsew_seams`, `list_sewing`, `edit_rig`, `retarget_rig`, and `export_rig`, for 49 tools total. It is rule-based and uses no network or API keys.
-
+ v1.8.0 adds SVG/DXF pattern import (`import_pattern`), per-layer fabric and pressure overrides plus body walk/turn motion in `run_simulation`, for 50 tools total.
 ## Start the server
 
 ```sh
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `1.7.0`.
+- **Server name/version**: `muslin` / `1.8.0`.
 
 ## Client configuration
 
@@ -39,7 +39,7 @@ Relative paths passed to tools are resolved from the server process's current wo
 
 The server keeps one in-memory session per stdio connection:
 
-- `create_pattern` and `open_pattern` replace the current pattern and clear the last simulation and any review draft.
+- `create_pattern`, `open_pattern`, and `import_pattern` replace the current pattern and clear the last simulation and any review draft.
 - `design_from_prompt`, `design_from_spec`, and `design_from_sketch` store a **review draft** without changing the active pattern or simulation. The draft is a separate object (source, spec, understanding, review lines, pattern, sewing plan, validation, repairs; sketch drafts also carry `trace`).
 - `review_design` returns the current draft; `accept_design` commits it as the active pattern, clears the last simulation, and keeps the draft attached for the simulation loop. `accept_design` fails if there is no draft.
 - `add_panel`, `edit_piece`, and `add_sewing` edit the current pattern. If a simulation result already exists, it is marked **stale** (`simulation.stale = true`). An edit to an accepted pattern makes the next `simulate_design` iterate the edited geometry with `spec = null` instead of rebuilding the original prompt spec.
@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (43)
+## Tools (50)
 
 Every tool returns an MCP tool result:
 
@@ -65,6 +65,7 @@ Every tool returns an MCP tool result:
 | `create_pattern` | `template?` (`"drape"` default, `"panel"`, `"tshirt"`, `"layered"`, `"stack"`, or `"ensemble"`), `name?` | `{ created: true, pattern: PatternSummary }` |
 | `open_pattern` | `path` | `{ opened, pattern: PatternSummary }` |
 | `save_pattern` | `path` | `{ saved, pattern: PatternSummary }` |
+| `import_pattern` | `path` (`.svg` or `.dxf`), `output?`, `name?`, `scale?` (>= 0.001, default 1), `layer?` (default 0), `sew_matching_edges?` (default true) | Imports pieces, holes, and grain lines; matching piece edges become seam lines and sewing relations. Returns `{ report, pattern: PatternSummary, output }` and clears the last simulation; with `output` also saves the `.muslin` pattern. |
 | `get_pattern` | none | `{ pattern: Pattern, summary: PatternSummary }` |
 | `add_panel` | `id`, `width_mm`, `height_mm`, `name?`, `x_mm?` (0), `y_mm?` (0) | `{ piece, pattern: PatternSummary }`. Adds a rectangle with seam lines `bottom`, `right`, `top`, `left` |
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below; includes `add_tack` `release_step`, `set_pin_release`, and `set_tack_release`) | `{ piece, action, detail, pattern: PatternSummary }` |
@@ -129,10 +130,13 @@ All arguments are optional and override `SimConfig::default()`:
 | `avatar_measurements` | object `{ height_cm, chest_cm, waist_cm, hip_cm }`, all four required | none | Custom avatar measurements overriding the size preset (height 120..=230, chest 60..=170, waist 45..=160, hip 65..=180). |
 | `pose_blend` | object `{ from, to, t }` with pose enums and `t` in 0..=1 | none | Linear blend between two poses; overrides `body_pose`. |
 | `piece_fabrics` | object mapping piece id to fabric enum (`cotton_poplin`, `denim`, `silk`, `knit_jersey`, `wool`, `leather`, `organza`, `neoprene`) | none | Per-piece fabric overrides; unknown piece ids fail validation. |
+| `layer_settings` | array of `{ layer, fabric?, pressure_scale? }`; `fabric` is a fabric enum or alias, `pressure_scale` 0..=2 | none | Per-layer fabric and pressure overrides. Layer fabric applies unless the piece has its own override; pressure scales `pressure_pa * pressure_scale`. |
+| `body_motion` | string: `none`, `walk`, `turn` | `none` | Built-in procedural body motion cycle on the rig; requires `avatar: true` and no imported avatar. |
+| `body_motion_cycles` | integer 1..=100 | 1 | Number of full walk/turn cycles over the run. |
 | `frame_stride` | integer >= 0 | 0 | Capture a frame every N steps (0 disables; 1 captures every step). Frame 0 and the final step are included when enabled. |
 | `sewing_ramp_steps` | integer 1..=steps | steps | Steps over which sewing stages activate. Stage 0 is active from step 1; stage k activates at `1 + ceil(sewing_ramp_steps * k / (max_stage + 1))`. When the pattern uses one stage (all 0), every stitch is active from step 1 as before. |
 
-The returned `summary` includes the new fields (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `sewing_max_stage`, `sewing_ramp_steps`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames. The response also returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` at the top level so callers can confirm the overrides that were applied.
+The returned `summary` also includes `layer_settings` and body motion fields (`body_motion`, `body_motion_start_step`, `body_motion_end_step`, `body_motion_cycles`, `body_motion_peak_displacement_m`) when motion is enabled. It includes (`fabric`, `body_size`, `body_pose`, `avatar_measurements`, `pose_blend`, `piece_fabrics`, `pressure_mode`, `solver`, `self_collision`, `layer_gap_mm`, `wind_speed_m_s`, `wind_direction`, `wind_gust_m_s`, `wind_gust_hz`, `pressure_pa`, `pressure_pieces`, `sewing_max_stage`, `sewing_ramp_steps`, `shear_constraint_count`, `fold_constraint_count`, `tack_constraint_count`, and the existing counts/metrics). `frames_captured` is the number of stored frames. The response also returns `avatar_measurements`, `pose_blend`, and `piece_fabrics` at the top level so callers can confirm the overrides that were applied.
 
 ### `edit_piece` actions
 
@@ -220,6 +224,12 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`export_mesh`** writes `obj` (triangle OBJ with seam-aware UVs, `usemtl` fabric names, a sidecar `<stem>.mtl`, and a `mtllib` line), `retopo` (all-quad retopology OBJ with UVs, zero leftover triangles, and optional `retopo_quads` budget), `fbx` (ASCII FBX 7.4), `gltf` (embedded buffer, per-piece fabric PBR materials with `KHR_materials_sheen`), `glb` (binary glTF), `obj_frames` (directory of per-frame OBJs; needs frames), or `animation_cache` (JSON cache; needs frames). glTF/GLB include baked morph-target animation when the result has frames, `include_animation` is true, and the mesh is not decimated/remeshed. `detail` carries format-specific counts (`vertices`, `triangles`, `frames`, or `particle_count`), `uv_method`, and the `uv_shelf`/`uv`/`mesh` diagnostics from `export_diagnostics`. `decimate` and `remesh` use the same seam/boundary-preserving processing as the CLI; the target triangle count is a goal and the report records the actual output count. With `retopo_quads`, the budget is a target: seam constraints can keep the actual quad count above it, and `detail.quads` reports the real count.
 - **`import_mesh`** reads `.obj` (positions, UVs, normals, triangles/convex polygons, `g`/`o`, `usemtl`; no `.mtl` parsing), ASCII FBX 7.4 (Muslin subset), or `muslin-mesh` JSON, validates the document, and returns a summary. With `output`, it rewrites the mesh as JSON, OBJ, or ASCII FBX (format inferred from the output extension unless `format` is given). Binary FBX, FBX animation/skinning/textures, and general FBX files are not supported; see [EXPORT.md](EXPORT.md).
 - **`render_viewport`** uses the wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, overlays) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config. `camera_preset` sets fixed front/back/side/three-quarter framing; `orthographic` toggles projection; `fit_to_garment` fits the camera to the cloth bounds. `lighting`, `background`, and `floor_style` set the studio look; a clean render uses `background: "clean"`, `floor_style: "plain"` or `"none"`, and no overlays. `fabric` overrides the result fabric for material preview (patterns are generated in WGSL, not image textures). `overlays` and `selected_piece` draw inspection overlays. `turntable_frames` (1..=240) writes `PREFIX_000.png` ... into `turntable_dir` (default `turntable` next to `path`) and also writes the first frame to `path`; the result includes a `turntable` summary.
+
+### v1.8.0 tools and arguments
+
+- **`import_pattern`** requires `path` (`.svg` or `.dxf`); optional `output` saves the imported pattern, `name` overrides the pattern name, `scale` (>= 0.001, default 1) is an extra multiplier after unit conversion, `layer` (default 0) sets the piece layer, and `sew_matching_edges` (default true) creates seam lines and sewing relations from matching piece edges within 0.5 mm. Holes are stored as closed internal cut lines (`InternalLineKind::Hole`), grain lines as grain internal lines. Replaces the active pattern and clears the last simulation; returns the import report (`format`, `source_units`, `mm_per_unit`, `piece_count`, `hole_count`, `grainline_count`, `seam_count`, `sewing_relation_count`, `elapsed_ms`).
+- **`run_simulation`** accepts `layer_settings` (array of `{ layer, fabric?, pressure_scale? }`, `pressure_scale` 0..=2), `body_motion` (`none`/`walk`/`turn`), and `body_motion_cycles` (1..=100). Body motion requires `avatar: true` and no imported avatar; the summary reports motion start/end step, cycle count, and peak centroid displacement. Response includes `layer_settings` and the motion fields.
+- Measured v1.8.0 import time on host `k11fifbu5e` (release CLI, median of 10 runs): SVG 0.069 ms, DXF 0.048 ms. MCP protocol tests cover the `tools/list` count of 50 and the protocol tool suite; core v1.8 tests are in `crates/muslin-core/tests/v18.rs`.
 
 ### v1.7.0 tools and arguments
 

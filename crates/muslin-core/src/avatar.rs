@@ -146,6 +146,61 @@ impl FromStr for BodyPose {
     }
 }
 
+/// Built-in procedural body motion driven by the solver during a cloth run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyMotion {
+    /// No body motion; the avatar holds its pose.
+    #[default]
+    None,
+    /// Walk cycle: legs and arms swing around the hips and shoulders for one or more cycles.
+    Walk,
+    /// Turn cycle: the whole body yaws left and right around the vertical axis.
+    Turn,
+}
+
+impl BodyMotion {
+    /// Identifier used in files, CLI, and MCP.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Walk => "walk",
+            Self::Turn => "turn",
+        }
+    }
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "Still",
+            Self::Walk => "Walk cycle",
+            Self::Turn => "Turn cycle",
+        }
+    }
+}
+
+impl fmt::Display for BodyMotion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for BodyMotion {
+    type Err = MuslinError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let normalised = value.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+        match normalised.as_str() {
+            "none" | "still" | "static" => Ok(Self::None),
+            "walk" | "walking" | "walk_cycle" => Ok(Self::Walk),
+            "turn" | "turning" | "turn_cycle" => Ok(Self::Turn),
+            other => Err(MuslinError::InvalidPattern(format!(
+                "unknown body motion '{other}' (expected none, walk or turn)"
+            ))),
+        }
+    }
+}
+
 /// Linear blend between two pose presets. `t = 0` is `from`, `t = 1` is `to`.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
