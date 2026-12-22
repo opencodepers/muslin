@@ -13,52 +13,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Patch CLI main thread stack and remove diagnostics
+      - name: Patch CLI main thread stack
         shell: bash
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('crates/muslin-cli/src/main.rs')
-          s = p.read_text()
-          old = '''fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("error: {err:#}");
-            ExitCode::from(1)
-        }
-    }
-}'''
-          new = '''fn main() -> ExitCode {
-    // The clap command tree is large enough to overflow the default main-thread
-    // stack in debug builds on Windows, so run the CLI on a thread with an
-    // explicit stack that is comfortable on every platform.
-    let result = match std::thread::Builder::new()
-        .name("muslin-main".to_owned())
-        .stack_size(16 * 1024 * 1024)
-        .spawn(run)
-    {
-        Ok(handle) => match handle.join() {
-            Ok(result) => result,
-            Err(_) => {
-                eprintln!("error: muslin main thread panicked");
-                return ExitCode::from(1);
-            }
-        },
-        Err(err) => Err(anyhow::anyhow!("failed to start muslin main thread: {err}")),
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(err) => {
-            eprintln!("error: {err:#}");
-            ExitCode::from(1)
-        }
-    }
-}'''
-          assert old in s, 'main function not found'
-          p.write_text(s.replace(old, new, 1))
-          PY
-          git rm -f .github/workflows/debug-win.yml .github/workflows/apply-win-stack-fix.yml
+          python3 -c "import base64,pathlib; p=pathlib.Path('crates/muslin-cli/src/main.rs'); s=p.read_text(); a=s.index('fn main() -> ExitCode {'); b=s.index(chr(10)+'fn run() -> Result<()> {',a); p.write_text(s[:a]+base64.b64decode('Zm4gbWFpbigpIC0+IEV4aXRDb2RlIHsKICAgIC8vIFRoZSBjbGFwIGNvbW1hbmQgdHJlZSBpcyBsYXJnZSBlbm91Z2ggdG8gb3ZlcmZsb3cgdGhlIGRlZmF1bHQgbWFpbi10aHJlYWQKICAgIC8vIHN0YWNrIGluIGRlYnVnIGJ1aWxkcyBvbiBXaW5kb3dzLCBzbyBydW4gdGhlIENMSSBvbiBhIHRocmVhZCB3aXRoIGFuCiAgICAvLyBleHBsaWNpdCBzdGFjayB0aGF0IGlzIGNvbWZvcnRhYmxlIG9uIGV2ZXJ5IHBsYXRmb3JtLgogICAgbGV0IHJlc3VsdCA9IG1hdGNoIHN0ZDo6dGhyZWFkOjpCdWlsZGVyOjpuZXcoKQogICAgICAgIC5uYW1lKCJtdXNsaW4tbWFpbiIudG9fb3duZWQoKSkKICAgICAgICAuc3RhY2tfc2l6ZSgxNiAqIDEwMjQgKiAxMDI0KQogICAgICAgIC5zcGF3bihydW4pCiAgICB7CiAgICAgICAgT2soaGFuZGxlKSA9PiBtYXRjaCBoYW5kbGUuam9pbigpIHsKICAgICAgICAgICAgT2socmVzdWx0KSA9PiByZXN1bHQsCiAgICAgICAgICAgIEVycihfKSA9PiB7CiAgICAgICAgICAgICAgICBlcHJpbnRsbiEoImVycm9yOiBtdXNsaW4gbWFpbiB0aHJlYWQgcGFuaWNrZWQiKTsKICAgICAgICAgICAgICAgIHJldHVybiBFeGl0Q29kZTo6ZnJvbSgxKTsKICAgICAgICAgICAgfQogICAgICAgIH0sCiAgICAgICAgRXJyKGVycikgPT4gRXJyKGFueWhvdzo6YW55aG93ISgiZmFpbGVkIHRvIHN0YXJ0IG11c2xpbiBtYWluIHRocmVhZDoge2Vycn0iKSksCiAgICB9OwogICAgbWF0Y2ggcmVzdWx0IHsKICAgICAgICBPaygoKSkgPT4gRXhpdENvZGU6OlNVQ0NFU1MsCiAgICAgICAgRXJyKGVycikgPT4gewogICAgICAgICAgICBlcHJpbnRsbiEoImVycm9yOiB7ZXJyOiN9Iik7CiAgICAgICAgICAgIEV4aXRDb2RlOjpmcm9tKDEpCiAgICAgICAgfQogICAgfQp9Cg==').decode()+s[b:])"
           git add crates/muslin-cli/src/main.rs
           git -c user.name=cudic -c user.email=opencodepers@proton.me commit -m "fix(cli): run main on a 16 MB stack thread"
           git push origin HEAD:main
