@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.4.0");
+    assert_eq!(result["serverInfo"]["version"], "1.5.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -140,7 +140,7 @@ fn tools_list_exposes_expected_schemas() {
     );
     assert_eq!(
         by_name("create_pattern")["inputSchema"]["properties"]["template"]["enum"],
-        json!(["drape", "panel", "tshirt", "layered"])
+        json!(["drape", "panel", "tshirt", "layered", "stack", "ensemble"])
     );
 }
 
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.4.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.5.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.4.0");
+    assert_eq!(tools["server"]["version"], "1.5.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1749,4 +1749,205 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
         animated["body_frames"].as_u64().unwrap(),
         animated["frames_captured"].as_u64().unwrap()
     );
+}
+
+#[test]
+fn v15_trim_and_block_tools_work() {
+    let mut server = McpServer::new();
+    assert_eq!(TOOL_NAMES.len(), 35);
+    let ensemble = ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "ensemble", "name": "MCP ensemble" }),
+    );
+    assert_eq!(ensemble["pattern"]["piece_count"], 4);
+    assert_eq!(ensemble["pattern"]["pleat_count"], 6);
+    assert_eq!(ensemble["pattern"]["trim_count"], 3);
+
+    let blocks = ok_tool(&mut server, 2, "list_blocks", json!({ "kind": "skirt" }));
+    assert_eq!(blocks["count"], 5);
+    let bodice = ok_tool(
+        &mut server,
+        3,
+        "list_blocks",
+        json!({ "kind": "bodice", "size": "m" }),
+    );
+    assert_eq!(bodice["count"], 1);
+    assert_eq!(bodice["blocks"][0]["pieces"], json!(["front", "back"]));
+
+    let inserted = ok_tool(
+        &mut server,
+        4,
+        "insert_block",
+        json!({ "kind": "sleeve", "size": "m", "x_mm": 1400.0, "prefix": "extra" }),
+    );
+    assert_eq!(inserted["inserted"], json!(["extra_sleeve"]));
+    assert_eq!(inserted["pattern"]["piece_count"], 5);
+    assert_eq!(inserted["stale"], false);
+    let dup = tool_error(
+        &mut server,
+        5,
+        "insert_block",
+        json!({ "kind": "sleeve", "size": "m", "prefix": "extra" }),
+    );
+    assert!(dup.contains("already exists"), "{dup}");
+
+    let added = ok_tool(
+        &mut server,
+        6,
+        "add_trim",
+        json!({
+            "id": "mcp-piping",
+            "name": "MCP piping",
+            "kind": "piping",
+            "piece": "extra_sleeve",
+            "seam": "hem",
+            "spacing_mm": 9.0,
+            "size_mm": 7.0,
+            "offset_mm": 2.0,
+            "start_mm": 3.0,
+            "material": "silk"
+        }),
+    );
+    assert_eq!(added["trim"]["kind"], "piping");
+    assert_eq!(added["trim"]["attachment"], "seam");
+    assert_eq!(added["pattern"]["trim_count"], 4);
+    let button = ok_tool(
+        &mut server,
+        7,
+        "add_trim",
+        json!({
+            "id": "mcp-buttons",
+            "kind": "button",
+            "piece": "shirt_front",
+            "line": "button_placket",
+            "spacing_mm": 80.0,
+            "size_mm": 16.0,
+            "material": "leather"
+        }),
+    );
+    assert_eq!(button["pattern"]["trim_count"], 5);
+    let bad = tool_error(
+        &mut server,
+        8,
+        "add_trim",
+        json!({
+            "id": "bad",
+            "kind": "zipper",
+            "piece": "shirt_front",
+            "seam": "missing"
+        }),
+    );
+    assert!(bad.contains("unknown seam"), "{bad}");
+    let both = tool_error(
+        &mut server,
+        9,
+        "add_trim",
+        json!({
+            "id": "both",
+            "kind": "zipper",
+            "piece": "shirt_front",
+            "seam": "hem",
+            "line": "centre_front"
+        }),
+    );
+    assert!(both.contains("only one"), "{both}");
+
+    let listed = ok_tool(
+        &mut server,
+        10,
+        "list_trims",
+        json!({ "piece": "extra_sleeve" }),
+    );
+    assert_eq!(listed["count"], 1);
+    assert_eq!(listed["trims"][0]["id"], "mcp-piping");
+    let moved = ok_tool(
+        &mut server,
+        11,
+        "move_trim",
+        json!({
+            "id": "mcp-piping",
+            "offset_mm": -4.0,
+            "start_mm": 18.0,
+            "spacing_mm": 6.0,
+            "size_mm": 9.0,
+            "material": "velvet"
+        }),
+    );
+    assert_eq!(moved["trim"]["offset_mm"], -4.0);
+    assert_eq!(moved["trim"]["start_mm"], 18.0);
+    assert_eq!(moved["trim"]["material"], "velvet");
+    let removed = ok_tool(
+        &mut server,
+        12,
+        "remove_trim",
+        json!({ "id": "mcp-buttons" }),
+    );
+    assert_eq!(removed["pattern"]["trim_count"], 4);
+
+    let pleat = ok_tool(
+        &mut server,
+        13,
+        "edit_piece",
+        json!({
+            "piece": "skirt_front",
+            "action": "add_pleat",
+            "pleat_id": "mcp-box",
+            "start_x": -275.0,
+            "start_y": 180.0,
+            "end_x": -275.0,
+            "end_y": -100.0,
+            "width_mm": 40.0,
+            "depth_mm": 16.0,
+            "pleat_kind": "box",
+            "pleat_count": 2
+        }),
+    );
+    assert_eq!(pleat["pattern"]["pleat_count"], 7);
+    let invalid = tool_error(
+        &mut server,
+        14,
+        "edit_piece",
+        json!({
+            "piece": "skirt_front",
+            "action": "add_pleat",
+            "pleat_id": "bad-count",
+            "start_x": -275.0,
+            "start_y": 180.0,
+            "end_x": -275.0,
+            "end_y": -100.0,
+            "width_mm": 40.0,
+            "depth_mm": 16.0,
+            "pleat_kind": "box",
+            "pleat_count": 0
+        }),
+    );
+    assert!(invalid.contains("count"), "{invalid}");
+    let pattern = ok_tool(&mut server, 15, "get_pattern", json!({}));
+    let trims = pattern["pattern"]["trims"].as_array().unwrap();
+    assert_eq!(trims.len(), 4);
+    let box_pleat = pattern["pattern"]["pleats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "mcp-box")
+        .unwrap();
+    assert_eq!(box_pleat["kind"], "box");
+    assert_eq!(box_pleat["count"], 2);
+
+    let sim = ok_tool(
+        &mut server,
+        16,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 6,
+            "spacing_mm": 75.0,
+            "substeps": 1,
+            "iterations": 4
+        }),
+    );
+    assert_eq!(sim["summary"]["trim_count"], 4);
+    let _ = pattern;
 }

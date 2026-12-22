@@ -2,6 +2,32 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+
+## v1.5.0 measurements (2026-12-22)
+
+### Machine and build
+
+- **Date:** 2026-12-22.
+- **Host:** `rqsekr2v1k`, 2 vCPUs (AMD Ryzen 7 3800X 8-Core Processor), 3.8 GiB RAM, Linux container.
+- **Build:** `cargo build --release --locked -p muslin-cli`, version 1.5.0, `--release` profile.
+- **Method:** 5 runs per workload via the release `muslin` binary, wall time measured with Python `time.perf_counter` around each process, CPU time from `getrusage(RUSAGE_CHILDREN)`; medians reported. Single process at a time; no other build jobs running.
+- **Not a cross-machine benchmark.** Hardware GPU performance is unmeasured (CPU only).
+
+### Results
+
+| Workload | Median wall | Median CPU | Notes |
+| --- | ---: | ---: | --- |
+| Ensemble on avatar: 4 pieces, 6 pleats, 3 trims, 140 steps, spacing 24, substeps 2, iterations 10, shirt linen / skirt denim | 1444.0 ms | 1443.6 ms | Runs: 1463.7, 1444.0, 1443.1, 1446.8, 1440.4 ms; 2192 particles, 3968 cloth triangles |
+| Same ensemble with `trims: []` (no trim geometry or bindings) | 1439.1 ms | 1438.8 ms | Runs: 1436.7, 1437.8, 1439.5, 1439.1, 1446.9 ms; trim cost is about 5 ms (0.3%) on this workload |
+| Ensemble on avatar, 60 steps, spacing 32, substeps 2, iterations 8, 3 trims | 263.7 ms | 263.5 ms | Runs: 263.6, 263.3, 264.1, 263.7, 264.0 ms |
+| T-shirt on avatar, 60 steps, spacing 25, substeps 1, iterations 8 (`examples/tshirt.muslin`, v1.4 workload reference) | 177.5 ms | 177.2 ms | Runs: 176.9, 176.9, 177.5, 180.8, 181.9 ms; differs from the v1.4.0 table because that table ran on host `bmbp3lu6s4` |
+
+### Interpretation
+
+- Trim binding, mesh generation, and per-frame evaluation add about 5 ms to the 140-step ensemble workload on this host; the cloth solver dominates.
+- The ensemble workload includes 6 pleats (2 box, 4 knife with count 2), 2 waist tacks, 6 sewing relations, and 3 trims (zipper, buttons, piping). The cloth/pleat solve is the same in both rows; only the trim list differs.
+- No speedup over v1.4.0 is claimed on this host; the T-shirt row is a same-host reference, not a before/after pair (v1.4 numbers were measured on a different VM).
+
 ## v1.4.0 measurements (2026-12-21)
 
 ### Machine and build

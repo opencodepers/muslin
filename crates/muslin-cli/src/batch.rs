@@ -1543,7 +1543,9 @@ impl BatchState {
     ) -> Result<Vec<String>> {
         ensure_allowed(
             options,
-            &["id", "name", "piece", "start", "end", "width", "depth"],
+            &[
+                "id", "name", "piece", "start", "end", "width", "depth", "kind", "count",
+            ],
         )?;
         if !positional.is_empty() {
             bail!("add_pleat takes key=value options only");
@@ -1557,6 +1559,15 @@ impl BatchState {
             end: parse_point("end", need(options, "end")?)?,
             width_mm: parse_value("width", need(options, "width")?)?,
             depth_mm: parse_value("depth", need(options, "depth")?)?,
+            kind: match options.get("kind").map(String::as_str).unwrap_or("knife") {
+                "knife" => muslin_core::PleatKind::Knife,
+                "box" => muslin_core::PleatKind::Box,
+                other => bail!("unknown pleat kind '{other}' (expected knife or box)"),
+            },
+            count: match options.get("count") {
+                Some(value) => parse_value("count", value)?,
+                None => 1,
+            },
         };
         self.edit_current(|pattern| add_pleat(pattern, pleat.clone()).map(|_| ()))?;
         Ok(vec![format!("Added pleat '{id}'")])

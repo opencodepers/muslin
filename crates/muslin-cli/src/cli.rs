@@ -101,6 +101,19 @@ pub enum Command {
     AddPleat(AddPleatArgs),
     /// Remove a pleat by identifier.
     RemovePleat(RemovePleatArgs),
+    /// Add a trim (button, zipper, or piping) attached to a seam or internal line.
+    AddTrim(AddTrimArgs),
+    /// List trims in a pattern file.
+    #[command(name = "list-trims")]
+    ListTrims(ListTrimsArgs),
+    /// Remove a trim by identifier.
+    RemoveTrim(RemoveTrimArgs),
+    /// Move a trim along its edge or change its offset, spacing, size, or material.
+    MoveTrim(MoveTrimArgs),
+    /// List, show, or insert garment blocks (bodice, sleeve, skirt) in standard sizes.
+    Blocks(BlocksArgs),
+    /// Insert a garment block into a pattern as normal pieces.
+    AddBlock(AddBlockArgs),
     /// Turn a prompt, structured spec, or sketch into a validated pattern draft (preview by default; --accept saves it).
     Design(DesignArgs),
     /// Trace an SVG or PNG sketch into a pattern draft with a mirrored back piece.
@@ -182,6 +195,10 @@ pub enum TemplateArg {
     /// Three stacked free panels on layers 0, 1 and 2 that collide with each other.
     #[value(alias = "multilayer", alias = "layers")]
     Stack,
+    /// Shirt from the size-M bodice block and pleated skirt from the size-M skirt block, with
+    /// a zipper, buttons, neckline piping, and box and knife pleats.
+    #[value(alias = "shirt-skirt", alias = "outfit")]
+    Ensemble,
 }
 
 impl TemplateArg {
@@ -193,6 +210,7 @@ impl TemplateArg {
             TemplateArg::Tshirt => "tshirt",
             TemplateArg::Layered => "layered",
             TemplateArg::Stack => "stack",
+            TemplateArg::Ensemble => "ensemble",
         }
     }
 }
@@ -211,6 +229,7 @@ impl From<TemplateArg> for TemplateKind {
             TemplateArg::Tshirt => TemplateKind::Tshirt,
             TemplateArg::Layered => TemplateKind::Layered,
             TemplateArg::Stack => TemplateKind::Stack,
+            TemplateArg::Ensemble => TemplateKind::Ensemble,
         }
     }
 }
@@ -1713,6 +1732,12 @@ pub struct AddPleatArgs {
     /// Pleat fold depth in millimetres.
     #[arg(long, default_value_t = 15.0)]
     pub depth: f64,
+    /// Pleat construction: knife folds to one side, box spreads to both sides.
+    #[arg(long, value_enum, default_value_t = PleatKindArg::Knife)]
+    pub kind: PleatKindArg,
+    /// Number of parallel pleats repeated at the width pitch.
+    #[arg(long, default_value_t = 1)]
+    pub count: u32,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
@@ -1726,6 +1751,254 @@ pub struct RemovePleatArgs {
     /// Pleat identifier.
     #[arg(long)]
     pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Pleat construction style accepted on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum PleatKindArg {
+    /// Single fold to one side of the fold line.
+    Knife,
+    /// Two folds that spread to both sides of the fold line.
+    Box,
+}
+
+impl From<PleatKindArg> for muslin_core::PleatKind {
+    fn from(value: PleatKindArg) -> Self {
+        match value {
+            PleatKindArg::Knife => muslin_core::PleatKind::Knife,
+            PleatKindArg::Box => muslin_core::PleatKind::Box,
+        }
+    }
+}
+
+/// Trim kind accepted on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum TrimKindArg {
+    /// Round button with shank and thread stitches.
+    Button,
+    /// Zipper with tape and teeth.
+    Zipper,
+    /// Rounded piping tube.
+    Piping,
+}
+
+impl From<TrimKindArg> for muslin_core::TrimKind {
+    fn from(value: TrimKindArg) -> Self {
+        match value {
+            TrimKindArg::Button => muslin_core::TrimKind::Button,
+            TrimKindArg::Zipper => muslin_core::TrimKind::Zipper,
+            TrimKindArg::Piping => muslin_core::TrimKind::Piping,
+        }
+    }
+}
+
+/// Block kind accepted on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BlockKindArg {
+    Bodice,
+    Sleeve,
+    Skirt,
+}
+
+impl From<BlockKindArg> for muslin_core::BlockKind {
+    fn from(value: BlockKindArg) -> Self {
+        match value {
+            BlockKindArg::Bodice => muslin_core::BlockKind::Bodice,
+            BlockKindArg::Sleeve => muslin_core::BlockKind::Sleeve,
+            BlockKindArg::Skirt => muslin_core::BlockKind::Skirt,
+        }
+    }
+}
+
+/// Block size accepted on the command line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum BlockSizeArg {
+    #[value(name = "xs")]
+    Xs,
+    S,
+    M,
+    L,
+    #[value(name = "xl")]
+    Xl,
+}
+
+impl From<BlockSizeArg> for muslin_core::BlockSize {
+    fn from(value: BlockSizeArg) -> Self {
+        match value {
+            BlockSizeArg::Xs => muslin_core::BlockSize::Xs,
+            BlockSizeArg::S => muslin_core::BlockSize::S,
+            BlockSizeArg::M => muslin_core::BlockSize::M,
+            BlockSizeArg::L => muslin_core::BlockSize::L,
+            BlockSizeArg::Xl => muslin_core::BlockSize::Xl,
+        }
+    }
+}
+
+/// Arguments for `muslin add-trim`.
+#[derive(Debug, Args)]
+pub struct AddTrimArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Unique trim identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Display name (defaults to the id).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Trim type: button, zipper, or piping.
+    #[arg(long, value_enum)]
+    pub kind: TrimKindArg,
+    /// Piece that owns the edge.
+    #[arg(long)]
+    pub piece: String,
+    /// Seam line id on the piece that the trim follows. Cannot be combined with --line.
+    #[arg(long, required_unless_present = "line", conflicts_with = "line")]
+    pub seam: Option<String>,
+    /// Internal line id on the piece that the trim follows. Cannot be combined with --seam.
+    #[arg(long, required_unless_present = "seam", conflicts_with = "seam")]
+    pub line: Option<String>,
+    /// Spacing between buttons or zipper teeth in millimetres (piping sample spacing).
+    #[arg(long, default_value_t = 60.0)]
+    pub spacing: f64,
+    /// Button diameter, zipper width, or piping diameter in millimetres.
+    #[arg(long, default_value_t = 18.0)]
+    pub size: f64,
+    /// Offset from the edge line in millimetres.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub offset: f64,
+    /// Offset along the edge from its start in millimetres.
+    #[arg(long, default_value_t = 0.0)]
+    pub start: f64,
+    /// Material preset from the fabric library.
+    #[arg(long, value_enum, default_value_t = FabricArg::CottonPoplin)]
+    pub material: FabricArg,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin list-trims`.
+#[derive(Debug, Args)]
+pub struct ListTrimsArgs {
+    /// Pattern file to read.
+    pub input: PathBuf,
+    /// Only show trims on this piece.
+    #[arg(long)]
+    pub piece: Option<String>,
+    /// Print the trims as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin remove-trim`.
+#[derive(Debug, Args)]
+pub struct RemoveTrimArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Trim identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin move-trim`.
+#[derive(Debug, Args)]
+pub struct MoveTrimArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Trim identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New offset from the edge line in millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub offset: Option<f64>,
+    /// New offset along the edge from its start in millimetres.
+    #[arg(long)]
+    pub start: Option<f64>,
+    /// New spacing in millimetres.
+    #[arg(long)]
+    pub spacing: Option<f64>,
+    /// New size in millimetres.
+    #[arg(long)]
+    pub size: Option<f64>,
+    /// New material preset from the fabric library.
+    #[arg(long, value_enum)]
+    pub material: Option<FabricArg>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin blocks`.
+#[derive(Debug, Args)]
+pub struct BlocksArgs {
+    /// Block subcommand.
+    #[command(subcommand)]
+    pub command: BlocksCommand,
+}
+
+/// Block subcommands.
+#[derive(Debug, Subcommand)]
+pub enum BlocksCommand {
+    /// List blocks, optionally filtered by kind or size.
+    List(BlocksListArgs),
+    /// Show one block and its measurements.
+    Show(BlocksShowArgs),
+}
+
+/// Arguments for `muslin blocks list`.
+#[derive(Debug, Args)]
+pub struct BlocksListArgs {
+    /// Filter by block kind.
+    #[arg(long, value_enum)]
+    pub kind: Option<BlockKindArg>,
+    /// Filter by size.
+    #[arg(long, value_enum)]
+    pub size: Option<BlockSizeArg>,
+    /// Print as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin blocks show`.
+#[derive(Debug, Args)]
+pub struct BlocksShowArgs {
+    /// Block kind: bodice, sleeve, or skirt.
+    #[arg(long, value_enum)]
+    pub kind: BlockKindArg,
+    /// Block size: xs, s, m, l, or xl.
+    #[arg(long, value_enum, default_value_t = BlockSizeArg::M)]
+    pub size: BlockSizeArg,
+    /// Print as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin add-block`.
+#[derive(Debug, Args)]
+pub struct AddBlockArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Block kind: bodice, sleeve, or skirt.
+    #[arg(long, value_enum)]
+    pub kind: BlockKindArg,
+    /// Block size: xs, s, m, l, or xl.
+    #[arg(long, value_enum, default_value_t = BlockSizeArg::M)]
+    pub size: BlockSizeArg,
+    /// X position in pattern millimetres.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub x: f64,
+    /// Y position in pattern millimetres.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub y: f64,
+    /// Piece id prefix (defaults to the block kind).
+    #[arg(long)]
+    pub prefix: Option<String>,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,

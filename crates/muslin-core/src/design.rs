@@ -1771,6 +1771,8 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
                                 end: Vec2::new(x, 24.0),
                                 width_mm: 34.0,
                                 depth_mm: 13.0,
+                                kind: crate::pattern::PleatKind::Knife,
+                                count: 1,
                             });
                         }
                     };
@@ -1821,6 +1823,8 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
                             end: Vec2::new(x, 24.0),
                             width_mm: 34.0,
                             depth_mm: 13.0,
+                            kind: crate::pattern::PleatKind::Knife,
+                            count: 1,
                         });
                     }
                 }
@@ -1860,6 +1864,7 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
         pins: Vec::new(),
         tacks: Vec::new(),
         pleats,
+        trims: Vec::new(),
     };
     // Repair and validate before sewing; invalid pieces are removed and reported.
     repairs.extend(repair_and_validate(&mut pattern)?);

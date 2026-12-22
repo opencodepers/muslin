@@ -10,12 +10,35 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.4.0"><img src="https://img.shields.io/badge/version-v1.4.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.4.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.5.0"><img src="https://img.shields.io/badge/version-v1.5.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.5.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v1.4.0 adds imported avatars, animated drape, multi-layer cloth, a fabric library, and a faster solver.** Import **OBJ and glTF/GLB avatars** and the real body collides with the cloth; load a **rigged glTF/GLB animation** and scrub the drape on the editor timeline; stack **multiple cloth layers** that collide and keep order (new `--template stack`); search the built-in **20-preset fabric library** in the editor, CLI (`muslin fabric`), and MCP (`search_fabrics`); and run a **measurably faster solver** (1.05x-1.12x on four workloads, measured before/after on host `bmbp3lu6s4`; see [PERFORMANCE.md](docs/PERFORMANCE.md#v140-measurements-2026-12-21)). MCP has **29 tools**; schemas stay `1`, older files still load. The GitHub Primer UI from v1.2.0 remains in both light and dark modes with Octicons only. The loop stays offline and deterministic with no network, API key, or cost per run.
+> **v1.5.0 adds 3D trim and hardware, garment blocks, and knife/box pleats.** Attach **buttons with a shank and thread, zippers with tape and teeth, and rounded piping** to seams or internal lines; insert **bodice, sleeve, and skirt blocks in sizes XS-XL** as normal editable pieces; and build **knife and box pleats with a repeat count** that show in the simulation. Trims follow the cloth as it drapes and appear in the 3D viewport, renders, and OBJ/FBX/glTF exports. New **Trim** and **Blocks** panels use GitHub Primer tokens in light and dark with real Octicons. A new `ensemble` template combines a block shirt, pleated skirt, zipper, buttons, piping, and waist tacks. MCP has **35 tools**; schemas stay `1`, older files still load. The loop stays offline and deterministic with no network, API key, or cost per run.
 ## Showcase
+
+### v1.5.0 Trim and hardware, garment blocks, and pleats
+
+![Trim and hardware panel in Primer light mode](assets/showcase/v15-trim-light.png)
+
+*Trim panel in Primer light mode (`--ui-demo trim --theme light`, 1600 x 1000, llvmpipe headless). The type picker selects Button, Zipper, or Piping; Piece, Edge (seam or internal line), Name, Spacing, Size, Offset, Start, and Material feed **Add trim**. The list shows the ensemble's zipper, four buttons, and neckline piping with a per-trim offset control and a remove action.*
+
+![Blocks panel in Primer dark mode](assets/showcase/v15-blocks-dark.png)
+
+*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`). Browse Bodice, Sleeve, or Skirt, pick a standard size card XS-XL, read the block measurements, pieces, and bounds, and insert it as normal editable pieces.*
+
+![Ensemble front render with zipper, buttons, piping, and pleated skirt](assets/showcase/v15-ensemble-front.png)
+
+*Ensemble on the avatar (`muslin render-3d`, front view, 1400 x 1400, llvmpipe). The linen shirt from the size-M bodice block carries a centre-front zipper with teeth and slider, four leather buttons with shanks and thread crosses, and silk neckline piping; the denim skirt from the size-M skirt block has box and knife pleats and hangs from waist tacks.*
+
+![Ensemble back render with pleated skirt](assets/showcase/v15-ensemble-back.png)
+
+*The same result from the back: the pleated skirt's folds show below the shirt, and the shirt seams close the bodice block.*
+
+![Hardware close-up](assets/showcase/v15-hardware-closeup.png)
+
+*Hardware close-up (`--yaw 16 --pitch 4 --distance 1.55 --target-y 1.2`): zipper tape, alternating teeth, slider and pull; button disc, shank and thread cross; and the rounded piping tube along the neckline. The trims are bound to the cloth triangles and follow the drape.*
+
 
 ### v1.4.0 Imported avatars, animated drape, multi-layer cloth, fabric library, and faster solver
 
@@ -235,7 +258,12 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v1.3.0
+## What works in v1.5.0
+
+- **Trim and hardware (v1.5.0):** `Pattern.trims` stores `Trim { id, name, piece, kind: button|zipper|piping, attachment: seam|internal_line, spacing_mm, size_mm, offset_mm, start_mm, material }`. Geometry builders in `muslin-core::trims` create a button with disc, shank, and crossed thread bars; a zipper with two tape strips, alternating teeth, slider, and pull; and an 8-sided rounded piping tube with caps. Each trim vertex binds to the nearest cloth triangle with barycentric weights and a local frame offset, so trims follow the cloth drape without a separate rigid-body solver. The 3D viewport, PNG renders, OBJ/FBX/glTF/GLB exports include trim bodies plus a `trim_thread` accent material. Editor: Trim panel (type picker, piece and edge selection, spacing, size, offset, start, material, add, list, offset move, remove). CLI: `add-trim`, `list-trims`, `move-trim`, `remove-trim`. MCP: `add_trim`, `list_trims`, `move_trim`, `remove_trim`. Validation checks ids, ranges, and that the piece and seam or internal line exist.
+- **Garment blocks (v1.5.0):** `muslin-core::blocks` ships bodice, sleeve, and skirt blocks in sizes XS, S, M, L, and XL (15 blocks). Bodice front and back have a curved neckline and armholes, shoulder and side seams, waist darts, and grainlines; the sleeve has cap curves, underarm seams, hem, and grainline; the skirt has side seams, waist darts, and hem. Inserting a block adds normal editable pieces (rename, move points, edit seams and darts like any piece). Editor: Blocks panel (kind, size cards, measurement preview, Insert block). CLI: `blocks list`, `blocks show`, `add-block`. MCP: `list_blocks`, `insert_block`.
+- **Knife and box pleats with count (v1.5.0):** `Pleat` gains `kind: knife|box` and `count` (1..=64). Count repeats parallel pleats at the width pitch; knife folds to one side of the fold line and box spreads and lifts on both sides. The mesher writes offsets, lifts, and crease pairs for both kinds; the solver enforces them. Editor Add pleat modal and pleat rows show kind and count; CLI `add-pleat --kind knife|box --count N`; MCP `edit_piece add_pleat` accepts `pleat_kind` and `pleat_count`; batch `add_pleat kind=... count=...`.
+- **New `ensemble` template:** size-M bodice and skirt blocks as a shirt and pleated skirt on the avatar, with sewn side and shoulder seams, box and knife pleats, waist tacks, a centre-front zipper, four placket buttons, and neckline piping. Available as CLI/MCP template `ensemble`, editor `--ui-demo trim` / `--ui-demo blocks`, and showcase renders.
 
 - **Full darts (v1.3.0):** `DartSpec { apex, leg_a, leg_b }` on an internal line of kind `dart`, with derived mouth centre, intake (mm), and length, and validation of zero intake/degenerate legs. The mesher closes the wedge between the legs in the rest shape and adds lift plus crease pairs; the solver uses those crease constraints. Editor: the Dart tool creates a full dart on drag, canvas handles drag the apex and both legs, and the selected piece inspector edits intake and rotates ±5°. CLI: `add-dart`, `set-dart`, `rotate-dart`, `transfer-dart`. MCP: `edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`. Legacy straight `dart` internal lines keep the old fold behaviour.
 - **All-quad retopology (v1.3.0):** default retopo OBJ is a true quad mesh with three quads per source triangle from one linear Catmull-Clark step, UVs interpolated from the seam-aware layout, smooth quad normals, `quad_only: true`, and zero leftover triangles. Optional QEM budget (`--retopo-quads`, MCP `retopo_quads`, editor export modal Quad budget) decimates seam-preserving before subdivision; the budget is a target and seam constraints can keep the actual count above it (always reported). The v1.2 QEM decimation and uniform remesh tools remain.
@@ -277,7 +305,7 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 - **Docs and examples:** [docs/AI.md](docs/AI.md) covers the v0.4.0 design assistant; [examples/README.md](examples/README.md) documents prompt, sketch, spec, regression, and editor-depth runs; `examples/pleated-skirt.muslin` and the `examples/regression/` pack are shipped; new v0.5.0 showcase images are in `assets/showcase/`.
 - **Tests:** v0.5 adds implicit pressure, per-piece fabric, XPBD finiteness, fast/tight wind silt tunnelling/body checks, seam report, regression determinism, CLI/MCP measurement/pose/fabric/pressure/solver/regression tests, and app tests for export formats, tack/pleat drag edits, settings-to-config mapping, and all six exports; all earlier v0.1-v0.4 tests remain.
 
-## What the assistant and UI cannot do in v1.3.0
+## What the assistant and UI cannot do in v1.5.0
 
 Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before relying on them:
 
@@ -300,6 +328,12 @@ Say it plainly; use the CLI or MCP for what the UI lacks, and edit drafts before
 - **Windowed camera dragging and live pointer/modal interaction were not manually tested** in the cloud VM; v1.2.0 verified windowed rendering under Xvfb, and interaction verification used headless screenshots with real UI state plus Rust tests of the settings/camera mapping. Performance numbers are wall times on one cloud VM with llvmpipe; no windowed FPS or hardware GPU claim is made.
 - **Core-loop gaps:** there are no partial or `no` rows left in v1.3.0. Remaining limits: darts are straight and dart transfer is CLI/MCP only; retopology is linear and its budget can stay above target under seam constraints; **auto-fit is uniform resizing**, not point-level tailoring (cannot show fit pressure maps, and its score is the same heuristic as v0.4.0); **sewing** has stage scheduling plus explicit start/release steps, but no per-seam ramp or stitch tension control, and batch has no `set_sewing_timing` command. Live pointer interaction with the new dart handles/timing fields, Stage −/+ and Auto-fit controls was not tested in the cloud VM; window rendering was verified under Xvfb in v1.2.0. See [docs/MATRIX.md](docs/MATRIX.md).
 
+## What the assistant and UI cannot do in v1.5.0
+
+- **Trims are bound geometry, not simulated rigid bodies.** Each trim vertex follows one cloth triangle through barycentric weights and a local offset; trims do not have independent mass, collision, snapping, or physics. Piping follows the sampled edge polyline; buttons and zipper teeth have fixed spacing/start and do not make buttonholes or open the zipper. Trim material selects a fabric preset's rendered material; it does not change the cloth solver.
+- **Blocks are simplified fixed charts.** The 15 blocks use one fixed measurement chart per size (no grading rules, ease inputs, or custom measurements) and insert full front/back panels. The sleeve block is a standalone editable piece; the `ensemble` template uses the bodice and skirt blocks and does not sew sleeves to armholes. Inserted blocks are normal pieces after insertion, so all existing edit tools apply.
+- **Box and knife pleats are construction folds, not permanent press.** They add rest offsets, lifts, and crease constraints, so they open and relax with the solver; there is no steam/heat setting, tack stitches along the fold, or pleat-specific collision.
+
 ## Quick start
 
 Requirements: a stable Rust toolchain (tested with `rustc 1.100.1`). The core, CLI, and MCP server need no GPU or display. The editor and `render-3d` need a Vulkan-capable graphics stack; on Linux without a GPU, install Mesa's lavapipe (`mesa-vulkan-drivers`) and the Vulkan loader (`libvulkan1`). A desktop session also needs the usual X11 or Wayland libraries.
@@ -312,7 +346,7 @@ cargo build --release --locked -p muslin-cli -p muslin-app
 ./target/release/muslin-editor --help
 ```
 
-Release archives for v1.3.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.4.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
+Release archives for v1.3.0 are on the [Releases page](https://github.com/opencodepers/muslin/releases/tag/v1.5.0). They contain `muslin`, `muslin-editor`, `README.md`, `LICENSE`, and the `examples/` folder: `tshirt.muslin`, `layered.muslin`, `pleated-skirt.muslin`, `sketch-dress.svg`, `sketch-dress.png`, `pleated-skirt.spec.json`, and the `regression/` scene pack with its README.
 
 ### Primer UI and theme selection (v1.2.0)
 
@@ -528,11 +562,14 @@ Full command and batch reference: [docs/CLI.md](docs/CLI.md).
 }
 ```
 
-Tools (28): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_sewing`, `remove_sewing`, `set_sewing_stage`, `set_sewing_timing`, `validate_pattern`, `pattern_library`, `run_simulation`, `auto_fit_pattern`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`.
+Tools (35): `get_state`, `create_pattern`, `open_pattern`, `save_pattern`, `get_pattern`, `add_panel`, `edit_piece`, `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, `insert_block`, `add_sewing`, `remove_sewing`, `set_sewing_stage`, `set_sewing_timing`, `validate_pattern`, `pattern_library`, `run_simulation`, `auto_fit_pattern`, `export_obj`, `export_mesh`, `import_mesh`, `render_preview`, `render_viewport`, `design_from_prompt`, `design_from_spec`, `design_from_sketch`, `review_design`, `accept_design`, `propose_sewing`, `simulate_design`, `run_regression`, `search_fabrics`.
 
 The server supports protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05` (newline-delimited JSON-RPC 2.0, one message per line). See [docs/MCP.md](docs/MCP.md) for tool schemas, error behavior, and examples.
 
 ## Measured on this machine
+
+v1.5.0 measured on host `rqsekr2v1k` (2 vCPUs AMD Ryzen 7 3800X, 3.8 GiB RAM, release build, median of 5 runs, CPU/llvmpipe): the full 140-step ensemble on the avatar with 6 pleats and 3 trims takes **1444.0 ms wall / 1443.6 ms CPU**; the same pattern without trims takes **1439.1 ms / 1438.8 ms** (trim cost about 5 ms, 0.3%). A 60-step ensemble takes **263.7 ms / 263.5 ms**, and the T-shirt on the avatar at 60 steps takes **177.5 ms / 177.2 ms**. Commands and caveats are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md#v150-measurements-2026-12-22).
+
 
 These are local numbers from small runs, not a benchmark or a cross-machine claim. v1.3.0 numbers were measured on **2026-12-20** on the same **Freebuff cloud VM, host `67qoucsytw`** as v1.1.0 and v1.2.0 (Ubuntu 24.04.5, Linux 7.0.0-38-generic x86_64): an Intel Xeon E-2386G with **2 exposed vCPUs**, **3.8 GiB RAM**, Rust 1.100.1, **release profile** (`lto = "thin"`, `codegen-units = 1`, `strip = true`), and **llvmpipe (llvmpipe 17.0.6, 256 bits) software Vulkan** because no GPU is exposed. Each workload ran three times; wall time includes process startup, simulation where applicable, rendering, and PNG encoding. v1.2.0 numbers were measured on the same VM before the v1.3 features, so differences are standalone numbers with no speedup claim; earlier numbers are kept in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
@@ -551,11 +588,11 @@ No FPS value is derived from these numbers. Windowed frame rate and hardware GPU
 ## How it fits together
 
 ```text
-crates/muslin-core   pattern model, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
+crates/muslin-core   pattern model, trims, blocks, pleats, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
-crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/export + design assistant inspector
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 28 tools, protocol tests
-crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, pattern edits (including set-sewing-stage), batch, mcp
+crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/trim/blocks/export + design assistant inspector
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 35 tools, protocol tests
+crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, pattern edits (including trims, blocks, set-sewing-stage), batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
 assets/showcase/     real app screenshots and wgpu studio renders, including v1.3.0 dart/timing/retopo UI states, v1.2.0 Primer light/dark window captures and UI states, v0.6 material previews, clean render, overlays, turntable frames, Studio panel, and v0.5 editor depth images

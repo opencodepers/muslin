@@ -237,6 +237,113 @@ impl MeshDocument {
     }
 }
 
+/// Append trim geometry (buttons, zippers, piping) to a mesh document at the given cloth
+/// positions. Trims get one group and one fabric material each; thread and zipper teeth use a
+/// shared light thread material.
+pub fn append_trims_to_document(
+    result: &SimulationResult,
+    doc: &mut MeshDocument,
+    positions: &[Vec3],
+) -> Result<()> {
+    if result.trims.is_empty() {
+        return Ok(());
+    }
+    let mut material_lookup: BTreeMap<String, usize> = doc
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(index, material)| (material.name.clone(), index))
+        .collect();
+    let mut thread_material: Option<usize> = None;
+    for trim in &result.trims {
+        let vertices = trim.evaluated_vertices(positions, &result.triangles);
+        if vertices.is_empty() || trim.triangles.is_empty() {
+            continue;
+        }
+        let mut normals = vec![Vec3::zero(); vertices.len()];
+        for triangle in trim.triangles.iter().chain(&trim.thread_triangles) {
+            let (a, b, c) = (
+                triangle[0] as usize,
+                triangle[1] as usize,
+                triangle[2] as usize,
+            );
+            let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
+            normals[a] += normal;
+            normals[b] += normal;
+            normals[c] += normal;
+        }
+        let vertex_offset = doc.positions_m.len() as u32;
+        for (position, normal) in vertices.iter().zip(&normals) {
+            let unit = normal.normalize_or_zero();
+            let unit = if unit.length_sq() > 0.5 {
+                unit
+            } else {
+                Vec3::up()
+            };
+            doc.positions_m.push([position.x, position.y, position.z]);
+            doc.normals.push([unit.x, unit.y, unit.z]);
+            doc.uvs.push([0.0, 0.0]);
+        }
+        let fabric_material = trim.material.material();
+        let body_material = *material_lookup
+            .entry(fabric_material.name.clone())
+            .or_insert_with(|| {
+                let index = doc.materials.len();
+                doc.materials.push(MeshMaterial::from(&fabric_material));
+                index
+            });
+        let body_group = doc.groups.len();
+        doc.groups.push(format!("trim_{}", sanitize_name(&trim.id)));
+        for triangle in &trim.triangles {
+            doc.triangles.push([
+                vertex_offset + triangle[0],
+                vertex_offset + triangle[1],
+                vertex_offset + triangle[2],
+            ]);
+            doc.triangle_groups.push(body_group);
+            doc.triangle_materials.push(body_material);
+        }
+        if !trim.thread_triangles.is_empty() {
+            let thread_index = *thread_material.get_or_insert_with(|| {
+                if let Some(&existing) = material_lookup.get("trim_thread") {
+                    return existing;
+                }
+                let index = doc.materials.len();
+                doc.materials.push(MeshMaterial {
+                    name: "trim_thread".to_owned(),
+                    base_color: [0.86, 0.84, 0.76],
+                    roughness: 0.55,
+                    metallic: 0.15,
+                    sheen_color: Some([0.95, 0.93, 0.86]),
+                    sheen_roughness: Some(0.4),
+                });
+                material_lookup.insert("trim_thread".to_owned(), index);
+                index
+            });
+            let thread_group = doc.groups.len();
+            doc.groups
+                .push(format!("trim_{}_thread", sanitize_name(&trim.id)));
+            for triangle in &trim.thread_triangles {
+                doc.triangles.push([
+                    vertex_offset + triangle[0],
+                    vertex_offset + triangle[1],
+                    vertex_offset + triangle[2],
+                ]);
+                doc.triangle_groups.push(thread_group);
+                doc.triangle_materials.push(thread_index);
+            }
+        }
+    }
+    doc.stats.vertices = doc.positions_m.len();
+    doc.stats.triangles = doc.triangles.len();
+    doc.stats.groups = doc.groups.len();
+    doc.stats.materials = doc.materials.len();
+    doc.stats.uvs = doc.uvs.len();
+    doc.stats.normals = doc.normals.len();
+    doc.validate()?;
+    Ok(())
+}
+
 /// Build a mesh document from a processed simulation mesh, one group per piece and fabric PBR
 /// materials.
 pub fn mesh_document_from_processed(

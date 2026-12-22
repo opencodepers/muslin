@@ -35,6 +35,9 @@ Pattern
   pieces: Vec<PatternPiece>   at least one
   sewing: Vec<SewingRelation>
   pins: Vec<PinGroup>
+  tacks: Vec<Tack>
+  pleats: Vec<Pleat>
+  trims: Vec<Trim>
 
 PatternPiece
   id, name
@@ -56,6 +59,10 @@ InternalLine { id, name, kind: guide|dart|grainline, path: BezierPath }
 SewingRelation { id, name, a: {piece, seam}, b: {piece, seam}, reverse_b: bool }
 PinGroup { id, piece, target }
   target = seam { seam: String } | point { at: Vec2 }
+Tack { id, name, piece_a, at_a: Vec2, target: point{piece, at} | line{piece, start, end}, release_step? }
+Pleat { id, name, piece, start: Vec2, end: Vec2, width_mm, depth_mm, kind: knife|box, count }
+Trim { id, name, piece, kind: button|zipper|piping, attachment: seam{seam} | internal_line{line},
+       spacing_mm, size_mm, offset_mm, start_mm, material: FabricKind }
 ```
 
 `Vec2` serialises as `[x, y]`; `Vec3` serialises as `[x, y, z]`. `PathSegment` flattens its geometry into the segment object: `{ "id": "right", "kind": "line", "to": [0.0, 500.0] }` or `{ "id": "neck", "kind": "cubic", "c1": [...], "c2": [...], "to": [...] }`.
@@ -786,3 +793,12 @@ Each piece has `layer: u8` (0 innermost). Cross-layer pairs use per-piece thickn
 ### 21.5 Solver performance changes
 
 Self-collision reuses `SelfCollisionScratch` (vertex grid, pair set with FNV `GridHasher`, candidate lists). Contacts reject on squared distance and on the max-target bound before grid lookups; ellipsoid and capsule collider rejection compare squared lengths without `sqrt`. No schema change is claimed; measured results are in [PERFORMANCE.md](PERFORMANCE.md#v140-measurements-2026-12-21).
+
+### 3.3 v1.5.0 trim, block, and pleat rules
+
+- `Pattern.trims` is optional and defaults to an empty list; existing v0.1-v1.4 files deserialise unchanged.
+- Each trim needs a non-empty unique id, an existing piece, and an existing seam line or internal line on that piece. `spacing_mm` is in 0.5..=1000, `size_mm` in 0.5..=200, `offset_mm` in -200..=200, and `start_mm >= 0`. `material` is any fabric preset and supplies the rendered material; it does not change the cloth solver. In JSON the attachment is flattened: `{ "attachment": "seam", "seam": "hem" }` or `{ "attachment": "internal_line", "line": "centre_front" }`.
+- `Pleat.kind` defaults to `knife` and `Pleat.count` defaults to 1; count must be 1..=64. Knife folds to one side of the fold line; box folds spread symmetrically on both sides.
+- Trims are meshed after the cloth: each trim vertex is bound to the nearest cloth triangle with barycentric weights and a local rest-space offset `[along, across, normal]`. The result JSON stores `trims` with evaluated `vertices`, `triangles`, `thread_triangles`, and `bindings`; result validation checks triangle indices, binding weights, finite values, and counts.
+- Block insertion is an edit operation (`insert_block`): it adds the block's pieces at an offset as normal pieces and validates the whole pattern; duplicate piece ids are rejected. There is no separate block object in the saved pattern.
+- OBJ, FBX, glTF, and GLB exports append trim geometry under groups/nodes `trim_<id>` and `trim_<id>_thread`, using the trim's fabric material plus a `trim_thread` accent material.

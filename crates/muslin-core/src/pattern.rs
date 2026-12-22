@@ -45,6 +45,9 @@ pub struct Pattern {
     /// Pleat fold lines that shape the cloth along a line.
     #[serde(default)]
     pub pleats: Vec<Pleat>,
+    /// Sewn-on trims: buttons, zippers, and piping attached to a seam or internal line.
+    #[serde(default)]
+    pub trims: Vec<Trim>,
 }
 
 /// A single pattern piece with a closed Bezier outline.
@@ -347,6 +350,51 @@ pub enum TackTarget {
     },
 }
 
+/// Pleat construction style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PleatKind {
+    /// A single fold that turns the fabric to one side of the fold line.
+    #[default]
+    Knife,
+    /// Two folds that turn the fabric out on both sides of the fold line.
+    Box,
+}
+
+impl PleatKind {
+    /// Identifier used in files, CLI, and MCP.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Knife => "knife",
+            Self::Box => "box",
+        }
+    }
+}
+
+impl std::fmt::Display for PleatKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for PleatKind {
+    type Err = MuslinError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "knife" => Ok(Self::Knife),
+            "box" => Ok(Self::Box),
+            other => Err(MuslinError::InvalidPattern(format!(
+                "unknown pleat kind '{other}' (expected 'knife' or 'box')"
+            ))),
+        }
+    }
+}
+
+fn default_pleat_count() -> u32 {
+    1
+}
+
 /// A pleat line that folds cloth along a segment of a piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -361,10 +409,119 @@ pub struct Pleat {
     pub start: Vec2,
     /// End of the fold line in pattern millimetres.
     pub end: Vec2,
-    /// Full width of the folded band in millimetres (one side of the line).
+    /// Full width of the folded band in millimetres. A knife pleat folds to one side of the
+    /// line; a box pleat spreads the band equally to both sides.
     pub width_mm: f64,
     /// Fold depth in millimetres.
     pub depth_mm: f64,
+    /// Knife or box pleat. Defaults to knife for files written before v1.5.0.
+    #[serde(default)]
+    pub kind: PleatKind,
+    /// Number of parallel pleats repeated at `width_mm` pitch. Defaults to 1.
+    #[serde(default = "default_pleat_count")]
+    pub count: u32,
+}
+
+/// Kind of a sewn-on trim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrimKind {
+    /// A round button with a shank and cross thread stitches.
+    #[default]
+    Button,
+    /// A zipper with tape and teeth along the edge.
+    Zipper,
+    /// A rounded piping tube along the edge.
+    Piping,
+}
+
+impl TrimKind {
+    /// Identifier used in files, CLI, and MCP.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Button => "button",
+            Self::Zipper => "zipper",
+            Self::Piping => "piping",
+        }
+    }
+}
+
+impl std::fmt::Display for TrimKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for TrimKind {
+    type Err = MuslinError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "button" | "buttons" => Ok(Self::Button),
+            "zipper" | "zip" => Ok(Self::Zipper),
+            "piping" | "pipe" => Ok(Self::Piping),
+            other => Err(MuslinError::InvalidPattern(format!(
+                "unknown trim kind '{other}' (expected 'button', 'zipper' or 'piping')"
+            ))),
+        }
+    }
+}
+
+/// Edge that a trim follows on its piece.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "attachment", rename_all = "snake_case")]
+pub enum TrimAttachment {
+    /// Follow a named seam line (outline segments) on the piece.
+    Seam {
+        /// Seam line identifier on the trim's piece.
+        seam: String,
+    },
+    /// Follow an internal line (guide, dart, or grain line) on the piece.
+    InternalLine {
+        /// Internal line identifier on the trim's piece.
+        line: String,
+    },
+}
+
+/// A sewn-on trim attached to a seam line or internal line.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trim {
+    /// Identifier, unique in the pattern.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece identifier.
+    pub piece: String,
+    /// Button, zipper, or piping.
+    pub kind: TrimKind,
+    /// Seam line or internal line that the trim follows.
+    #[serde(flatten)]
+    pub attachment: TrimAttachment,
+    /// Spacing between buttons or zipper teeth along the edge, in millimetres. For piping this
+    /// is the maximum sample spacing of the tube centre line.
+    #[serde(default = "default_trim_spacing")]
+    pub spacing_mm: f64,
+    /// Button diameter, zipper width, or piping tube diameter, in millimetres.
+    #[serde(default = "default_trim_size")]
+    pub size_mm: f64,
+    /// Offset from the edge line, in millimetres. Positive moves along the piece inward normal
+    /// for buttons and teeth; for piping it moves the tube off the edge line.
+    #[serde(default)]
+    pub offset_mm: f64,
+    /// Offset along the edge from its start, in millimetres.
+    #[serde(default)]
+    pub start_mm: f64,
+    /// Fabric preset that supplies the trim's colour and material.
+    #[serde(default)]
+    pub material: crate::fabric::FabricKind,
+}
+
+fn default_trim_spacing() -> f64 {
+    60.0
+}
+
+fn default_trim_size() -> f64 {
+    18.0
 }
 
 /// Counts and area for a validated pattern.
@@ -392,6 +549,9 @@ pub struct PatternSummary {
     pub tack_count: usize,
     /// Number of pleats.
     pub pleat_count: usize,
+    /// Number of trims.
+    #[serde(default)]
+    pub trim_count: usize,
     /// Total pattern area in square metres, computed from flattened outlines.
     pub total_area_m2: f64,
 }
@@ -567,6 +727,7 @@ impl Pattern {
             pin_count: self.pins.len(),
             tack_count: self.tacks.len(),
             pleat_count: self.pleats.len(),
+            trim_count: self.trims.len(),
             total_area_m2: area_mm2 / 1_000_000.0,
         })
     }

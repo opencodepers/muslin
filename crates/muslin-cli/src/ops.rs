@@ -923,14 +923,15 @@ pub fn pattern_lines(summary: &PatternSummary) -> Vec<String> {
     vec![
         format!("Pattern: {} ({})", summary.name, summary.units),
         format!(
-            "Pieces: {} | seam lines: {} | internal lines: {} | sewing: {} | pin groups: {} | tacks: {} | pleats: {}",
+            "Pieces: {} | seam lines: {} | internal lines: {} | sewing: {} | pin groups: {} | tacks: {} | pleats: {} | trims: {}",
             summary.piece_count,
             summary.seam_line_count,
             summary.internal_line_count,
             summary.sewing_count,
             summary.pin_count,
             summary.tack_count,
-            summary.pleat_count
+            summary.pleat_count,
+            summary.trim_count
         ),
         format!("Flattened area: {:.4} m^2", summary.total_area_m2),
     ]

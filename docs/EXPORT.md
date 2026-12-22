@@ -245,3 +245,7 @@ and `remesh_edge_mm`; its `detail` includes `uv_shelf`, `uv`, and `mesh` diagnos
 ## v1.4.0 imported avatar note
 
 Imported avatars are inputs, not exports. `SimulationResult::avatar_mesh` records the imported OBJ/glTF/GLB mesh that collided with the cloth, and animated runs capture the posed body per frame in `body_positions_m`. Imported triangles must have outward winding because cloth collision uses the pseudo-normal inside/outside test; cloned or mirrored meshes with flipped winding can project cloth to the wrong side. Exported garment files are unchanged by the avatar import.
+
+## v1.5.0 trim export
+
+OBJ and FBX append each simulated trim after the cloth pieces: groups `trim_<id>` carry the trim body (button disc/shank, zipper tape, piping tube) with the trim's fabric material, and `trim_<id>_thread` carries thread bars, zipper teeth, slider, and pull with the shared `trim_thread` material. glTF/GLB add one node and mesh per trim (`trim_<id>`, `trim_<id>_thread`). Trims are exported at the result's final simulated pose (or evaluated from the stored bindings for frame exports). Result JSON keeps the rest-space trim vertices, triangles, thread triangles, and cloth-triangle bindings so they can be re-evaluated on any frame. The `.mtl` sidecar gains `trim_thread` when a trim has accent triangles.

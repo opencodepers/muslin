@@ -16,6 +16,7 @@
 use crate::decimate::{process_mesh, MeshProcessOptions};
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
+use crate::sim::ResultTrim;
 use crate::sim::SimulationResult;
 use crate::uv::{compute_uv_layout, UvMethod};
 use serde_json::{json, Value};
@@ -149,6 +150,35 @@ impl GltfBuilder {
             Some(max.to_vec()),
         )
     }
+}
+
+fn trim_vertex_normals(trim: &ResultTrim, vertices: &[Vec3]) -> Vec<Vec3> {
+    let mut normals = vec![Vec3::zero(); vertices.len()];
+    for triangle in trim.triangles.iter().chain(&trim.thread_triangles) {
+        let (a, b, c) = (
+            triangle[0] as usize,
+            triangle[1] as usize,
+            triangle[2] as usize,
+        );
+        if a >= vertices.len() || b >= vertices.len() || c >= vertices.len() {
+            continue;
+        }
+        let normal = (vertices[b] - vertices[a]).cross(vertices[c] - vertices[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    normals
+        .into_iter()
+        .map(|normal| {
+            let unit = normal.normalize_or_zero();
+            if unit.length_sq() > 0.5 {
+                unit
+            } else {
+                Vec3::up()
+            }
+        })
+        .collect()
 }
 
 fn build_material_json(material: &crate::fabric::FabricMaterial) -> Value {
@@ -406,6 +436,107 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         root["extensionsUsed"] = json!(["KHR_materials_sheen"]);
     }
 
+    // Trims are separate nodes at the final pose. Thread and zipper teeth use a light accent
+    // material. Trims follow the cloth in the app and renders; glTF exports their final pose.
+    let mut trim_thread_material: Option<usize> = None;
+    for trim in &result.trims {
+        let vertices = trim.vertices.clone();
+        if vertices.len() < 3 || trim.triangles.is_empty() {
+            continue;
+        }
+        let normals = trim_vertex_normals(trim, &vertices);
+        let position_accessor = builder.push_vec3(&vertices, Some(34962));
+        let normal_accessor = builder.push_vec3(&normals, Some(34962));
+        let attributes = json!({
+            "POSITION": position_accessor,
+            "NORMAL": normal_accessor,
+        });
+        let mut primitives = Vec::new();
+        let body_material = if options.include_materials {
+            let fabric_material = trim.material.material();
+            let index = if let Some(&existing) = material_lookup.get(&fabric_material.name) {
+                existing
+            } else {
+                let idx = materials.len();
+                materials.push(build_material_json(&fabric_material));
+                material_lookup.insert(fabric_material.name.clone(), idx);
+                sheen_used = true;
+                idx
+            };
+            index
+        } else {
+            0
+        };
+        for (is_thread, triangles) in [(false, &trim.triangles), (true, &trim.thread_triangles)] {
+            if triangles.is_empty() {
+                continue;
+            }
+            let mut indices: Vec<u32> = Vec::with_capacity(triangles.len() * 3);
+            for tri in triangles.iter() {
+                indices.extend_from_slice(tri);
+            }
+            let mut index_data = Vec::with_capacity(indices.len() * 4);
+            for index in &indices {
+                index_data.extend_from_slice(&index.to_le_bytes());
+            }
+            let view = builder.push_view(&index_data, Some(34963));
+            let accessor = builder.push_accessor(view, 5125, indices.len(), "SCALAR", None, None);
+            let material = if is_thread {
+                *trim_thread_material.get_or_insert_with(|| {
+                    if let Some(&existing) = material_lookup.get("trim_thread") {
+                        return existing;
+                    }
+                    let idx = materials.len();
+                    materials.push(json!({
+                        "name": "trim_thread",
+                        "doubleSided": true,
+                        "pbrMetallicRoughness": {
+                            "baseColorFactor": [0.86, 0.84, 0.76, 1.0],
+                            "metallicFactor": 0.15,
+                            "roughnessFactor": 0.55,
+                        }
+                    }));
+                    material_lookup.insert("trim_thread".to_owned(), idx);
+                    idx
+                })
+            } else {
+                body_material
+            };
+            primitives.push(json!({
+                "attributes": attributes,
+                "indices": accessor,
+                "material": material,
+                "mode": 4,
+            }));
+        }
+        if primitives.is_empty() {
+            continue;
+        }
+        let mesh_index = root["meshes"].as_array().map(|a| a.len()).unwrap_or(1);
+        let node_index = root["nodes"].as_array().map(|a| a.len()).unwrap_or(1);
+        let mesh = json!({
+            "name": format!("trim_{}", trim.id),
+            "primitives": primitives,
+        });
+        root["meshes"].as_array_mut().unwrap().push(mesh);
+        root["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": format!("trim_{}", trim.id), "mesh": mesh_index}));
+        root["scenes"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(node_index));
+    }
+    if !result.trims.is_empty() {
+        root["meshes"] = json!(root["meshes"]);
+        root["nodes"] = json!(root["nodes"]);
+        root["materials"] = json!(materials);
+        if sheen_used {
+            root["extensionsUsed"] = json!(["KHR_materials_sheen"]);
+        }
+    }
+
     if target_count > 0 {
         let mut times_data = Vec::with_capacity(frames.len() * 4);
         let mut min_time = f32::INFINITY;
@@ -459,7 +590,11 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
         root["accessors"] = json!(builder.accessors);
         root["bufferViews"] = json!(builder.views);
     }
-    // The buffer length changed while adding animation views.
+    // Refresh the JSON arrays after all accessors and views were added.
+    root["accessors"] = json!(builder.accessors);
+    root["bufferViews"] = json!(builder.views);
+    root["materials"] = json!(materials);
+    // The buffer length changed while adding animation and trim views.
     root["buffers"][0]["byteLength"] = json!(builder.bin.len());
     Ok((root, builder.bin))
 }

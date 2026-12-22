@@ -13,8 +13,8 @@ use muslin_core::avatar::{
 };
 use muslin_core::body::ImportedAvatar;
 use muslin_core::{
-    FabricKind, ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, SimulationResult,
-    Vec2, Vec3,
+    FabricKind, ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim,
+    SimulationResult, Vec2, Vec3,
 };
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -648,6 +648,8 @@ pub struct ClothFrame<'a> {
     pub pinned_particles: &'a [usize],
     /// Resolved tacks for tack overlays.
     pub tacks: &'a [ResultTack],
+    /// Resolved trims (buttons, zippers, piping) bound to the cloth.
+    pub trims: &'a [ResultTrim],
 }
 
 /// A wgpu device, queue, and pipelines for rendering cloth plus the avatar mannequin.
@@ -1261,6 +1263,7 @@ impl ViewportRenderer {
             seam_lines: &result.seam_lines,
             pinned_particles: &result.pinned_particles,
             tacks: &result.tacks,
+            trims: &result.trims,
         };
         let mut effective = settings.clone();
         if result.config.imported_avatar.is_some() {
@@ -1706,6 +1709,84 @@ fn build_scene_vertices(
                 indices.push(offset + triangle[0]);
                 indices.push(offset + triangle[1]);
                 indices.push(offset + triangle[2]);
+            }
+        }
+        // Trims follow the cloth: evaluate each trim mesh at the current particle positions.
+        for trim in cloth.trims {
+            let trim_positions = trim.evaluated_vertices(cloth.positions, cloth.triangles);
+            if trim_positions.is_empty() || trim.triangles.is_empty() {
+                continue;
+            }
+            let mut trim_normals = vec![Vec3::zero(); trim_positions.len()];
+            for triangle in trim.triangles.iter().chain(&trim.thread_triangles) {
+                let (a, b, c) = (
+                    triangle[0] as usize,
+                    triangle[1] as usize,
+                    triangle[2] as usize,
+                );
+                if a >= trim_positions.len()
+                    || b >= trim_positions.len()
+                    || c >= trim_positions.len()
+                {
+                    continue;
+                }
+                let normal = (trim_positions[b] - trim_positions[a])
+                    .cross(trim_positions[c] - trim_positions[a]);
+                trim_normals[a] += normal;
+                trim_normals[b] += normal;
+                trim_normals[c] += normal;
+            }
+            let trim_material = fabric_material(trim.material);
+            let body_color = srgb_to_linear(trim_material.base_color);
+            let thread_color = srgb_to_linear([0.88, 0.86, 0.78]);
+            let trim_offset = vertices.len() as u32;
+            for (index, position) in trim_positions.iter().enumerate() {
+                let unit = trim_normals[index].normalize_or_zero();
+                let unit = if unit.length_sq() > 0.5 {
+                    unit
+                } else {
+                    Vec3::up()
+                };
+                vertices.push(MeshVertex {
+                    position: [position.x as f32, position.y as f32, position.z as f32],
+                    normal: [unit.x as f32, unit.y as f32, unit.z as f32],
+                    color: [body_color[0], body_color[1], body_color[2], 0.0],
+                    material: [
+                        trim_material.roughness,
+                        trim_material.metallic,
+                        trim_material.sheen,
+                        trim_material.pattern,
+                    ],
+                    uv: [position.x as f32, position.y as f32],
+                });
+            }
+            for triangle in &trim.triangles {
+                indices.push(trim_offset + triangle[0]);
+                indices.push(trim_offset + triangle[1]);
+                indices.push(trim_offset + triangle[2]);
+            }
+            if !trim.thread_triangles.is_empty() {
+                let thread_offset = vertices.len() as u32;
+                for (index, position) in trim_positions.iter().enumerate() {
+                    let unit = trim_normals[index].normalize_or_zero();
+                    let unit = if unit.length_sq() > 0.5 {
+                        unit
+                    } else {
+                        Vec3::up()
+                    };
+                    vertices.push(MeshVertex {
+                        position: [position.x as f32, position.y as f32, position.z as f32],
+                        normal: [unit.x as f32, unit.y as f32, unit.z as f32],
+                        color: [thread_color[0], thread_color[1], thread_color[2], 0.0],
+                        material: [0.55, 0.15, 0.3, 0.0],
+                        uv: [position.x as f32, position.y as f32],
+                    });
+                }
+                for triangle in &trim.thread_triangles {
+                    indices.push(thread_offset + triangle[0]);
+                    indices.push(thread_offset + triangle[1]);
+                    indices.push(thread_offset + triangle[2]);
+                }
             }
         }
     }

@@ -74,3 +74,7 @@ Muslin ships 20 fabric presets in seven categories. Each preset carries density,
 | Nylon | Synthetic | 70 g/m2 | 0.15 mm |
 
 Use `muslin fabric list`, `muslin fabric show NAME`, MCP `search_fabrics`, or the editor Physics panel Fabric library. The library is built in and read-only. Pieces on different layers use their own thickness in cross-layer collision.
+
+## v1.5.0 trim materials
+
+Trim `material` (CLI `--material`, MCP `material`, editor Material combo) accepts any of the 20 fabric presets. The preset supplies the rendered body material for that trim; it does not change the cloth solver. The ensemble template uses Denim for the zipper, Leather for the buttons, and Silk for the neckline piping. Thread bars, zipper teeth, slider, and pull always use the shared cream `trim_thread` material.

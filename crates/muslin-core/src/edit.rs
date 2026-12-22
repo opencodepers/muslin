@@ -7,7 +7,7 @@ use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
     BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
-    Pleat, SeamLine, SegmentGeometry, Tack, TackTarget,
+    Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim,
 };
 
 /// Which point of an outline path to move.
@@ -922,6 +922,54 @@ pub fn add_pleat(pattern: &mut Pattern, pleat: Pleat) -> Result<Pleat> {
     Ok(pleat)
 }
 
+/// Add a trim (button, zipper, or piping) attached to a seam or internal line.
+pub fn add_trim(pattern: &mut Pattern, trim: Trim) -> Result<Trim> {
+    if trim.id.trim().is_empty() {
+        return Err(edit_error("trim id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate
+            .trims
+            .iter()
+            .any(|existing| existing.id == trim.id)
+        {
+            return Err(edit_error(format!(
+                "a trim with id '{}' already exists",
+                trim.id
+            )));
+        }
+        candidate.trims.push(trim.clone());
+        Ok(())
+    })?;
+    Ok(trim)
+}
+
+/// Replace an existing trim (matched by id) with its new placement parameters.
+pub fn set_trim(pattern: &mut Pattern, trim: Trim) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .trims
+            .iter()
+            .position(|existing| existing.id == trim.id)
+            .ok_or_else(|| edit_error(format!("trim '{}' not found", trim.id)))?;
+        candidate.trims[position] = trim.clone();
+        Ok(())
+    })
+}
+
+/// Remove a trim by identifier.
+pub fn remove_trim(pattern: &mut Pattern, trim_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .trims
+            .iter()
+            .position(|trim| trim.id == trim_id)
+            .ok_or_else(|| edit_error(format!("trim '{trim_id}' not found")))?;
+        candidate.trims.remove(position);
+        Ok(())
+    })
+}
+
 /// Remove a pleat by identifier.
 pub fn remove_pleat(pattern: &mut Pattern, pleat_id: &str) -> Result<()> {
     apply_edit(pattern, |candidate| {
@@ -1094,6 +1142,8 @@ mod tests {
             end: Vec2::new(0.0, 300.0),
             width_mm: 30.0,
             depth_mm: 10.0,
+            kind: crate::pattern::PleatKind::Knife,
+            count: 1,
         };
         add_pleat(&mut pattern, pleat).unwrap();
         assert_eq!(pattern.pleats.len(), 1);

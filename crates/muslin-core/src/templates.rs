@@ -28,6 +28,10 @@ pub enum TemplateKind {
     /// Three stacked free panels on layers 0, 1, and 2 that fall and settle on each other,
     /// colliding between layers. Built for flat simulation (no avatar).
     Stack,
+    /// A shirt from the size-M bodice block and a pleated skirt from the size-M skirt block,
+    /// with a front zipper, a row of buttons, neckline piping, box and knife pleats, and sewn
+    /// side and shoulder seams. Built for avatar placement.
+    Ensemble,
 }
 
 impl TemplateKind {
@@ -39,6 +43,7 @@ impl TemplateKind {
             Self::Tshirt => "tshirt",
             Self::Layered => "layered",
             Self::Stack => "stack",
+            Self::Ensemble => "ensemble",
         }
     }
 }
@@ -59,8 +64,9 @@ impl FromStr for TemplateKind {
             "tshirt" | "t-shirt" | "tee" => Ok(Self::Tshirt),
             "layered" | "layered-outfit" => Ok(Self::Layered),
             "stack" | "multilayer" | "multi-layer" | "layers" => Ok(Self::Stack),
+            "ensemble" | "shirt-skirt" | "shirt_skirt" | "outfit" => Ok(Self::Ensemble),
             other => Err(MuslinError::InvalidPattern(format!(
-                "unknown template '{other}' (expected 'drape', 'panel', 'tshirt', 'layered' or 'stack')"
+                "unknown template '{other}' (expected 'drape', 'panel', 'tshirt', 'layered', 'stack' or 'ensemble')"
             ))),
         }
     }
@@ -163,6 +169,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 ],
                 tacks: Vec::new(),
                 pleats: Vec::new(),
+                trims: Vec::new(),
             }
         }
         TemplateKind::Panel => {
@@ -183,11 +190,13 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 }],
                 tacks: Vec::new(),
                 pleats: Vec::new(),
+                trims: Vec::new(),
             }
         }
         TemplateKind::Tshirt => tshirt_pattern(name),
         TemplateKind::Layered => layered_pattern(name),
         TemplateKind::Stack => stack_pattern(name),
+        TemplateKind::Ensemble => ensemble_pattern(name),
     }
 }
 
@@ -209,6 +218,207 @@ fn stack_pattern(name: Option<&str>) -> Pattern {
         pins: Vec::new(),
         tacks: Vec::new(),
         pleats: Vec::new(),
+        trims: Vec::new(),
+    }
+}
+
+fn ensemble_pattern(name: Option<&str>) -> Pattern {
+    use crate::blocks::{block_measurements, block_pieces, translate_piece, BlockKind, BlockSize};
+    use crate::pattern::{PleatKind, Trim, TrimAttachment, TrimKind};
+    let size = BlockSize::M;
+    let measurements = block_measurements(size);
+    let bodice_w = measurements.chest_cm * 10.0 / 2.0 + 40.0;
+    let skirt_bottom = measurements.hip_cm * 10.0 / 2.0 + 50.0;
+    let skirt_len = measurements.skirt_length_mm;
+    let skirt_y = 230.0 - skirt_len;
+    let mut shirt_front = block_pieces(BlockKind::Bodice, size)
+        .into_iter()
+        .next()
+        .expect("bodice block has a front");
+    let mut shirt_back = block_pieces(BlockKind::Bodice, size)
+        .into_iter()
+        .nth(1)
+        .expect("bodice block has a back");
+    shirt_front.id = "shirt_front".to_owned();
+    shirt_front.name = "Shirt front".to_owned();
+    shirt_front.layer = 1;
+    shirt_back.id = "shirt_back".to_owned();
+    shirt_back.name = "Shirt back".to_owned();
+    shirt_back.layer = 1;
+    translate_piece(&mut shirt_front, -bodice_w, 0.0);
+    translate_piece(&mut shirt_back, -bodice_w, 0.0);
+    // Centre-front line and a parallel button placket on the shirt front.
+    let centre_x = -bodice_w * 0.5;
+    let bodice_h = measurements.bodice_length_mm;
+    add_internal_guide(
+        &mut shirt_front,
+        "centre_front",
+        "Centre front opening",
+        InternalLineKind::Guide,
+        Vec2::new(centre_x, 20.0),
+        Vec2::new(centre_x, bodice_h - 45.0),
+    );
+    add_internal_guide(
+        &mut shirt_front,
+        "button_placket",
+        "Button placket",
+        InternalLineKind::Guide,
+        Vec2::new(centre_x + 55.0, 55.0),
+        Vec2::new(centre_x + 55.0, bodice_h - 140.0),
+    );
+
+    let mut skirt_pieces = block_pieces(BlockKind::Skirt, size);
+    let mut skirt_front = skirt_pieces.remove(0);
+    let mut skirt_back = skirt_pieces.remove(0);
+    translate_piece(&mut skirt_front, -skirt_bottom, skirt_y);
+    translate_piece(&mut skirt_back, -skirt_bottom, skirt_y);
+
+    let mut pleats = Vec::new();
+    for (side, piece, centre) in [
+        ("front", "skirt_front", -skirt_bottom * 0.5),
+        ("back", "skirt_back", skirt_bottom * 0.5),
+    ] {
+        let top = skirt_y + skirt_len - 28.0;
+        let hem = skirt_y + 18.0;
+        pleats.push(Pleat {
+            id: format!("skirt-{side}-box-pleat"),
+            name: format!("Skirt {side} centre box pleat"),
+            piece: piece.to_owned(),
+            start: Vec2::new(centre, top),
+            end: Vec2::new(centre, hem),
+            width_mm: 140.0,
+            depth_mm: 32.0,
+            kind: PleatKind::Box,
+            count: 1,
+        });
+        pleats.push(Pleat {
+            id: format!("skirt-{side}-knife-left"),
+            name: format!("Skirt {side} left knife pleats"),
+            piece: piece.to_owned(),
+            start: Vec2::new(centre - 165.0, top),
+            end: Vec2::new(centre - 165.0, hem),
+            width_mm: 50.0,
+            depth_mm: 18.0,
+            kind: PleatKind::Knife,
+            count: 2,
+        });
+        pleats.push(Pleat {
+            id: format!("skirt-{side}-knife-right"),
+            name: format!("Skirt {side} right knife pleats"),
+            piece: piece.to_owned(),
+            start: Vec2::new(centre + 165.0, top),
+            end: Vec2::new(centre + 165.0, hem),
+            width_mm: 50.0,
+            depth_mm: 18.0,
+            kind: PleatKind::Knife,
+            count: 2,
+        });
+    }
+
+    let mut sewing = Vec::new();
+    sewing.extend(layered_top_sewing("shirt", "shirt_front", "shirt_back"));
+    sewing.push(tee_sewing(
+        "skirt-left",
+        "Skirt left side seam",
+        "skirt_front",
+        "side_left",
+        "skirt_back",
+        "side_right",
+        true,
+    ));
+    sewing.push(tee_sewing(
+        "skirt-right",
+        "Skirt right side seam",
+        "skirt_front",
+        "side_right",
+        "skirt_back",
+        "side_left",
+        true,
+    ));
+
+    let trims = vec![
+        Trim {
+            id: "front-zipper".to_owned(),
+            name: "Centre-front zipper".to_owned(),
+            piece: "shirt_front".to_owned(),
+            kind: TrimKind::Zipper,
+            attachment: TrimAttachment::InternalLine {
+                line: "centre_front".to_owned(),
+            },
+            spacing_mm: 4.0,
+            size_mm: 26.0,
+            offset_mm: 0.0,
+            start_mm: 0.0,
+            material: crate::fabric::FabricKind::Denim,
+        },
+        Trim {
+            id: "front-buttons".to_owned(),
+            name: "Placket buttons".to_owned(),
+            piece: "shirt_front".to_owned(),
+            kind: TrimKind::Button,
+            attachment: TrimAttachment::InternalLine {
+                line: "button_placket".to_owned(),
+            },
+            spacing_mm: 75.0,
+            size_mm: 17.0,
+            offset_mm: 0.0,
+            start_mm: 0.0,
+            material: crate::fabric::FabricKind::Leather,
+        },
+        Trim {
+            id: "neck-piping".to_owned(),
+            name: "Neckline piping".to_owned(),
+            piece: "shirt_front".to_owned(),
+            kind: TrimKind::Piping,
+            attachment: TrimAttachment::Seam {
+                seam: "neckline".to_owned(),
+            },
+            spacing_mm: 10.0,
+            size_mm: 8.0,
+            offset_mm: 0.0,
+            start_mm: 0.0,
+            material: crate::fabric::FabricKind::Silk,
+        },
+    ];
+
+    let waist_y = skirt_y + skirt_len;
+    let tacks = vec![
+        Tack {
+            id: "skirt-front-waist".to_owned(),
+            name: "Skirt front waist tack".to_owned(),
+            piece_a: "skirt_front".to_owned(),
+            at_a: Vec2::new(-skirt_bottom * 0.5, waist_y),
+            target: TackTarget::Line {
+                piece: "shirt_front".to_owned(),
+                start: Vec2::new(-bodice_w * 0.85, 24.0),
+                end: Vec2::new(-bodice_w * 0.15, 24.0),
+            },
+            release_step: None,
+        },
+        Tack {
+            id: "skirt-back-waist".to_owned(),
+            name: "Skirt back waist tack".to_owned(),
+            piece_a: "skirt_back".to_owned(),
+            at_a: Vec2::new(skirt_bottom * 0.5, waist_y),
+            target: TackTarget::Line {
+                piece: "shirt_back".to_owned(),
+                start: Vec2::new(bodice_w * 0.15, 24.0),
+                end: Vec2::new(bodice_w * 0.85, 24.0),
+            },
+            release_step: None,
+        },
+    ];
+
+    Pattern {
+        schema_version: SCHEMA_VERSION,
+        name: name.unwrap_or("Shirt and pleated skirt").to_owned(),
+        units: UNITS_MM.to_owned(),
+        pieces: vec![shirt_front, shirt_back, skirt_front, skirt_back],
+        sewing,
+        pins: Vec::new(),
+        tacks,
+        pleats,
+        trims,
     }
 }
 
@@ -542,6 +752,7 @@ fn tshirt_pattern(name: Option<&str>) -> Pattern {
         pins: Vec::new(),
         tacks: Vec::new(),
         pleats: Vec::new(),
+        trims: Vec::new(),
     }
 }
 
@@ -674,6 +885,8 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 end: Vec2::new(x0 + offset, 430.0),
                 width_mm: 64.0,
                 depth_mm: 28.0,
+                kind: crate::pattern::PleatKind::Knife,
+                count: 1,
             });
         }
     }
@@ -745,6 +958,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
         pins: Vec::new(),
         tacks,
         pleats,
+        trims: Vec::new(),
     }
 }
 

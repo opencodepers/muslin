@@ -16,18 +16,19 @@ use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
 use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack,
-    auto_fit_pattern, default_library_dir, list_library, load_from_library, remove_from_library,
-    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, rename_piece, rotate_dart, save_to_library, seam_length_report, set_dart_intake,
-    set_outline_point, set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage,
-    set_sewing_timing, set_tack, simulate_with_frames, sketch_to_draft, update_dart,
-    validation_issues, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath,
-    BodyPose, BodySize, DesignDraft, FabricKind, InternalLineKind, LibraryEntry, ObjOptions,
-    PathSegment, Pattern, PinTarget, Pleat, PointField, PoseBlend, PressureMode, RetopoOptions,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, add_trim,
+    auto_fit_pattern, default_library_dir, get_block, insert_block, list_library,
+    load_from_library, remove_from_library, remove_internal_line, remove_piece, remove_pleat,
+    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece, rotate_dart,
+    save_to_library, seam_length_report, set_dart_intake, set_outline_point, set_piece_layer,
+    set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim,
+    simulate_with_frames, sketch_to_draft, update_dart, validation_issues, AutoFitOptions,
+    AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind, BlockSize, BodyPose,
+    BodySize, DesignDraft, FabricKind, InternalLineKind, LibraryEntry, ObjOptions, PathSegment,
+    Pattern, PinTarget, Pleat, PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions,
     SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
-    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, ValidationIssue,
-    Vec2 as PVec2, Vec3,
+    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim,
+    TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -464,6 +465,24 @@ struct PleatForm {
     ey: String,
     width: String,
     depth: String,
+    kind: PleatKind,
+    count: u32,
+}
+
+type EdgeChoices = (Vec<(String, String)>, Vec<(String, String)>);
+
+#[derive(Clone)]
+struct TrimForm {
+    kind: TrimKind,
+    piece: String,
+    line_edge: bool,
+    edge: String,
+    name: String,
+    spacing: f64,
+    size: f64,
+    offset: f64,
+    start: f64,
+    material: FabricKind,
 }
 
 pub struct MuslinApp {
@@ -495,6 +514,9 @@ pub struct MuslinApp {
     settings: AppSimSettings,
     tack_form: TackForm,
     pleat_form: PleatForm,
+    trim_form: TrimForm,
+    block_kind: BlockKind,
+    block_size: BlockSize,
     frames: Vec<SimulationFrame>,
     current_frame: usize,
     result: Option<SimulationResult>,
@@ -586,7 +608,10 @@ impl MuslinApp {
             ey: String::new(),
             width: "50".to_owned(),
             depth: "15".to_owned(),
+            kind: PleatKind::Knife,
+            count: 1,
         };
+        let initial_trim = Self::default_trim_form(&pattern);
         let mut app = Self {
             history: vec![pattern.clone()],
             history_index: 0,
@@ -616,6 +641,9 @@ impl MuslinApp {
             settings: AppSimSettings::default(),
             tack_form,
             pleat_form,
+            trim_form: initial_trim,
+            block_kind: BlockKind::Bodice,
+            block_size: BlockSize::M,
             frames: Vec::new(),
             current_frame: 0,
             result: None,
@@ -840,6 +868,33 @@ impl MuslinApp {
             self.selected_piece = Some(0);
             self.view.initialized = false;
         }
+        if matches!(headless.ui_demo.as_deref(), Some("trim") | Some("blocks")) {
+            self.pattern = create_pattern(TemplateKind::Ensemble, None);
+            self.result = None;
+            self.frames.clear();
+            self.current_frame = 0;
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.view.initialized = false;
+        }
+        if headless.ui_demo.as_deref() == Some("trim") {
+            self.trim_form = TrimForm {
+                kind: TrimKind::Button,
+                piece: "shirt_front".to_owned(),
+                line_edge: true,
+                edge: "button_placket".to_owned(),
+                name: "Placket buttons".to_owned(),
+                spacing: 70.0,
+                size: 17.0,
+                offset: 0.0,
+                start: 0.0,
+                material: FabricKind::Leather,
+            };
+        }
+        if headless.ui_demo.as_deref() == Some("blocks") {
+            self.block_kind = BlockKind::Bodice;
+            self.block_size = BlockSize::M;
+        }
         if headless.ui_demo.as_deref() == Some("fabric-library") {
             self.fabric_search = "wool".to_owned();
         }
@@ -1020,6 +1075,14 @@ impl MuslinApp {
                         }
                         self.selected_sewing = Some(0);
                     }
+                }
+                "trim" | "blocks" => {
+                    self.selected_piece = self
+                        .pattern
+                        .pieces
+                        .iter()
+                        .position(|piece| piece.id == "shirt_front");
+                    self.selected_sewing = None;
                 }
                 "export-dialog" | "export-retopo" => {
                     self.export_format = if demo == "export-retopo" {
@@ -1269,6 +1332,7 @@ impl MuslinApp {
                     seam_lines: &result.seam_lines,
                     pinned_particles: &result.pinned_particles,
                     tacks: &result.tacks,
+                    trims: &result.trims,
                 };
                 renderer.render_rgba(Some(&frame), &settings)
             }
@@ -2621,6 +2685,8 @@ impl MuslinApp {
                 ),
                 width_mm: Self::parse_mm(&form.width, "width")?,
                 depth_mm: Self::parse_mm(&form.depth, "depth")?,
+                kind: form.kind,
+                count: form.count,
             })
         })();
         let pleat = match parsed {
@@ -2746,6 +2812,8 @@ impl MuslinApp {
             ey,
             width: "50".to_owned(),
             depth: "15".to_owned(),
+            kind: PleatKind::Knife,
+            count: 1,
         };
         self.modal = Some(ModalKind::AddPleat);
     }
@@ -3207,6 +3275,32 @@ impl MuslinApp {
                                     .font(FontId::new(12.0, FontFamily::Monospace)),
                             );
                         }
+                        ui.label(RichText::new("Construction").size(12.0).color(faint()));
+                        egui::ComboBox::from_id_salt("pleat-kind")
+                            .selected_text(match self.pleat_form.kind {
+                                PleatKind::Knife => "Knife pleat",
+                                PleatKind::Box => "Box pleat",
+                            })
+                            .width(f32::INFINITY)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.pleat_form.kind,
+                                    PleatKind::Knife,
+                                    "Knife pleat",
+                                );
+                                ui.selectable_value(
+                                    &mut self.pleat_form.kind,
+                                    PleatKind::Box,
+                                    "Box pleat",
+                                );
+                            });
+                        ui.label(RichText::new("Repeat count").size(12.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.pleat_form.count)
+                                .range(1..=64)
+                                .speed(1)
+                                .suffix(" pleats"),
+                        );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "check", "Add pleat", true, true).clicked() {
@@ -3596,6 +3690,577 @@ impl MuslinApp {
                     Stroke::new(1.0_f32, line()),
                 );
             });
+    }
+
+    fn default_trim_form(pattern: &Pattern) -> TrimForm {
+        let piece = pattern
+            .pieces
+            .first()
+            .map(|piece| piece.id.clone())
+            .unwrap_or_default();
+        let edge = pattern
+            .pieces
+            .first()
+            .and_then(|piece| {
+                piece
+                    .seam_lines
+                    .first()
+                    .map(|line| line.id.clone())
+                    .or_else(|| piece.internal_lines.first().map(|line| line.id.clone()))
+            })
+            .unwrap_or_default();
+        TrimForm {
+            kind: TrimKind::Button,
+            piece,
+            line_edge: false,
+            edge,
+            name: String::new(),
+            spacing: 60.0,
+            size: 18.0,
+            offset: 0.0,
+            start: 0.0,
+            material: FabricKind::CottonPoplin,
+        }
+    }
+
+    fn trim_kind_icon(kind: TrimKind) -> &'static str {
+        match kind {
+            TrimKind::Button => "circle-dot",
+            TrimKind::Zipper => "move",
+            TrimKind::Piping => "spline",
+        }
+    }
+
+    fn block_kind_label(kind: BlockKind) -> &'static str {
+        match kind {
+            BlockKind::Bodice => "Bodice",
+            BlockKind::Sleeve => "Sleeve",
+            BlockKind::Skirt => "Skirt",
+        }
+    }
+
+    fn block_size_card(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(Vec2::new(42.0, 28.0), Sense::click());
+        let fill = if selected { surface_3() } else { surface() };
+        let stroke_color = if selected { brand() } else { line() };
+        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+        ui.painter().rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0_f32, stroke_color),
+            StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::new(12.0, FontFamily::Proportional),
+            if selected { brand() } else { text() },
+        );
+        response
+    }
+
+    fn trim_panel(&mut self, ui: &mut Ui) {
+        section_label(ui, "Trim");
+        let pieces: Vec<String> = self
+            .pattern
+            .pieces
+            .iter()
+            .map(|piece| piece.id.clone())
+            .collect();
+        let piece_id = self.trim_form.piece.clone();
+        let (seams, lines): EdgeChoices = self
+            .pattern
+            .pieces
+            .iter()
+            .find(|piece| piece.id == piece_id)
+            .map(|piece| {
+                (
+                    piece
+                        .seam_lines
+                        .iter()
+                        .map(|seam| (seam.id.clone(), seam.name.clone()))
+                        .collect(),
+                    piece
+                        .internal_lines
+                        .iter()
+                        .map(|line| (line.id.clone(), line.name.clone()))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        let choices = if self.trim_form.line_edge {
+            &lines
+        } else {
+            &seams
+        };
+        if !choices.iter().any(|(id, _)| id == &self.trim_form.edge) {
+            self.trim_form.edge = choices
+                .first()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+        }
+        let mut add_requested = false;
+        let mut remove_id: Option<String> = None;
+        let mut move_offset: Option<(String, f64)> = None;
+        let trims = self.pattern.trims.clone();
+        let trim_content_w = (ui.available_width() - 22.0).max(140.0);
+        let trim_frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(trim_content_w);
+                ui.set_max_width(trim_content_w);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "pin",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("Trim and hardware").size(12.0).color(muted()));
+                });
+                ui.horizontal(|ui| {
+                    for (kind, label) in [
+                        (TrimKind::Button, "Button"),
+                        (TrimKind::Zipper, "Zipper"),
+                        (TrimKind::Piping, "Piping"),
+                    ] {
+                        let active = self.trim_form.kind == kind;
+                        if action_button(ui, Self::trim_kind_icon(kind), label, active, true)
+                            .clicked()
+                        {
+                            self.trim_form.kind = kind;
+                        }
+                    }
+                });
+                ui.label(RichText::new("Piece").size(11.0).color(faint()));
+                egui::ComboBox::from_id_salt("trim-piece")
+                    .selected_text(if self.trim_form.piece.is_empty() {
+                        "No piece"
+                    } else {
+                        self.trim_form.piece.as_str()
+                    })
+                    .width(f32::INFINITY)
+                    .show_ui(ui, |ui| {
+                        for id in &pieces {
+                            if ui
+                                .selectable_value(&mut self.trim_form.piece, id.clone(), id)
+                                .changed()
+                            {
+                                self.trim_form.edge.clear();
+                            }
+                        }
+                    });
+                ui.label(RichText::new("Edge").size(11.0).color(faint()));
+                let edge = if self.trim_form.line_edge {
+                    "Internal line"
+                } else {
+                    "Seam line"
+                };
+                egui::ComboBox::from_id_salt("trim-edge-kind")
+                    .selected_text(edge)
+                    .width(f32::INFINITY)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_value(&mut self.trim_form.line_edge, false, "Seam line")
+                            .changed()
+                        {
+                            self.trim_form.edge.clear();
+                        }
+                        if ui
+                            .selectable_value(&mut self.trim_form.line_edge, true, "Internal line")
+                            .changed()
+                        {
+                            self.trim_form.edge.clear();
+                        }
+                    });
+                if choices.is_empty() {
+                    ui.label(
+                        RichText::new("No edges on this piece.")
+                            .size(12.0)
+                            .color(faint()),
+                    );
+                } else {
+                    let selected_name = choices
+                        .iter()
+                        .find(|(id, _)| id == &self.trim_form.edge)
+                        .map(|(id, name)| format!("{id} · {name}"))
+                        .unwrap_or_else(|| self.trim_form.edge.clone());
+                    egui::ComboBox::from_id_salt("trim-edge")
+                        .selected_text(selected_name)
+                        .width(f32::INFINITY)
+                        .show_ui(ui, |ui| {
+                            for (id, name) in choices {
+                                ui.selectable_value(
+                                    &mut self.trim_form.edge,
+                                    id.clone(),
+                                    format!("{id} · {name}"),
+                                );
+                            }
+                        });
+                }
+                ui.label(RichText::new("Name").size(11.0).color(faint()));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.trim_form.name)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Optional display name"),
+                );
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Spacing").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.spacing)
+                                .range(0.5..=1000.0)
+                                .speed(1)
+                                .suffix(" mm"),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Size").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.size)
+                                .range(0.5..=200.0)
+                                .speed(0.5)
+                                .suffix(" mm"),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Offset").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.offset)
+                                .range(-200.0..=200.0)
+                                .speed(0.5)
+                                .suffix(" mm"),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Start").size(11.0).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.trim_form.start)
+                                .range(0.0..=5000.0)
+                                .speed(1)
+                                .suffix(" mm"),
+                        );
+                    });
+                });
+                ui.label(RichText::new("Material").size(11.0).color(faint()));
+                egui::ComboBox::from_id_salt("trim-material")
+                    .selected_text(self.trim_form.material.label())
+                    .width(f32::INFINITY)
+                    .show_ui(ui, |ui| {
+                        for kind in FabricKind::ALL {
+                            ui.selectable_value(&mut self.trim_form.material, kind, kind.label());
+                        }
+                    });
+                ui.add_space(2.0);
+                if action_button(
+                    ui,
+                    "plus",
+                    "Add trim",
+                    true,
+                    !pieces.is_empty() && !self.trim_form.edge.is_empty(),
+                )
+                .clicked()
+                {
+                    add_requested = true;
+                }
+                if trims.is_empty() {
+                    ui.label(
+                        RichText::new("No trims yet. Pick an edge and add one.")
+                            .size(12.0)
+                            .color(faint()),
+                    );
+                } else {
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new(format!("{} trim(s) on this pattern", trims.len()))
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                    for trim in &trims {
+                        let edge_id = match &trim.attachment {
+                            TrimAttachment::Seam { seam } => seam.clone(),
+                            TrimAttachment::InternalLine { line } => line.clone(),
+                        };
+                        egui::Frame::new()
+                            .fill(surface())
+                            .stroke(Stroke::new(1.0_f32, line()))
+                            .corner_radius(CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(7, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    draw_icon(
+                                        ui.painter(),
+                                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                                        Self::trim_kind_icon(trim.kind),
+                                        muted(),
+                                        1.5,
+                                    );
+                                    ui.add_space(18.0);
+                                    ui.vertical(|ui| {
+                                        ui.label(
+                                            RichText::new(&trim.name).size(12.0).color(text()),
+                                        );
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} · {} → {}",
+                                                trim.kind.as_str(),
+                                                trim.piece,
+                                                edge_id
+                                            ))
+                                            .size(11.0)
+                                            .color(faint()),
+                                        );
+                                    });
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new("Offset").size(11.0).color(faint()));
+                                    let mut offset = trim.offset_mm;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut offset)
+                                                .range(-200.0..=200.0)
+                                                .speed(0.5)
+                                                .suffix(" mm"),
+                                        )
+                                        .changed()
+                                    {
+                                        move_offset = Some((trim.id.clone(), offset));
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if icon_button(ui, "trash-2", "Remove trim", false, true)
+                                            .clicked()
+                                        {
+                                            remove_id = Some(trim.id.clone());
+                                        }
+                                    });
+                                });
+                            });
+                    }
+                }
+            });
+        if self.headless_ui.as_deref() == Some("trim") && self.headless_scroll_offset == 0.0 {
+            self.headless_scroll_offset =
+                (trim_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+        if let Some((id, offset)) = move_offset {
+            if let Some(mut trim) = self
+                .pattern
+                .trims
+                .iter()
+                .find(|trim| trim.id == id)
+                .cloned()
+            {
+                trim.offset_mm = offset;
+                if let Err(err) = set_trim(&mut self.pattern, trim) {
+                    self.status_message = format!("Could not move trim: {err}");
+                } else {
+                    self.on_pattern_edited(&format!("Moved trim '{id}'"));
+                }
+            }
+        }
+        if let Some(id) = remove_id {
+            match remove_trim(&mut self.pattern, &id) {
+                Ok(()) => self.on_pattern_edited(&format!("Removed trim '{id}'")),
+                Err(err) => self.status_message = format!("Could not remove trim: {err}"),
+            }
+        }
+        if add_requested {
+            let form = self.trim_form.clone();
+            let mut index = self.pattern.trims.len() + 1;
+            let id = loop {
+                let candidate = format!("trim-{index}");
+                if !self.pattern.trims.iter().any(|trim| trim.id == candidate) {
+                    break candidate;
+                }
+                index += 1;
+            };
+            let attachment = if form.line_edge {
+                TrimAttachment::InternalLine { line: form.edge }
+            } else {
+                TrimAttachment::Seam { seam: form.edge }
+            };
+            let trim = Trim {
+                id: id.clone(),
+                name: if form.name.trim().is_empty() {
+                    id.clone()
+                } else {
+                    form.name.trim().to_owned()
+                },
+                piece: form.piece,
+                kind: form.kind,
+                attachment,
+                spacing_mm: form.spacing,
+                size_mm: form.size,
+                offset_mm: form.offset,
+                start_mm: form.start,
+                material: form.material,
+            };
+            match add_trim(&mut self.pattern, trim) {
+                Ok(_) => {
+                    self.trim_form.name.clear();
+                    self.on_pattern_edited(&format!("Added trim '{id}'"));
+                }
+                Err(err) => self.status_message = format!("Could not add trim: {err}"),
+            }
+        }
+    }
+
+    fn blocks_panel(&mut self, ui: &mut Ui) {
+        section_label(ui, "Blocks");
+        let mut insert_requested = false;
+        let block_content_w = 268.0_f32;
+        let block_frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(block_content_w);
+                ui.set_max_width(block_content_w);
+                ui.set_min_width(block_content_w);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "box",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(RichText::new("Garment blocks").size(12.0).color(muted()));
+                });
+                egui::ComboBox::from_id_salt("block-kind")
+                    .selected_text(Self::block_kind_label(self.block_kind))
+                    .width(f32::INFINITY)
+                    .show_ui(ui, |ui| {
+                        for kind in BlockKind::ALL {
+                            ui.selectable_value(
+                                &mut self.block_kind,
+                                kind,
+                                Self::block_kind_label(kind),
+                            );
+                        }
+                    });
+                ui.label(RichText::new("Standard size").size(11.0).color(faint()));
+                ui.horizontal(|ui| {
+                    for size in BlockSize::ALL {
+                        let selected = self.block_size == size;
+                        if Self::block_size_card(ui, size.label(), selected).clicked() {
+                            self.block_size = size;
+                        }
+                    }
+                });
+                let info = get_block(self.block_kind, self.block_size);
+                let m = info.measurements;
+                egui::Frame::new()
+                    .fill(surface())
+                    .stroke(Stroke::new(1.0_f32, line()))
+                    .corner_radius(CornerRadius::same(5))
+                    .inner_margin(egui::Margin::symmetric(8, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(232.0);
+                        ui.set_max_width(232.0);
+                        ui.set_min_width(232.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(info.name.clone())
+                                    .size(12.0)
+                                    .color(text())
+                                    .strong(),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(info.description).size(11.0).color(muted()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(2.0);
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Chest {:.0} · Waist {:.0} · Hip {:.0} cm",
+                                    m.chest_cm, m.waist_cm, m.hip_cm
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Bodice {:.0} · Sleeve {:.0} · Skirt {:.0} mm",
+                                    m.bodice_length_mm, m.sleeve_length_mm, m.skirt_length_mm
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Pieces: {} · {:.0} × {:.0} mm",
+                                    info.pieces.join(", "),
+                                    info.width_mm,
+                                    info.height_mm
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(2.0);
+                if action_button(ui, "plus", "Insert block", true, true).clicked() {
+                    insert_requested = true;
+                }
+            });
+        if self.headless_ui.as_deref() == Some("blocks") && self.headless_scroll_offset == 0.0 {
+            self.headless_scroll_offset =
+                (block_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+        }
+        if insert_requested {
+            let max_x = self
+                .pattern
+                .pieces
+                .iter()
+                .flat_map(|piece| piece.outline.segments.iter())
+                .map(|segment| segment.geometry.to().x)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let x = if max_x.is_finite() { max_x + 80.0 } else { 0.0 };
+            let kind = self.block_kind;
+            let size = self.block_size;
+            match insert_block(&mut self.pattern, kind, size, x, 0.0, None) {
+                Ok(ids) => {
+                    if let Some(id) = ids.first() {
+                        if let Some(index) =
+                            self.pattern.pieces.iter().position(|piece| &piece.id == id)
+                        {
+                            self.selected_piece = Some(index);
+                        }
+                    }
+                    self.on_pattern_edited(&format!(
+                        "Inserted {} block ({})",
+                        Self::block_kind_label(kind),
+                        size.label()
+                    ));
+                }
+                Err(err) => self.status_message = format!("Could not insert block: {err}"),
+            }
+        }
     }
 
     fn inspector_contents(&mut self, ui: &mut Ui) {
@@ -4863,7 +5528,7 @@ impl MuslinApp {
                     }
                 }
                 let mut remove_pleat_id: Option<String> = None;
-                let pleats: Vec<(String, String, f64, f64)> = self
+                let pleats: Vec<(String, String, f64, f64, PleatKind, u32)> = self
                     .pattern
                     .pleats
                     .iter()
@@ -4873,6 +5538,8 @@ impl MuslinApp {
                             pleat.piece.clone(),
                             pleat.width_mm,
                             pleat.depth_mm,
+                            pleat.kind,
+                            pleat.count,
                         )
                     })
                     .collect();
@@ -4896,11 +5563,12 @@ impl MuslinApp {
                         .max_height(84.0)
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
-                            for (id, piece, width, depth) in &pleats {
+                            for (id, piece, width, depth, kind, count) in &pleats {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         RichText::new(format!(
-                                            "{piece} · {width:.0} × {depth:.0} mm"
+                                            "{piece} · {} ×{count} · {width:.0} × {depth:.0} mm",
+                                            kind.as_str()
                                         ))
                                         .size(12.0)
                                         .color(muted()),
@@ -4925,6 +5593,12 @@ impl MuslinApp {
                     }
                 }
             });
+
+        ui.add_space(10.0);
+        self.trim_panel(ui);
+
+        ui.add_space(10.0);
+        self.blocks_panel(ui);
 
         ui.add_space(10.0);
         section_label(ui, "Avatar");

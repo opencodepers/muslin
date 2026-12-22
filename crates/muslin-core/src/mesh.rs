@@ -11,8 +11,11 @@ use crate::geom2d::{
     clean_ring, distance_point_to_polygon, is_simple_polygon, point_in_polygon, polygon_area,
     polygon_centroid, polyline_length, sample_polyline,
 };
-use crate::math::Vec2;
-use crate::pattern::{BezierPath, InternalLineKind, Pattern, PatternPiece, PinTarget, TackTarget};
+use crate::math::{Vec2, Vec3};
+use crate::pattern::{
+    BezierPath, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind, TackTarget, Trim,
+};
+use crate::trims::{build_trim_mesh, TrimBinding};
 use serde::{Deserialize, Serialize};
 use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,6 +145,19 @@ pub struct SeamParticleChain {
     pub particles: Vec<usize>,
 }
 
+/// One trim's mesh and its bindings to cloth triangles.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuiltTrim {
+    /// Trim specification (id, kind, material, placement).
+    pub spec: Trim,
+    /// Trim body triangles.
+    pub triangles: Vec<[u32; 3]>,
+    /// Thread and accent triangles (thread bars, zipper teeth and pull).
+    pub thread_triangles: Vec<[u32; 3]>,
+    /// One binding per trim vertex, referencing global cloth triangles.
+    pub bindings: Vec<TrimBinding>,
+}
+
 /// Cloth topology built from a pattern. Positions are still in pattern space.
 struct StitchTiming {
     stage: u32,
@@ -197,6 +213,8 @@ pub struct ClothTopology {
     pub pleat_offsets_mm: Vec<Vec2>,
     /// Per-particle out-of-plane lift in millimetres used for flat layouts.
     pub pleat_lifts_mm: Vec<f64>,
+    /// Trim meshes bound to cloth triangles so they follow the drape.
+    pub trims: Vec<BuiltTrim>,
 }
 
 struct BuiltPiece {
@@ -218,11 +236,20 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
 
     let mut built_pieces = Vec::with_capacity(pattern.pieces.len());
     for piece in &pattern.pieces {
-        let piece_pleats: Vec<(Vec2, Vec2, f64, f64)> = pattern
+        let piece_pleats: Vec<(Vec2, Vec2, f64, f64, PleatKind, u32)> = pattern
             .pleats
             .iter()
             .filter(|pleat| pleat.piece == piece.id)
-            .map(|pleat| (pleat.start, pleat.end, pleat.width_mm, pleat.depth_mm))
+            .map(|pleat| {
+                (
+                    pleat.start,
+                    pleat.end,
+                    pleat.width_mm,
+                    pleat.depth_mm,
+                    pleat.kind,
+                    pleat.count,
+                )
+            })
             .collect();
         built_pieces.push(build_piece(piece, config, &piece_pleats)?);
     }
@@ -274,6 +301,53 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             triangle_range: triangle_offset..triangle_offset + triangle_count,
             pattern_center_mm: built.center_mm,
             area_m2: built.area_m2,
+        });
+    }
+
+    // Build trim meshes and bind every trim vertex to the nearest cloth triangle.
+    let piece_triangle_offsets: Vec<usize> =
+        pieces.iter().map(|p| p.triangle_range.start).collect();
+    let mut trims: Vec<BuiltTrim> = Vec::with_capacity(pattern.trims.len());
+    for trim in &pattern.trims {
+        let piece_index = piece_index(pattern, &trim.piece)?;
+        let piece = &pattern.pieces[piece_index];
+        let built = &built_pieces[piece_index];
+        let mesh = build_trim_mesh(piece, trim)?;
+        let mut bindings = Vec::with_capacity(mesh.vertices.len());
+        for vertex in &mesh.vertices {
+            let (local_triangle, weights) =
+                closest_triangle_2d(vertex.pos, &built.positions_mm, &built.triangles).ok_or_else(
+                    || {
+                        MuslinError::Mesh(format!(
+                            "trim '{}': piece '{}' has no triangle near the trim edge",
+                            trim.id, trim.piece
+                        ))
+                    },
+                )?;
+            let triangle = built.triangles[local_triangle];
+            let rest = |point: Vec2| Vec3::new(point.x / 1000.0, 0.0, -point.y / 1000.0);
+            let ra = rest(built.positions_mm[triangle[0]]);
+            let rb = rest(built.positions_mm[triangle[1]]);
+            let rc = rest(built.positions_mm[triangle[2]]);
+            let e1 = (rb - ra).normalize_or_zero();
+            let normal = (rb - ra).cross(rc - ra).normalize_or_zero();
+            let e2 = normal.cross(e1);
+            let bary = ra * weights[0] + rb * weights[1] + rc * weights[2];
+            let target = rest(vertex.pos);
+            let delta = target - bary;
+            let along = delta.dot(e1);
+            let across = delta.dot(e2);
+            bindings.push(TrimBinding {
+                triangle: (piece_triangle_offsets[piece_index] + local_triangle) as u32,
+                weights,
+                offset: [along, across, vertex.height_mm / 1000.0],
+            });
+        }
+        trims.push(BuiltTrim {
+            spec: trim.clone(),
+            triangles: mesh.triangles,
+            thread_triangles: mesh.thread_triangles,
+            bindings,
         });
     }
 
@@ -554,6 +628,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         tack_pairs,
         pleat_offsets_mm,
         pleat_lifts_mm,
+        trims,
     })
 }
 
@@ -581,7 +656,7 @@ fn nearest_vertex(points: &[Vec2], target: Vec2) -> usize {
 fn build_piece(
     piece: &PatternPiece,
     config: &MeshConfig,
-    pleats: &[(Vec2, Vec2, f64, f64)],
+    pleats: &[(Vec2, Vec2, f64, f64, PleatKind, u32)],
 ) -> Result<BuiltPiece> {
     let spacing = config.spacing_mm;
     let mut boundary: Vec<Vec2> = Vec::new();
@@ -804,6 +879,199 @@ fn build_piece(
     })
 }
 
+/// Closest point on a 2D triangle, returning the local triangle index and barycentric weights.
+fn closest_triangle_2d(
+    point: Vec2,
+    positions_mm: &[Vec2],
+    triangles: &[[usize; 3]],
+) -> Option<(usize, [f64; 3])> {
+    let mut best: Option<(usize, [f64; 3], f64)> = None;
+    for (index, triangle) in triangles.iter().enumerate() {
+        let a = positions_mm[triangle[0]];
+        let b = positions_mm[triangle[1]];
+        let c = positions_mm[triangle[2]];
+        let (closest, weights) = closest_point_triangle_2d(point, a, b, c);
+        let distance = closest.distance(point);
+        if best
+            .as_ref()
+            .is_none_or(|(_, _, best_d)| distance < *best_d)
+        {
+            best = Some((index, weights, distance));
+        }
+    }
+    best.map(|(index, weights, _)| (index, weights))
+}
+
+fn closest_point_triangle_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> (Vec2, [f64; 3]) {
+    let ab = b - a;
+    let ac = c - a;
+    let ap = p - a;
+    let d1 = ab.dot(ap);
+    let d2 = ac.dot(ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, [1.0, 0.0, 0.0]);
+    }
+    let bp = p - b;
+    let d3 = ab.dot(bp);
+    let d4 = ac.dot(bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, [0.0, 1.0, 0.0]);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return (a + ab * v, [1.0 - v, v, 0.0]);
+    }
+    let cp = p - c;
+    let d5 = ab.dot(cp);
+    let d6 = ac.dot(cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, [0.0, 0.0, 1.0]);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return (a + ac * w, [1.0 - w, 0.0, w]);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (b + (c - b) * w, [0.0, 1.0 - w, w]);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    (a + ab * v + ac * w, [1.0 - v - w, v, w])
+}
+
+/// Add knife or box pleats, repeated `count` times at `width` pitch along the fold normal.
+#[allow(clippy::too_many_arguments)]
+fn add_pleat_folds(
+    points: &[Vec2],
+    boundary_count: usize,
+    spacing: f64,
+    offsets: &mut [Vec2],
+    lifts: &mut [f64],
+    crease_pairs: &mut Vec<[usize; 2]>,
+    start: Vec2,
+    end: Vec2,
+    width: f64,
+    depth: f64,
+    kind: PleatKind,
+    count: u32,
+) {
+    let direction = end - start;
+    let length = direction.length();
+    if length <= 1e-9 || width <= 1e-9 {
+        return;
+    }
+    let dir = direction * (1.0 / length);
+    let normal = Vec2::new(-dir.y, dir.x);
+    for index in 0..count.max(1) as usize {
+        let shift = normal * (width * index as f64);
+        let shifted_start = start + shift;
+        let shifted_end = end + shift;
+        match kind {
+            PleatKind::Knife => add_fold_line(
+                points,
+                boundary_count,
+                spacing,
+                offsets,
+                lifts,
+                crease_pairs,
+                shifted_start,
+                shifted_end,
+                width,
+                depth,
+                true,
+            ),
+            PleatKind::Box => add_box_fold(
+                points,
+                spacing,
+                offsets,
+                lifts,
+                crease_pairs,
+                shifted_start,
+                shifted_end,
+                width,
+                depth,
+            ),
+        }
+    }
+}
+
+/// A box pleat spreads the band equally either side of the fold line and lifts it.
+#[allow(clippy::too_many_arguments)]
+fn add_box_fold(
+    points: &[Vec2],
+    spacing: f64,
+    offsets: &mut [Vec2],
+    lifts: &mut [f64],
+    crease_pairs: &mut Vec<[usize; 2]>,
+    start: Vec2,
+    end: Vec2,
+    width: f64,
+    depth: f64,
+) {
+    let direction = end - start;
+    let length = direction.length();
+    if length <= 1e-9 || width <= 1e-9 {
+        return;
+    }
+    let dir = direction * (1.0 / length);
+    let normal = Vec2::new(-dir.y, dir.x);
+    let half = width * 0.5;
+    // Boundary particles are included for box pleats because a box fold can open on an edge.
+    for (index, point) in points.iter().enumerate() {
+        let rel = *point - start;
+        let along = rel.x * dir.x + rel.y * dir.y;
+        if along < 0.0 || along > length {
+            continue;
+        }
+        let signed = rel.x * normal.x + rel.y * normal.y;
+        if signed.abs() >= half {
+            continue;
+        }
+        let profile = (std::f64::consts::PI * signed.abs() / half).sin();
+        let side = if signed >= 0.0 { 1.0 } else { -1.0 };
+        offsets[index] = offsets[index] + normal * (side * depth * profile);
+        if depth > 0.0 {
+            lifts[index] += depth * profile;
+        }
+    }
+    let steps = ((length / (spacing * 0.5).max(1.0)).ceil() as usize).max(1);
+    for step in 0..=steps {
+        let sample = start + dir * (length * step as f64 / steps as f64);
+        let mut best_pos = usize::MAX;
+        let mut best_neg = usize::MAX;
+        let mut best_pos_d = spacing * 2.5;
+        let mut best_neg_d = spacing * 2.5;
+        for (index, point) in points.iter().enumerate() {
+            let dist = point.distance(sample);
+            if dist > spacing * 2.5 {
+                continue;
+            }
+            let rel = *point - sample;
+            let signed = rel.x * normal.x + rel.y * normal.y;
+            if signed > 0.0 && dist < best_pos_d {
+                best_pos_d = dist;
+                best_pos = index;
+            } else if signed < 0.0 && dist < best_neg_d {
+                best_neg_d = dist;
+                best_neg = index;
+            }
+        }
+        if best_pos != usize::MAX && best_neg != usize::MAX {
+            let pair = if best_pos < best_neg {
+                [best_pos, best_neg]
+            } else {
+                [best_neg, best_pos]
+            };
+            crease_pairs.push(pair);
+        }
+    }
+}
+
 /// Add one fold line's offsets, lifts, and crease pairs to the piece arrays.
 #[allow(clippy::too_many_arguments)]
 fn add_fold_line(
@@ -884,7 +1152,7 @@ fn build_folds_and_grain(
     points: &[Vec2],
     boundary_count: usize,
     spacing: f64,
-    pleats: &[(Vec2, Vec2, f64, f64)],
+    pleats: &[(Vec2, Vec2, f64, f64, PleatKind, u32)],
 ) -> (Vec<Vec2>, Vec<f64>, Vec<[usize; 2]>, Vec2) {
     let mut offsets = vec![Vec2::zero(); points.len()];
     let mut lifts = vec![0.0f64; points.len()];
@@ -1013,8 +1281,8 @@ fn build_folds_and_grain(
             }
         }
     }
-    for &(start, end, width, depth) in pleats {
-        add_fold_line(
+    for &(start, end, width, depth, kind, count) in pleats {
+        add_pleat_folds(
             points,
             boundary_count,
             spacing,
@@ -1025,7 +1293,8 @@ fn build_folds_and_grain(
             end,
             width,
             depth,
-            true,
+            kind,
+            count,
         );
     }
     crease_pairs.sort_unstable();

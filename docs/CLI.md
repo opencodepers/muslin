@@ -462,7 +462,7 @@ These commands load a `.muslin` file, apply one validated edit, and write the pa
 | `set-layer` | `--piece ID --layer N` | Layer order; higher numbers sit outside lower numbers (range -1000..=1000). |
 | `add-tack` | `--id ID --piece ID --at X,Y --target-piece ID` plus `--target-point X,Y` **or** `--line-start X,Y --line-end X,Y` | Pins a point on one piece to a point or line segment on another. Optional `--name`. |
 | `remove-tack` | `--id ID` | Removes the tack. |
-| `add-pleat` | `--id ID --piece ID --start X,Y --end X,Y --width MM --depth MM` | Adds a pleat along the line from `start` to `end`. Optional `--name`. |
+| `add-pleat` | `--id ID --piece ID --start X,Y --end X,Y --width MM --depth MM [--kind knife\|box] [--count N]` | Adds knife or box pleats along the line from `start` to `end`; `--count` repeats parallel pleats at the width pitch (1..=64). Optional `--name`. |
 | `remove-pleat` | `--id ID` | Removes the pleat. |
 
 Example:
@@ -521,6 +521,33 @@ muslin set-tack-release <PATTERN.muslin> --id ID --clear [--output PATH]
 ```
 
 Sets or clears the release step of a tack. The tack projects through step `N - 1` and is skipped from step `N`. `--clear` keeps the tack active for the whole run. The input is overwritten unless `--output` is given.
+
+## `muslin add-trim`, `list-trims`, `move-trim`, `remove-trim`
+
+```text
+muslin add-trim <PATTERN.muslin> --id ID --kind button|zipper|piping --piece PIECE (--seam SEAM | --line LINE)
+  [--name NAME] [--spacing MM] [--size MM] [--offset MM] [--start MM] [--material PRESET] [--output PATH]
+muslin list-trims <PATTERN.muslin> [--piece ID] [--json]
+muslin move-trim <PATTERN.muslin> --id ID [--offset MM] [--start MM] [--spacing MM] [--size MM] [--material PRESET] [--output PATH]
+muslin remove-trim <PATTERN.muslin> --id ID [--output PATH]
+```
+
+- `--seam` and `--line` are mutually exclusive; exactly one is required. The seam line or internal line must exist on the piece.
+- `--spacing` defaults to 60 mm (button/teeth spacing), `--size` to 18 mm (button diameter, zipper width, piping diameter), `--offset`, `--start` to 0, and `--material` to `cotton_poplin`. Negative offsets use `--offset=-10`.
+- `move-trim` needs at least one change option and updates the trim in place; validation runs after every edit.
+- `list-trims --json` prints the trim array as saved in the `.muslin` file (`kind`, `attachment`, `seam`/`line`, `spacing_mm`, `size_mm`, `offset_mm`, `start_mm`, `material`).
+
+## `muslin blocks` and `muslin add-block`
+
+```text
+muslin blocks list [--kind bodice|sleeve|skirt] [--size xs|s|m|l|xl] [--json]
+muslin blocks show --kind KIND [--size SIZE] [--json]
+muslin add-block <PATTERN.muslin> --kind KIND [--size SIZE] [--x MM] [--y MM] [--prefix ID] [--output PATH]
+```
+
+- The block library has 15 blocks: bodice, sleeve, and skirt in sizes XS, S, M, L, and XL, from fixed measurement charts.
+- `add-block` inserts the block's pieces at `--x`, `--y` as normal editable pieces. Default piece ids are the block ids (`front`/`back`, `sleeve`, `skirt_front`/`skirt_back`); `--prefix custom` makes them `custom_front`, `custom_back`, and so on. Duplicate ids are rejected.
+- Inserted blocks use ordinary edit commands (`rename-piece`, `set-point`, `add-seam`, `add-internal-line`, `add-dart`, ...).
 
 ## `muslin auto-fit`
 
@@ -617,7 +644,7 @@ The runner stops at the first failing line. The error includes the line number a
 | `set_layer` | `set_layer piece=ID layer=N` | Sets layer order. |
 | `add_tack` | `add_tack id=ID piece=ID at=X,Y target_piece=ID target_point=X,Y` or `line_start=X,Y line_end=X,Y` | Adds a tack. |
 | `remove_tack` | `remove_tack id=ID` | Removes a tack. |
-| `add_pleat` | `add_pleat id=ID piece=ID start=X,Y end=X,Y width=MM depth=MM` | Adds a pleat. |
+| `add_pleat` | `add_pleat id=ID piece=ID start=X,Y end=X,Y width=MM depth=MM [kind=knife\|box] [count=N]` | Adds knife or box pleats; `count` repeats parallel pleats at the width pitch (1..=64). |
 | `remove_pleat` | `remove_pleat id=ID` | Removes a pleat. |
 | `status` | `status` | Prints the current pattern and last batch simulation (if any). |
 
@@ -655,3 +682,12 @@ status
 - Batch options: `avatar_obj`, `avatar_gltf`, `avatar_animation`; template `stack`.
 - `simulate` and batch accept the 12 new fabric preset names.
 - `muslin-editor` headless: `--avatar-file FILE`, `--avatar-animation CLIP`, `--hide-avatar`; demos `--ui-demo fabric-library`, `avatar-import`, `layers`.
+
+## v1.5.0 commands and options
+
+- `muslin add-trim`, `list-trims`, `move-trim`, `remove-trim` manage buttons, zippers, and piping attached to a seam or internal line.
+- `muslin blocks list|show`, `add-block` browse and insert bodice, sleeve, and skirt blocks in XS-XL.
+- `muslin add-pleat ... --kind knife|box --count N` and batch `add_pleat kind=... count=...` build knife or box pleats repeated at the width pitch.
+- `muslin new OUT --template ensemble` (alias `shirt-skirt`) creates the block shirt, pleated skirt, zipper, buttons, piping, and waist tacks.
+- Batch does not add trim or block commands; use the CLI edit commands or MCP tools for those.
+- `muslin-editor` headless demos: `--ui-demo trim` and `--ui-demo blocks` open the ensemble in the Trim or Blocks panel state.

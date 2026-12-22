@@ -5,6 +5,7 @@
 //! the headless renderer, and the desktop editor.
 
 pub mod avatar;
+pub mod blocks;
 pub mod body;
 pub mod decimate;
 pub mod design;
@@ -29,6 +30,7 @@ pub mod sewing;
 pub mod sim;
 pub mod sketch;
 pub mod templates;
+pub mod trims;
 pub mod uv;
 pub mod validation;
 
@@ -36,6 +38,10 @@ pub use avatar::{
     inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for, mannequin,
     mannequin_custom, mannequin_for, mannequin_from_spec, AvatarMeasurements, AvatarSpec, BodyPose,
     BodyPrimitive, BodySize, PoseBlend,
+};
+pub use blocks::{
+    block_measurements, block_pieces, get_block, insert_block, list_blocks, translate_piece,
+    BlockInfo, BlockKind, BlockMeasurements, BlockSize,
 };
 pub use body::{
     import_avatar_gltf_bytes, import_avatar_obj_str, load_avatar_file, load_avatar_file_with_clip,
@@ -51,11 +57,12 @@ pub use design::{
     SleeveLength, UnderstandingField,
 };
 pub use edit::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, add_trim,
     remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, rename_piece, rotate_dart, set_dart_intake, set_outline_point, set_piece_layer,
-    set_pin_release, set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack,
-    set_tack_release, transfer_dart, update_dart, upsert_piece, PointField, SegmentKind,
+    remove_tack, remove_trim, rename_piece, rotate_dart, set_dart_intake, set_outline_point,
+    set_piece_layer, set_pin_release, set_pleat, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack, set_tack_release, set_trim, transfer_dart, update_dart,
+    upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -75,8 +82,8 @@ pub use library::{
 };
 pub use math::{Vec2, Vec3};
 pub use mesh::{
-    build_topology, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain, SewingMeshReport,
-    TackPair, TackTargetPair,
+    build_topology, BuiltTrim, ClothTopology, MeshConfig, PieceRegion, SeamParticleChain,
+    SewingMeshReport, TackPair, TackTargetPair,
 };
 pub use meshio::{
     document_usage, export_obj_document, import_mesh_file, import_obj_string,
@@ -86,8 +93,8 @@ pub use meshio::{
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
     BezierPath, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece,
-    PatternSummary, PinGroup, PinTarget, Pleat, SeamLine, SeamRef, SegmentGeometry, SewingRelation,
-    Tack, TackTarget, SCHEMA_VERSION, UNITS_MM,
+    PatternSummary, PinGroup, PinTarget, Pleat, PleatKind, SeamLine, SeamRef, SegmentGeometry,
+    SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pipeline::{
     auto_fit_pattern, run_pipeline, AutoFitOptions, AutoFitResult, DesignFlowOptions,
@@ -107,11 +114,12 @@ pub use sewing::{
 };
 pub use sim::{
     simulate, simulate_with_frames, PressureMode, ResultPieceRegion, ResultSeamLine, ResultTack,
-    ResultTackTarget, SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
-    RESULT_SCHEMA_VERSION,
+    ResultTackTarget, ResultTrim, SimConfig, SimulationFrame, SimulationResult, SimulationSummary,
+    SolverKind, RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
+pub use trims::{build_trim_mesh, trim_edge_polyline, TrimBinding, TrimMesh, TrimVertex};
 pub use uv::{
     compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
     UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,

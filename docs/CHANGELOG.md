@@ -4,7 +4,25 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased]
 
-See [ROADMAP.md](ROADMAP.md) for planned work after v1.4.0.
+See [ROADMAP.md](ROADMAP.md) for planned work after v1.5.0.
+
+## [1.5.0] - 2026-12-22
+
+Adds **3D trim and hardware** (buttons, zippers, piping), **garment blocks** (bodice, sleeve, skirt in XS-XL), **knife and box pleats with repeat count**, and a new **`ensemble`** template with Trim and Blocks editor panels. Trims follow the cloth and appear in the viewport, renders, and OBJ/FBX/glTF exports. MCP has 35 tools (six new). Pattern schema and result schema stay `1`.
+
+### Added
+
+- **Trims (`crates/muslin-core/src/{pattern.rs,trims.rs,mesh.rs,sim.rs,meshio.rs,export.rs,gltf.rs}`, `muslin-render`, CLI, MCP, editor):** `Pattern.trims`, `Trim`, `TrimKind {Button, Zipper, Piping}`, `TrimAttachment {Seam{seam}, InternalLine{line}}`; `spacing_mm`, `size_mm`, `offset_mm`, `start_mm`, `material` from the fabric library. Geometry builders: button disc + shank + crossed thread bars; zipper tape + alternating teeth + slider + pull; rounded 8-sided piping tube + caps. Vertices bind to the nearest cloth triangle (barycentric weights + local frame offset) so trims follow the drape. Editor Trim panel with type picker, piece/edge selection, spacing, size, offset, start, material, add, list, per-trim offset drag, and remove. CLI `add-trim`, `list-trims`, `move-trim`, `remove-trim`; MCP `add_trim`, `list_trims`, `move_trim`, `remove_trim`; validation of ids, ranges, and edge references.
+- **Garment blocks (`crates/muslin-core/src/blocks.rs`, CLI, MCP, editor):** `BlockKind {Bodice, Sleeve, Skirt}`, `BlockSize {XS, S, M, L, XL}`, fixed measurement charts, `BlockInfo`, `list_blocks`, `get_block`, `insert_block`. Bodice front/back with neckline, armholes, shoulder/side seams, waist darts, and grainlines; sleeve with cap curves and underarm seams; skirt front/back with side seams, waist darts, and hem. Inserted pieces are normal editable pieces. Editor Blocks panel (kind, size cards, measurement preview, Insert block); CLI `blocks list`, `blocks show`, `add-block`; MCP `list_blocks`, `insert_block`.
+- **Pleats and tacks construction:** `Pleat.kind {Knife, Box}` and `Pleat.count` (1..=64); count repeats parallel pleats at the width pitch; box folds spread and lift both sides with crease pairs; knife folds to one side. Editor modal and pleat list show kind and count; CLI `add-pleat --kind --count`; MCP `edit_piece add_pleat` `pleat_kind`/`pleat_count`; batch `add_pleat kind=... count=...`.
+- **Ensemble template:** `TemplateKind::Ensemble` / CLI/MCP `ensemble` / editor `--ui-demo trim` and `--ui-demo blocks`: size-M bodice shirt and pleated skirt with sewn side/shoulder seams, box and knife pleats, waist tacks, centre-front zipper, placket buttons, and neckline piping.
+- **Exports and renders:** OBJ/FBX/glTF/GLB include trim groups/nodes and trim materials plus `trim_thread`; renderer draws trim bodies and threads/teeth. Result schema carries `trims` with vertices, triangles, thread triangles, and bindings; `SimulationSummary.trim_count`; `PatternSummary.trim_count`.
+- **Showcase and tests:** `assets/showcase/v15-trim-light.png`, `v15-blocks-dark.png`, `v15-ensemble-front.png`, `v15-ensemble-back.png`, `v15-hardware-closeup.png`; core `tests/v15.rs`, CLI test `v15_trims_blocks_ensemble_and_pleats_work_end_to_end`, MCP test `v15_trim_and_block_tools_work`.
+
+### Changed
+
+- Schema stays `1`: new fields use serde defaults so older `.muslin` and result files load; `Trim.attachment` serialises flattened with tag `attachment`.
+- MCP has 35 tools (was 29); workspace version is 1.5.0; README, MATRIX, ROADMAP, CHANGELOG, SPEC, CLI, MCP, FABRIC, EXPORT, PERFORMANCE, DECISIONS, examples README, and release notes updated.
 
 ## [1.4.0] - 2026-12-21
 

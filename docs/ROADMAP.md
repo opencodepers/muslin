@@ -215,10 +215,23 @@ Decisions D-68 to D-74 are recorded in [DECISIONS.md](DECISIONS.md); release not
 
 Decisions D-75 to D-80 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.4.0.md](releases/v1.4.0.md).
 
+## v1.5.0 - Trim and hardware, garment blocks, and pleats (shipped 2026-12-22)
+
+Closed the two largest "Beyond 60%" rows end to end: trims and hardware, and garment blocks with pleats.
+
+- [x] Trim model, geometry, and binding: `Trim {kind: button|zipper|piping, attachment: seam|internal_line, spacing, size, offset, start, material}`; buttons with disc/shank/thread cross, zippers with tape/teeth/slider/pull, rounded piping tube; trims bound to nearest cloth triangles follow the drape; 3D viewport, renders, and OBJ/FBX/glTF/GLB exports.
+- [x] Trim editing: CLI `add-trim`, `list-trims`, `move-trim`, `remove-trim`; MCP `add_trim`, `list_trims`, `move_trim`, `remove_trim`; editor Trim panel (type picker, spacing, size, offset, start, material, edge selection, list, offset move, remove); JSON round trip with schema `1`.
+- [x] Garment blocks: bodice, sleeve, and skirt blocks in XS-S-M-L-XL with darts, seams, and grainlines; insertable as normal editable pieces; CLI `blocks list|show`, `add-block`; MCP `list_blocks`, `insert_block`; editor Blocks panel with size cards and insert.
+- [x] Pleats and tacks: knife and box pleats with depth and repeat count (1..=64) driven through mesh offsets/lifts/creases and the solver; modal/CLI/MCP/batch support.
+- [x] `ensemble` template and showcase renders in `assets/showcase/v15-*` (garment with zipper, buttons, piping, and pleated skirt).
+- [x] Tests, fmt, clippy, full workspace suite, headless Trim/Blocks panel checks, measured performance table on host `rqsekr2v1k`, docs, version 1.5.0, tag `v1.5.0`, and GitHub Release with all nine assets verified.
+
+Decisions D-81 to D-85 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.5.0.md](releases/v1.5.0.md).
+
 ## Beyond 60% - Toward parity
 
-- [ ] Advanced garment construction and block libraries (full darts, pleats, tacks, internal lines, and fit already ship; blocks, offsets, and curved internal shapes remain).
-- [ ] Trim, buttons, zippers, piping, and hardware.
+- [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count. Offsets and curved internal shapes remain open.
+- [x] Trim, buttons, zippers, piping, and hardware: v1.5.0 ships 3D buttons (disc, shank, thread), zippers (tape, teeth, slider), and rounded piping attached to seams or internal lines, following the cloth, in UI/CLI/MCP/exports.
 - [ ] Rigging, animation caching, and garment animation export.
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [ ] Industry interchange and pipeline integrations.

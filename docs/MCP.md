@@ -1,6 +1,6 @@
-# Muslin MCP server (v1.3.0)
+# Muslin MCP server (v1.5.0)
 
-Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. It is rule-based and uses no network or API keys.
+Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. v1.4.0 adds `search_fabrics` and avatar import/animation arguments (29 tools). v1.5.0 adds `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, and `insert_block`, plus `pleat_kind`/`pleat_count` on `edit_piece add_pleat`, for 35 tools total. It is rule-based and uses no network or API keys.
 
 ## Start the server
 
@@ -14,7 +14,7 @@ muslin mcp --load examples/layered.muslin
 - **Lifecycle**: MCP-style `initialize` -> `notifications/initialized` -> tool calls. `ping` is supported. All notifications (messages without `id`) get no response.
 - **Protocol versions**: `2025-06-18`, `2025-03-26`, and `2024-11-05`. The server echoes the client's requested version if it is supported; otherwise it answers with `2025-06-18`.
 - **Capabilities**: tools only (`tools.listChanged = false`). Resources, prompts, sampling, and roots are not implemented.
-- **Server name/version**: `muslin` / `1.3.0`.
+- **Server name/version**: `muslin` / `1.5.0`.
 
 ## Client configuration
 
@@ -50,7 +50,7 @@ The server keeps one in-memory session per stdio connection:
 - `export_obj`, `export_mesh`, `render_preview`, and `render_viewport` use the last stored result. They still work on a stale result and report `"stale": true` in their output, so re-run a simulation before exporting if the pattern changed.
 - `save_pattern` writes the current pattern; it does not change simulation state.
 
-## Tools (29)
+## Tools (35)
 
 Every tool returns an MCP tool result:
 
@@ -62,12 +62,18 @@ Every tool returns an MCP tool result:
 | Tool | Arguments | Result |
 | --- | --- | --- |
 | `get_state` | none | Server version, protocol versions, `pattern_loaded`, pattern summary (or null), and simulation availability, stale flag, and summary |
-| `create_pattern` | `template?` (`"drape"` default, `"panel"`, `"tshirt"`, or `"layered"`), `name?` | `{ created: true, pattern: PatternSummary }` |
+| `create_pattern` | `template?` (`"drape"` default, `"panel"`, `"tshirt"`, `"layered"`, `"stack"`, or `"ensemble"`), `name?` | `{ created: true, pattern: PatternSummary }` |
 | `open_pattern` | `path` | `{ opened, pattern: PatternSummary }` |
 | `save_pattern` | `path` | `{ saved, pattern: PatternSummary }` |
 | `get_pattern` | none | `{ pattern: Pattern, summary: PatternSummary }` |
 | `add_panel` | `id`, `width_mm`, `height_mm`, `name?`, `x_mm?` (0), `y_mm?` (0) | `{ piece, pattern: PatternSummary }`. Adds a rectangle with seam lines `bottom`, `right`, `top`, `left` |
 | `edit_piece` | `piece`, `action`, plus action-specific fields (below; includes `add_tack` `release_step`, `set_pin_release`, and `set_tack_release`) | `{ piece, action, detail, pattern: PatternSummary }` |
+| `add_trim` | `id`, `piece`, `kind?` (`"button"` default, `"zipper"`, `"piping"`), one of `seam` or `line`, optional `name`, `spacing_mm`, `size_mm`, `offset_mm`, `start_mm`, `material` | Adds a trim bound to the cloth; returns `{ trim, pattern, stale }` |
+| `list_trims` | `piece?` | `{ count, trims }` for the active pattern |
+| `move_trim` | `id`, at least one of `offset_mm`, `start_mm`, `spacing_mm`, `size_mm`, `material` | Updates the trim; returns `{ trim, pattern, stale }` |
+| `remove_trim` | `id` | Removes the trim; returns `{ removed, pattern, stale }` |
+| `list_blocks` | `kind?`, `size?` | `{ count, blocks }` from the 15-block bodice/sleeve/skirt library |
+| `insert_block` | `kind`, `size`, `x_mm?`, `y_mm?`, `prefix?` | Inserts editable pieces; returns `{ inserted, block, pattern, stale }` |
 | `add_sewing` | `id`, `piece_a`, `seam_a`, `piece_b`, `seam_b`, `name?`, `reverse_b?` (false), `stage?` (0, range 0..=999), `start_step?` (>= 1), `release_step?` (> start_step) | `{ sewing, pattern: PatternSummary }` |
 | `remove_sewing` | `id` | `{ removed, pattern: PatternSummary }`; fails if the id is unknown |
 | `set_sewing_stage` | `id`, `stage` (0..=999) | `{ sewing, pattern: PatternSummary }`; fails if the id is unknown or the stage is above 999 |
@@ -214,6 +220,16 @@ For a sketch, replace the first step with `design_from_sketch { "path": "example
 - **`export_mesh`** writes `obj` (triangle OBJ with seam-aware UVs, `usemtl` fabric names, a sidecar `<stem>.mtl`, and a `mtllib` line), `retopo` (all-quad retopology OBJ with UVs, zero leftover triangles, and optional `retopo_quads` budget), `fbx` (ASCII FBX 7.4), `gltf` (embedded buffer, per-piece fabric PBR materials with `KHR_materials_sheen`), `glb` (binary glTF), `obj_frames` (directory of per-frame OBJs; needs frames), or `animation_cache` (JSON cache; needs frames). glTF/GLB include baked morph-target animation when the result has frames, `include_animation` is true, and the mesh is not decimated/remeshed. `detail` carries format-specific counts (`vertices`, `triangles`, `frames`, or `particle_count`), `uv_method`, and the `uv_shelf`/`uv`/`mesh` diagnostics from `export_diagnostics`. `decimate` and `remesh` use the same seam/boundary-preserving processing as the CLI; the target triangle count is a goal and the report records the actual output count. With `retopo_quads`, the budget is a target: seam constraints can keep the actual quad count above it, and `detail.quads` reports the real count.
 - **`import_mesh`** reads `.obj` (positions, UVs, normals, triangles/convex polygons, `g`/`o`, `usemtl`; no `.mtl` parsing), ASCII FBX 7.4 (Muslin subset), or `muslin-mesh` JSON, validates the document, and returns a summary. With `output`, it rewrites the mesh as JSON, OBJ, or ASCII FBX (format inferred from the output extension unless `format` is given). Binary FBX, FBX animation/skinning/textures, and general FBX files are not supported; see [EXPORT.md](EXPORT.md).
 - **`render_viewport`** uses the wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, overlays) and writes a PNG headlessly. It works without a display server and uses software Vulkan (lavapipe) when no GPU is present. If no Vulkan adapter is available, the tool returns an `isError: true` result explaining that no graphics adapter was found. Avatar size and pose come from the saved result config. `camera_preset` sets fixed front/back/side/three-quarter framing; `orthographic` toggles projection; `fit_to_garment` fits the camera to the cloth bounds. `lighting`, `background`, and `floor_style` set the studio look; a clean render uses `background: "clean"`, `floor_style: "plain"` or `"none"`, and no overlays. `fabric` overrides the result fabric for material preview (patterns are generated in WGSL, not image textures). `overlays` and `selected_piece` draw inspection overlays. `turntable_frames` (1..=240) writes `PREFIX_000.png` ... into `turntable_dir` (default `turntable` next to `path`) and also writes the first frame to `path`; the result includes a `turntable` summary.
+
+### v1.5.0 tools and arguments
+
+- **`add_trim`** requires `id`, `piece`, and exactly one of `seam` or `line`; the edge must exist on the piece. `kind` defaults to `button`, `spacing_mm` to 60, `size_mm` to 18, `offset_mm` and `start_mm` to 0, `material` to `cotton_poplin` (any fabric preset id). Uses `add_trim`.
+- **`list_trims`**, **`move_trim`**, and **`remove_trim`** operate on `Pattern.trims`; `move_trim` requires at least one change argument. All trim edits mark an existing simulation stale.
+- **`list_blocks`** filters by `kind` (`bodice`, `sleeve`, `skirt`) and/or `size` (`xs`, `s`, `m`, `l`, `xl`) and returns the same `BlockInfo` rows as the CLI.
+- **`insert_block`** inserts at `x_mm`, `y_mm` (default 0) with an optional piece id prefix and rejects duplicate ids.
+- **`edit_piece add_pleat`** now accepts `pleat_kind` (`knife` default, `box`) and `pleat_count` (1..=64, default 1).
+- **`create_pattern`** accepts `ensemble` (alias not needed; CLI aliases are not MCP templates) and `stack`.
+- v1.5 tests: `crates/muslin-mcp/tests/protocol.rs::v15_trim_and_block_tools_work`.
 
 ### v1.4.0 tools and arguments
 

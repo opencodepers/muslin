@@ -10,20 +10,21 @@ use muslin_core::export::{
 };
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
-    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack, apply_sewing_plan,
-    auto_fit_pattern, export_fbx_string, export_obj_document, import_mesh_file,
-    mesh_document_summary, propose_sewing, propose_sewing_with_tolerance, remove_internal_line,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, rotate_dart, run_pipeline, run_regression_dir, set_dart_intake,
-    set_outline_point, set_piece_layer, set_pin_release, set_segment_kind, set_sewing_stage,
-    set_sewing_timing, set_tack_release, simulate, simulate_with_frames, sketch_to_draft,
-    transfer_dart, update_dart, write_fbx_with_options, write_glb, write_gltf,
-    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj_with_options,
-    AutoFitOptions, AvatarMeasurements, BodyPose, BodySize, DesignDraft, DesignFlowOptions,
-    DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind,
-    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PointField, PoseBlend,
-    PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation,
-    SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
+    add_dart, add_internal_line, add_pleat, add_point, add_seam, add_tack, add_trim,
+    apply_sewing_plan, auto_fit_pattern, export_fbx_string, export_obj_document, get_block,
+    import_mesh_file, insert_block, list_blocks, mesh_document_summary, propose_sewing,
+    propose_sewing_with_tolerance, remove_internal_line, remove_piece, remove_pleat, remove_point,
+    remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece, rotate_dart, run_pipeline,
+    run_regression_dir, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release,
+    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release, set_trim, simulate,
+    simulate_with_frames, sketch_to_draft, transfer_dart, update_dart, write_fbx_with_options,
+    write_glb, write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
+    write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
+    BodyPose, BodySize, DesignDraft, DesignFlowOptions, DesignSource, DesignUnderstanding,
+    FabricKind, GarmentSpec, GltfOptions, InternalLineKind, MeshProcessOptions, ObjOptions,
+    Pattern, PatternSummary, Pleat, PleatKind, PointField, PoseBlend, PressureMode, RemeshMode,
+    Result, RetopoOptions, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult,
+    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind,
     UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use serde::de::DeserializeOwned;
@@ -94,6 +95,12 @@ pub const TOOL_NAMES: &[&str] = &[
     "render_viewport",
     "run_regression",
     "search_fabrics",
+    "add_trim",
+    "list_trims",
+    "move_trim",
+    "remove_trim",
+    "list_blocks",
+    "insert_block",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -191,7 +198,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v0.6.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
+                        "instructions": "Muslin v1.5.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
                     }),
                 ))
             }
@@ -389,6 +396,195 @@ impl McpServer {
                     "detail": detail,
                     "pattern": summary
                 }))
+            }
+            "add_trim" => {
+                let args: AddTrimArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                let kind = parse_trim_kind(args.kind.as_deref().unwrap_or("button"))?;
+                let attachment = match (args.seam, args.line) {
+                    (Some(seam), None) => TrimAttachment::Seam { seam },
+                    (None, Some(line)) => TrimAttachment::InternalLine { line },
+                    (None, None) => {
+                        return Err(ToolFailure::Tool(
+                            "add_trim requires 'seam' or 'line'".to_owned(),
+                        ))
+                    }
+                    (Some(_), Some(_)) => {
+                        return Err(ToolFailure::Tool(
+                            "add_trim accepts only one of 'seam' or 'line'".to_owned(),
+                        ))
+                    }
+                };
+                let material = match &args.material {
+                    Some(value) => value
+                        .parse::<FabricKind>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    None => FabricKind::CottonPoplin,
+                };
+                let trim = Trim {
+                    id: args.id.clone(),
+                    name: args.name.unwrap_or_else(|| args.id.clone()),
+                    piece: args.piece,
+                    kind,
+                    attachment,
+                    spacing_mm: args.spacing_mm.unwrap_or(60.0),
+                    size_mm: args.size_mm.unwrap_or(18.0),
+                    offset_mm: args.offset_mm.unwrap_or(0.0),
+                    start_mm: args.start_mm.unwrap_or(0.0),
+                    material,
+                };
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let added =
+                    add_trim(pattern, trim).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "trim": added, "pattern": summary, "stale": self.simulation_stale }))
+            }
+            "list_trims" => {
+                let args: ListTrimsArgs = parse_tool_args(name, arguments)?;
+                let pattern = self.require_pattern()?;
+                let trims: Vec<Trim> = pattern
+                    .trims
+                    .iter()
+                    .filter(|trim| {
+                        args.piece
+                            .as_deref()
+                            .is_none_or(|piece| trim.piece == piece)
+                    })
+                    .cloned()
+                    .collect();
+                Ok(json!({ "count": trims.len(), "trims": trims }))
+            }
+            "move_trim" => {
+                let args: MoveTrimArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                if args.offset_mm.is_none()
+                    && args.start_mm.is_none()
+                    && args.spacing_mm.is_none()
+                    && args.size_mm.is_none()
+                    && args.material.is_none()
+                {
+                    return Err(ToolFailure::Tool(
+                        "move_trim needs at least one of offset_mm, start_mm, spacing_mm, size_mm, or material"
+                            .to_owned(),
+                    ));
+                }
+                let material = match &args.material {
+                    Some(value) => Some(
+                        value
+                            .parse::<FabricKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    ),
+                    None => None,
+                };
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let mut trim = pattern
+                    .trims
+                    .iter()
+                    .find(|trim| trim.id == args.id)
+                    .cloned()
+                    .ok_or_else(|| ToolFailure::Tool(format!("trim '{}' not found", args.id)))?;
+                if let Some(value) = args.offset_mm {
+                    trim.offset_mm = value;
+                }
+                if let Some(value) = args.start_mm {
+                    trim.start_mm = value;
+                }
+                if let Some(value) = args.spacing_mm {
+                    trim.spacing_mm = value;
+                }
+                if let Some(value) = args.size_mm {
+                    trim.size_mm = value;
+                }
+                if let Some(value) = material {
+                    trim.material = value;
+                }
+                let updated = trim.clone();
+                set_trim(pattern, trim).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(json!({ "trim": updated, "pattern": summary, "stale": self.simulation_stale }))
+            }
+            "remove_trim" => {
+                let args: RemoveTrimArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                remove_trim(pattern, &args.id).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "removed": args.id, "pattern": summary, "stale": self.simulation_stale }),
+                )
+            }
+            "list_blocks" => {
+                let args: ListBlocksArgs = parse_tool_args(name, arguments)?;
+                let kind = match args.kind.as_deref() {
+                    Some(value) => Some(
+                        value
+                            .parse::<BlockKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    ),
+                    None => None,
+                };
+                let size = match args.size.as_deref() {
+                    Some(value) => Some(
+                        value
+                            .parse::<BlockSize>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    ),
+                    None => None,
+                };
+                let blocks = list_blocks(kind, size);
+                Ok(json!({ "count": blocks.len(), "blocks": blocks }))
+            }
+            "insert_block" => {
+                let args: InsertBlockArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "kind", &args.kind)?;
+                require_non_empty(name, "size", &args.size)?;
+                let kind = args
+                    .kind
+                    .parse::<BlockKind>()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let size = args
+                    .size
+                    .parse::<BlockSize>()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let pieces = insert_block(
+                    pattern,
+                    kind,
+                    size,
+                    args.x_mm.unwrap_or(0.0),
+                    args.y_mm.unwrap_or(0.0),
+                    args.prefix.as_deref(),
+                )
+                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = pattern
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.mark_simulation_stale();
+                Ok(
+                    json!({ "inserted": pieces, "block": get_block(kind, size), "pattern": summary, "stale": self.simulation_stale }),
+                )
             }
             "add_sewing" => {
                 let args: AddSewingArgs = parse_tool_args(name, arguments)?;
@@ -1523,6 +1719,103 @@ struct AddPanelArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AddTrimArgs {
+    id: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
+    piece: String,
+    #[serde(default)]
+    seam: Option<String>,
+    #[serde(default)]
+    line: Option<String>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    size_mm: Option<f64>,
+    #[serde(default)]
+    offset_mm: Option<f64>,
+    #[serde(default)]
+    start_mm: Option<f64>,
+    #[serde(default)]
+    material: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListTrimsArgs {
+    #[serde(default)]
+    piece: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoveTrimArgs {
+    id: String,
+    #[serde(default)]
+    offset_mm: Option<f64>,
+    #[serde(default)]
+    start_mm: Option<f64>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    size_mm: Option<f64>,
+    #[serde(default)]
+    material: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveTrimArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListBlocksArgs {
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    size: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InsertBlockArgs {
+    kind: String,
+    size: String,
+    #[serde(default)]
+    x_mm: Option<f64>,
+    #[serde(default)]
+    y_mm: Option<f64>,
+    #[serde(default)]
+    prefix: Option<String>,
+}
+
+fn parse_trim_kind(value: &str) -> std::result::Result<TrimKind, ToolFailure> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "button" => Ok(TrimKind::Button),
+        "zipper" => Ok(TrimKind::Zipper),
+        "piping" => Ok(TrimKind::Piping),
+        other => Err(ToolFailure::Tool(format!(
+            "unknown trim kind '{other}' (expected button, zipper, or piping)"
+        ))),
+    }
+}
+
+fn parse_pleat_kind(value: &str) -> std::result::Result<PleatKind, ToolFailure> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "knife" => Ok(PleatKind::Knife),
+        "box" => Ok(PleatKind::Box),
+        other => Err(ToolFailure::Tool(format!(
+            "unknown pleat kind '{other}' (expected knife or box)"
+        ))),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EditPieceArgs {
     piece: String,
     action: String,
@@ -1588,6 +1881,10 @@ struct EditPieceArgs {
     pleat_id: Option<String>,
     #[serde(default)]
     pleat_name: Option<String>,
+    #[serde(default)]
+    pleat_kind: Option<String>,
+    #[serde(default)]
+    pleat_count: Option<u32>,
     #[serde(default)]
     width_mm: Option<f64>,
     #[serde(default)]
@@ -1931,6 +2228,15 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
                 ),
                 width_mm: args.width_mm.unwrap_or(50.0),
                 depth_mm: args.depth_mm.unwrap_or(15.0),
+                kind: parse_pleat_kind(args.pleat_kind.as_deref().unwrap_or("knife")).map_err(
+                    |err| {
+                        muslin_core::MuslinError::InvalidPattern(match err {
+                            ToolFailure::Tool(message) => message,
+                            ToolFailure::UnknownTool => "unknown tool".to_owned(),
+                        })
+                    },
+                )?,
+                count: args.pleat_count.unwrap_or(1),
             };
             add_pleat(pattern, pleat)?;
             Ok(format!("added pleat '{pleat_id}'"))
@@ -2391,9 +2697,9 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "create_pattern",
-            "description": "Create a new in-memory pattern from a built-in template ('drape' with two sewn panels, 'panel' with one pinned panel, or 'tshirt' with four sewn pieces for the avatar). Replaces the current pattern and clears any simulation.",
+            "description": "Create a new in-memory pattern from a built-in template ('drape', 'panel', 'tshirt', 'layered', 'stack', or 'ensemble' with block-based shirt, pleated skirt, trims, and seams for the avatar). Replaces the current pattern and clears any simulation.",
             "inputSchema": object_schema(json!({
-                "template": { "type": "string", "enum": ["drape", "panel", "tshirt", "layered"], "default": "drape", "description": "Template to create." },
+                "template": { "type": "string", "enum": ["drape", "panel", "tshirt", "layered", "stack", "ensemble"], "default": "drape", "description": "Template to create." },
                 "name": { "type": "string", "description": "Optional pattern name." }
             }), &[])
         }),
@@ -2467,6 +2773,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "pleat_name": { "type": "string", "description": "Display name for add_pleat." },
                 "width_mm": { "type": "number", "description": "Pleat width in millimetres (default 50)." },
                 "depth_mm": { "type": "number", "description": "Pleat fold depth in millimetres (default 15)." },
+                "pleat_kind": { "type": "string", "enum": ["knife", "box"], "default": "knife", "description": "Pleat construction for add_pleat: knife folds to one side, box spreads to both sides." },
+                "pleat_count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Number of parallel pleats repeated at the width pitch for add_pleat." },
                 "apex_x": { "type": "number", "description": "Dart apex X in millimetres for add_dart, set_dart, or transfer_dart." },
                 "apex_y": { "type": "number", "description": "Dart apex Y in millimetres for add_dart, set_dart, or transfer_dart." },
                 "leg_a_x": { "type": "number", "description": "First dart leg end X in millimetres for add_dart or set_dart." },
@@ -2778,6 +3086,68 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "query": { "type": "string", "default": "", "description": "Search words; empty returns every preset." }
             }), &[])
+        }),
+        json!({
+            "name": "add_trim",
+            "description": "Add a 3D trim (button with shank and thread, zipper with tape and teeth, or rounded piping tube) to a piece, attached to one seam or internal line. Spacing, size, offset, start, and material come from the fabric library. The trim is bound to the nearest cloth triangles and follows the cloth during simulation. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Unique trim identifier." },
+                "name": { "type": "string", "description": "Display name (defaults to id)." },
+                "kind": { "type": "string", "enum": ["button", "zipper", "piping"], "default": "button", "description": "Trim type." },
+                "piece": { "type": "string", "description": "Piece that owns the edge." },
+                "seam": { "type": "string", "description": "Seam line id on the piece. Use this or line, not both." },
+                "line": { "type": "string", "description": "Internal line id on the piece. Use this or seam, not both." },
+                "spacing_mm": { "type": "number", "default": 60, "description": "Spacing between buttons or zipper teeth in millimetres." },
+                "size_mm": { "type": "number", "default": 18, "description": "Button diameter, zipper width, or piping diameter in millimetres." },
+                "offset_mm": { "type": "number", "default": 0, "description": "Offset from the edge line in millimetres." },
+                "start_mm": { "type": "number", "default": 0, "description": "Offset along the edge from its start in millimetres." },
+                "material": { "type": "string", "description": "Material preset id from the fabric library (default cotton_poplin)." }
+            }), &["id", "piece"])
+        }),
+        json!({
+            "name": "list_trims",
+            "description": "List every trim in the active pattern, optionally filtered by piece.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Only show trims on this piece." }
+            }), &[])
+        }),
+        json!({
+            "name": "move_trim",
+            "description": "Move a trim along its edge or change its offset, start, spacing, size, or material. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Trim identifier." },
+                "offset_mm": { "type": "number", "description": "New offset from the edge line in millimetres." },
+                "start_mm": { "type": "number", "description": "New offset along the edge from its start in millimetres." },
+                "spacing_mm": { "type": "number", "description": "New spacing in millimetres." },
+                "size_mm": { "type": "number", "description": "New size in millimetres." },
+                "material": { "type": "string", "description": "New material preset id from the fabric library." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "remove_trim",
+            "description": "Remove a trim by identifier. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Trim identifier to remove." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "list_blocks",
+            "description": "List the garment block library (bodice, sleeve, and skirt in sizes XS to XL) with standard measurements, bounds, pieces, and descriptions. Optionally filter by kind or size.",
+            "inputSchema": object_schema(json!({
+                "kind": { "type": "string", "enum": ["bodice", "sleeve", "skirt"], "description": "Filter by block kind." },
+                "size": { "type": "string", "enum": ["xs", "s", "m", "l", "xl"], "description": "Filter by block size." }
+            }), &[])
+        }),
+        json!({
+            "name": "insert_block",
+            "description": "Insert a garment block into the active pattern as normal editable pieces with darts, seams, and grainlines. Position the pieces at x_mm, y_mm. Marks any existing simulation as stale.",
+            "inputSchema": object_schema(json!({
+                "kind": { "type": "string", "enum": ["bodice", "sleeve", "skirt"], "description": "Block kind." },
+                "size": { "type": "string", "enum": ["xs", "s", "m", "l", "xl"], "description": "Standard block size." },
+                "x_mm": { "type": "number", "default": 0, "description": "X position in pattern millimetres." },
+                "y_mm": { "type": "number", "default": 0, "description": "Y position in pattern millimetres." },
+                "prefix": { "type": "string", "description": "Piece id prefix (defaults to the block kind)." }
+            }), &["kind", "size"])
         }),
     ]
 }

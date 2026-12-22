@@ -1,13 +1,21 @@
-# Muslin v1.4.0 task matrix
+# Muslin v1.5.0 task matrix
 
-This matrix judges Muslin v1.4.0 against the core loop a Marvelous Designer user does to make a garment. It is written from what the code and tests actually do, not from a feature count. "60%" is a judgement against these rows, not a measured percentage.
+This matrix judges Muslin v1.5.0 against the core loop a Marvelous Designer user does to make a garment. It is written from what the code and tests actually do, not from a feature count. "60%" is a judgement against these rows, not a measured percentage.
 
 - **Status:** `yes` = the task is done end to end in the shipped tools; `partial` = a real but limited version is shipped; `no` = not shipped.
 - **How it is done:** UI path in `muslin-editor`, CLI command in `muslin`, MCP tool in `muslin mcp`.
 - **Evidence:** test, script, or doc that shows the behaviour.
 - **Marvelous Designer note:** what MD does for the same task, and where Muslin differs.
 
-Counts: **38 yes, 0 partial, 0 no** (38 rows). v1.4.0 adds five yes rows below (imported avatars, animated avatar drape, multi-layer cloth, fabric preset library, measured solver speedups); earlier rows are unchanged. The gap list follows the table. v1.1.0 closed sewing order (`no` -> `yes`) and fit auto-resize (`partial` -> `yes`). v1.2.0 was the GitHub Primer UI release and changed no row status. v1.3.0 closes both remaining partial rows: full two-leg darts (`partial` -> `yes`) and all-quad retopology (`partial` -> `yes`), and adds explicit sewing start/release timing for seams plus release timing for pins and tacks, timeline cue markers, and OBJ `.mtl` material sidecars with texture paths and generated PNG maps.
+Counts: **41 yes, 0 partial, 0 no** (41 rows). v1.5.0 adds three yes rows below (trim and hardware, garment block library, knife/box pleats with count); earlier rows are unchanged. The gap list follows the table. v1.1.0 closed sewing order (`no` -> `yes`) and fit auto-resize (`partial` -> `yes`). v1.2.0 was the GitHub Primer UI release and changed no row status. v1.3.0 closes both remaining partial rows: full two-leg darts (`partial` -> `yes`) and all-quad retopology (`partial` -> `yes`), and adds explicit sewing start/release timing for seams plus release timing for pins and tacks, timeline cue markers, and OBJ `.mtl` material sidecars with texture paths and generated PNG maps.
+
+## v1.5.0 additions
+
+| Task | Status | How it is done | Evidence | Marvelous Designer comparison |
+| --- | --- | --- | --- | --- |
+| Trim and hardware (buttons, zippers, piping) | yes | UI: Trim panel with type picker, piece/edge selection (seam or internal line), spacing, size, offset, start, material, Add trim, trim list, per-trim offset drag, remove. CLI: `add-trim`, `list-trims`, `move-trim`, `remove-trim`. MCP: `add_trim`, `list_trims`, `move_trim`, `remove_trim`. Buttons have a disc, shank, and thread cross; zippers have tape, alternating teeth, slider, and pull; piping is a rounded tube. Vertices bind to the nearest cloth triangles and follow the drape; rendered in the viewport/PNG and exported in OBJ/FBX/glTF/GLB with a `trim_thread` material. | `crates/muslin-core/src/trims.rs` tests; `crates/muslin-core/tests/v15.rs`; CLI `v15_trims_blocks_ensemble_and_pleats_work_end_to_end`; MCP `v15_trim_and_block_tools_work`; `assets/showcase/v15-trim-light.png`, `v15-hardware-closeup.png` | MD has buttons, zippers, piping, and hardware as trim assets with 3D geometry and simulation. Muslin ships three procedural trim types as geometry parented to cloth triangles (barycentric bindings); trims are not independent rigid bodies, do not collide, and do not open or make buttonholes. |
+| Garment block library (bodice, sleeve, skirt) | yes | UI: Blocks panel with kind selector, size cards XS-XL, measurements/bounds/pieces preview, Insert block. CLI: `blocks list`, `blocks show`, `add-block`. MCP: `list_blocks`, `insert_block`. 15 blocks from fixed charts; inserted pieces are normal editable pieces with seams, darts, and grainlines. | `crates/muslin-core/src/blocks.rs` tests; `crates/muslin-core/tests/v15.rs::blocks_insert_as_editable_pieces_with_darts_and_seams`; CLI/MCP v1.5 tests; `assets/showcase/v15-blocks-dark.png` | MD has block libraries and grading. Muslin has three block kinds in five fixed sizes with simplified charts; no custom measurements, grading rules, or offset/curved internal shapes. |
+| Knife and box pleats with repeat count | yes | Pattern `Pleat.kind` (`knife` or `box`) and `count` (1..=64). Mesher generates rest offsets, lifts, and crease pairs; solver enforces folds. UI Add pleat modal fields and pleat list; CLI `add-pleat --kind --count`; MCP `edit_piece add_pleat` `pleat_kind`/`pleat_count`; batch options. | `crates/muslin-core/tests/v15.rs::pleat_kind_and_count_change_fold_geometry`; `crates/muslin-core/src/mesh.rs` tests; CLI/MCP v1.5 tests | MD models pleats as fold lines with type, width, depth, and multiple folds. Muslin models knife and box folds with count via rest offsets, lifts, and crease constraints; folds relax with the solver and have no permanent-press or fold-stitch control. |
 
 ## v1.4.0 additions
 
@@ -101,7 +109,7 @@ There are no `partial` and no `no` rows in v1.3.0. The two rows that stayed part
 - **Textures are procedural approximations.** Viewport materials are procedural WGSL; glTF/GLB carry PBR factors and sheen only; OBJ writes a `.mtl` sidecar with fabric colours, scalar factors, and generated 64 x 64 procedural diffuse/roughness PNG maps; FBX has Lambert factors only.
 - **ASCII FBX only.** Binary FBX, FBX animation/skinning/textures, and general FBX files are not supported. Blender 4.2.9 rejects the ASCII FBX; use GLB or OBJ for Blender.
 - **No manual UV editor.** UVs are generated automatically (seam-aware or shelf) and reported; seam cuts and packing are not user-editable.
-- **No trim, buttons, zippers, piping, or hardware.** These are beyond the core loop and remain on the roadmap.
+- **Trims are bound geometry, not simulated rigid bodies.** v1.5.0 adds buttons, zippers, and piping that follow the cloth through barycentric bindings; they have no independent mass, collision, buttonholes, or opening zipper.
 - **No animation editor or animation export beyond frames/cache/glTF morph targets.** Timeline playback shows captured simulation frames.
 - **No imported avatars or full measurement tables.** The avatar is a parametric mannequin with four custom measurements and four poses plus pose blend.
-- **No project folders, thumbnails, or block libraries.** The pattern library is a flat folder of `.muslin` files.
+- **No project folders or thumbnails.** The pattern library is a flat folder of `.muslin` files. v1.5.0 adds a built-in block library (bodice, sleeve, skirt in XS-XL); blocks use fixed charts and have no custom measurements or grading.

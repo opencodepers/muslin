@@ -134,7 +134,8 @@ pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) 
     options.process.validate()?;
     let layout = compute_uv_layout(result, options.uv_method)?;
     let processed = process_mesh(result, &layout.uvs, &options.process)?;
-    let doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
     write_obj_document(result, &doc, options.uv_method, None)
 }
 
@@ -262,7 +263,7 @@ fn export_obj_positions_string(
         triangle_groups.push(owner);
         triangle_materials.push(piece_material.get(owner).copied().unwrap_or(0));
     }
-    let doc = MeshDocument::new(
+    let mut doc = MeshDocument::new(
         "muslin-simulation",
         positions.iter().map(|p| [p.x, p.y, p.z]).collect(),
         normals.iter().map(|n| [n.x, n.y, n.z]).collect(),
@@ -275,6 +276,7 @@ fn export_obj_positions_string(
         true,
         true,
     );
+    crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
     write_obj_document(result, &doc, uv_method, frame_note)
 }
 
@@ -285,7 +287,8 @@ pub fn export_fbx_with_options(result: &SimulationResult, options: &ObjOptions) 
     options.process.validate()?;
     let layout = compute_uv_layout(result, options.uv_method)?;
     let processed = process_mesh(result, &layout.uvs, &options.process)?;
-    let doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
     export_fbx_string(&doc, &result.muslin_version)
 }
 

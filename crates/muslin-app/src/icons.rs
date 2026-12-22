@@ -113,6 +113,11 @@ const ICON_FILES: &[(&str, &str, &str)] = &[
         include_str!("../assets/octicons/pencil-16.svg"),
     ),
     (
+        "pin",
+        "pin-16",
+        include_str!("../assets/octicons/pin-16.svg"),
+    ),
+    (
         "play",
         "play-16",
         include_str!("../assets/octicons/play-16.svg"),

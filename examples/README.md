@@ -246,3 +246,27 @@ See [docs/MCP.md](../docs/MCP.md) for the tool reference and a full client confi
 ```
 
 Imported avatar triangles must have outward winding (normals point out). Multi-layer collision uses piece `layer` numbers; the `stack` template keeps matched footprints for reliable particle collision.
+
+## v1.5.0 trim, blocks, and ensemble examples
+
+```sh
+# Block-based shirt and pleated skirt with zipper, buttons, piping, and waist tacks
+./target/release/muslin new /tmp/ensemble.muslin --template ensemble --force
+./target/release/muslin list-trims /tmp/ensemble.muslin
+./target/release/muslin add-trim /tmp/ensemble.muslin --id hem-piping --kind piping \
+  --piece shirt_front --seam hem --spacing 10 --size 7 --material silk
+./target/release/muslin move-trim /tmp/ensemble.muslin --id hem-piping --offset 4 --start 10
+./target/release/muslin remove-trim /tmp/ensemble.muslin --id hem-piping
+# Browse and insert blocks as editable pieces
+./target/release/muslin blocks list --kind bodice
+./target/release/muslin blocks show --kind skirt --size m
+./target/release/muslin add-block /tmp/ensemble.muslin --kind sleeve --size m --x 1500 --y 0
+# Knife and box pleats with repeat count
+./target/release/muslin add-pleat /tmp/ensemble.muslin --id extra-box --piece skirt_front \
+  --start=-275,180 --end=-275,-100 --width 40 --depth 16 --kind box --count 2
+# Simulate with trim-aware OBJ/GLB export
+./target/release/muslin simulate /tmp/ensemble.muslin --avatar --steps 140 --spacing 24 \
+  --save-result /tmp/ensemble.sim.json --obj /tmp/ensemble.obj --glb /tmp/ensemble.glb
+```
+
+`--template ensemble` uses the size-M bodice and skirt blocks, box and knife pleats, a centre-front zipper, four leather buttons, silk neckline piping, and two waist tacks. Negative values use the `--flag=-value` form.

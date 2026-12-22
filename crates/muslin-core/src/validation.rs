@@ -385,6 +385,107 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                 None,
             ));
         }
+        if pleat.count == 0 || pleat.count > 64 {
+            issues.push(ValidationIssue::new(
+                format!("pleat '{}' count must be between 1 and 64", pleat.id),
+                Some(&pleat.piece),
+                None,
+            ));
+        }
+    }
+
+    let mut trim_ids = BTreeSet::new();
+    for trim in &pattern.trims {
+        if trim.id.trim().is_empty() {
+            issues.push(ValidationIssue::new(
+                "trim id must not be empty",
+                None,
+                None,
+            ));
+        } else if !trim_ids.insert(trim.id.as_str()) {
+            issues.push(ValidationIssue::new(
+                format!("duplicate trim id '{}'", trim.id),
+                None,
+                None,
+            ));
+        }
+        if !trim.spacing_mm.is_finite() || trim.spacing_mm < 0.5 || trim.spacing_mm > 1000.0 {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "trim '{}' spacing_mm must be finite and in [0.5, 1000]",
+                    trim.id
+                ),
+                Some(&trim.piece),
+                None,
+            ));
+        }
+        if !trim.size_mm.is_finite() || trim.size_mm < 0.5 || trim.size_mm > 200.0 {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "trim '{}' size_mm must be finite and in [0.5, 200]",
+                    trim.id
+                ),
+                Some(&trim.piece),
+                None,
+            ));
+        }
+        if !trim.offset_mm.is_finite() || trim.offset_mm.abs() > 200.0 {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "trim '{}' offset_mm must be finite and within [-200, 200]",
+                    trim.id
+                ),
+                Some(&trim.piece),
+                None,
+            ));
+        }
+        if !trim.start_mm.is_finite() || trim.start_mm < 0.0 || trim.start_mm > 100_000.0 {
+            issues.push(ValidationIssue::new(
+                format!("trim '{}' start_mm must be finite and at least 0", trim.id),
+                Some(&trim.piece),
+                None,
+            ));
+        }
+        match pattern.piece(&trim.piece) {
+            None => issues.push(ValidationIssue::new(
+                format!(
+                    "trim '{}' references unknown piece '{}'",
+                    trim.id, trim.piece
+                ),
+                Some(&trim.piece),
+                None,
+            )),
+            Some(piece) => match &trim.attachment {
+                crate::pattern::TrimAttachment::Seam { seam } => {
+                    if piece.seam(seam).is_none() {
+                        issues.push(ValidationIssue::new(
+                            format!(
+                                "trim '{}' references unknown seam '{}' on piece '{}'",
+                                trim.id, seam, trim.piece
+                            ),
+                            Some(&trim.piece),
+                            None,
+                        ));
+                    }
+                }
+                crate::pattern::TrimAttachment::InternalLine { line } => {
+                    if !piece
+                        .internal_lines
+                        .iter()
+                        .any(|candidate| candidate.id == *line)
+                    {
+                        issues.push(ValidationIssue::new(
+                            format!(
+                                "trim '{}' references unknown internal line '{}' on piece '{}'",
+                                trim.id, line, trim.piece
+                            ),
+                            Some(&trim.piece),
+                            None,
+                        ));
+                    }
+                }
+            },
+        }
     }
 
     issues

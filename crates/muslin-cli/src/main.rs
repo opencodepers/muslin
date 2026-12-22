@@ -1120,6 +1120,8 @@ fn run() -> Result<()> {
                 end: muslin_core::Vec2::new(args.end.0, args.end.1),
                 width_mm: args.width,
                 depth_mm: args.depth,
+                kind: args.kind.into(),
+                count: args.count,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_pleat(pattern, pleat.clone()).map(|_| ())
@@ -1134,6 +1136,206 @@ fn run() -> Result<()> {
                 muslin_core::remove_pleat(pattern, &args.id)
             })?;
             writeln!(stdout, "Removed pleat '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::AddTrim(args) => {
+            let attachment = match (&args.seam, &args.line) {
+                (Some(seam), None) => muslin_core::TrimAttachment::Seam { seam: seam.clone() },
+                (None, Some(line)) => {
+                    muslin_core::TrimAttachment::InternalLine { line: line.clone() }
+                }
+                _ => bail!("add-trim needs exactly one of --seam or --line"),
+            };
+            let trim = muslin_core::Trim {
+                id: args.id.clone(),
+                name: args.name.clone().unwrap_or_else(|| args.id.clone()),
+                piece: args.piece.clone(),
+                kind: args.kind.into(),
+                attachment,
+                spacing_mm: args.spacing,
+                size_mm: args.size,
+                offset_mm: args.offset,
+                start_mm: args.start,
+                material: args.material.into(),
+            };
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::add_trim(pattern, trim.clone()).map(|_| ())
+            })?;
+            writeln!(
+                stdout,
+                "Added {} trim '{}' on piece '{}'",
+                muslin_core::TrimKind::from(args.kind),
+                args.id,
+                args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ListTrims(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            let trims: Vec<&muslin_core::Trim> = pattern
+                .trims
+                .iter()
+                .filter(|trim| {
+                    args.piece
+                        .as_deref()
+                        .is_none_or(|piece| trim.piece == piece)
+                })
+                .collect();
+            if args.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&trims)?)?;
+            } else {
+                writeln!(stdout, "{} trim(s)", trims.len())?;
+                for trim in trims {
+                    let edge = match &trim.attachment {
+                        muslin_core::TrimAttachment::Seam { seam } => format!("seam:{seam}"),
+                        muslin_core::TrimAttachment::InternalLine { line } => {
+                            format!("line:{line}")
+                        }
+                    };
+                    writeln!(
+                        stdout,
+                        "  {} [{}] piece={} edge={} spacing={:.1} mm size={:.1} mm offset={:.1} mm start={:.1} mm material={}",
+                        trim.id,
+                        trim.kind,
+                        trim.piece,
+                        edge,
+                        trim.spacing_mm,
+                        trim.size_mm,
+                        trim.offset_mm,
+                        trim.start_mm,
+                        trim.material
+                    )?;
+                }
+            }
+        }
+        Command::RemoveTrim(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_trim(pattern, &args.id)
+            })?;
+            writeln!(stdout, "Removed trim '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::MoveTrim(args) => {
+            if args.offset.is_none()
+                && args.start.is_none()
+                && args.spacing.is_none()
+                && args.size.is_none()
+                && args.material.is_none()
+            {
+                bail!("move-trim needs at least one of --offset, --start, --spacing, --size, or --material");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let mut trim = pattern
+                    .trims
+                    .iter()
+                    .find(|trim| trim.id == args.id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        muslin_core::MuslinError::InvalidPattern(format!(
+                            "trim '{}' not found",
+                            args.id
+                        ))
+                    })?;
+                if let Some(offset) = args.offset {
+                    trim.offset_mm = offset;
+                }
+                if let Some(start) = args.start {
+                    trim.start_mm = start;
+                }
+                if let Some(spacing) = args.spacing {
+                    trim.spacing_mm = spacing;
+                }
+                if let Some(size) = args.size {
+                    trim.size_mm = size;
+                }
+                if let Some(material) = args.material {
+                    trim.material = material.into();
+                }
+                muslin_core::set_trim(pattern, trim)
+            })?;
+            writeln!(stdout, "Moved trim '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::Blocks(args) => match args.command {
+            cli::BlocksCommand::List(list) => {
+                let blocks =
+                    muslin_core::list_blocks(list.kind.map(Into::into), list.size.map(Into::into));
+                if list.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&blocks)?)?;
+                } else {
+                    writeln!(stdout, "{} block(s)", blocks.len())?;
+                    for block in blocks {
+                        writeln!(
+                            stdout,
+                            "  {:<7} {:<3} {:<34} {} pieces  {:.0} x {:.0} mm",
+                            block.kind,
+                            block.size.label(),
+                            block.name,
+                            block.piece_count,
+                            block.width_mm,
+                            block.height_mm
+                        )?;
+                    }
+                }
+            }
+            cli::BlocksCommand::Show(show) => {
+                let block = muslin_core::get_block(show.kind.into(), show.size.into());
+                if show.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&block)?)?;
+                } else {
+                    let m = block.measurements;
+                    writeln!(stdout, "{}", block.name)?;
+                    writeln!(stdout, "  kind:         {}", block.kind)?;
+                    writeln!(stdout, "  size:         {}", block.size.label())?;
+                    writeln!(stdout, "  description:  {}", block.description)?;
+                    writeln!(stdout, "  pieces:       {}", block.pieces.join(", "))?;
+                    writeln!(
+                        stdout,
+                        "  bounds:       {:.0} x {:.0} mm",
+                        block.width_mm, block.height_mm
+                    )?;
+                    writeln!(
+                        stdout,
+                        "  measurements: chest {:.0} cm, waist {:.0} cm, hip {:.0} cm",
+                        m.chest_cm, m.waist_cm, m.hip_cm
+                    )?;
+                    writeln!(
+                        stdout,
+                        "  lengths:      bodice {:.0} mm, sleeve {:.0} mm, skirt {:.0} mm",
+                        m.bodice_length_mm, m.sleeve_length_mm, m.skirt_length_mm
+                    )?;
+                }
+            }
+        },
+        Command::AddBlock(args) => {
+            let mut inserted = Vec::new();
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                inserted = muslin_core::insert_block(
+                    pattern,
+                    args.kind.into(),
+                    args.size.into(),
+                    args.x,
+                    args.y,
+                    args.prefix.as_deref(),
+                )?;
+                Ok(())
+            })?;
+            writeln!(
+                stdout,
+                "Inserted {} block ({}): {}",
+                muslin_core::BlockKind::from(args.kind),
+                muslin_core::BlockSize::from(args.size).label(),
+                inserted.join(", ")
+            )?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
             }

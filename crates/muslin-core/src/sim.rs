@@ -18,7 +18,8 @@ use crate::error::{MuslinError, Result};
 use crate::fabric::{FabricKind, FabricParams};
 use crate::math::{Vec2, Vec3};
 use crate::mesh::{build_topology, ClothTopology, MeshConfig, SewingMeshReport, TackTargetPair};
-use crate::pattern::Pattern;
+use crate::pattern::{Pattern, TrimKind};
+use crate::trims::TrimBinding;
 use crate::VERSION;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -595,6 +596,9 @@ pub struct SimulationSummary {
     /// Number of resolved tack constraints.
     #[serde(default)]
     pub tack_constraint_count: usize,
+    /// Number of trim objects (buttons, zippers, piping) attached to the cloth.
+    #[serde(default)]
+    pub trim_count: usize,
     /// Fabric preset that produced the material values.
     #[serde(default)]
     pub fabric: FabricKind,
@@ -679,6 +683,110 @@ pub struct ResultTack {
     pub target: ResultTackTarget,
 }
 
+/// One resolved trim with its mesh and bindings to the cloth triangles.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultTrim {
+    /// Trim identifier.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Piece identifier that the trim is attached to.
+    pub piece: String,
+    /// Button, zipper, or piping.
+    pub kind: TrimKind,
+    /// Fabric preset that supplies the trim material.
+    pub material: FabricKind,
+    /// Trim vertex positions at the final pose, in metres.
+    pub vertices: Vec<Vec3>,
+    /// Trim body triangle vertex indices.
+    pub triangles: Vec<[u32; 3]>,
+    /// Thread and accent triangle vertex indices (thread bars, zipper teeth and pull).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thread_triangles: Vec<[u32; 3]>,
+    /// One binding per vertex, referencing triangles in [`SimulationResult::triangles`].
+    pub bindings: Vec<TrimBinding>,
+}
+
+impl ResultTrim {
+    /// Evaluate the trim vertex positions for the given cloth particle positions.
+    pub fn evaluated_vertices(
+        &self,
+        positions: &[Vec3],
+        cloth_triangles: &[[u32; 3]],
+    ) -> Vec<Vec3> {
+        self.bindings
+            .iter()
+            .enumerate()
+            .map(|(index, binding)| {
+                binding
+                    .position(positions, cloth_triangles)
+                    .unwrap_or_else(|| self.vertices.get(index).copied().unwrap_or(Vec3::zero()))
+            })
+            .collect()
+    }
+
+    /// Evaluate the trim vertex positions for one captured frame.
+    pub fn evaluated_frame_vertices(
+        &self,
+        result: &SimulationResult,
+        positions: &[Vec3],
+    ) -> Vec<Vec3> {
+        self.evaluated_vertices(positions, &result.triangles)
+    }
+
+    /// Validate indices, counts, and finite values.
+    pub fn validate(&self, cloth_triangle_count: usize) -> Result<()> {
+        if self.id.trim().is_empty() {
+            return Err(sim_error("result trim id must not be empty"));
+        }
+        let vertex_count = self.vertices.len();
+        if vertex_count == 0 || self.triangles.is_empty() {
+            return Err(sim_error(format!(
+                "result trim '{}' has no geometry",
+                self.id
+            )));
+        }
+        if self.vertices.iter().any(|v| !v.is_finite()) {
+            return Err(sim_error(format!(
+                "result trim '{}' has a non-finite vertex",
+                self.id
+            )));
+        }
+        for triangle in self.triangles.iter().chain(&self.thread_triangles) {
+            if triangle.iter().any(|&i| i as usize >= vertex_count) {
+                return Err(sim_error(format!(
+                    "result trim '{}' references a vertex outside its range",
+                    self.id
+                )));
+            }
+        }
+        if self.bindings.len() != vertex_count {
+            return Err(sim_error(format!(
+                "result trim '{}' binding count does not match its vertices",
+                self.id
+            )));
+        }
+        for binding in &self.bindings {
+            if binding.triangle as usize >= cloth_triangle_count {
+                return Err(sim_error(format!(
+                    "result trim '{}' binding references a cloth triangle outside the mesh",
+                    self.id
+                )));
+            }
+            if binding.weights.iter().any(|w| !w.is_finite())
+                || binding.offset.iter().any(|o| !o.is_finite())
+            {
+                return Err(sim_error(format!(
+                    "result trim '{}' has a non-finite binding",
+                    self.id
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Complete simulation output. This is also the file written by `--save-result`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -716,6 +824,9 @@ pub struct SimulationResult {
     /// Resolved tacks for 3D tack overlays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tacks: Vec<ResultTack>,
+    /// Resolved trims bound to cloth triangles so they follow the drape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trims: Vec<ResultTrim>,
     /// Imported avatar mesh at the final pose. Present only when the run used an imported
     /// avatar. Frame captures store per-frame body vertex positions in `frames`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -836,6 +947,9 @@ impl SimulationResult {
                     "result tack references a particle outside the particle range".to_owned(),
                 ));
             }
+        }
+        for trim in &self.trims {
+            trim.validate(self.triangles.len())?;
         }
         if let Some(avatar) = &self.avatar_mesh {
             avatar.validate()?;
@@ -1682,6 +1796,29 @@ where
             },
         })
         .collect();
+    let trims: Vec<ResultTrim> = topology
+        .trims
+        .iter()
+        .map(|built| {
+            let bindings = built.bindings.clone();
+            let provisional = ResultTrim {
+                id: built.spec.id.clone(),
+                name: built.spec.name.clone(),
+                piece: built.spec.piece.clone(),
+                kind: built.spec.kind,
+                material: built.spec.material,
+                vertices: Vec::new(),
+                triangles: built.triangles.clone(),
+                thread_triangles: built.thread_triangles.clone(),
+                bindings,
+            };
+            let vertices = provisional.evaluated_vertices(&positions, &triangles);
+            ResultTrim {
+                vertices,
+                ..provisional
+            }
+        })
+        .collect();
     let result = SimulationResult {
         schema_version: RESULT_SCHEMA_VERSION,
         muslin_version: VERSION.to_owned(),
@@ -1697,6 +1834,7 @@ where
         seam_lines,
         pinned_particles: topology.pinned_particles.clone(),
         tacks,
+        trims,
         avatar_mesh: config.imported_avatar.as_ref().map(|imported| {
             if imported.is_animated() {
                 imported.posed_at(config.dt_s * config.steps as f64)
@@ -2022,7 +2160,7 @@ fn avatar_wrap_positions(
 ) -> Result<Vec<Vec3>> {
     let n = topology.pattern_positions_mm.len();
     let mut out = vec![Vec3::zero(); n];
-    let is_sleeve = |id: &str| id == "sleeve_left" || id == "sleeve_right";
+    let is_sleeve = |id: &str| id.starts_with("sleeve");
     let is_leg = |id: &str| id == "leg_left" || id == "leg_right";
     let spec = AvatarSpec::resolve_with(
         config.body_size,
@@ -2110,7 +2248,7 @@ fn avatar_wrap_positions(
                 out[i] = hip + axis * (down + 0.04) + radial * radius;
             }
         } else if is_sleeve(&piece.piece_id) {
-            let side = if piece.piece_id == "sleeve_left" {
+            let side = if piece.piece_id.contains("left") {
                 -1.0
             } else {
                 1.0
@@ -2315,6 +2453,7 @@ fn summarize(
         shear_constraint_count: shear.len(),
         fold_constraint_count: crease.len(),
         tack_constraint_count: topology.tack_pairs.len(),
+        trim_count: topology.trims.len(),
         fabric: config.fabric,
         self_collision: config.self_collision,
         body_size: config.body_size,
@@ -2851,6 +2990,8 @@ mod tests {
                 end: Vec2::new(0.0, 320.0),
                 width_mm: 80.0,
                 depth_mm: 20.0,
+                kind: crate::pattern::PleatKind::Knife,
+                count: 1,
             },
         )
         .unwrap();
