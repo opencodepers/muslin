@@ -19,7 +19,7 @@ jobs:
           set +e
           cargo test --workspace --locked --no-fail-fast > test.log 2>&1
           status=$?
-          grep -nE 'FAILED|panicked at|test result: FAILED|error\[E|assertion' test.log | head -60 > summary.txt || true
+          grep -nE 'panicked at|assertion|left:|right:|called .Result|Error:|No such file|failed' test.log | grep -vE 'Compiling|Downloaded|test result: FAILED' | head -50 > summary.txt || true
           while IFS= read -r line; do echo "::error::${line:0:350}"; done < summary.txt
           exit $status
         continue-on-error: true
