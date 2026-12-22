@@ -25,6 +25,9 @@ Copy-Item "examples/pleated-skirt.muslin" (Join-Path $stage "examples")
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples/patterns") | Out-Null
 Copy-Item "examples/patterns/muslin_sample_tee.svg" (Join-Path $stage "examples/patterns")
 Copy-Item "examples/patterns/muslin_sample_tee.dxf" (Join-Path $stage "examples/patterns")
+New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples/motion") | Out-Null
+Copy-Item "examples/motion/walk.bvh" (Join-Path $stage "examples/motion")
+Copy-Item "examples/motion/wave.fbx" (Join-Path $stage "examples/motion")
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples/regression") | Out-Null
 Copy-Item "examples/regression/README.md" (Join-Path $stage "examples/regression")
 Copy-Item "examples/regression/*.scene.json" (Join-Path $stage "examples/regression")

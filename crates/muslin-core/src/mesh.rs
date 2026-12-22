@@ -12,6 +12,9 @@ use crate::geom2d::{
     polygon_centroid, polyline_length, sample_polyline,
 };
 use crate::math::{Vec2, Vec3};
+#[allow(clippy::type_complexity)]
+type PleatFold = (Vec2, Vec2, f64, f64, PleatKind, u32, f64, i32);
+
 use crate::pattern::{
     BezierPath, Buttonhole, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind,
     TackTarget, Trim, TrimKind,
@@ -336,7 +339,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
 
     let mut built_pieces = Vec::with_capacity(pattern.pieces.len());
     for piece in &pattern.pieces {
-        let piece_pleats: Vec<(Vec2, Vec2, f64, f64, PleatKind, u32)> = pattern
+        let piece_pleats: Vec<PleatFold> = pattern
             .pleats
             .iter()
             .filter(|pleat| pleat.piece == piece.id)
@@ -348,6 +351,8 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                     pleat.depth_mm,
                     pleat.kind,
                     pleat.count,
+                    pleat.pitch_mm(),
+                    pleat.fold_direction,
                 )
             })
             .collect();
@@ -927,7 +932,7 @@ fn nearest_vertex(points: &[Vec2], target: Vec2) -> usize {
 fn build_piece(
     piece: &PatternPiece,
     config: &MeshConfig,
-    pleats: &[(Vec2, Vec2, f64, f64, PleatKind, u32)],
+    pleats: &[PleatFold],
 ) -> Result<BuiltPiece> {
     let spacing = config.spacing_mm;
     let mut boundary: Vec<Vec2> = Vec::new();
@@ -1244,7 +1249,9 @@ fn closest_point_triangle_2d(p: Vec2, a: Vec2, b: Vec2, c: Vec2) -> (Vec2, [f64;
     (a + ab * v + ac * w, [1.0 - v - w, v, w])
 }
 
-/// Add knife or box pleats, repeated `count` times at `width` pitch along the fold normal.
+/// Add knife or box pleats, repeated `count` times at `pitch` along the fold normal. Knife
+/// pleats fold to the positive normal side when `fold_direction >= 0` and to the negative side
+/// when `fold_direction < 0`.
 #[allow(clippy::too_many_arguments)]
 fn add_pleat_folds(
     points: &[Vec2],
@@ -1259,6 +1266,8 @@ fn add_pleat_folds(
     depth: f64,
     kind: PleatKind,
     count: u32,
+    pitch: f64,
+    fold_direction: i32,
 ) {
     let direction = end - start;
     let length = direction.length();
@@ -1267,12 +1276,14 @@ fn add_pleat_folds(
     }
     let dir = direction * (1.0 / length);
     let normal = Vec2::new(-dir.y, dir.x);
+    let pitch = if pitch > 1e-9 { pitch } else { width };
+    let side = if fold_direction < 0 { -1.0 } else { 1.0 };
     for index in 0..count.max(1) as usize {
-        let shift = normal * (width * index as f64);
+        let shift = normal * (pitch * index as f64);
         let shifted_start = start + shift;
         let shifted_end = end + shift;
         match kind {
-            PleatKind::Knife => add_fold_line(
+            PleatKind::Knife => add_fold_line_side(
                 points,
                 boundary_count,
                 spacing,
@@ -1284,6 +1295,7 @@ fn add_pleat_folds(
                 width,
                 depth,
                 true,
+                side,
             ),
             PleatKind::Box => add_box_fold(
                 points,
@@ -1387,6 +1399,39 @@ fn add_fold_line(
     depth: f64,
     interior_only: bool,
 ) {
+    add_fold_line_side(
+        points,
+        boundary_count,
+        spacing,
+        offsets,
+        lifts,
+        crease_pairs,
+        start,
+        end,
+        width,
+        depth,
+        interior_only,
+        1.0,
+    );
+}
+
+/// Add one fold line's offsets, lifts, and crease pairs on the side selected by `side` (`1.0`
+/// folds to the positive normal side, `-1.0` mirrors the fold to the negative side).
+#[allow(clippy::too_many_arguments)]
+fn add_fold_line_side(
+    points: &[Vec2],
+    boundary_count: usize,
+    spacing: f64,
+    offsets: &mut [Vec2],
+    lifts: &mut [f64],
+    crease_pairs: &mut Vec<[usize; 2]>,
+    start: Vec2,
+    end: Vec2,
+    width: f64,
+    depth: f64,
+    interior_only: bool,
+    side: f64,
+) {
     let direction = end - start;
     let length = direction.length();
     if length <= 1e-9 || width <= 1e-9 {
@@ -1403,13 +1448,25 @@ fn add_fold_line(
             continue;
         }
         let signed = rel.x * normal.x + rel.y * normal.y;
-        if signed <= 0.0 || signed >= width {
-            continue;
-        }
-        let profile = (std::f64::consts::PI * signed / width).sin();
-        offsets[index] = offsets[index] + normal * (depth * profile);
-        if depth > 0.0 {
-            lifts[index] += depth * profile;
+        if side >= 0.0 {
+            if signed <= 0.0 || signed >= width {
+                continue;
+            }
+            let profile = (std::f64::consts::PI * signed / width).sin();
+            offsets[index] = offsets[index] + normal * (depth * profile);
+            if depth > 0.0 {
+                lifts[index] += depth * profile;
+            }
+        } else {
+            if signed >= 0.0 || signed <= -width {
+                continue;
+            }
+            let distance = -signed;
+            let profile = (std::f64::consts::PI * distance / width).sin();
+            offsets[index] = offsets[index] - normal * (depth * profile);
+            if depth > 0.0 {
+                lifts[index] += depth * profile;
+            }
         }
     }
     // Crease pairs: sample the line and pair nearest particles on opposite sides.
@@ -1452,7 +1509,7 @@ fn build_folds_and_grain(
     points: &[Vec2],
     boundary_count: usize,
     spacing: f64,
-    pleats: &[(Vec2, Vec2, f64, f64, PleatKind, u32)],
+    pleats: &[PleatFold],
 ) -> (Vec<Vec2>, Vec<f64>, Vec<[usize; 2]>, Vec2) {
     let mut offsets = vec![Vec2::zero(); points.len()];
     let mut lifts = vec![0.0f64; points.len()];
@@ -1582,7 +1639,7 @@ fn build_folds_and_grain(
             }
         }
     }
-    for &(start, end, width, depth, kind, count) in pleats {
+    for &(start, end, width, depth, kind, count, pitch, fold_direction) in pleats {
         add_pleat_folds(
             points,
             boundary_count,
@@ -1596,6 +1653,8 @@ fn build_folds_and_grain(
             depth,
             kind,
             count,
+            pitch,
+            fold_direction,
         );
     }
     crease_pairs.sort_unstable();

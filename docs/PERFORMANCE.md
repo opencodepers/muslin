@@ -1150,3 +1150,23 @@ Measured quality from the same runs (see [EXPORT.md](EXPORT.md) for the full tab
 - Hardware GPU rendering or windowed frame rate; the VM has no display server or hardware GPU.
 
 A different machine will produce different timings. These numbers are local wall times on the named machine, not a benchmark or a speedup claim.
+
+## v1.9.0 measurements (2026-12-22, host `k11fifbu5e`)
+
+Machine: `k11fifbu5e`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64, release build, Muslin 1.9.0. Wall time is the process wall median of 10 runs measured from Python around the release CLI binary (includes process start); range in parentheses.
+
+| Release CLI operation | Wall ms (median) | Range ms |
+| --- | ---: | ---: |
+| `grade apply` ensemble M -> XXL | 4.440 | 4.102-5.491 |
+| `grade nest` ensemble, 6 sizes | 5.544 | 5.456-7.642 |
+| `export-pattern` ensemble -> SVG | 4.859 | 3.143-7.485 |
+| `export-pattern` ensemble -> DXF | 5.872 | 2.814-9.471 |
+| `import-motion walk.bvh` | 2.652 | 2.468-9.355 |
+| `import-motion wave.fbx` | 3.229 | 3.120-3.706 |
+| `retime-motion` BVH 1.5x, 60 fps | 2.902 | 2.869-3.198 |
+| `blend-motion` walk.bvh + wave.fbx, weight 0.5 | 4.057 | 4.028-4.636 |
+| `retarget-motion` walk.bvh onto T-shirt result rig, speed 1.25 | 14.596 | 11.970-26.486 |
+
+Fixed benchmark scenes (5 runs, wall ms median; report `docs/benchmarks/v1.9.0.json` and `.md`): `tshirt_avatar_60` 182.3, `layered_outfit_avatar_40` 142.8, `ensemble_trims_avatar_60` 606.2, `stack_three_layer_flat_60` 61.8, `pressure_layers_1` 73.5, `pressure_layers_2` 148.6, `pressure_layers_3` 223.1, `motion_still_45` 53.0, `motion_walk_45` 52.9, `motion_turn_45` 53.1. The four v1.7 reference hashes are unchanged. v1.9.0 has no solver change and claims no speedup; timings on the same VM differ from the v1.8.0 run by normal run-to-run variation. No cross-machine or competitor comparison is claimed.
+
+Sample content: `examples/patterns/muslin_sample_tee.svg` and `.dxf` each hold 2 pieces, 1 hole, 2 grain lines, and 2 sewing relations; `examples/motion/walk.bvh` and `wave.fbx` each hold 13 joints/models and 31 frames at 30 fps. `export-pattern` of the ensemble produced 5 pieces, 6 pleats, 8 darts, and a 41,309-byte SVG.

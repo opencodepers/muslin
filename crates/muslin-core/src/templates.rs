@@ -301,6 +301,8 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             depth_mm: 32.0,
             kind: PleatKind::Box,
             count: 1,
+            spacing_mm: 0.0,
+            fold_direction: 1,
         });
         pleats.push(Pleat {
             id: format!("skirt-{side}-knife-left"),
@@ -312,6 +314,8 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             depth_mm: 18.0,
             kind: PleatKind::Knife,
             count: 2,
+            spacing_mm: 0.0,
+            fold_direction: 1,
         });
         pleats.push(Pleat {
             id: format!("skirt-{side}-knife-right"),
@@ -323,6 +327,8 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
             depth_mm: 18.0,
             kind: PleatKind::Knife,
             count: 2,
+            spacing_mm: 0.0,
+            fold_direction: 1,
         });
     }
 
@@ -926,6 +932,8 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
                 depth_mm: 28.0,
                 kind: crate::pattern::PleatKind::Knife,
                 count: 1,
+                spacing_mm: 0.0,
+                fold_direction: 1,
             });
         }
     }

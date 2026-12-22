@@ -57,7 +57,7 @@ fn run_err(cwd: &Path, args: &[&str]) -> String {
 fn version_and_help_list_the_headless_tools() {
     let dir = temp_dir("help");
     let version = run_ok(&dir, &["--version"]);
-    assert_eq!(version.trim(), "muslin 1.8.0");
+    assert_eq!(version.trim(), "muslin 1.9.0");
     let help = run_ok(&dir, &["--help"]);
     for needle in [
         "new",
@@ -190,7 +190,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert_eq!(result.summary.triangle_count, result.triangles.len());
 
     let summary: Value = serde_json::from_str(&fs::read_to_string(&summary_path).unwrap()).unwrap();
-    assert_eq!(summary["muslin_version"], "1.8.0");
+    assert_eq!(summary["muslin_version"], "1.9.0");
     assert_eq!(summary["simulation"]["pattern_name"], "Pipeline drape");
     assert_eq!(summary["simulation"]["step_count"], 40);
     assert_eq!(summary["sewing"].as_array().unwrap().len(), 1);
@@ -202,7 +202,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     assert!(summary["timings_ms"]["total"].as_f64().unwrap() >= 0.0);
 
     let obj = fs::read_to_string(&obj_path).unwrap();
-    assert!(obj.starts_with("# Muslin 1.8.0 cloth mesh\n"));
+    assert!(obj.starts_with("# Muslin 1.9.0 cloth mesh\n"));
     assert!(obj.contains("o muslin_cloth"));
     assert!(obj.contains("g front"));
     assert!(obj.contains("g back"));
@@ -217,7 +217,7 @@ fn simulate_export_and_render_form_a_complete_headless_pipeline() {
     let svg = fs::read_to_string(&svg_path).unwrap();
     assert!(svg.starts_with("<svg "));
     assert!(svg.contains("Pipeline drape"));
-    assert!(svg.contains("SOFTWARE PREVIEW / v1.8.0"));
+    assert!(svg.contains("SOFTWARE PREVIEW / v1.9.0"));
 
     // Export and render from the saved result must reproduce the same files.
     let export_out = run_ok(
@@ -422,11 +422,11 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     }
 
     assert_eq!(responses[0]["result"]["serverInfo"]["name"], "muslin");
-    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.8.0");
+    assert_eq!(responses[0]["result"]["serverInfo"]["version"], "1.9.0");
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        50
+        58
     );
 
     let pattern_result = &responses[2]["result"];
@@ -1206,7 +1206,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
     }
     let report: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(dir.join("flow/report.json")).unwrap()).unwrap();
-    assert_eq!(report["muslin_version"], "1.8.0");
+    assert_eq!(report["muslin_version"], "1.9.0");
     assert_eq!(report["source"]["kind"], "prompt");
     assert_eq!(
         report["fit_report"]["iterations"].as_array().unwrap().len(),
@@ -1233,7 +1233,7 @@ fn v04_design_prompt_sketch_and_full_pipeline_work() {
         .contains("vt "));
     assert!(fs::read_to_string(dir.join("flow/mesh.obj"))
         .unwrap()
-        .starts_with("# Muslin 1.8.0 cloth mesh"));
+        .starts_with("# Muslin 1.9.0 cloth mesh"));
     let saved = run_ok(&dir, &["open", "flow/pattern.muslin", "--json"]);
     let saved_json: serde_json::Value = serde_json::from_str(&saved).unwrap();
     assert_eq!(saved_json["piece_count"], 2);
@@ -1460,7 +1460,7 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_work() {
     let report: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("regression.json")).unwrap()).unwrap();
     assert_eq!(report["schema_version"], 1);
-    assert_eq!(report["muslin_version"], "1.8.0");
+    assert_eq!(report["muslin_version"], "1.9.0");
     assert_eq!(report["all_deterministic"], true);
     assert_eq!(report["all_stable"], true);
     assert_eq!(report["scenes"][0]["deterministic"], true);
@@ -2209,7 +2209,7 @@ fn v10_core_loop_without_json_edits_works() {
     assert_eq!(responses.len(), 14, "{stdout}");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        50
+        58
     );
     for (index, response) in responses.iter().enumerate().skip(2).take(12) {
         assert_eq!(
@@ -3236,5 +3236,400 @@ fn v16_buttonholes_fastened_buttons_zipper_sewn_block_and_rig_work_end_to_end() 
     assert!(names.contains(&"walk") && names.contains(&"turn") && names.contains(&"cloth_baked"));
     let rig: Value = serde_json::from_str(&fs::read_to_string(&rig_json).unwrap()).unwrap();
     assert_eq!(rig["clips"].as_array().unwrap().len(), 2);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v19_grading_motion_and_edits_work_end_to_end() {
+    let dir = temp_dir("v19");
+    run_ok(&dir, &["new", "base.muslin", "--template", "ensemble"]);
+    let table: Value = serde_json::from_str(&run_ok(&dir, &["grade", "table", "--json"])).unwrap();
+    let rows = table.as_array().unwrap();
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[0]["label"], "XS");
+    assert_eq!(rows[5]["label"], "XXL");
+    assert_eq!(rows[2]["bust_cm"], 94.0);
+    assert_eq!(rows[2]["back_length_cm"], 41.0);
+    let rules: Value =
+        serde_json::from_str(&run_ok(&dir, &["grade", "rules", "--base", "m", "--json"])).unwrap();
+    let rules = rules.as_array().unwrap();
+    assert_eq!(rules.len(), 6);
+    assert_eq!(rules[2]["to"], "m");
+    assert_eq!(rules[2]["scale_x"], 1.0);
+    let base = Pattern::load(&dir.join("base.muslin")).unwrap();
+
+    let graded_json = run_ok(
+        &dir,
+        &[
+            "grade",
+            "apply",
+            "base.muslin",
+            "--base",
+            "m",
+            "--size",
+            "xxl",
+            "--output",
+            "base-xxl.muslin",
+            "--json",
+        ],
+    );
+    let graded: Value = serde_json::from_str(&graded_json).unwrap();
+    assert_eq!(graded["size"], "xxl");
+    let xxl = Pattern::load(&dir.join("base-xxl.muslin")).unwrap();
+    assert_eq!(xxl.pieces.len(), base.pieces.len());
+    assert!(xxl.pieces[0].outline.flatten(0.5).len() >= 4);
+
+    run_ok(
+        &dir,
+        &[
+            "grade",
+            "nest",
+            "base.muslin",
+            "--base",
+            "m",
+            "--spacing",
+            "40",
+            "--output",
+            "nest.muslin",
+        ],
+    );
+    let nest = Pattern::load(&dir.join("nest.muslin")).unwrap();
+    assert_eq!(nest.pieces.len(), base.pieces.len() * 6);
+    assert!(nest.pieces.iter().any(|p| p.id.ends_with("@xxl")));
+    nest.validate().unwrap();
+
+    run_ok(
+        &dir,
+        &["export-pattern", "base.muslin", "--output", "base.svg"],
+    );
+    run_ok(
+        &dir,
+        &["export-pattern", "base.muslin", "--output", "base.dxf"],
+    );
+    let svg = fs::read_to_string(dir.join("base.svg")).unwrap();
+    assert!(svg.contains("muslin-"));
+    let dxf = fs::read_to_string(dir.join("base.dxf")).unwrap();
+    assert!(dxf.contains("MUSLIN_PIECE"));
+
+    // Dart editing on a T-shirt front piece.
+    run_ok(&dir, &["new", "edit.muslin", "--template", "tshirt"]);
+    run_ok(
+        &dir,
+        &[
+            "add-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d1",
+            "--apex",
+            "0,200",
+            "--leg-a",
+            "-20,300",
+            "--leg-b",
+            "20,300",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "move-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d1",
+            "--dx",
+            "5",
+            "--dy",
+            "-3",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "resize-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d1",
+            "--intake",
+            "50",
+            "--length",
+            "120",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "rotate-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d1",
+            "--degrees",
+            "10",
+        ],
+    );
+    let edited = Pattern::load(&dir.join("edit.muslin")).unwrap();
+    let dart = edited
+        .pieces
+        .iter()
+        .flat_map(|piece| piece.internal_lines.iter())
+        .find(|line| line.id == "d1")
+        .unwrap()
+        .dart
+        .unwrap();
+    assert!(
+        (dart.intake_mm() - 50.0).abs() < 0.01,
+        "intake {}",
+        dart.intake_mm()
+    );
+    assert!(
+        (dart.length_mm() - 120.0).abs() < 0.01,
+        "length {}",
+        dart.length_mm()
+    );
+    run_ok(
+        &dir,
+        &[
+            "remove-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d1",
+        ],
+    );
+    let removed = Pattern::load(&dir.join("edit.muslin")).unwrap();
+    assert!(!removed
+        .pieces
+        .iter()
+        .any(|p| p.internal_lines.iter().any(|l| l.id == "d1")));
+
+    // Pleat editing: add, move, resize, spacing, fold.
+    run_ok(
+        &dir,
+        &[
+            "add-pleat",
+            "edit.muslin",
+            "--id",
+            "p1",
+            "--piece",
+            "front",
+            "--start",
+            "0,100",
+            "--end",
+            "0,300",
+            "--width",
+            "60",
+            "--depth",
+            "20",
+            "--kind",
+            "knife",
+            "--count",
+            "3",
+            "--spacing",
+            "40",
+            "--fold-direction",
+            "-1",
+        ],
+    );
+    let pleated = Pattern::load(&dir.join("edit.muslin")).unwrap();
+    let pleat = &pleated.pleats[0];
+    assert_eq!(pleat.count, 3);
+    assert!((pleat.spacing_mm - 40.0).abs() < 1e-9);
+    assert_eq!(pleat.fold_direction, -1);
+    run_ok(
+        &dir,
+        &[
+            "move-pleat",
+            "edit.muslin",
+            "--id",
+            "p1",
+            "--dx",
+            "10",
+            "--dy",
+            "5",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "resize-pleat",
+            "edit.muslin",
+            "--id",
+            "p1",
+            "--width",
+            "70",
+            "--depth",
+            "25",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-pleat-spacing",
+            "edit.muslin",
+            "--id",
+            "p1",
+            "--spacing",
+            "50",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "set-pleat-fold",
+            "edit.muslin",
+            "--id",
+            "p1",
+            "--kind",
+            "box",
+            "--fold-direction",
+            "1",
+        ],
+    );
+    let edited = Pattern::load(&dir.join("edit.muslin")).unwrap();
+    let pleat = &edited.pleats[0];
+    assert!((pleat.width_mm - 70.0).abs() < 1e-9);
+    assert!((pleat.depth_mm - 25.0).abs() < 1e-9);
+    assert!((pleat.spacing_mm - 50.0).abs() < 1e-9);
+    assert_eq!(pleat.kind, muslin_core::PleatKind::Box);
+    assert!((pleat.start.x - 10.0).abs() < 1e-9);
+    assert_eq!(pleat.fold_direction, 1);
+    run_ok(
+        &dir,
+        &[
+            "add-dart",
+            "edit.muslin",
+            "--piece",
+            "front",
+            "--id",
+            "d2",
+            "--apex",
+            "0,200",
+            "--leg-a",
+            "-20,300",
+            "--leg-b",
+            "20,300",
+        ],
+    );
+    run_ok(
+        &dir,
+        &["export-pattern", "edit.muslin", "--output", "edit.svg"],
+    );
+    run_ok(
+        &dir,
+        &["export-pattern", "edit.muslin", "--output", "edit.dxf"],
+    );
+    let svg = fs::read_to_string(dir.join("edit.svg")).unwrap();
+    assert!(
+        svg.contains("d2") && svg.contains("p1"),
+        "exported SVG lost dart/pleat"
+    );
+    let dxf = fs::read_to_string(dir.join("edit.dxf")).unwrap();
+    assert!(
+        dxf.contains("d2") && dxf.contains("p1"),
+        "exported DXF lost dart/pleat"
+    );
+
+    // Motion import, retime, blend, and retarget onto a rig result.
+    let examples = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/motion");
+    let bvh = examples.join("walk.bvh");
+    let fbx = examples.join("wave.fbx");
+    let imported = run_ok(
+        &dir,
+        &[
+            "import-motion",
+            bvh.to_str().unwrap(),
+            "--speed",
+            "2.0",
+            "--output",
+            "walk-fast.json",
+            "--json",
+        ],
+    );
+    let imported: Value = serde_json::from_str(&imported).unwrap();
+    assert_eq!(imported["source_format"], "bvh");
+    assert_eq!(imported["retimed"]["fps"], 30.0);
+    assert!(
+        imported["retimed"]["duration_s"].as_f64().unwrap()
+            < imported["duration_s"].as_f64().unwrap()
+    );
+    run_ok(
+        &dir,
+        &[
+            "retime-motion",
+            bvh.to_str().unwrap(),
+            "--output",
+            "walk-slow.json",
+            "--speed",
+            "0.5",
+            "--fps",
+            "20",
+        ],
+    );
+    let slow = muslin_core::load_motion_clip(&dir.join("walk-slow.json")).unwrap();
+    assert_eq!(slow.fps, 20.0);
+    run_ok(
+        &dir,
+        &[
+            "blend-motion",
+            bvh.to_str().unwrap(),
+            fbx.to_str().unwrap(),
+            "--weight",
+            "0.4",
+            "--name",
+            "walk-wave",
+            "--output",
+            "blend.json",
+        ],
+    );
+    let blend = muslin_core::load_motion_clip(&dir.join("blend.json")).unwrap();
+    assert_eq!(blend.name, "walk-wave");
+    assert!(blend.source_format.starts_with("blend"));
+    assert!(blend.tracks.len() >= 13);
+
+    run_ok(&dir, &["new", "rig.muslin", "--template", "tshirt"]);
+    run_ok(
+        &dir,
+        &[
+            "simulate",
+            "rig.muslin",
+            "--steps",
+            "8",
+            "--spacing",
+            "80",
+            "--substeps",
+            "1",
+            "--iterations",
+            "4",
+            "--rig-animation",
+            "--save-result",
+            "rig-result.json",
+        ],
+    );
+    run_ok(
+        &dir,
+        &[
+            "retarget-motion",
+            bvh.to_str().unwrap(),
+            "--rig-result",
+            "rig-result.json",
+            "--clip-name",
+            "walk_mocap",
+            "--speed",
+            "1.5",
+        ],
+    );
+    let result = SimulationResult::load(&dir.join("rig-result.json")).unwrap();
+    let rig = result.rig.unwrap();
+    assert!(rig
+        .clips
+        .iter()
+        .any(|clip| clip.name == "walk_mocap" && !clip.tracks.is_empty()));
     let _ = fs::remove_dir_all(&dir);
 }

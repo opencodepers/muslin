@@ -1544,7 +1544,17 @@ impl BatchState {
         ensure_allowed(
             options,
             &[
-                "id", "name", "piece", "start", "end", "width", "depth", "kind", "count",
+                "id",
+                "name",
+                "piece",
+                "start",
+                "end",
+                "width",
+                "depth",
+                "kind",
+                "count",
+                "spacing",
+                "fold_direction",
             ],
         )?;
         if !positional.is_empty() {
@@ -1566,6 +1576,14 @@ impl BatchState {
             },
             count: match options.get("count") {
                 Some(value) => parse_value("count", value)?,
+                None => 1,
+            },
+            spacing_mm: match options.get("spacing") {
+                Some(value) => parse_value("spacing", value)?,
+                None => 0.0,
+            },
+            fold_direction: match options.get("fold_direction") {
+                Some(value) => parse_value("fold_direction", value)?,
                 None => 1,
             },
         };

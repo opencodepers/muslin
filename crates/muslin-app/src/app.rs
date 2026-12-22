@@ -17,22 +17,24 @@ use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
-    add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern,
-    default_library_dir, fasten_button, get_block, import_pattern_file, insert_block, list_library,
-    load_from_library, move_joint, remove_buttonhole, remove_from_library, remove_internal_line,
-    remove_joint, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
-    remove_tack, remove_trim, rename_joint, rename_piece, retarget_clip, rotate_dart,
-    save_to_library, seam_length_report, set_dart_intake, set_joint_parent, set_outline_point,
-    set_piece_layer, set_pleat, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack,
-    set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames, sketch_to_draft,
-    unsew_block, unsew_seams, update_dart, validation_issues, AutoFitOptions, AutoFitResult,
-    AvatarMeasurements, AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose,
-    BodySize, Buttonhole, DesignDraft, FabricKind, InternalLineKind, LayerSetting, LibraryEntry,
-    ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind,
-    PointField, PoseBlend, PressureMode, RetopoOptions, RigData, SeamRef, SegmentGeometry,
-    SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
-    SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue,
-    Vec2 as PVec2, Vec3,
+    add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
+    default_library_dir, fasten_button, generate_rig, get_block, grade_nest, grade_pattern,
+    import_motion_file, import_pattern_file, insert_block, list_library, load_from_library,
+    measurement_table, move_dart, move_joint, move_pleat, remove_buttonhole, remove_dart,
+    remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
+    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
+    resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
+    seam_length_report, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
+    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
+    set_tack, set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames,
+    sketch_to_draft, unsew_block, unsew_seams, update_dart, validation_issues, write_pattern_file,
+    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
+    BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, GradeSize,
+    InternalLineKind, LayerSetting, LibraryEntry, MotionClip, MotionRetime, ObjOptions,
+    PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind, PointField, PoseBlend,
+    PressureMode, RetopoOptions, RigClip, RigData, SeamRef, SegmentGeometry, SegmentKind,
+    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
+    TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -482,11 +484,15 @@ struct PleatForm {
     ey: String,
     width: String,
     depth: String,
+    spacing: String,
     kind: PleatKind,
     count: u32,
+    fold_direction: i32,
 }
 
 type EdgeChoices = (Vec<(String, String)>, Vec<(String, String)>);
+
+type InternalLineRow = (String, String, Option<(f64, f64)>);
 
 #[derive(Clone)]
 struct TrimForm {
@@ -654,6 +660,28 @@ pub struct MuslinApp {
     piece_name_for: Option<String>,
     fit_metrics: Option<FitMetrics>,
     theme_mode: ThemeMode,
+    grade_base: GradeSize,
+    grade_target: GradeSize,
+    grade_nest_spacing: f64,
+    grade_export_path: String,
+    grade_source: Option<Pattern>,
+    grade_status: String,
+    motion_path: String,
+    motion_clip: Option<MotionClip>,
+    motion_error: Option<String>,
+    motion_clip_name: String,
+    motion_speed: f64,
+    motion_start_s: f64,
+    motion_use_duration: bool,
+    motion_duration_s: f64,
+    motion_sample_fps: f64,
+    motion_selected_rig_clip: String,
+    motion_blend_a: String,
+    motion_blend_b: String,
+    motion_blend_weight: f64,
+    motion_blend_name: String,
+    motion_time_s: f64,
+    motion_status: String,
 }
 
 impl MuslinApp {
@@ -689,8 +717,10 @@ impl MuslinApp {
             ey: String::new(),
             width: "50".to_owned(),
             depth: "15".to_owned(),
+            spacing: "0".to_owned(),
             kind: PleatKind::Knife,
             count: 1,
+            fold_direction: 1,
         };
         let initial_trim = Self::default_trim_form(&pattern);
         let mut app = Self {
@@ -790,6 +820,28 @@ impl MuslinApp {
             piece_name_for: None,
             fit_metrics: None,
             theme_mode: crate::primer::load_theme_preference(),
+            grade_base: GradeSize::M,
+            grade_target: GradeSize::M,
+            grade_nest_spacing: 40.0,
+            grade_export_path: "graded".to_owned(),
+            grade_source: None,
+            grade_status: String::new(),
+            motion_path: "examples/motion/walk.bvh".to_owned(),
+            motion_clip: None,
+            motion_error: None,
+            motion_clip_name: String::new(),
+            motion_speed: 1.0,
+            motion_start_s: 0.0,
+            motion_use_duration: false,
+            motion_duration_s: 1.0,
+            motion_sample_fps: 30.0,
+            motion_selected_rig_clip: String::new(),
+            motion_blend_a: "walk".to_owned(),
+            motion_blend_b: String::new(),
+            motion_blend_weight: 0.5,
+            motion_blend_name: "blend".to_owned(),
+            motion_time_s: 0.0,
+            motion_status: String::new(),
         };
         if auto_start {
             app.start_simulation();
@@ -807,7 +859,15 @@ impl MuslinApp {
     pub fn configure_live_demo(&mut self, demo: &str) {
         if !matches!(
             demo,
-            "trim" | "blocks" | "rig" | "pattern" | "layer-stack" | "motion"
+            "trim"
+                | "blocks"
+                | "rig"
+                | "pattern"
+                | "layer-stack"
+                | "motion"
+                | "grading"
+                | "dart-pleat"
+                | "motion-import"
         ) {
             self.start_simulation();
             return;
@@ -823,7 +883,8 @@ impl MuslinApp {
                 .unwrap_or_else(|_| create_pattern(TemplateKind::Tshirt, None))
             }
             "layer-stack" => create_pattern(TemplateKind::Layered, None),
-            "motion" => create_pattern(TemplateKind::Tshirt, None),
+            "motion" | "motion-import" => create_pattern(TemplateKind::Tshirt, None),
+            "grading" => create_pattern(TemplateKind::Panel, None),
             _ => create_pattern(TemplateKind::Ensemble, None),
         };
         self.pattern_path = None;
@@ -897,6 +958,22 @@ impl MuslinApp {
         if demo == "motion" {
             self.settings.body_motion = BodyMotion::Walk;
             self.settings.body_motion_cycles = 1;
+        }
+        if demo == "dart-pleat" {
+            let has_dart = self.selected_piece.is_some_and(|index| {
+                self.pattern
+                    .pieces
+                    .get(index)
+                    .is_some_and(|piece| piece.internal_lines.iter().any(|l| l.dart.is_some()))
+            });
+            if !has_dart {
+                let _ = self.add_default_dart_at_selected();
+            }
+        }
+        if demo == "motion-import" {
+            self.settings.rig_animation = true;
+            self.motion_path = "examples/motion/walk.bvh".to_owned();
+            let _ = self.load_motion_clip_from_path();
         }
         self.start_simulation();
     }
@@ -1056,9 +1133,18 @@ impl MuslinApp {
             self.selected_piece = Some(0);
             self.view.initialized = false;
         }
+        if headless.ui_demo.as_deref() == Some("grading") {
+            self.pattern = create_pattern(TemplateKind::Panel, None);
+            self.result = None;
+            self.frames.clear();
+            self.current_frame = 0;
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.view.initialized = false;
+        }
         if matches!(
             headless.ui_demo.as_deref(),
-            Some("trim") | Some("blocks") | Some("rig")
+            Some("trim") | Some("blocks") | Some("rig") | Some("dart-pleat")
         ) {
             self.pattern = create_pattern(TemplateKind::Ensemble, None);
             self.result = None;
@@ -1219,10 +1305,20 @@ impl MuslinApp {
         if matches!(headless.ui_demo.as_deref(), Some("motion")) && headless.steps.is_none() {
             config.steps = config.steps.min(120);
         }
-        if headless.ui_demo.as_deref() == Some("rig") {
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("grading") | Some("motion-import")
+        ) && headless.steps.is_none()
+        {
+            config.steps = config.steps.min(45);
+        }
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("rig") | Some("motion-import")
+        ) {
             config.rig_animation = true;
             if headless.steps.is_none() {
-                config.steps = config.steps.min(90);
+                config.steps = config.steps.min(60);
             }
         }
         let mut frames = Vec::new();
@@ -1348,6 +1444,40 @@ impl MuslinApp {
                         .iter()
                         .position(|piece| piece.id == "shirt_front");
                     self.selected_sewing = None;
+                }
+                "grading" => {
+                    let _ = self.apply_grade_nest(GradeSize::M, &GradeSize::ALL, 60.0);
+                    self.selected_piece = Some(0);
+                    self.headless_scroll_offset = 0.0;
+                }
+                "dart-pleat" => {
+                    let dart_piece = self.pattern.pieces.iter().position(|piece| {
+                        piece.internal_lines.iter().any(|line| line.dart.is_some())
+                    });
+                    self.selected_piece = dart_piece.or(Some(0));
+                    let has_dart = self.selected_piece.is_some_and(|index| {
+                        self.pattern.pieces.get(index).is_some_and(|piece| {
+                            piece.internal_lines.iter().any(|line| line.dart.is_some())
+                        })
+                    });
+                    if !has_dart {
+                        let _ = self.add_default_dart_at_selected();
+                    }
+                    self.selected_sewing = None;
+                    self.tool = Tool::Select;
+                    self.headless_scroll_offset = 0.0;
+                }
+                "motion-import" => {
+                    self.motion_path = "examples/motion/walk.bvh".to_owned();
+                    self.motion_speed = 1.0;
+                    self.motion_start_s = 0.0;
+                    self.motion_sample_fps = 30.0;
+                    let _ = self.load_motion_clip_from_path();
+                    let _ = self.apply_loaded_motion_to_rig();
+                    if self.motion_selected_rig_clip.is_empty() {
+                        self.motion_selected_rig_clip = "walk".to_owned();
+                    }
+                    self.headless_scroll_offset = 0.0;
                 }
                 "rig" => {
                     self.selected_piece = self
@@ -2295,7 +2425,31 @@ impl MuslinApp {
     }
 
     fn tick_playback(&mut self, ctx: &egui::Context) {
-        if !self.playing || self.frames.len() < 2 {
+        if !self.playing {
+            return;
+        }
+        if let Some(clip) = self.selected_motion_clip() {
+            if clip.times_s.len() < 2 {
+                return;
+            }
+            let duration = (clip.times_s.last().copied().unwrap_or(0.0)
+                - clip.times_s.first().copied().unwrap_or(0.0))
+            .max(1e-6);
+            let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
+            self.motion_time_s += dt * self.playback_speed as f64;
+            if self.motion_time_s >= duration {
+                if self.loop_playback {
+                    self.motion_time_s = 0.0;
+                } else {
+                    self.motion_time_s = duration;
+                    self.playing = false;
+                }
+            }
+            self.viewport_dirty = true;
+            ctx.request_repaint_after(Duration::from_millis(30));
+            return;
+        }
+        if self.frames.len() < 2 {
             return;
         }
         let dt = ctx.input(|i| i.stable_dt).min(0.1);
@@ -2340,9 +2494,298 @@ impl MuslinApp {
         }
         self.dirty = true;
         self.validation_issue = None;
+        self.grade_source = None;
         self.refresh_validation();
         self.status_message = message.to_owned();
         self.viewport_dirty = true;
+    }
+
+    /// Apply a dart or pleat edit and refresh the 3D drape live when a result already exists.
+    fn on_pattern_edited_live(&mut self, message: &str) {
+        self.on_pattern_edited(message);
+        if !self.headless && self.result.is_some() {
+            self.start_simulation();
+            self.status_message = format!("{message} - updating 3D view");
+        }
+    }
+
+    fn apply_grade_nest(
+        &mut self,
+        base: GradeSize,
+        sizes: &[GradeSize],
+        spacing_mm: f64,
+    ) -> Result<String, String> {
+        let source = self
+            .grade_source
+            .clone()
+            .unwrap_or_else(|| self.pattern.clone());
+        let nest = grade_nest(&source, base, sizes, spacing_mm).map_err(|err| err.to_string())?;
+        self.pattern = nest;
+        self.selected_piece = Some(0);
+        self.selected_sewing = None;
+        self.selected_vertex = None;
+        self.view.initialized = false;
+        let message = format!(
+            "Graded nest: {} sizes, {} pieces (base {})",
+            sizes.len(),
+            self.pattern.pieces.len(),
+            base.label()
+        );
+        self.on_pattern_edited(&message);
+        self.grade_source = Some(source);
+        self.grade_status = message.clone();
+        Ok(message)
+    }
+
+    fn apply_grade_to_size(
+        &mut self,
+        base: GradeSize,
+        target: GradeSize,
+    ) -> Result<String, String> {
+        let source = self
+            .grade_source
+            .clone()
+            .unwrap_or_else(|| self.pattern.clone());
+        let graded = grade_pattern(&source, base, target).map_err(|err| err.to_string())?;
+        self.pattern = graded;
+        self.selected_piece = Some(0);
+        self.selected_sewing = None;
+        self.selected_vertex = None;
+        self.view.initialized = false;
+        let message = format!(
+            "Graded pattern from {} to {} ({} pieces)",
+            base.label(),
+            target.label(),
+            self.pattern.pieces.len()
+        );
+        self.on_pattern_edited(&message);
+        self.grade_source = Some(source);
+        self.grade_status = message.clone();
+        Ok(message)
+    }
+
+    fn export_graded_sizes(&mut self, base: GradeSize) -> Result<String, String> {
+        let source = self
+            .grade_source
+            .clone()
+            .unwrap_or_else(|| self.pattern.clone());
+        let raw = self.grade_export_path.trim();
+        let prefix = if raw.is_empty() { "graded" } else { raw };
+        let path = PathBuf::from(prefix);
+        let parent = path.parent().unwrap_or_else(|| Path::new(""));
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.trim().is_empty())
+            .unwrap_or("pattern");
+        let mut written = Vec::new();
+        for size in GradeSize::ALL {
+            let graded = grade_pattern(&source, base, size).map_err(|err| err.to_string())?;
+            for extension in ["svg", "dxf"] {
+                let target = parent.join(format!("{stem}-{}.{extension}", size.label()));
+                write_pattern_file(&target, &graded).map_err(|err| err.to_string())?;
+                written.push(target.display().to_string());
+            }
+        }
+        let message = format!(
+            "Exported {} graded files ({} sizes, SVG and DXF) from base {}: {}",
+            written.len(),
+            GradeSize::ALL.len(),
+            base.label(),
+            if written.len() > 2 {
+                format!("{} ... {}", written[0], written[written.len() - 1])
+            } else {
+                written.join(", ")
+            }
+        );
+        self.grade_status = message.clone();
+        self.status_message = message.clone();
+        Ok(message)
+    }
+
+    fn add_default_dart_at_selected(&mut self) -> Result<String, String> {
+        let Some(index) = self.selected_piece else {
+            return Err("Select a piece to place a dart.".to_owned());
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return Err("Select a piece to place a dart.".to_owned());
+        };
+        let piece_id = piece.id.clone();
+        let centre = polygon_centroid(&sample_path(&piece.outline, 8));
+        let mut suffix = piece.internal_lines.len() + 1;
+        let line_id = loop {
+            let candidate = format!("dart-{suffix}");
+            if !piece.internal_lines.iter().any(|line| line.id == candidate) {
+                break candidate;
+            }
+            suffix += 1;
+        };
+        let apex = PVec2::new(centre.x, centre.y - 45.0);
+        let leg_a = PVec2::new(centre.x - 14.0, centre.y + 45.0);
+        let leg_b = PVec2::new(centre.x + 14.0, centre.y + 45.0);
+        let before = self.pattern.clone();
+        if let Err(err) = add_dart(
+            &mut self.pattern,
+            &piece_id,
+            &line_id,
+            "Placed dart",
+            apex,
+            leg_a,
+            leg_b,
+        ) {
+            self.pattern = before;
+            return Err(err.to_string());
+        }
+        let message = format!("Placed dart '{line_id}' on '{piece_id}'");
+        self.on_pattern_edited_live(&message);
+        Ok(message)
+    }
+
+    fn load_motion_clip_from_path(&mut self) -> Result<String, String> {
+        let path = PathBuf::from(self.motion_path.trim());
+        let clip = import_motion_file(&path, None).map_err(|err| {
+            self.motion_error = Some(err.to_string());
+            self.motion_status = format!("Import failed: {err}");
+            err.to_string()
+        })?;
+        let message = format!(
+            "{}: {} · {} joints · {} frames · {:.0} fps · {:.2} s",
+            clip.name,
+            clip.source_format,
+            clip.source_joint_count,
+            clip.source_frame_count,
+            clip.fps,
+            clip.duration_s
+        );
+        self.motion_clip_name = format!("{}_{}", clip.name, clip.source_format);
+        self.motion_error = None;
+        self.motion_status = format!("Imported motion clip {message}");
+        self.motion_clip = Some(clip);
+        Ok(self.motion_status.clone())
+    }
+
+    fn motion_retime(&self) -> MotionRetime {
+        MotionRetime {
+            speed: self.motion_speed,
+            start_s: self.motion_start_s,
+            duration_s: if self.motion_use_duration {
+                Some(self.motion_duration_s)
+            } else {
+                None
+            },
+            sample_fps: self.motion_sample_fps,
+        }
+    }
+
+    fn apply_loaded_motion_to_rig(&mut self) -> Result<String, String> {
+        let Some(clip) = self.motion_clip.clone() else {
+            return Err("Import a BVH or FBX motion file first.".to_owned());
+        };
+        let retime = self.motion_retime();
+        let Some(result) = self.result.as_mut() else {
+            return Err("Run a simulation first to create a rig.".to_owned());
+        };
+        if result.rig.is_none() {
+            if result.frames.len() < 2 {
+                return Err(
+                    "Run a simulation with Rig animation enabled to create a rig.".to_owned(),
+                );
+            }
+            result.rig = Some(generate_rig(result));
+        }
+        let name = if self.motion_clip_name.trim().is_empty() {
+            clip.name.clone()
+        } else {
+            self.motion_clip_name.trim().to_owned()
+        };
+        let rig = result.rig.as_mut().expect("rig ensured");
+        let rig_clip = retarget_motion_to_rig(rig, &clip, &retime, Some(&name))
+            .map_err(|err| err.to_string())?;
+        let duration = rig_clip.times_s.last().copied().unwrap_or(0.0);
+        let message = format!(
+            "Applied '{}' to rig clip '{}' ({} tracks, {:.2} s, {} keys, {:.1}x speed, {:.0} fps)",
+            clip.name,
+            rig_clip.name,
+            rig_clip.tracks.len(),
+            duration,
+            rig_clip.times_s.len(),
+            retime.speed,
+            retime.sample_fps
+        );
+        self.motion_selected_rig_clip = rig_clip.name.clone();
+        self.motion_blend_b = rig_clip.name.clone();
+        self.motion_time_s = 0.0;
+        self.motion_error = None;
+        self.motion_status = message.clone();
+        self.status_message = message.clone();
+        Ok(message)
+    }
+
+    fn blend_rig_clips_now(&mut self) -> Result<String, String> {
+        let Some(result) = self.result.as_mut() else {
+            return Err("Run a simulation first to create rig clips.".to_owned());
+        };
+        let Some(rig) = result.rig.as_mut() else {
+            return Err("Run a simulation with Rig animation enabled first.".to_owned());
+        };
+        let clip_a = rig
+            .clips
+            .iter()
+            .find(|clip| clip.name == self.motion_blend_a)
+            .cloned()
+            .ok_or_else(|| format!("rig clip '{}' not found", self.motion_blend_a))?;
+        let clip_b = rig
+            .clips
+            .iter()
+            .find(|clip| clip.name == self.motion_blend_b)
+            .cloned()
+            .ok_or_else(|| format!("rig clip '{}' not found", self.motion_blend_b))?;
+        let name = if self.motion_blend_name.trim().is_empty() {
+            "blend".to_owned()
+        } else {
+            self.motion_blend_name.trim().to_owned()
+        };
+        let blended = blend_rig_clips(&clip_a, &clip_b, self.motion_blend_weight, &name)
+            .map_err(|err| err.to_string())?;
+        if let Some(existing) = rig.clips.iter_mut().find(|clip| clip.name == name) {
+            *existing = blended.clone();
+        } else {
+            rig.clips.push(blended.clone());
+        }
+        let duration = blended.times_s.last().copied().unwrap_or(0.0);
+        let message = format!(
+            "Blended '{}' and '{}' into '{}' (weight {:.2}, {:.2} s, {} tracks)",
+            clip_a.name,
+            clip_b.name,
+            blended.name,
+            self.motion_blend_weight,
+            duration,
+            blended.tracks.len()
+        );
+        self.motion_selected_rig_clip = blended.name.clone();
+        self.motion_time_s = 0.0;
+        self.motion_error = None;
+        self.motion_status = message.clone();
+        self.status_message = message.clone();
+        Ok(message)
+    }
+
+    fn selected_motion_clip(&self) -> Option<RigClip> {
+        if self.motion_selected_rig_clip.is_empty() {
+            return None;
+        }
+        self.result
+            .as_ref()
+            .and_then(|result| result.rig.as_ref())
+            .and_then(|rig| {
+                rig.clips
+                    .iter()
+                    .find(|clip| clip.name == self.motion_selected_rig_clip)
+            })
+            .cloned()
     }
 
     fn refresh_validation(&mut self) {
@@ -3047,6 +3490,10 @@ impl MuslinApp {
                 depth_mm: Self::parse_mm(&form.depth, "depth")?,
                 kind: form.kind,
                 count: form.count,
+                spacing_mm: Self::parse_mm(&form.spacing, "spacing")
+                    .unwrap_or(0.0)
+                    .max(0.0),
+                fold_direction: form.fold_direction.clamp(-1, 1),
             })
         })();
         let pleat = match parsed {
@@ -3172,8 +3619,10 @@ impl MuslinApp {
             ey,
             width: "50".to_owned(),
             depth: "15".to_owned(),
+            spacing: "0".to_owned(),
             kind: PleatKind::Knife,
             count: 1,
+            fold_direction: 1,
         };
         self.modal = Some(ModalKind::AddPleat);
     }
@@ -3688,6 +4137,7 @@ impl MuslinApp {
                             ("Line end Y (mm)", &mut self.pleat_form.ey),
                             ("Width (mm)", &mut self.pleat_form.width),
                             ("Depth (mm)", &mut self.pleat_form.depth),
+                            ("Spacing (mm, 0 = width)", &mut self.pleat_form.spacing),
                         ];
                         for (label, value) in fields {
                             ui.label(RichText::new(label).size(12.0).color(faint()));
@@ -3723,6 +4173,18 @@ impl MuslinApp {
                                 .speed(1)
                                 .suffix(" pleats"),
                         );
+                        ui.label(RichText::new("Fold side (knife pleats)").size(12.0).color(faint()));
+                        egui::ComboBox::from_id_salt("pleat-fold-side")
+                            .selected_text(if self.pleat_form.fold_direction >= 0 {
+                                "+ side"
+                            } else {
+                                "- side"
+                            })
+                            .width(f32::INFINITY)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.pleat_form.fold_direction, 1, "+ side");
+                                ui.selectable_value(&mut self.pleat_form.fold_direction, -1, "- side");
+                            });
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "check", "Add pleat", true, true).clicked() {
@@ -5556,6 +6018,457 @@ impl MuslinApp {
         }
     }
 
+    fn grading_panel(&mut self, ui: &mut Ui) {
+        enum GradeAction {
+            Nest,
+            ToSize,
+            Export,
+        }
+        section_label(ui, "Grading");
+        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let table = measurement_table();
+        let base = self.grade_base;
+        let mut action: Option<GradeAction> = None;
+        let frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.set_max_width(content_w);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "table",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("Size table and graded nest")
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                });
+                let col_frac = [0.11_f32, 0.18, 0.17, 0.17, 0.19, 0.18];
+                let col_text = ["Size", "Bust", "Waist", "Hip", "Shldr", "Back"];
+                let table_w = ui.available_width();
+                let font = FontId::new(10.5, FontFamily::Proportional);
+                let mono = FontId::new(10.5, FontFamily::Monospace);
+                let draw_row =
+                    |ui: &mut Ui, values: &[String; 6], highlight: bool, is_header: bool| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(table_w, 18.0), Sense::hover());
+                        let painter = ui.painter();
+                        if highlight {
+                            painter.rect_filled(rect, CornerRadius::same(4), alpha(brand(), 26));
+                        } else if is_header {
+                            painter.rect_filled(rect, CornerRadius::same(4), surface_3());
+                        }
+                        let mut x = rect.left() + 4.0;
+                        for (index, cell) in values.iter().enumerate() {
+                            let w = table_w * col_frac[index];
+                            let color = if is_header {
+                                muted()
+                            } else if index == 0 && highlight {
+                                brand()
+                            } else {
+                                text()
+                            };
+                            let align = if index == 0 {
+                                Align2::LEFT_CENTER
+                            } else {
+                                Align2::RIGHT_CENTER
+                            };
+                            let px = if index == 0 { x } else { x + w - 4.0 };
+                            painter.text(
+                                Pos2::new(px, rect.center().y),
+                                align,
+                                cell,
+                                if is_header {
+                                    font.clone()
+                                } else {
+                                    mono.clone()
+                                },
+                                color,
+                            );
+                            x += w;
+                        }
+                    };
+                let header = col_text.map(str::to_owned);
+                draw_row(ui, &header, false, true);
+                for row in &table {
+                    let values = [
+                        row.label.to_owned(),
+                        format!("{:.0}", row.bust_cm),
+                        format!("{:.0}", row.waist_cm),
+                        format!("{:.0}", row.hip_cm),
+                        format!("{:.1}", row.shoulder_cm),
+                        format!("{:.1}", row.back_length_cm),
+                    ];
+                    draw_row(ui, &values, row.size == base, false);
+                }
+                ui.label(
+                    RichText::new("Measurements in cm: bust, waist, hip, shoulder, back length.")
+                        .size(10.5)
+                        .color(faint()),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Base size").size(12.0).color(muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("grade-base-size")
+                            .selected_text(self.grade_base.label())
+                            .width(86.0)
+                            .show_ui(ui, |ui| {
+                                for size in GradeSize::ALL {
+                                    ui.selectable_value(&mut self.grade_base, size, size.label());
+                                }
+                            });
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Nest gap").size(12.0).color(muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(
+                            egui::DragValue::new(&mut self.grade_nest_spacing)
+                                .range(0.0..=200.0)
+                                .speed(1.0)
+                                .suffix(" mm"),
+                        );
+                    });
+                });
+                if action_button(ui, "layers", "Show graded nest", false, true).clicked() {
+                    action = Some(GradeAction::Nest);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Target size").size(12.0).color(muted()));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        egui::ComboBox::from_id_salt("grade-target-size")
+                            .selected_text(self.grade_target.label())
+                            .width(86.0)
+                            .show_ui(ui, |ui| {
+                                for size in GradeSize::ALL {
+                                    ui.selectable_value(&mut self.grade_target, size, size.label());
+                                }
+                            });
+                    });
+                });
+                if action_button(ui, "file-plus", "Grade to size", false, true).clicked() {
+                    action = Some(GradeAction::ToSize);
+                }
+                ui.label(RichText::new("Export prefix").size(11.0).color(faint()));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.grade_export_path)
+                        .desired_width(content_w)
+                        .font(FontId::new(11.0, FontFamily::Monospace)),
+                );
+                if action_button(ui, "download", "Export all sizes", false, true).clicked() {
+                    action = Some(GradeAction::Export);
+                }
+                if !self.grade_status.is_empty() {
+                    ui.label(RichText::new(&self.grade_status).size(10.5).color(faint()));
+                }
+            });
+        if self.headless_ui.as_deref() == Some("grading") && self.headless_scroll_offset == 0.0 {
+            self.headless_scroll_offset =
+                (frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+        }
+        let base = self.grade_base;
+        let target = self.grade_target;
+        let spacing = self.grade_nest_spacing;
+        match action {
+            Some(GradeAction::Nest) => {
+                if let Err(err) = self.apply_grade_nest(base, &GradeSize::ALL, spacing) {
+                    self.grade_status = format!("Could not grade nest: {err}");
+                }
+            }
+            Some(GradeAction::ToSize) => {
+                if let Err(err) = self.apply_grade_to_size(base, target) {
+                    self.grade_status = format!("Could not grade pattern: {err}");
+                }
+            }
+            Some(GradeAction::Export) => {
+                if let Err(err) = self.export_graded_sizes(base) {
+                    self.grade_status = format!("Could not export graded sizes: {err}");
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn motion_panel(&mut self, ui: &mut Ui) {
+        enum MotionAction {
+            Import,
+            Apply,
+            Blend,
+        }
+        section_label(ui, "Motion capture");
+        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let rig_clips: Vec<String> = self
+            .result
+            .as_ref()
+            .and_then(|result| result.rig.as_ref())
+            .map(|rig| rig.clips.iter().map(|clip| clip.name.clone()).collect())
+            .unwrap_or_default();
+        let clip_summary = self.motion_clip.as_ref().map(|clip| {
+            format!(
+                "{} · {} · {} joints · {} frames · {:.0} fps · {:.2} s",
+                clip.name,
+                clip.source_format,
+                clip.source_joint_count,
+                clip.source_frame_count,
+                clip.fps,
+                clip.duration_s
+            )
+        });
+        let can_apply = clip_summary.is_some() && self.result.is_some();
+        let mut action: Option<MotionAction> = None;
+        let frame = egui::Frame::new()
+            .fill(surface_2())
+            .stroke(Stroke::new(1.0_f32, line()))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(egui::Margin::same(10))
+            .show(ui, |ui| {
+                ui.set_width(content_w);
+                ui.set_max_width(content_w);
+                ui.spacing_mut().item_spacing.y = 5.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.horizontal(|ui| {
+                    draw_icon(
+                        ui.painter(),
+                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                        "media",
+                        faint(),
+                        1.5,
+                    );
+                    ui.add_space(18.0);
+                    ui.label(
+                        RichText::new("BVH and FBX motion clips")
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                });
+                ui.label(RichText::new("Source file").size(11.0).color(faint()));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.motion_path)
+                        .desired_width(content_w)
+                        .font(FontId::new(11.0, FontFamily::Monospace)),
+                );
+                if action_button(ui, "upload", "Import motion", false, true).clicked() {
+                    action = Some(MotionAction::Import);
+                }
+                if let Some(err) = &self.motion_error {
+                    ui.label(RichText::new(err).size(11.0).color(danger()));
+                }
+                if let Some(summary) = &clip_summary {
+                    ui.label(RichText::new(summary).size(11.0).color(text()));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("Retime (speed, start, duration, FPS)").size(11.0).color(faint()));
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Speed").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.motion_speed)
+                                    .range(0.1..=4.0)
+                                    .speed(0.05)
+                                    .suffix("x"),
+                            );
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Start").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.motion_start_s)
+                                    .range(0.0..=60.0)
+                                    .speed(0.02)
+                                    .suffix(" s"),
+                            );
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        checkbox(ui, &mut self.motion_use_duration, "Set duration");
+                        if self.motion_use_duration {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.motion_duration_s)
+                                        .range(0.05..=600.0)
+                                        .speed(0.05)
+                                        .suffix(" s"),
+                                );
+                            });
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Sample FPS").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.motion_sample_fps)
+                                    .range(1.0..=120.0)
+                                    .speed(1.0),
+                            );
+                        });
+                    });
+                    ui.label(RichText::new("Clip name").size(11.0).color(faint()));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.motion_clip_name)
+                            .desired_width(content_w)
+                            .font(FontId::new(11.0, FontFamily::Monospace)),
+                    );
+                    if action_button(ui, "check", "Apply to rig", false, can_apply).clicked() {
+                        action = Some(MotionAction::Apply);
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("Rig clips and blend").size(11.0).color(faint()));
+                if rig_clips.is_empty() {
+                    ui.label(
+                        RichText::new("Run a simulation with Rig animation enabled to create rig clips.")
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Preview").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let label = if self.motion_selected_rig_clip.is_empty() {
+                                "Simulation frames".to_owned()
+                            } else {
+                                self.motion_selected_rig_clip.clone()
+                            };
+                            egui::ComboBox::from_id_salt("motion-preview-clip")
+                                .selected_text(label)
+                                .width(150.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(
+                                            self.motion_selected_rig_clip.is_empty(),
+                                            "Simulation frames",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.motion_selected_rig_clip.clear();
+                                        self.motion_time_s = 0.0;
+                                    }
+                                    for clip in &rig_clips {
+                                        if ui
+                                            .selectable_label(
+                                                self.motion_selected_rig_clip == *clip,
+                                                clip,
+                                            )
+                                            .clicked()
+                                        {
+                                            self.motion_selected_rig_clip = clip.clone();
+                                            self.motion_time_s = 0.0;
+                                        }
+                                    }
+                                });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Clip A").size(11.0).color(faint()));
+                            egui::ComboBox::from_id_salt("motion-blend-a")
+                                .selected_text(self.motion_blend_a.clone())
+                                .width(116.0)
+                                .show_ui(ui, |ui| {
+                                    for clip in &rig_clips {
+                                        ui.selectable_value(
+                                            &mut self.motion_blend_a,
+                                            clip.clone(),
+                                            clip,
+                                        );
+                                    }
+                                });
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Clip B").size(11.0).color(faint()));
+                            egui::ComboBox::from_id_salt("motion-blend-b")
+                                .selected_text(if self.motion_blend_b.is_empty() {
+                                    "(choose)".to_owned()
+                                } else {
+                                    self.motion_blend_b.clone()
+                                })
+                                .width(116.0)
+                                .show_ui(ui, |ui| {
+                                    for clip in &rig_clips {
+                                        ui.selectable_value(
+                                            &mut self.motion_blend_b,
+                                            clip.clone(),
+                                            clip,
+                                        );
+                                    }
+                                });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Weight").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.motion_blend_weight)
+                                    .range(0.0..=1.0)
+                                    .speed(0.02),
+                            );
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Name").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.motion_blend_name)
+                                    .desired_width(110.0)
+                                    .font(FontId::new(11.0, FontFamily::Monospace)),
+                            );
+                        });
+                    });
+                    let can_blend = rig_clips.iter().any(|c| c == &self.motion_blend_a)
+                        && rig_clips.iter().any(|c| c == &self.motion_blend_b);
+                    if action_button(ui, "rotate-ccw", "Blend clips", false, can_blend).clicked()
+                    {
+                        action = Some(MotionAction::Blend);
+                    }
+                    ui.label(
+                        RichText::new("Use the timeline play, scrub, loop and speed controls to preview the selected clip.")
+                            .size(10.5)
+                            .color(faint()),
+                    );
+                }
+                if !self.motion_status.is_empty() {
+                    ui.label(
+                        RichText::new(&self.motion_status)
+                            .size(10.5)
+                            .color(faint()),
+                    );
+                }
+            });
+        if self.headless_ui.as_deref() == Some("motion-import")
+            && self.headless_scroll_offset == 0.0
+        {
+            self.headless_scroll_offset =
+                (frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+        }
+        match action {
+            Some(MotionAction::Import) => {
+                let _ = self.load_motion_clip_from_path();
+            }
+            Some(MotionAction::Apply) => {
+                if let Err(err) = self.apply_loaded_motion_to_rig() {
+                    self.motion_status = format!("Apply failed: {err}");
+                }
+            }
+            Some(MotionAction::Blend) => {
+                if let Err(err) = self.blend_rig_clips_now() {
+                    self.motion_status = format!("Blend failed: {err}");
+                }
+            }
+            None => {}
+        }
+    }
+
     fn layer_panel(&mut self, ui: &mut Ui) {
         section_label(ui, "Layer stack");
         let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
@@ -5669,6 +6582,8 @@ impl MuslinApp {
     fn inspector_contents(&mut self, ui: &mut Ui) {
         self.sync_layer_settings();
         self.layer_panel(ui);
+        ui.add_space(10.0);
+        self.grading_panel(ui);
         ui.add_space(10.0);
         self.design_panel(ui);
         let selected_key = self
@@ -6704,12 +7619,15 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         section_label(ui, "Layers, tacks & pleats");
+        let mut add_dart_clicked = false;
         egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
             .corner_radius(CornerRadius::same(6))
             .inner_margin(egui::Margin::same(10))
             .show(ui, |ui| {
+                ui.set_width((INSPECTOR_WIDTH - 58.0).max(180.0));
+                ui.set_max_width((INSPECTOR_WIDTH - 58.0).max(180.0));
                 ui.spacing_mut().item_spacing.y = 5.0;
                 let selected_piece = self
                     .selected_piece
@@ -6748,7 +7666,12 @@ impl MuslinApp {
                     );
                 }
                 let internal_lines_top = ui.cursor().top();
-                let internal_lines: Vec<(String, String, Option<f64>)> = self
+                let piece_id = self
+                    .selected_piece
+                    .and_then(|index| self.pattern.pieces.get(index))
+                    .map(|piece| piece.id.clone())
+                    .unwrap_or_default();
+                let internal_lines: Vec<InternalLineRow> = self
                     .selected_piece
                     .and_then(|index| self.pattern.pieces.get(index))
                     .map(|piece| {
@@ -6758,118 +7681,207 @@ impl MuslinApp {
                             .map(|line| {
                                 let detail = match line.dart {
                                     Some(dart) => format!(
-                                        "Dart · {:.0} mm intake · {:.0} mm",
+                                        "Dart · {:.0}×{:.0} mm",
                                         dart.intake_mm(),
                                         dart.length_mm()
                                     ),
                                     None => format!("{:?}", line.kind),
                                 };
-                                (line.id.clone(), detail, line.dart.map(|d| d.intake_mm()))
+                                (
+                                    line.id.clone(),
+                                    detail,
+                                    line.dart.map(|d| (d.intake_mm(), d.length_mm())),
+                                )
                             })
                             .collect()
                     })
                     .unwrap_or_default();
-                if !internal_lines.is_empty() {
+                ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} internal lines", internal_lines.len()))
                             .size(12.0)
                             .color(muted()),
                     );
-                    let mut remove_line: Option<String> = None;
-                    let mut intake_edit: Option<(String, f64)> = None;
-                    let mut rotate_edit: Option<(String, f64)> = None;
-                    for (id, detail, intake) in &internal_lines {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!("{id} · {detail}"))
-                                    .size(12.0)
-                                    .color(muted()),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon_button(ui, "trash-2", "Remove internal line", false, true)
-                                    .clicked()
-                                {
-                                    remove_line = Some(id.clone());
-                                }
-                            });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if action_button(ui, "plus", "Place dart", false, true).clicked() {
+                            add_dart_clicked = true;
+                        }
+                    });
+                });
+                if internal_lines.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Use the Dart tool to drag a dart, or place one on the selected piece.",
+                        )
+                        .size(11.0)
+                        .color(faint()),
+                    );
+                }
+                let mut remove_line: Option<(String, bool)> = None;
+                let mut intake_edit: Option<(String, f64)> = None;
+                let mut length_edit: Option<(String, f64)> = None;
+                let mut move_edit: Option<(String, f64, f64)> = None;
+                let mut rotate_edit: Option<(String, f64)> = None;
+                for (id, detail, dart_metrics) in &internal_lines {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{id} · {detail}"))
+                                .size(12.0)
+                                .color(muted()),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                "trash-2",
+                                if dart_metrics.is_some() {
+                                    "Delete dart"
+                                } else {
+                                    "Remove internal line"
+                                },
+                                false,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                remove_line = Some((id.clone(), dart_metrics.is_some()));
+                            }
                         });
-                        if let Some(value) = intake {
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("Intake").size(11.0).color(faint()));
-                                let mut intake_value = *value;
-                                let resp = ui.add(
+                    });
+                    if let Some((intake, length)) = dart_metrics {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Intake").size(11.0).color(faint()));
+                            let mut intake_value = *intake;
+                            if ui
+                                .add_sized(
+                                    [68.0, 18.0],
                                     egui::DragValue::new(&mut intake_value)
                                         .range(1.0..=400.0)
                                         .speed(1.0)
                                         .suffix(" mm"),
-                                );
-                                if resp.changed() {
-                                    intake_edit = Some((id.clone(), intake_value));
-                                }
-                                if icon_button(
-                                    ui,
-                                    "rotate-ccw",
-                                    "Rotate dart -5 degrees",
-                                    false,
-                                    true,
                                 )
-                                .clicked()
-                                {
-                                    rotate_edit = Some((id.clone(), -5.0));
-                                }
-                                if icon_button(
-                                    ui,
-                                    "rotate-3d",
-                                    "Rotate dart +5 degrees",
-                                    false,
-                                    true,
+                                .changed()
+                            {
+                                intake_edit = Some((id.clone(), intake_value));
+                            }
+                            ui.label(RichText::new("Length").size(11.0).color(faint()));
+                            let mut length_value = *length;
+                            if ui
+                                .add_sized(
+                                    [76.0, 18.0],
+                                    egui::DragValue::new(&mut length_value)
+                                        .range(1.0..=600.0)
+                                        .speed(1.0)
+                                        .suffix(" mm"),
                                 )
+                                .changed()
+                            {
+                                length_edit = Some((id.clone(), length_value));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                            if icon_button(ui, "minus", "Move dart -5 mm X", false, true).clicked()
+                            {
+                                move_edit = Some((id.clone(), -5.0, 0.0));
+                            }
+                            if icon_button(ui, "plus", "Move dart +5 mm X", false, true).clicked() {
+                                move_edit = Some((id.clone(), 5.0, 0.0));
+                            }
+                            ui.label(RichText::new("Y").size(11.0).color(faint()));
+                            if icon_button(ui, "minus", "Move dart -5 mm Y", false, true).clicked()
+                            {
+                                move_edit = Some((id.clone(), 0.0, -5.0));
+                            }
+                            if icon_button(ui, "plus", "Move dart +5 mm Y", false, true).clicked() {
+                                move_edit = Some((id.clone(), 0.0, 5.0));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Rotate").size(11.0).color(faint()));
+                            if icon_button(ui, "rotate-ccw", "Rotate dart -5 degrees", false, true)
                                 .clicked()
-                                {
-                                    rotate_edit = Some((id.clone(), 5.0));
-                                }
-                            });
-                        }
+                            {
+                                rotate_edit = Some((id.clone(), -5.0));
+                            }
+                            if icon_button(ui, "rotate-3d", "Rotate dart +5 degrees", false, true)
+                                .clicked()
+                            {
+                                rotate_edit = Some((id.clone(), 5.0));
+                            }
+                        });
                     }
-                    if let Some(id) = remove_line {
-                        self.remove_internal_line_from_selected(&id);
+                }
+                if add_dart_clicked {
+                    if let Err(err) = self.add_default_dart_at_selected() {
+                        self.status_message = format!("Could not place dart: {err}");
                     }
-                    if let (Some(piece_idx), Some((id, value))) = (self.selected_piece, intake_edit)
-                    {
-                        if let Some(piece) = self.pattern.pieces.get(piece_idx) {
-                            let piece_id = piece.id.clone();
-                            let before = self.pattern.clone();
-                            match set_dart_intake(&mut self.pattern, &piece_id, &id, value) {
-                                Ok(()) => self.on_pattern_edited(&format!(
-                                    "Set dart '{id}' intake to {value:.0} mm"
-                                )),
-                                Err(err) => {
-                                    self.pattern = before;
-                                    self.status_message =
-                                        format!("Could not edit dart intake: {err}");
-                                }
+                }
+                if let Some((line_id, is_dart)) = remove_line {
+                    if is_dart {
+                        match remove_dart(&mut self.pattern, &piece_id, &line_id) {
+                            Ok(()) => {
+                                self.on_pattern_edited_live(&format!("Deleted dart '{line_id}'"))
+                            }
+                            Err(err) => {
+                                self.status_message = format!("Could not delete dart: {err}");
                             }
                         }
+                    } else {
+                        self.remove_internal_line_from_selected(&line_id);
                     }
-                    if let (Some(piece_idx), Some((id, degrees))) =
-                        (self.selected_piece, rotate_edit)
-                    {
-                        if let Some(piece) = self.pattern.pieces.get(piece_idx) {
-                            let piece_id = piece.id.clone();
-                            let before = self.pattern.clone();
-                            match rotate_dart(&mut self.pattern, &piece_id, &id, degrees) {
-                                Ok(()) => self.on_pattern_edited(&format!(
-                                    "Rotated dart '{id}' by {degrees:+.0} degrees"
-                                )),
-                                Err(err) => {
-                                    self.pattern = before;
-                                    self.status_message = format!("Could not rotate dart: {err}");
-                                }
-                            }
+                }
+                if let Some((line_id, value)) = intake_edit {
+                    let before = self.pattern.clone();
+                    match resize_dart(&mut self.pattern, &piece_id, &line_id, Some(value), None) {
+                        Ok(()) => self.on_pattern_edited_live(&format!(
+                            "Resized dart '{line_id}' intake to {value:.0} mm"
+                        )),
+                        Err(err) => {
+                            self.pattern = before;
+                            self.status_message = format!("Could not resize dart: {err}");
                         }
                     }
                 }
-                if self.headless_ui.as_deref() == Some("dart") && self.headless_scroll_offset == 0.0
+                if let Some((line_id, value)) = length_edit {
+                    let before = self.pattern.clone();
+                    match resize_dart(&mut self.pattern, &piece_id, &line_id, None, Some(value)) {
+                        Ok(()) => self.on_pattern_edited_live(&format!(
+                            "Resized dart '{line_id}' length to {value:.0} mm"
+                        )),
+                        Err(err) => {
+                            self.pattern = before;
+                            self.status_message = format!("Could not resize dart: {err}");
+                        }
+                    }
+                }
+                if let Some((line_id, dx, dy)) = move_edit {
+                    let before = self.pattern.clone();
+                    match move_dart(&mut self.pattern, &piece_id, &line_id, dx, dy) {
+                        Ok(()) => self.on_pattern_edited_live(&format!(
+                            "Moved dart '{line_id}' by ({dx:+.0}, {dy:+.0}) mm"
+                        )),
+                        Err(err) => {
+                            self.pattern = before;
+                            self.status_message = format!("Could not move dart: {err}");
+                        }
+                    }
+                }
+                if let Some((line_id, degrees)) = rotate_edit {
+                    let before = self.pattern.clone();
+                    match rotate_dart(&mut self.pattern, &piece_id, &line_id, degrees) {
+                        Ok(()) => self.on_pattern_edited_live(&format!(
+                            "Rotated dart '{line_id}' by {degrees:+.0} degrees"
+                        )),
+                        Err(err) => {
+                            self.pattern = before;
+                            self.status_message = format!("Could not rotate dart: {err}");
+                        }
+                    }
+                }
+                if matches!(
+                    self.headless_ui.as_deref(),
+                    Some("dart") | Some("dart-pleat")
+                ) && self.headless_scroll_offset == 0.0
                 {
                     self.headless_scroll_offset =
                         (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
@@ -6933,22 +7945,15 @@ impl MuslinApp {
                         }
                     }
                 }
-                let mut remove_pleat_id: Option<String> = None;
-                let pleats: Vec<(String, String, f64, f64, PleatKind, u32)> = self
-                    .pattern
-                    .pleats
-                    .iter()
-                    .map(|pleat| {
-                        (
-                            pleat.id.clone(),
-                            pleat.piece.clone(),
-                            pleat.width_mm,
-                            pleat.depth_mm,
-                            pleat.kind,
-                            pleat.count,
-                        )
-                    })
-                    .collect();
+                enum PleatEdit {
+                    Remove(String),
+                    Resize(String, Option<f64>, Option<f64>),
+                    Spacing(String, f64),
+                    Fold(String, PleatKind, i32),
+                    Move(String, f64, f64),
+                }
+                let mut pleat_edits: Vec<PleatEdit> = Vec::new();
+                let pleats: Vec<Pleat> = self.pattern.pleats.clone();
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{} pleats", pleats.len()))
@@ -6964,37 +7969,183 @@ impl MuslinApp {
                     });
                 });
                 if !pleats.is_empty() {
-                    egui::ScrollArea::vertical()
-                        .id_salt("pleats-scroll")
-                        .max_height(84.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for (id, piece, width, depth, kind, count) in &pleats {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{piece} · {} ×{count} · {width:.0} × {depth:.0} mm",
-                                            kind.as_str()
-                                        ))
-                                        .size(12.0)
-                                        .color(muted()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if icon_button(ui, "trash-2", "Remove pleat", false, true)
-                                            .clicked()
-                                        {
-                                            remove_pleat_id = Some(id.clone());
-                                        }
-                                    });
-                                });
+                    for pleat in &pleats {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} · {} ×{} · {:.0} × {:.0} mm",
+                                    pleat.piece,
+                                    pleat.kind.as_str(),
+                                    pleat.count,
+                                    pleat.width_mm,
+                                    pleat.depth_mm
+                                ))
+                                .size(12.0)
+                                .color(muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_button(ui, "trash-2", "Remove pleat", false, true).clicked()
+                                {
+                                    pleat_edits.push(PleatEdit::Remove(pleat.id.clone()));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Width").size(11.0).color(faint()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut width = pleat.width_mm;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut width)
+                                            .range(1.0..=500.0)
+                                            .speed(1.0)
+                                            .suffix(" mm"),
+                                    )
+                                    .changed()
+                                {
+                                    pleat_edits.push(PleatEdit::Resize(
+                                        pleat.id.clone(),
+                                        Some(width),
+                                        None,
+                                    ));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Depth").size(11.0).color(faint()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut depth = pleat.depth_mm;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut depth)
+                                            .range(1.0..=200.0)
+                                            .speed(1.0)
+                                            .suffix(" mm"),
+                                    )
+                                    .changed()
+                                {
+                                    pleat_edits.push(PleatEdit::Resize(
+                                        pleat.id.clone(),
+                                        None,
+                                        Some(depth),
+                                    ));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Spacing").size(11.0).color(faint()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut spacing = pleat.spacing_mm;
+                                if ui
+                                    .add(
+                                        egui::DragValue::new(&mut spacing)
+                                            .range(0.0..=500.0)
+                                            .speed(1.0)
+                                            .suffix(" mm"),
+                                    )
+                                    .changed()
+                                {
+                                    pleat_edits.push(PleatEdit::Spacing(pleat.id.clone(), spacing));
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                            if icon_button(ui, "minus", "Move pleat -5 mm X", false, true).clicked()
+                            {
+                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), -5.0, 0.0));
+                            }
+                            if icon_button(ui, "plus", "Move pleat +5 mm X", false, true).clicked()
+                            {
+                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 5.0, 0.0));
                             }
                         });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Move Y").size(11.0).color(faint()));
+                            if icon_button(ui, "minus", "Move pleat -5 mm Y", false, true).clicked()
+                            {
+                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, -5.0));
+                            }
+                            if icon_button(ui, "plus", "Move pleat +5 mm Y", false, true).clicked()
+                            {
+                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, 5.0));
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Fold").size(11.0).color(faint()));
+                            let mut kind = pleat.kind;
+                            egui::ComboBox::from_id_salt(("pleat-kind-edit", &pleat.id))
+                                .selected_text(match kind {
+                                    PleatKind::Knife => "Knife",
+                                    PleatKind::Box => "Box",
+                                })
+                                .width(78.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut kind, PleatKind::Knife, "Knife");
+                                    ui.selectable_value(&mut kind, PleatKind::Box, "Box");
+                                });
+                            if kind != pleat.kind {
+                                pleat_edits.push(PleatEdit::Fold(
+                                    pleat.id.clone(),
+                                    kind,
+                                    pleat.fold_direction,
+                                ));
+                            }
+                            if kind == PleatKind::Knife {
+                                let mut fold = pleat.fold_direction;
+                                egui::ComboBox::from_id_salt(("pleat-fold-edit", &pleat.id))
+                                    .selected_text(if fold >= 0 { "+ side" } else { "- side" })
+                                    .width(78.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut fold, 1, "+ side");
+                                        ui.selectable_value(&mut fold, -1, "- side");
+                                    });
+                                if fold != pleat.fold_direction {
+                                    pleat_edits.push(PleatEdit::Fold(pleat.id.clone(), kind, fold));
+                                }
+                            } else {
+                                ui.label(RichText::new("Both sides").size(11.0).color(faint()));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                    }
                 }
-                if let Some(id) = remove_pleat_id {
-                    match remove_pleat(&mut self.pattern, &id) {
-                        Ok(()) => self.on_pattern_edited(&format!("Removed pleat '{id}'")),
+                for edit in pleat_edits {
+                    let before = self.pattern.clone();
+                    let outcome: Result<String, String> = match edit {
+                        PleatEdit::Remove(id) => remove_pleat(&mut self.pattern, &id)
+                            .map(|()| format!("Removed pleat '{id}'"))
+                            .map_err(|err| err.to_string()),
+                        PleatEdit::Resize(id, width, depth) => {
+                            resize_pleat(&mut self.pattern, &id, width, depth)
+                                .map(|()| format!("Resized pleat '{id}'"))
+                                .map_err(|err| err.to_string())
+                        }
+                        PleatEdit::Spacing(id, spacing) => {
+                            set_pleat_spacing(&mut self.pattern, &id, spacing)
+                                .map(|()| format!("Set pleat '{id}' spacing to {spacing:.0} mm"))
+                                .map_err(|err| err.to_string())
+                        }
+                        PleatEdit::Fold(id, kind, direction) => {
+                            set_pleat_fold(&mut self.pattern, &id, kind, direction)
+                                .map(|()| {
+                                    format!(
+                                        "Set pleat '{id}' to {} fold ({direction:+})",
+                                        kind.as_str()
+                                    )
+                                })
+                                .map_err(|err| err.to_string())
+                        }
+                        PleatEdit::Move(id, dx, dy) => move_pleat(&mut self.pattern, &id, dx, dy)
+                            .map(|()| format!("Moved pleat '{id}' by ({dx:+.0}, {dy:+.0}) mm"))
+                            .map_err(|err| err.to_string()),
+                    };
+                    match outcome {
+                        Ok(message) => self.on_pattern_edited_live(&message),
                         Err(err) => {
-                            self.status_message = format!("Could not remove pleat: {err}");
+                            self.pattern = before;
+                            self.status_message = format!("Could not edit pleat: {err}");
                         }
                     }
                 }
@@ -7005,6 +8156,9 @@ impl MuslinApp {
 
         ui.add_space(10.0);
         self.blocks_panel(ui);
+
+        ui.add_space(10.0);
+        self.motion_panel(ui);
 
         ui.add_space(10.0);
         self.rig_panel(ui);
@@ -7816,6 +8970,7 @@ impl MuslinApp {
     }
 
     fn draw_timeline(&mut self, ui: &mut Ui, size: Vec2) {
+        let active_clip = self.selected_motion_clip();
         let mut markers: Vec<(usize, bool)> = Vec::new();
         for relation in &self.pattern.sewing {
             markers.push((relation.start_step.unwrap_or(1), false));
@@ -7849,7 +9004,10 @@ impl MuslinApp {
         );
         ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
             ui.add_space(10.0);
-            let has_frames = !self.frames.is_empty();
+            let clip_active = active_clip
+                .as_ref()
+                .is_some_and(|clip| clip.times_s.len() >= 2);
+            let has_frames = !self.frames.is_empty() || clip_active;
             if icon_button(
                 ui,
                 if self.playing { "pause" } else { "play" },
@@ -7859,7 +9017,7 @@ impl MuslinApp {
                     "Play timeline"
                 },
                 self.playing,
-                self.frames.len() > 1,
+                self.frames.len() > 1 || clip_active,
             )
             .clicked()
             {
@@ -7871,28 +9029,47 @@ impl MuslinApp {
                 "skip-back",
                 "Previous frame",
                 false,
-                self.frames.len() > 1,
+                self.frames.len() > 1 || clip_active,
             )
             .clicked()
-                && !self.frames.is_empty()
             {
-                self.current_frame = self.current_frame.saturating_sub(1);
-                self.playing = false;
-                self.viewport_dirty = true;
+                if let Some(clip) = active_clip.as_ref().filter(|clip| clip.times_s.len() >= 2) {
+                    let index = clip
+                        .times_s
+                        .iter()
+                        .position(|&t| t >= self.motion_time_s - 1e-6)
+                        .unwrap_or(clip.times_s.len() - 1)
+                        .saturating_sub(1);
+                    self.motion_time_s = clip.times_s[index];
+                    self.playing = false;
+                } else if !self.frames.is_empty() {
+                    self.current_frame = self.current_frame.saturating_sub(1);
+                    self.playing = false;
+                    self.viewport_dirty = true;
+                }
             }
             if icon_button(
                 ui,
                 "skip-forward",
                 "Next frame",
                 false,
-                self.frames.len() > 1,
+                self.frames.len() > 1 || clip_active,
             )
             .clicked()
-                && !self.frames.is_empty()
             {
-                self.current_frame = (self.current_frame + 1).min(self.frames.len() - 1);
-                self.playing = false;
-                self.viewport_dirty = true;
+                if let Some(clip) = active_clip.as_ref().filter(|clip| clip.times_s.len() >= 2) {
+                    let index = clip
+                        .times_s
+                        .iter()
+                        .position(|&t| t > self.motion_time_s + 1e-6)
+                        .unwrap_or(clip.times_s.len() - 1);
+                    self.motion_time_s = clip.times_s[index];
+                    self.playing = false;
+                } else if !self.frames.is_empty() {
+                    self.current_frame = (self.current_frame + 1).min(self.frames.len() - 1);
+                    self.playing = false;
+                    self.viewport_dirty = true;
+                }
             }
             if icon_button(
                 ui,
@@ -7921,7 +9098,19 @@ impl MuslinApp {
                     _ => 0.5,
                 };
             }
-            let label = if has_frames {
+            let label = if let Some(clip) = active_clip.as_ref().filter(|clip| clip.times_s.len() >= 2) {
+                let first = clip.times_s.first().copied().unwrap_or(0.0);
+                let last = clip.times_s.last().copied().unwrap_or(0.0);
+                let duration = (last - first).max(1e-6);
+                let t = self.motion_time_s.clamp(0.0, duration);
+                format!(
+                    "{}  |  {:.2}/{:.2} s  |  {} keys",
+                    clip.name,
+                    t,
+                    duration,
+                    clip.times_s.len()
+                )
+            } else if has_frames {
                 let frame = &self.frames[self.current_frame.min(self.frames.len() - 1)];
                 format!(
                     "Frame {} / {}  |  {:.2} s",
@@ -7958,8 +9147,8 @@ impl MuslinApp {
             );
             painter.rect_filled(line_rect, CornerRadius::same(2), surface_3());
             let count = self.frames.len();
-            if count > 1 || !markers.is_empty() {
-                for &(step, release) in &markers {
+            if clip_active || count > 1 || !markers.is_empty() {
+                for &(step, release) in if clip_active { &[][..] } else { &markers[..] } {
                     if step <= max_step {
                         let x = line_rect.left()
                             + (step as f32 / max_step as f32) * line_rect.width();
@@ -7975,7 +9164,33 @@ impl MuslinApp {
                     }
                 }
             }
-            if count > 1 {
+            if clip_active {
+                let duration = active_clip
+                    .as_ref()
+                    .map(|clip| {
+                        (clip.times_s.last().copied().unwrap_or(0.0)
+                            - clip.times_s.first().copied().unwrap_or(0.0))
+                        .max(1e-6)
+                    })
+                    .unwrap_or(1.0);
+                let frac = (self.motion_time_s / duration).clamp(0.0, 1.0) as f32;
+                let knob_x = line_rect.left() + frac * line_rect.width();
+                let filled = Rect::from_min_max(
+                    line_rect.min,
+                    Pos2::new(knob_x.max(line_rect.left() + 2.0), line_rect.max.y),
+                );
+                painter.rect_filled(filled, CornerRadius::same(2), brand());
+                painter.circle_filled(Pos2::new(knob_x, line_y), 7.0, brand());
+                painter.circle_stroke(Pos2::new(knob_x, line_y), 7.0, Stroke::new(2.0_f32, bg()));
+                if response.dragged() || response.clicked() {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let frac = ((pos.x - line_rect.left()) / line_rect.width()).clamp(0.0, 1.0);
+                        self.motion_time_s = frac as f64 * duration;
+                        self.playing = false;
+                        self.viewport_dirty = true;
+                    }
+                }
+            } else if count > 1 {
                 let frac = self.current_frame as f32 / (count - 1) as f32;
                 let knob_x = line_rect.left() + frac * line_rect.width();
                 let filled = Rect::from_min_max(
@@ -9187,6 +10402,7 @@ impl MuslinApp {
         }
 
         if response.drag_stopped() {
+            let dragged_kind = self.drag_handle.map(|handle| handle.kind);
             if self.drag_handle.take().is_some() {
                 if let Some(before) = self.drag_before.take() {
                     if self.pattern != before {
@@ -9195,7 +10411,20 @@ impl MuslinApp {
                             .strip_prefix("Dragging: ")
                             .unwrap_or(&self.status_message)
                             .to_owned();
-                        self.on_pattern_edited(&message);
+                        if matches!(
+                            dragged_kind,
+                            Some(
+                                DragKind::DartApex
+                                    | DragKind::DartLegA
+                                    | DragKind::DartLegB
+                                    | DragKind::PleatStart
+                                    | DragKind::PleatEnd
+                            )
+                        ) {
+                            self.on_pattern_edited_live(&message);
+                        } else {
+                            self.on_pattern_edited(&message);
+                        }
                     }
                 }
                 self.drag_point = None;
@@ -9407,7 +10636,11 @@ impl MuslinApp {
         };
         match result {
             Ok(()) => {
-                self.on_pattern_edited(&format!("Added {name} '{id}' on '{piece_id}'"));
+                if self.tool == Tool::Dart {
+                    self.on_pattern_edited_live(&format!("Added {name} '{id}' on '{piece_id}'"));
+                } else {
+                    self.on_pattern_edited(&format!("Added {name} '{id}' on '{piece_id}'"));
+                }
             }
             Err(err) => {
                 self.pattern = old;
@@ -10179,5 +11412,206 @@ mod tests {
         assert_eq!(app.lighting, LightingPreset::Neutral);
         assert!(!app.show_selection && app.show_seams && !app.show_pins);
         assert!(app.show_wireframe && !app.show_measurements);
+    }
+
+    #[test]
+    fn grading_panel_table_nest_grade_and_export_all_sizes() {
+        let mut app = test_app();
+        app.headless = true;
+        let table = measurement_table();
+        assert_eq!(table.len(), 6);
+        assert_eq!(table.first().map(|r| r.label.as_str()), Some("XS"));
+        assert_eq!(table.last().map(|r| r.label.as_str()), Some("XXL"));
+        assert!(table.windows(2).all(|w| w[0].bust_cm < w[1].bust_cm));
+        app.pattern = create_pattern(TemplateKind::Tshirt, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        let pieces = app.pattern.pieces.len();
+        let message = app
+            .apply_grade_nest(GradeSize::M, &GradeSize::ALL, 40.0)
+            .unwrap();
+        assert!(message.contains("6 sizes"), "{message}");
+        assert_eq!(app.pattern.pieces.len(), pieces * 6);
+        assert!(app.pattern.validate().is_ok());
+        assert!(app.grade_source.is_some());
+        let graded = app
+            .apply_grade_to_size(GradeSize::M, GradeSize::Xxl)
+            .unwrap();
+        assert!(graded.contains("XXL"), "{graded}");
+        assert_eq!(app.pattern.pieces.len(), pieces);
+
+        let dir = std::env::temp_dir().join(format!("muslin-v19-grading-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.grade_export_path = dir.join("graded").display().to_string();
+        let message = app.export_graded_sizes(GradeSize::M).unwrap();
+        assert!(message.contains("12 graded files"), "{message}");
+        for size in GradeSize::ALL {
+            for ext in ["svg", "dxf"] {
+                let path = dir.join(format!("graded-{}.{ext}", size.label()));
+                assert!(path.exists(), "missing {}", path.display());
+                let text = std::fs::read_to_string(&path).unwrap();
+                assert!(
+                    text.to_ascii_lowercase().contains("muslin"),
+                    "no muslin payload in {}",
+                    path.display()
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dart_and_pleat_controls_update_the_pattern() {
+        let mut app = test_app();
+        app.headless = true;
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        app.selected_piece = Some(0);
+        let message = app.add_default_dart_at_selected().unwrap();
+        assert!(message.contains("Placed dart"), "{message}");
+        let dart = app.pattern.pieces[0]
+            .internal_lines
+            .iter()
+            .find(|line| line.dart.is_some())
+            .and_then(|line| line.dart)
+            .expect("dart placed");
+        move_dart(&mut app.pattern, "panel", "dart-1", 10.0, -15.0).unwrap();
+        let moved = app.pattern.pieces[0]
+            .internal_lines
+            .iter()
+            .find(|line| line.id == "dart-1")
+            .and_then(|line| line.dart)
+            .unwrap();
+        assert!((moved.apex.x - dart.apex.x - 10.0).abs() < 1e-6);
+        resize_dart(&mut app.pattern, "panel", "dart-1", Some(30.0), Some(120.0)).unwrap();
+        let resized = app.pattern.pieces[0]
+            .internal_lines
+            .iter()
+            .find(|line| line.id == "dart-1")
+            .and_then(|line| line.dart)
+            .unwrap();
+        assert!((resized.intake_mm() - 30.0).abs() < 1e-6);
+        assert!((resized.length_mm() - 120.0).abs() < 1e-6);
+        rotate_dart(&mut app.pattern, "panel", "dart-1", 15.0).unwrap();
+        remove_dart(&mut app.pattern, "panel", "dart-1").unwrap();
+
+        add_pleat(
+            &mut app.pattern,
+            Pleat {
+                id: "pleat-1".to_owned(),
+                name: "Test pleat".to_owned(),
+                piece: "panel".to_owned(),
+                start: PVec2::new(0.0, 80.0),
+                end: PVec2::new(0.0, 320.0),
+                width_mm: 40.0,
+                depth_mm: 15.0,
+                kind: PleatKind::Knife,
+                count: 3,
+                spacing_mm: 0.0,
+                fold_direction: 1,
+            },
+        )
+        .unwrap();
+        move_pleat(&mut app.pattern, "pleat-1", 12.0, -8.0).unwrap();
+        resize_pleat(&mut app.pattern, "pleat-1", Some(60.0), Some(22.0)).unwrap();
+        set_pleat_spacing(&mut app.pattern, "pleat-1", 25.0).unwrap();
+        set_pleat_fold(&mut app.pattern, "pleat-1", PleatKind::Box, 1).unwrap();
+        let pleat = &app.pattern.pleats[0];
+        assert!((pleat.start.x - 12.0).abs() < 1e-6);
+        assert!((pleat.end.y - 312.0).abs() < 1e-6);
+        assert!((pleat.width_mm - 60.0).abs() < 1e-6);
+        assert!((pleat.depth_mm - 22.0).abs() < 1e-6);
+        assert!((pleat.spacing_mm - 25.0).abs() < 1e-6);
+        assert_eq!(pleat.kind, PleatKind::Box);
+        assert!(app.pattern.validate().is_ok());
+    }
+
+    #[test]
+    fn motion_import_apply_to_rig_and_blend_use_transport() {
+        let mut app = test_app();
+        app.headless = true;
+        let pattern = create_pattern(TemplateKind::Panel, None);
+        app.pattern = pattern.clone();
+        app.history = vec![pattern.clone()];
+        app.history_index = 0;
+        app.selected_piece = Some(0);
+        let mut config = app.sim_config_for(&pattern);
+        config.steps = 4;
+        config.spacing_mm = 90.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        config.rig_animation = true;
+        let result = simulate_with_frames(&pattern, &config, 1, |_| {}).unwrap();
+        assert!(!result.frames.is_empty());
+        app.result = Some(result);
+        if app.result.as_ref().is_some_and(|r| r.rig.is_none()) {
+            let mut result = app.result.take().unwrap();
+            result.rig = Some(generate_rig(&result));
+            app.result = Some(result);
+        }
+        app.motion_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/motion/walk.bvh")
+            .display()
+            .to_string();
+        app.motion_speed = 2.0;
+        app.motion_sample_fps = 30.0;
+        let imported = app.load_motion_clip_from_path().unwrap();
+        assert!(imported.contains("walk"), "{imported}");
+        assert!(app
+            .motion_clip
+            .as_ref()
+            .is_some_and(|c| c.source_joint_count >= 10));
+        app.motion_clip_name = "walk_mocap".to_owned();
+        let applied = app.apply_loaded_motion_to_rig().unwrap();
+        assert!(applied.contains("walk_mocap"), "{applied}");
+        assert_eq!(app.motion_selected_rig_clip, "walk_mocap");
+        let rig = app
+            .result
+            .as_ref()
+            .and_then(|r| r.rig.as_ref())
+            .expect("rig present");
+        let clip = rig
+            .clips
+            .iter()
+            .find(|clip| clip.name == "walk_mocap")
+            .expect("applied clip");
+        let duration = clip.times_s.last().copied().unwrap_or(0.0);
+        assert!(
+            duration > 0.2 && duration < 1.0,
+            "retimed duration {duration}"
+        );
+        assert!(
+            clip.tracks.len() >= 5,
+            "mapped tracks {}",
+            clip.tracks.len()
+        );
+        assert!(app.selected_motion_clip().is_some());
+
+        // Blend the procedural walk clip with the imported mocap clip.
+        app.motion_blend_a = "walk".to_owned();
+        app.motion_blend_b = "walk_mocap".to_owned();
+        app.motion_blend_weight = 0.5;
+        app.motion_blend_name = "walk_blend".to_owned();
+        let blended = app.blend_rig_clips_now().unwrap();
+        assert!(blended.contains("walk_blend"), "{blended}");
+        assert_eq!(app.motion_selected_rig_clip, "walk_blend");
+        let rig = app
+            .result
+            .as_ref()
+            .and_then(|r| r.rig.as_ref())
+            .expect("rig present");
+        let clip = rig
+            .clips
+            .iter()
+            .find(|clip| clip.name == "walk_blend")
+            .expect("blended clip");
+        assert!(!clip.tracks.is_empty());
+        assert!(clip.times_s.len() >= 2);
+        app.motion_time_s = 0.1;
+        app.playing = true;
+        let ctx = egui::Context::default();
+        app.tick_playback(&ctx);
+        assert!(app.playing);
     }
 }

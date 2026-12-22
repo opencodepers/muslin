@@ -634,6 +634,104 @@ pub fn transfer_dart(
     })
 }
 
+/// Translate a full dart by `(dx, dy)` millimetres, keeping its shape, intake, and length.
+pub fn move_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    dx: f64,
+    dy: f64,
+) -> Result<()> {
+    if !dx.is_finite() || !dy.is_finite() {
+        return Err(edit_error("dart offset must be finite"));
+    }
+    let delta = Vec2::new(dx, dy);
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        dart.apex = dart.apex + delta;
+        dart.leg_a = dart.leg_a + delta;
+        dart.leg_b = dart.leg_b + delta;
+        dart.validate("moved")?;
+        line.dart = Some(dart);
+        sync_dart_line(line);
+        Ok(())
+    })
+}
+
+/// Resize a full dart: set a new intake width and/or a new length. The apex stays fixed; the
+/// mouth centre moves along the current dart axis, and the legs are rebuilt symmetrically
+/// around the new mouth centre.
+pub fn resize_dart(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    line_id: &str,
+    intake_mm: Option<f64>,
+    length_mm: Option<f64>,
+) -> Result<()> {
+    if let Some(intake) = intake_mm {
+        if !intake.is_finite() || intake < 1.0 {
+            return Err(edit_error("dart intake must be at least 1 mm"));
+        }
+    }
+    if let Some(length) = length_mm {
+        if !length.is_finite() || length < 1.0 {
+            return Err(edit_error("dart length must be at least 1 mm"));
+        }
+    }
+    if intake_mm.is_none() && length_mm.is_none() {
+        return Err(edit_error(
+            "resize-dart needs a new intake and/or a new length",
+        ));
+    }
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        let Some(mut dart) = line.dart else {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use add-dart"
+            )));
+        };
+        let axis = dart.mouth_center() - dart.apex;
+        let current_length = axis.length();
+        if current_length < 1.0 {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no usable axis"
+            )));
+        }
+        let dir = axis * (1.0 / current_length);
+        let normal = Vec2::new(-dir.y, dir.x);
+        let intake = intake_mm.unwrap_or_else(|| dart.intake_mm());
+        let length = length_mm.unwrap_or(current_length);
+        let mouth = dart.apex + dir * length;
+        dart.leg_a = mouth + normal * (intake * 0.5);
+        dart.leg_b = mouth - normal * (intake * 0.5);
+        dart.validate("resized")?;
+        line.dart = Some(dart);
+        sync_dart_line(line);
+        Ok(())
+    })
+}
+
+/// Remove a full two-leg dart from a piece. Fails when the line is missing or is not a dart.
+pub fn remove_dart(pattern: &mut Pattern, piece_id: &str, line_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let line = dart_mut(candidate, piece_id, line_id)?;
+        if line.dart.is_none() {
+            return Err(dart_error(format!(
+                "dart '{line_id}' on '{piece_id}' has no full dart geometry; use remove-internal-line"
+            )));
+        }
+        let index = piece_index(candidate, piece_id)?;
+        let piece = &mut candidate.pieces[index];
+        piece.internal_lines.retain(|line| line.id != line_id);
+        Ok(())
+    })
+}
+
 /// Remove an internal line from a piece.
 pub fn remove_internal_line(pattern: &mut Pattern, piece_id: &str, line_id: &str) -> Result<()> {
     apply_edit(pattern, |candidate| {
@@ -1146,6 +1244,101 @@ pub fn set_zipper_open(pattern: &mut Pattern, trim_id: &str, open_fraction: f64)
     Ok(updated.expect("successful set_zipper_open sets updated trim"))
 }
 
+fn pleat_mut<'a>(pattern: &'a mut Pattern, pleat_id: &str) -> Result<&'a mut Pleat> {
+    pattern
+        .pleats
+        .iter_mut()
+        .find(|pleat| pleat.id == pleat_id)
+        .ok_or_else(|| edit_error(format!("pleat '{pleat_id}' not found")))
+}
+
+/// Translate a pleat fold line by `(dx, dy)` millimetres, keeping width, depth, count, spacing,
+/// and fold direction.
+pub fn move_pleat(pattern: &mut Pattern, pleat_id: &str, dx: f64, dy: f64) -> Result<()> {
+    if !dx.is_finite() || !dy.is_finite() {
+        return Err(edit_error("pleat offset must be finite"));
+    }
+    let delta = Vec2::new(dx, dy);
+    apply_edit(pattern, |candidate| {
+        let pleat = pleat_mut(candidate, pleat_id)?;
+        pleat.start = pleat.start + delta;
+        pleat.end = pleat.end + delta;
+        Ok(())
+    })
+}
+
+/// Resize a pleat: set a new band width and/or fold depth in millimetres.
+pub fn resize_pleat(
+    pattern: &mut Pattern,
+    pleat_id: &str,
+    width_mm: Option<f64>,
+    depth_mm: Option<f64>,
+) -> Result<()> {
+    if let Some(width) = width_mm {
+        if !width.is_finite() || width <= 0.0 || width > 500.0 {
+            return Err(edit_error("pleat width must be finite and in (0, 500] mm"));
+        }
+    }
+    if let Some(depth) = depth_mm {
+        if !depth.is_finite() || depth <= 0.0 || depth > 200.0 {
+            return Err(edit_error("pleat depth must be finite and in (0, 200] mm"));
+        }
+    }
+    if width_mm.is_none() && depth_mm.is_none() {
+        return Err(edit_error(
+            "resize-pleat needs a new width and/or a new depth",
+        ));
+    }
+    apply_edit(pattern, |candidate| {
+        let pleat = pleat_mut(candidate, pleat_id)?;
+        if let Some(width) = width_mm {
+            pleat.width_mm = width;
+        }
+        if let Some(depth) = depth_mm {
+            pleat.depth_mm = depth;
+        }
+        Ok(())
+    })
+}
+
+/// Set the pitch between repeated pleats in millimetres. Pass `0` to reset the pitch to the
+/// pleat band width.
+pub fn set_pleat_spacing(pattern: &mut Pattern, pleat_id: &str, spacing_mm: f64) -> Result<()> {
+    if !spacing_mm.is_finite() || !(0.0..=500.0).contains(&spacing_mm) {
+        return Err(edit_error(
+            "pleat spacing must be finite and in [0, 500] mm",
+        ));
+    }
+    apply_edit(pattern, |candidate| {
+        let pleat = pleat_mut(candidate, pleat_id)?;
+        pleat.spacing_mm = spacing_mm;
+        Ok(())
+    })
+}
+
+/// Set a pleat's kind and fold side. `fold_direction` is `+1` or `-1` for the knife fold side and
+/// `0` for the default side; box pleats fold on both sides and ignore the sign.
+pub fn set_pleat_fold(
+    pattern: &mut Pattern,
+    pleat_id: &str,
+    kind: crate::pattern::PleatKind,
+    fold_direction: i32,
+) -> Result<()> {
+    if !(-1..=1).contains(&fold_direction) {
+        return Err(edit_error("pleat fold direction must be -1, 0, or 1"));
+    }
+    apply_edit(pattern, |candidate| {
+        let pleat = pleat_mut(candidate, pleat_id)?;
+        pleat.kind = kind;
+        pleat.fold_direction = if kind == crate::pattern::PleatKind::Box && fold_direction < 0 {
+            0
+        } else {
+            fold_direction
+        };
+        Ok(())
+    })
+}
+
 /// Remove a pleat by identifier.
 pub fn remove_pleat(pattern: &mut Pattern, pleat_id: &str) -> Result<()> {
     apply_edit(pattern, |candidate| {
@@ -1320,6 +1513,8 @@ mod tests {
             depth_mm: 10.0,
             kind: crate::pattern::PleatKind::Knife,
             count: 1,
+            spacing_mm: 0.0,
+            fold_direction: 1,
         };
         add_pleat(&mut pattern, pleat).unwrap();
         assert_eq!(pattern.pleats.len(), 1);

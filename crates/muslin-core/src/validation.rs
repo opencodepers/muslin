@@ -392,6 +392,23 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                 None,
             ));
         }
+        if !pleat.spacing_mm.is_finite() || pleat.spacing_mm < 0.0 || pleat.spacing_mm > 500.0 {
+            issues.push(ValidationIssue::new(
+                format!(
+                    "pleat '{}' spacing_mm must be finite and in [0, 500]",
+                    pleat.id
+                ),
+                Some(&pleat.piece),
+                None,
+            ));
+        }
+        if !(-1..=1).contains(&pleat.fold_direction) {
+            issues.push(ValidationIssue::new(
+                format!("pleat '{}' fold_direction must be -1, 0, or 1", pleat.id),
+                Some(&pleat.piece),
+                None,
+            ));
+        }
     }
 
     let mut trim_ids = BTreeSet::new();

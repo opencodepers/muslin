@@ -257,6 +257,9 @@ fn transform_pattern_ease(base: &Pattern, ease_mm: f64, length_scale: f64) -> Re
         pleat.end = transform(pleat.end);
         pleat.width_mm *= width_factor;
         pleat.depth_mm *= width_factor;
+        if pleat.spacing_mm > 0.0 {
+            pleat.spacing_mm *= width_factor;
+        }
     }
     for pin in &mut pattern.pins {
         if let PinTarget::Point { at } = &mut pin.target {

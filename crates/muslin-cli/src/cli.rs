@@ -75,6 +75,15 @@ pub enum Command {
     RotateDart(RotateDartArgs),
     /// Move a full dart to a new apex and mouth centre, keeping its intake.
     TransferDart(TransferDartArgs),
+    /// Move a dart by a delta in X and Y.
+    #[command(name = "move-dart")]
+    MoveDart(MoveDartArgs),
+    /// Resize a dart's intake width and/or length.
+    #[command(name = "resize-dart")]
+    ResizeDart(ResizeDartArgs),
+    /// Delete a dart from a piece.
+    #[command(name = "remove-dart")]
+    RemoveDart(RemoveDartArgs),
     /// Sew two seam lines together.
     AddSewing(AddSewingArgs),
     /// Remove a seam line that is not used by sewing relations or pins.
@@ -101,6 +110,18 @@ pub enum Command {
     AddPleat(AddPleatArgs),
     /// Remove a pleat by identifier.
     RemovePleat(RemovePleatArgs),
+    /// Move a pleat fold line by a delta in X and Y.
+    #[command(name = "move-pleat")]
+    MovePleat(MovePleatArgs),
+    /// Resize a pleat's width and/or depth.
+    #[command(name = "resize-pleat")]
+    ResizePleat(ResizePleatArgs),
+    /// Set the pitch between repeated pleats (0 uses the width).
+    #[command(name = "set-pleat-spacing")]
+    SetPleatSpacing(SetPleatSpacingArgs),
+    /// Set a pleat's kind and fold direction.
+    #[command(name = "set-pleat-fold")]
+    SetPleatFold(SetPleatFoldArgs),
     /// Add a trim (button, zipper, or piping) attached to a seam or internal line.
     AddTrim(AddTrimArgs),
     /// List trims in a pattern file.
@@ -151,6 +172,23 @@ pub enum Command {
     /// Import pattern outlines, holes, grain lines, and matching-edge seams from SVG or DXF.
     #[command(name = "import-pattern")]
     ImportPattern(ImportPatternArgs),
+    /// Show the size table, per-size grading rules, grade a pattern, or build a graded nest.
+    Grade(GradeArgs),
+    /// Export a pattern to SVG or ASCII DXF with outlines, darts, and pleats.
+    #[command(name = "export-pattern")]
+    ExportPattern(ExportPatternArgs),
+    /// Import a BVH or ASCII FBX motion clip, retime it, and optionally apply it to a result rig.
+    #[command(name = "import-motion")]
+    ImportMotion(ImportMotionArgs),
+    /// Retime a motion clip (BVH, FBX, or clip JSON) and save the retimed clip JSON.
+    #[command(name = "retime-motion")]
+    RetimeMotion(RetimeMotionArgs),
+    /// Blend two motion clips (BVH, FBX, or clip JSON) by weight and save the clip JSON.
+    #[command(name = "blend-motion")]
+    BlendMotion(BlendMotionArgs),
+    /// Retarget a motion clip onto a simulation result rig and write the result.
+    #[command(name = "retarget-motion")]
+    RetargetMotion(RetargetMotionArgs),
     /// Run the fixed benchmark scenes and report wall time, CPU time, and peak memory.
     Bench(BenchArgs),
     /// List, show, or insert garment blocks (bodice, sleeve, skirt) in standard sizes.
@@ -1476,6 +1514,66 @@ pub struct TransferDartArgs {
     pub output: Option<PathBuf>,
 }
 
+/// Arguments for `muslin move-dart`.
+#[derive(Debug, Args)]
+pub struct MoveDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// X delta in pattern millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub dx: f64,
+    /// Y delta in pattern millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub dy: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin resize-dart`.
+#[derive(Debug, Args)]
+pub struct ResizeDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New intake width in millimetres.
+    #[arg(long)]
+    pub intake: Option<f64>,
+    /// New dart length from apex to mouth centre in millimetres.
+    #[arg(long)]
+    pub length: Option<f64>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-dart`.
+#[derive(Debug, Args)]
+pub struct RemoveDartArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Dart identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
 /// Arguments for `muslin add-sewing`.
 #[derive(Debug, Args)]
 pub struct AddSewingArgs {
@@ -1866,9 +1964,88 @@ pub struct AddPleatArgs {
     /// Pleat construction: knife folds to one side, box spreads to both sides.
     #[arg(long, value_enum, default_value_t = PleatKindArg::Knife)]
     pub kind: PleatKindArg,
-    /// Number of parallel pleats repeated at the width pitch.
+    /// Number of parallel pleats.
     #[arg(long, default_value_t = 1)]
     pub count: u32,
+    /// Pitch between repeated pleats in millimetres (0 uses the pleat width).
+    #[arg(long, default_value_t = 0.0)]
+    pub spacing: f64,
+    /// Knife fold side: 1 or -1 (box pleats fold to both sides).
+    #[arg(long, default_value_t = 1, allow_hyphen_values = true)]
+    pub fold_direction: i32,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin move-pleat`.
+#[derive(Debug, Args)]
+pub struct MovePleatArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// X delta in pattern millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub dx: f64,
+    /// Y delta in pattern millimetres.
+    #[arg(long, allow_hyphen_values = true)]
+    pub dy: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin resize-pleat`.
+#[derive(Debug, Args)]
+pub struct ResizePleatArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New pleat width in millimetres.
+    #[arg(long)]
+    pub width: Option<f64>,
+    /// New pleat fold depth in millimetres.
+    #[arg(long)]
+    pub depth: Option<f64>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-pleat-spacing`.
+#[derive(Debug, Args)]
+pub struct SetPleatSpacingArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// Pitch between repeated pleats in millimetres (0 uses the pleat width).
+    #[arg(long)]
+    pub spacing: f64,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-pleat-fold`.
+#[derive(Debug, Args)]
+pub struct SetPleatFoldArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Pleat identifier.
+    #[arg(long)]
+    pub id: String,
+    /// New pleat kind (defaults to the current kind).
+    #[arg(long, value_enum)]
+    pub kind: Option<PleatKindArg>,
+    /// Knife fold side: 1 or -1 (defaults to the current direction).
+    #[arg(long, allow_hyphen_values = true)]
+    pub fold_direction: Option<i32>,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,
@@ -2737,6 +2914,228 @@ pub struct ImportPatternArgs {
     #[arg(long)]
     pub no_sew: bool,
     /// Print the import report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin grade`.
+#[derive(Debug, Args)]
+pub struct GradeArgs {
+    /// Grading subcommand.
+    #[command(subcommand)]
+    pub command: GradeCommand,
+}
+
+/// Grading subcommands.
+#[derive(Debug, Subcommand)]
+pub enum GradeCommand {
+    /// Print the size measurement table (bust, waist, hip, shoulder, back length).
+    Table(GradeTableArgs),
+    /// Print per-size grading rules and scale factors from a base size.
+    Rules(GradeRulesArgs),
+    /// Grade a pattern from a base size to a target size and save it.
+    Apply(GradeApplyArgs),
+    /// Build a graded nest with one copy per size and save it.
+    Nest(GradeNestArgs),
+}
+
+/// Arguments for `muslin grade table`.
+#[derive(Debug, Args)]
+pub struct GradeTableArgs {
+    /// Print the table as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin grade rules`.
+#[derive(Debug, Args)]
+pub struct GradeRulesArgs {
+    /// Base size the pattern is drafted for.
+    #[arg(long, value_enum, default_value_t = GradeSizeArg::M)]
+    pub base: GradeSizeArg,
+    /// Print the rules as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin grade apply`.
+#[derive(Debug, Args)]
+pub struct GradeApplyArgs {
+    /// Pattern file to grade.
+    pub input: PathBuf,
+    /// Base size the pattern is drafted for.
+    #[arg(long, value_enum, default_value_t = GradeSizeArg::M)]
+    pub base: GradeSizeArg,
+    /// Target size to grade to.
+    #[arg(long, value_enum)]
+    pub size: GradeSizeArg,
+    /// Output pattern path (default: `<stem>-<size>.muslin` beside the input).
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin grade nest`.
+#[derive(Debug, Args)]
+pub struct GradeNestArgs {
+    /// Pattern file to grade.
+    pub input: PathBuf,
+    /// Base size the pattern is drafted for.
+    #[arg(long, value_enum, default_value_t = GradeSizeArg::M)]
+    pub base: GradeSizeArg,
+    /// Comma-separated target sizes (default: xs,s,m,l,xl,xxl).
+    #[arg(long)]
+    pub sizes: Option<String>,
+    /// Gap between size nests in millimetres.
+    #[arg(long, default_value_t = 50.0)]
+    pub spacing: f64,
+    /// Output pattern path (default: `<stem>-nest.muslin` beside the input).
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Size label accepted on the command line for grading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum GradeSizeArg {
+    #[value(name = "xs")]
+    Xs,
+    S,
+    M,
+    L,
+    #[value(name = "xl")]
+    Xl,
+    #[value(name = "xxl")]
+    Xxl,
+}
+
+impl From<GradeSizeArg> for muslin_core::GradeSize {
+    fn from(value: GradeSizeArg) -> Self {
+        match value {
+            GradeSizeArg::Xs => muslin_core::GradeSize::Xs,
+            GradeSizeArg::S => muslin_core::GradeSize::S,
+            GradeSizeArg::M => muslin_core::GradeSize::M,
+            GradeSizeArg::L => muslin_core::GradeSize::L,
+            GradeSizeArg::Xl => muslin_core::GradeSize::Xl,
+            GradeSizeArg::Xxl => muslin_core::GradeSize::Xxl,
+        }
+    }
+}
+
+/// Arguments for `muslin export-pattern`.
+#[derive(Debug, Args)]
+pub struct ExportPatternArgs {
+    /// Pattern file to export.
+    pub input: PathBuf,
+    /// Output path; `.svg` or `.dxf` picks the format.
+    #[arg(short, long)]
+    pub output: PathBuf,
+}
+
+/// Shared retime options for motion commands.
+#[derive(Debug, Args, Clone)]
+pub struct MotionRetimeArgs {
+    /// Playback speed multiplier (2.0 is twice as fast).
+    #[arg(long)]
+    pub speed: Option<f64>,
+    /// Source start offset in seconds.
+    #[arg(long)]
+    pub start: Option<f64>,
+    /// Output duration in seconds (default: remaining source time / speed).
+    #[arg(long)]
+    pub duration: Option<f64>,
+    /// Output sampling rate in frames per second.
+    #[arg(long)]
+    pub fps: Option<f64>,
+}
+
+/// Arguments for `muslin import-motion`.
+#[derive(Debug, Args)]
+pub struct ImportMotionArgs {
+    /// BVH or ASCII FBX motion file.
+    pub input: PathBuf,
+    /// Clip name override (default: file stem).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Retime options.
+    #[command(flatten)]
+    pub retime: MotionRetimeArgs,
+    /// Result JSON whose rig receives the retimed clip.
+    #[arg(long)]
+    pub rig_result: Option<PathBuf>,
+    /// Write the updated result here instead of overwriting --rig-result.
+    #[arg(long)]
+    pub rig_output: Option<PathBuf>,
+    /// Clip name on the rig (default: clip name).
+    #[arg(long)]
+    pub clip_name: Option<String>,
+    /// Save the retimed motion clip JSON to this path.
+    #[arg(long)]
+    pub output: Option<PathBuf>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin retime-motion`.
+#[derive(Debug, Args)]
+pub struct RetimeMotionArgs {
+    /// Source clip: BVH, FBX, or clipped motion JSON.
+    pub input: PathBuf,
+    /// Output motion clip JSON path.
+    #[arg(short, long)]
+    pub output: PathBuf,
+    /// Retime options.
+    #[command(flatten)]
+    pub retime: MotionRetimeArgs,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin blend-motion`.
+#[derive(Debug, Args)]
+pub struct BlendMotionArgs {
+    /// First clip: BVH, FBX, or motion JSON.
+    pub a: PathBuf,
+    /// Second clip: BVH, FBX, or motion JSON.
+    pub b: PathBuf,
+    /// Blend weight from 0 (clip A) to 1 (clip B).
+    #[arg(long, default_value_t = 0.5)]
+    pub weight: f64,
+    /// Output clip name (default: `a+b`).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Output motion clip JSON path.
+    #[arg(short, long)]
+    pub output: PathBuf,
+    /// Print the result as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin retarget-motion`.
+#[derive(Debug, Args)]
+pub struct RetargetMotionArgs {
+    /// Source motion clip: BVH, FBX, or motion JSON.
+    pub input: PathBuf,
+    /// Result JSON whose rig receives the retimed clip.
+    #[arg(long)]
+    pub rig_result: PathBuf,
+    /// Write the updated result here instead of overwriting --rig-result.
+    #[arg(long)]
+    pub rig_output: Option<PathBuf>,
+    /// Clip name on the rig (default: clip name).
+    #[arg(long)]
+    pub clip_name: Option<String>,
+    /// Retime options.
+    #[command(flatten)]
+    pub retime: MotionRetimeArgs,
+    /// Print the result as JSON.
     #[arg(long)]
     pub json: bool,
 }

@@ -270,3 +270,22 @@ Imported avatar triangles must have outward winding (normals point out). Multi-l
 ```
 
 `--template ensemble` uses the size-M bodice and skirt blocks, box and knife pleats, a centre-front zipper, four leather buttons, silk neckline piping, and two waist tacks. Negative values use the `--flag=-value` form.
+
+## v1.9.0 grading and motion examples
+
+```sh
+# Grade the ensemble pattern to XXL and build a six-size graded nest
+./target/release/muslin grade table
+./target/release/muslin new /tmp/base.muslin --template ensemble --force
+./target/release/muslin grade apply /tmp/base.muslin --base m --size xxl --output /tmp/xxl.muslin
+./target/release/muslin grade nest /tmp/base.muslin --base m --output /tmp/nest.muslin
+# Export a pattern to SVG and DXF (darts and pleats included)
+./target/release/muslin export-pattern /tmp/base.muslin --output /tmp/base.svg
+./target/release/muslin export-pattern /tmp/base.muslin --output /tmp/base.dxf
+# Motion capture: import, retime, blend, and retarget onto a result rig
+./target/release/muslin import-motion examples/motion/walk.bvh --speed 1.25 --fps 30
+./target/release/muslin retime-motion examples/motion/walk.bvh --speed 1.5 --output /tmp/walk.json
+./target/release/muslin blend-motion examples/motion/walk.bvh examples/motion/wave.fbx --weight 0.5 --output /tmp/blend.json
+./target/release/muslin simulate examples/tshirt.muslin --avatar --steps 20 --spacing 40 --rig-animation --save-result /tmp/result.json
+./target/release/muslin retarget-motion examples/motion/walk.bvh --rig-result /tmp/result.json --rig-output /tmp/result_rig.json --clip-name walk_bvh
+```

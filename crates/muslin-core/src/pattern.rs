@@ -400,6 +400,10 @@ fn default_pleat_count() -> u32 {
     1
 }
 
+fn default_pleat_fold() -> i32 {
+    1
+}
+
 /// A pleat line that folds cloth along a segment of a piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -425,6 +429,27 @@ pub struct Pleat {
     /// Number of parallel pleats repeated at `width_mm` pitch. Defaults to 1.
     #[serde(default = "default_pleat_count")]
     pub count: u32,
+    /// Pitch between repeated pleats in millimetres. Zero (the default) uses `width_mm` so
+    /// files written before v1.9.0 keep their original spacing.
+    #[serde(default)]
+    pub spacing_mm: f64,
+    /// Fold side for knife pleats: `+1` folds to the left normal side of the fold line, `-1`
+    /// folds to the opposite side, and `0` uses the default side. Box pleats fold on both
+    /// sides and ignore the sign. Defaults to `1` for files written before v1.9.0.
+    #[serde(default = "default_pleat_fold")]
+    pub fold_direction: i32,
+}
+
+impl Pleat {
+    /// Effective pitch between repeated pleats in millimetres: `spacing_mm` when positive,
+    /// otherwise `width_mm`.
+    pub fn pitch_mm(&self) -> f64 {
+        if self.spacing_mm > 0.0 {
+            self.spacing_mm
+        } else {
+            self.width_mm
+        }
+    }
 }
 
 /// Kind of a sewn-on trim.

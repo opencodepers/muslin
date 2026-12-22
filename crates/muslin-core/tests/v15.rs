@@ -345,6 +345,8 @@ fn pleat_kind_and_count_change_fold_geometry() {
                 depth_mm: 18.0,
                 kind,
                 count,
+                spacing_mm: 0.0,
+                fold_direction: 1,
             },
         )
         .expect("add pleat");
@@ -389,6 +391,8 @@ fn pleat_kind_and_count_change_fold_geometry() {
             depth_mm: 18.0,
             kind: PleatKind::Box,
             count: 0,
+            spacing_mm: 0.0,
+            fold_direction: 1,
         },
     );
     assert!(err.is_err(), "pleat count 0 is rejected");

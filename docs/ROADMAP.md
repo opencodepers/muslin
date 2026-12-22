@@ -269,14 +269,27 @@ Decisions D-92 to D-97 are recorded in [DECISIONS.md](DECISIONS.md); release not
 
 Decisions D-98 to D-103 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.8.0.md](releases/v1.8.0.md).
 
+## v1.9.0 - Grading, dart and pleat editing, motion import, and pattern export (shipped 2026-12-22)
+
+Closed the four v1.8.0 gaps: grading with sizes XS-XXL, full dart and pleat manipulation with live updates, BVH/ASCII FBX motion capture import with retime and blend, and SVG/DXF pattern export with round-trip. MCP has 58 tools.
+
+- [x] Grading: `GradeSize` XS, S, M, L, XL, XXL; real measurement table (bust, waist, hip, shoulder, back length); per-size grading rules; `grade_pattern` for every size and `grade_nest`; each size saves and exports to `.muslin`, SVG, and DXF; Grading panel shows the table and graded nest. Measured on `k11fifbu5e`: M -> XXL 4.440 ms, six-size nest 5.544 ms (release CLI, 10-run median).
+- [x] Dart and pleat editing: place, move, rotate, resize, delete darts; add, space (explicit pitch), fold (knife side and box), move, resize, delete pleats; live 2D and 3D update; survive save/load and SVG/DXF export. CLI, MCP, and editor controls with undo.
+- [x] Motion import: real BVH and ASCII FBX animation parsing; retime (speed, start, duration, sample FPS) onto the generated rig; blend two clips by weight; existing timeline transport plays/scrubs the selected clip; samples `examples/motion/walk.bvh` and `wave.fbx`. Measured on `k11fifbu5e`: BVH 2.652 ms, FBX 3.229 ms, retime 2.902 ms, blend 4.057 ms, retarget 14.596 ms (release CLI, 10-run median).
+- [x] Closed v1.8.0 open rows: grading, full dart/pleat manipulation, motion-capture import, and pattern SVG/DXF export now work; README, CHANGELOG, MATRIX, docs updated.
+- [x] Full-quality UI: Grading, Dart and pleat, and Motion capture Primer panels light/dark, Octicon SVGs only, no typed glyphs or emoji; six new 1440 x 900 screenshots (`assets/showcase/v19-*.png`).
+- [x] Tests, fmt, clippy `-D warnings`, full workspace suite (226 passed), docs and version 1.9.0, tag `v1.9.0`, GitHub Release with all nine assets verified.
+
+Decisions D-104 to D-108 are recorded in [DECISIONS.md](DECISIONS.md); release notes are in [releases/v1.9.0.md](releases/v1.9.0.md).
+
 ## Beyond 60% - Toward parity
 
-- [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count. Offsets and curved internal shapes remain open.
+- [x] Advanced garment construction and block libraries: v1.5.0 adds bodice, sleeve, and skirt blocks in XS-XL (inserted as editable pieces with darts and seams) and knife/box pleats with repeat count; v1.9.0 adds six-size grading (XS-XXL measurement table, rules, nests), full dart move/rotate/resize/delete editing, and pleat spacing/fold editing. Offsets and curved internal shapes remain open.
 - [x] Trim, buttons, zippers, piping, and hardware: v1.5.0 ships 3D buttons (disc, shank, thread), zippers (tape, teeth, slider), and rounded piping attached to seams or internal lines, following the cloth, in UI/CLI/MCP/exports; v1.7.0 adds rigid trim bodies with collision/friction/cloth push-out and per-tooth zipper opening.
-- [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator); v1.7.0 adds joint editing, IK handles, clip retargeting, and valid rig/GLB export from the editor and CLI/MCP.
+- [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator); v1.7.0 adds joint editing, IK handles, clip retargeting, and valid rig/GLB export from the editor and CLI/MCP; v1.9.0 adds real BVH/ASCII FBX motion clip import, retime, rig retarget, and two-clip blend.
 - [x] Arbitrary seam sewing: v1.7.0 `sew_seams`/`unsew_seams`/`list_sewing` sew and unsew any seam pair on any pieces (editor, CLI, MCP), including same-piece seams, and relations survive drape.
 - [ ] Collaboration, cloud, and plugin surfaces.
-- [ ] Industry interchange and pipeline integrations.
+- [ ] Industry interchange and pipeline integrations: v1.8.0 imports SVG/DXF patterns; v1.9.0 adds SVG/DXF pattern export with darts and pleats, and BVH/ASCII FBX motion-capture import with retime and blend. Binary FBX, notches/seam allowance, and full DCC pipeline integrations remain open.
 - [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`; v1.8.0: compact spatial-hash self-collision on `k11fifbu5e`); further optimisation remains open.
 
 ## Cross-cutting work

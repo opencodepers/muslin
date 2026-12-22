@@ -16,6 +16,8 @@ chmod +x "$stage/muslin" "$stage/muslin-editor"
 cp README.md LICENSE "$stage/"
 mkdir -p "$stage/examples/patterns"
 cp examples/patterns/muslin_sample_tee.svg examples/patterns/muslin_sample_tee.dxf "$stage/examples/patterns/"
+mkdir -p "$stage/examples/motion"
+cp examples/motion/walk.bvh examples/motion/wave.fbx "$stage/examples/motion/"
 mkdir -p "$stage/examples/regression"
 cp examples/tshirt.muslin examples/layered.muslin examples/pleated-skirt.muslin \
   examples/sketch-dress.svg examples/sketch-dress.png examples/pleated-skirt.spec.json "$stage/examples/"

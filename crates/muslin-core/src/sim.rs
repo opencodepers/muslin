@@ -3975,6 +3975,8 @@ mod tests {
                 depth_mm: 20.0,
                 kind: crate::pattern::PleatKind::Knife,
                 count: 1,
+                spacing_mm: 0.0,
+                fold_direction: 1,
             },
         )
         .unwrap();

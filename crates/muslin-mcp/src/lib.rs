@@ -30,6 +30,12 @@ use muslin_core::{
     SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
     TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
+use muslin_core::{
+    blend_motion_clips, grade_nest, grade_pattern, grading_rule, grading_rules, import_motion_file,
+    load_motion_clip, measurement_table, move_dart, move_pleat, remove_dart, resize_dart,
+    resize_pleat, retarget_motion_to_rig, retime_motion_clip, set_pleat_fold, set_pleat_spacing,
+    write_motion_clip, write_pattern_file, GradeSize, MotionRetime,
+};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -133,6 +139,14 @@ pub const TOOL_NAMES: &[&str] = &[
     "export_rig",
     "unsew_block",
     "import_pattern",
+    "grade_table",
+    "grade_rules",
+    "grade_pattern",
+    "export_pattern",
+    "import_motion",
+    "retime_motion",
+    "blend_motion",
+    "apply_motion_to_rig",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -704,6 +718,310 @@ impl McpServer {
                 Ok(
                     json!({ "piece": args.piece, "removed": removed, "pattern": summary, "stale": self.simulation_stale }),
                 )
+            }
+            "grade_table" => {
+                let _: NoArgs = parse_tool_args(name, arguments)?;
+                Ok(json!({ "sizes": measurement_table() }))
+            }
+            "grade_rules" => {
+                let args: GradeRulesArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "base", &args.base)?;
+                let base: GradeSize = args
+                    .base
+                    .parse()
+                    .map_err(|err: muslin_core::MuslinError| ToolFailure::Tool(err.to_string()))?;
+                Ok(json!({ "base": base, "rules": grading_rules(base) }))
+            }
+            "grade_pattern" => {
+                let args: GradePatternArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "base", &args.base)?;
+                let base: GradeSize = args
+                    .base
+                    .parse()
+                    .map_err(|err: muslin_core::MuslinError| ToolFailure::Tool(err.to_string()))?;
+                let pattern = self.require_pattern()?.clone();
+                let nest_layout = args.as_nest.unwrap_or(false) || args.sizes.is_some();
+                let (graded, rule, targets) = if nest_layout {
+                    let sizes: Vec<GradeSize> = match &args.sizes {
+                        Some(list) if !list.is_empty() => list
+                            .iter()
+                            .map(|s| {
+                                s.parse::<GradeSize>()
+                                    .map_err(|err| ToolFailure::Tool(err.to_string()))
+                            })
+                            .collect::<std::result::Result<Vec<_>, _>>()?,
+                        _ => GradeSize::ALL.to_vec(),
+                    };
+                    let spacing = args.spacing_mm.unwrap_or(40.0);
+                    let nest = grade_nest(&pattern, base, &sizes, spacing)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    (
+                        nest,
+                        grading_rule(base, base)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                        sizes,
+                    )
+                } else {
+                    let size = args.size.as_deref().ok_or_else(|| {
+                        ToolFailure::Tool(
+                            "grade_pattern requires 'size' or 'sizes' (nest layout)".to_owned(),
+                        )
+                    })?;
+                    require_non_empty(name, "size", size)?;
+                    let target: GradeSize =
+                        size.parse().map_err(|err: muslin_core::MuslinError| {
+                            ToolFailure::Tool(err.to_string())
+                        })?;
+                    let rule = grading_rule(base, target)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    let graded = grade_pattern(&pattern, base, target)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    (graded, rule, vec![target])
+                };
+                graded
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = graded
+                    .summary()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let mut saved: Option<Value> = None;
+                if let Some(path) = &args.save_path {
+                    require_non_empty(name, "save_path", path)?;
+                    graded
+                        .save(Path::new(path))
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    saved = Some(json!({ "kind": "muslin", "path": path }));
+                }
+                if let Some(path) = &args.export_path {
+                    require_non_empty(name, "export_path", path)?;
+                    let bytes = write_pattern_file(Path::new(path), &graded)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    saved = Some(json!({ "kind": "pattern", "path": path, "bytes": bytes }));
+                }
+                let applied = args.apply.unwrap_or(false);
+                if applied {
+                    self.pattern = Some(graded.clone());
+                    self.clear_simulation();
+                }
+                Ok(json!({
+                    "base": base,
+                    "targets": targets,
+                    "rule": rule,
+                    "nest": nest_layout,
+                    "pattern": summary,
+                    "saved": saved,
+                    "applied": applied,
+                }))
+            }
+            "export_pattern" => {
+                let args: ExportPatternArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let pattern = self.require_pattern()?;
+                let path = Path::new(&args.path);
+                let format = args
+                    .format
+                    .as_deref()
+                    .map(str::to_ascii_lowercase)
+                    .or_else(|| {
+                        path.extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(str::to_ascii_lowercase)
+                    })
+                    .ok_or_else(|| {
+                        ToolFailure::Tool(
+                            "export_pattern needs a .svg or .dxf path or format".to_owned(),
+                        )
+                    })?;
+                if format != "svg" && format != "dxf" {
+                    return Err(ToolFailure::Tool(format!(
+                        "unsupported pattern export format '{format}' (expected svg or dxf)"
+                    )));
+                }
+                let extension = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .unwrap_or_default();
+                if !extension.is_empty() && extension != format {
+                    return Err(ToolFailure::Tool(format!(
+                        "export path extension '.{extension}' does not match format '{format}'"
+                    )));
+                }
+                let bytes = write_pattern_file(path, pattern)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let dart_count = pattern
+                    .pieces
+                    .iter()
+                    .flat_map(|piece| piece.internal_lines.iter())
+                    .filter(|line| line.dart.is_some())
+                    .count();
+                Ok(json!({
+                    "path": args.path,
+                    "format": format,
+                    "bytes": bytes,
+                    "pieces": pattern.pieces.len(),
+                    "darts": dart_count,
+                    "pleats": pattern.pleats.len(),
+                }))
+            }
+            "import_motion" => {
+                let args: ImportMotionArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let clip = import_motion_file(Path::new(&args.path), args.name.as_deref())
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let retime = MotionRetime {
+                    speed: args.speed.unwrap_or(1.0),
+                    start_s: args.start_s.unwrap_or(0.0),
+                    duration_s: args.duration_s,
+                    sample_fps: args.sample_fps.unwrap_or(clip.fps),
+                };
+                let retimed = retime_motion_clip(&clip, &retime)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let mut saved: Option<Value> = None;
+                if let Some(path) = &args.save_path {
+                    require_non_empty(name, "save_path", path)?;
+                    let bytes = write_motion_clip(&retimed, Path::new(path))
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    saved = Some(json!({ "path": path, "bytes": bytes }));
+                }
+                let mut rig_clip: Option<Value> = None;
+                if let Some(result_path) = &args.result_path {
+                    require_non_empty(name, "result_path", result_path)?;
+                    let mut result = SimulationResult::load(Path::new(result_path))
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    let rig = result.rig.as_mut().ok_or_else(|| {
+                        ToolFailure::Tool(
+                            "result has no rig; run_simulation with rig_animation first".to_owned(),
+                        )
+                    })?;
+                    let clip =
+                        retarget_motion_to_rig(rig, &clip, &retime, args.clip_name.as_deref())
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    let clip_name = clip.name.clone();
+                    let tracks = clip.tracks.len();
+                    let keys = clip.times_s.len();
+                    let duration = muslin_core::rig_clip_duration(&clip);
+                    let clips: Vec<String> = rig.clips.iter().map(|c| c.name.clone()).collect();
+                    result
+                        .validate()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    let destination = args.output_path.as_deref().unwrap_or(result_path.as_str());
+                    result
+                        .save(Path::new(destination))
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                    rig_clip = Some(json!({
+                        "name": clip_name,
+                        "tracks": tracks,
+                        "keys": keys,
+                        "duration_s": duration,
+                        "path": destination,
+                        "clips": clips,
+                    }));
+                }
+                Ok(json!({
+                    "clip": motion_summary(&clip),
+                    "retimed": motion_summary(&retimed),
+                    "retime": retime,
+                    "saved": saved,
+                    "rig_clip": rig_clip,
+                }))
+            }
+            "retime_motion" => {
+                let args: RetimeMotionArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "input", &args.input)?;
+                require_non_empty(name, "output", &args.output)?;
+                let clip = load_motion_path(Path::new(&args.input))?;
+                let retime = MotionRetime {
+                    speed: args.speed.unwrap_or(1.0),
+                    start_s: args.start_s.unwrap_or(0.0),
+                    duration_s: args.duration_s,
+                    sample_fps: args.sample_fps.unwrap_or(clip.fps),
+                };
+                let retimed = retime_motion_clip(&clip, &retime)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let bytes = write_motion_clip(&retimed, Path::new(&args.output))
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                Ok(json!({
+                    "input": args.input,
+                    "output": args.output,
+                    "bytes": bytes,
+                    "clip": motion_summary(&retimed),
+                    "retime": retime,
+                }))
+            }
+            "blend_motion" => {
+                let args: BlendMotionArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path_a", &args.path_a)?;
+                require_non_empty(name, "path_b", &args.path_b)?;
+                let a = load_motion_path(Path::new(&args.path_a))?;
+                let b = load_motion_path(Path::new(&args.path_b))?;
+                let name = args.name.as_deref().unwrap_or("blend");
+                let blended = blend_motion_clips(&a, &b, args.weight, name)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let mut bytes: Option<usize> = None;
+                if let Some(output) = &args.output {
+                    require_non_empty(name, "output", output)?;
+                    bytes = Some(
+                        write_motion_clip(&blended, Path::new(output))
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    );
+                }
+                Ok(json!({
+                    "weight": args.weight,
+                    "output": args.output,
+                    "bytes": bytes,
+                    "clip": motion_summary(&blended),
+                }))
+            }
+            "apply_motion_to_rig" => {
+                let args: ApplyMotionArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "motion_path", &args.motion_path)?;
+                require_non_empty(name, "result_path", &args.result_path)?;
+                let clip = import_motion_file(Path::new(&args.motion_path), None)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let retime = MotionRetime {
+                    speed: args.speed.unwrap_or(1.0),
+                    start_s: args.start_s.unwrap_or(0.0),
+                    duration_s: args.duration_s,
+                    sample_fps: args.sample_fps.unwrap_or(clip.fps),
+                };
+                let mut result = SimulationResult::load(Path::new(&args.result_path))
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let rig = result.rig.as_mut().ok_or_else(|| {
+                    ToolFailure::Tool(
+                        "result has no rig; run_simulation with rig_animation first".to_owned(),
+                    )
+                })?;
+                let rig_clip =
+                    retarget_motion_to_rig(rig, &clip, &retime, args.clip_name.as_deref())
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let clip_name = rig_clip.name.clone();
+                let tracks = rig_clip.tracks.len();
+                let keys = rig_clip.times_s.len();
+                let duration = muslin_core::rig_clip_duration(&rig_clip);
+                let clips: Vec<String> = rig.clips.iter().map(|c| c.name.clone()).collect();
+                result
+                    .validate()
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let destination = args
+                    .output_path
+                    .as_deref()
+                    .unwrap_or(args.result_path.as_str());
+                result
+                    .save(Path::new(destination))
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                Ok(json!({
+                    "destination": destination,
+                    "rig_clip": {
+                        "name": clip_name,
+                        "tracks": tracks,
+                        "keys": keys,
+                        "duration_s": duration,
+                    },
+                    "clips": clips,
+                    "clip": motion_summary(&clip),
+                    "retime": retime,
+                }))
             }
             "import_pattern" => {
                 let args: ImportPatternArgs = parse_tool_args(name, arguments)?;
@@ -2504,6 +2822,18 @@ struct EditPieceArgs {
     #[serde(default)]
     pleat_count: Option<u32>,
     #[serde(default)]
+    pleat_spacing: Option<f64>,
+    #[serde(default)]
+    pleat_fold_direction: Option<i32>,
+    #[serde(default)]
+    dx_mm: Option<f64>,
+    #[serde(default)]
+    dy_mm: Option<f64>,
+    #[serde(default)]
+    length_mm: Option<f64>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
     width_mm: Option<f64>,
     #[serde(default)]
     depth_mm: Option<f64>,
@@ -2855,9 +3185,77 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
                     },
                 )?,
                 count: args.pleat_count.unwrap_or(1),
+                spacing_mm: args.pleat_spacing.unwrap_or(0.0),
+                fold_direction: args.pleat_fold_direction.unwrap_or(1),
             };
             add_pleat(pattern, pleat)?;
             Ok(format!("added pleat '{pleat_id}'"))
+        }
+        "move_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            let dx = need_num(args.dx_mm, "dx_mm")?;
+            let dy = need_num(args.dy_mm, "dy_mm")?;
+            move_dart(pattern, &args.piece, &line_id, dx, dy)?;
+            Ok(format!("moved dart '{line_id}' by ({dx}, {dy}) mm"))
+        }
+        "resize_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            if args.intake_mm.is_none() && args.length_mm.is_none() {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'resize_dart' requires intake_mm or length_mm".to_owned(),
+                ));
+            }
+            resize_dart(
+                pattern,
+                &args.piece,
+                &line_id,
+                args.intake_mm,
+                args.length_mm,
+            )?;
+            Ok(format!("resized dart '{line_id}'"))
+        }
+        "remove_dart" => {
+            let line_id = need(&args.line_id, "line_id")?;
+            remove_dart(pattern, &args.piece, &line_id)?;
+            Ok(format!("removed dart '{line_id}'"))
+        }
+        "move_pleat" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            let dx = need_num(args.dx_mm, "dx_mm")?;
+            let dy = need_num(args.dy_mm, "dy_mm")?;
+            move_pleat(pattern, &pleat_id, dx, dy)?;
+            Ok(format!("moved pleat '{pleat_id}' by ({dx}, {dy}) mm"))
+        }
+        "resize_pleat" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            if args.width_mm.is_none() && args.depth_mm.is_none() {
+                return Err(muslin_core::MuslinError::InvalidPattern(
+                    "action 'resize_pleat' requires width_mm or depth_mm".to_owned(),
+                ));
+            }
+            resize_pleat(pattern, &pleat_id, args.width_mm, args.depth_mm)?;
+            Ok(format!("resized pleat '{pleat_id}'"))
+        }
+        "set_pleat_spacing" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            let spacing = need_num(args.spacing_mm, "spacing_mm")?;
+            set_pleat_spacing(pattern, &pleat_id, spacing)?;
+            Ok(format!("set pleat '{pleat_id}' spacing to {spacing} mm"))
+        }
+        "set_pleat_fold" => {
+            let pleat_id = need(&args.pleat_id, "pleat_id")?;
+            let kind =
+                parse_pleat_kind(args.pleat_kind.as_deref().unwrap_or("knife")).map_err(|err| {
+                    muslin_core::MuslinError::InvalidPattern(match err {
+                        ToolFailure::Tool(message) => message,
+                        ToolFailure::UnknownTool => "unknown tool".to_owned(),
+                    })
+                })?;
+            let direction = args.pleat_fold_direction.unwrap_or(1);
+            set_pleat_fold(pattern, &pleat_id, kind, direction)?;
+            Ok(format!(
+                "set pleat '{pleat_id}' fold to {kind:?} direction {direction}"
+            ))
         }
         "remove_pleat" => {
             let pleat_id = need(&args.pleat_id, "pleat_id")?;
@@ -3167,6 +3565,139 @@ struct ImportPatternArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GradeRulesArgs {
+    base: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GradePatternArgs {
+    base: String,
+    #[serde(default)]
+    size: Option<String>,
+    #[serde(default)]
+    sizes: Option<Vec<String>>,
+    #[serde(default)]
+    as_nest: Option<bool>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    save_path: Option<String>,
+    #[serde(default)]
+    export_path: Option<String>,
+    #[serde(default)]
+    apply: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportPatternArgs {
+    path: String,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportMotionArgs {
+    path: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    speed: Option<f64>,
+    #[serde(default)]
+    start_s: Option<f64>,
+    #[serde(default)]
+    duration_s: Option<f64>,
+    #[serde(default)]
+    sample_fps: Option<f64>,
+    #[serde(default)]
+    clip_name: Option<String>,
+    #[serde(default)]
+    result_path: Option<String>,
+    #[serde(default)]
+    output_path: Option<String>,
+    #[serde(default)]
+    save_path: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetimeMotionArgs {
+    input: String,
+    output: String,
+    #[serde(default)]
+    speed: Option<f64>,
+    #[serde(default)]
+    start_s: Option<f64>,
+    #[serde(default)]
+    duration_s: Option<f64>,
+    #[serde(default)]
+    sample_fps: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlendMotionArgs {
+    path_a: String,
+    path_b: String,
+    weight: f64,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    output: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApplyMotionArgs {
+    motion_path: String,
+    result_path: String,
+    #[serde(default)]
+    output_path: Option<String>,
+    #[serde(default)]
+    clip_name: Option<String>,
+    #[serde(default)]
+    speed: Option<f64>,
+    #[serde(default)]
+    start_s: Option<f64>,
+    #[serde(default)]
+    duration_s: Option<f64>,
+    #[serde(default)]
+    sample_fps: Option<f64>,
+}
+
+fn motion_summary(clip: &muslin_core::MotionClip) -> Value {
+    json!({
+        "name": clip.name,
+        "source_format": clip.source_format,
+        "source_joint_count": clip.source_joint_count,
+        "source_frame_count": clip.source_frame_count,
+        "fps": clip.fps,
+        "duration_s": clip.duration_s,
+        "keys": clip.times_s.len(),
+        "joints": clip.joint_names,
+        "tracks": clip.tracks.len(),
+        "first_times_s": clip.times_s.first().copied(),
+        "last_times_s": clip.times_s.last().copied(),
+    })
+}
+
+fn load_motion_path(path: &Path) -> std::result::Result<muslin_core::MotionClip, ToolFailure> {
+    let extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if extension == "json" {
+        load_motion_clip(path).map_err(|err| ToolFailure::Tool(err.to_string()))
+    } else {
+        import_motion_file(path, None).map_err(|err| ToolFailure::Tool(err.to_string()))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RunRegressionArgs {
     #[serde(default)]
     dir: Option<String>,
@@ -3449,7 +3980,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), add/edit/rotate/transfer a full two-leg dart (apex, legs, intake), set its collision layer, remove the piece, add/remove a tack or pleat, or set/clear a pin or tack release step. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
                 "piece": { "type": "string", "description": "Piece identifier." },
-                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "remove_pleat"], "description": "Edit operation to apply." },
+                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "move_dart", "resize_dart", "remove_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "move_pleat", "resize_pleat", "set_pleat_spacing", "set_pleat_fold", "remove_pleat"], "description": "Edit operation to apply." },
                 "name": { "type": "string", "description": "New piece name for rename." },
                 "segment": { "type": "string", "description": "Outline segment id for point and segment actions." },
                 "field": { "type": "string", "enum": ["start", "to", "c1", "c2"], "description": "Point to move for set_point." },
@@ -3484,7 +4015,13 @@ pub fn tool_definitions() -> Vec<Value> {
                 "width_mm": { "type": "number", "description": "Pleat width in millimetres (default 50)." },
                 "depth_mm": { "type": "number", "description": "Pleat fold depth in millimetres (default 15)." },
                 "pleat_kind": { "type": "string", "enum": ["knife", "box"], "default": "knife", "description": "Pleat construction for add_pleat: knife folds to one side, box spreads to both sides." },
-                "pleat_count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Number of parallel pleats repeated at the width pitch for add_pleat." },
+                "pleat_count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1, "description": "Number of parallel pleats repeated at the pitch for add_pleat." },
+                "pleat_spacing": { "type": "number", "minimum": 0, "description": "Pitch between repeated pleats in millimetres for add_pleat (0 uses width_mm)." },
+                "pleat_fold_direction": { "type": "integer", "minimum": -1, "maximum": 1, "default": 1, "description": "Knife pleat fold side for add_pleat or set_pleat_fold: +1 folds to one side, -1 folds to the opposite side; box pleats fold to both sides." },
+                "dx_mm": { "type": "number", "description": "X translation in millimetres for move_dart or move_pleat." },
+                "dy_mm": { "type": "number", "description": "Y translation in millimetres for move_dart or move_pleat." },
+                "length_mm": { "type": "number", "minimum": 1, "description": "New dart length in millimetres for resize_dart." },
+                "spacing_mm": { "type": "number", "minimum": 0, "description": "Pitch between repeated pleats in millimetres for set_pleat_spacing (0 uses width_mm)." },
                 "apex_x": { "type": "number", "description": "Dart apex X in millimetres for add_dart, set_dart, or transfer_dart." },
                 "apex_y": { "type": "number", "description": "Dart apex Y in millimetres for add_dart, set_dart, or transfer_dart." },
                 "leg_a_x": { "type": "number", "description": "First dart leg end X in millimetres for add_dart or set_dart." },
@@ -3999,6 +4536,93 @@ pub fn tool_definitions() -> Vec<Value> {
                 "layer": { "type": "integer", "description": "Collision layer for imported pieces (default 0)." },
                 "sew_matching_edges": { "type": "boolean", "default": true, "description": "Create seam lines and sewing relations from matching piece edges." }
             }), &["path"])
+        }),
+        json!({
+            "name": "grade_table",
+            "description": "Return the standard garment size table for XS, S, M, L, XL, and XXL: bust, waist, hip, shoulder, and back length in centimetres.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "grade_rules",
+            "description": "Return the per-size grading rules (measurement deltas and X/Y scale factors) relative to a base size.",
+            "inputSchema": object_schema(json!({
+                "base": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"], "description": "Base size of the pattern." }
+            }), &["base"])
+        }),
+        json!({
+            "name": "grade_pattern",
+            "description": "Grade the current pattern from a base size to one target size, or lay out a graded nest across sizes. Optionally saves .muslin, exports SVG/DXF, or applies the graded pattern to the session.",
+            "inputSchema": object_schema(json!({
+                "base": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"], "description": "Base size of the current pattern." },
+                "size": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"], "description": "Target size for a single graded pattern." },
+                "sizes": { "type": "array", "items": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"] }, "description": "Sizes for a graded nest layout (default all six when as_nest is true)." },
+                "as_nest": { "type": "boolean", "default": false, "description": "Lay out one graded copy per size side by side." },
+                "spacing_mm": { "type": "number", "minimum": 0, "default": 40, "description": "Gap between size copies in a nest, in millimetres." },
+                "save_path": { "type": "string", "description": "Optional .muslin output path for the graded pattern." },
+                "export_path": { "type": "string", "description": "Optional .svg or .dxf output path for the graded pattern." },
+                "apply": { "type": "boolean", "default": false, "description": "Replace the session pattern with the graded result and clear the simulation." }
+            }), &["base"])
+        }),
+        json!({
+            "name": "export_pattern",
+            "description": "Export the current pattern to SVG or ASCII DXF with outlines, seams, internal lines, darts, and pleats; exported files re-import with darts and pleats intact.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Output .svg or .dxf path." },
+                "format": { "type": "string", "enum": ["svg", "dxf"], "description": "Output format; defaults to the path extension." }
+            }), &["path"])
+        }),
+        json!({
+            "name": "import_motion",
+            "description": "Import a BVH or ASCII FBX motion-capture clip, optionally retime it, save the MotionClip JSON, and optionally apply it to a saved simulation result's rig by joint name.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Source .bvh or .fbx motion file." },
+                "name": { "type": "string", "description": "Optional clip name override." },
+                "speed": { "type": "number", "minimum": 0.01, "default": 1, "description": "Playback speed multiplier for retiming." },
+                "start_s": { "type": "number", "minimum": 0, "default": 0, "description": "Source start offset in seconds." },
+                "duration_s": { "type": "number", "minimum": 0.001, "description": "Optional output duration in seconds." },
+                "sample_fps": { "type": "number", "minimum": 1, "maximum": 240, "description": "Output sample rate in frames per second (default source fps)." },
+                "clip_name": { "type": "string", "description": "Name of the clip added to the rig." },
+                "result_path": { "type": "string", "description": "Optional simulation result JSON with a rig to receive the retimed clip." },
+                "output_path": { "type": "string", "description": "Output result path when result_path is given (default overwrites result_path)." },
+                "save_path": { "type": "string", "description": "Optional output path for the retimed MotionClip JSON." }
+            }), &["path"])
+        }),
+        json!({
+            "name": "retime_motion",
+            "description": "Load a motion clip (.bvh, ASCII .fbx, or MotionClip .json), retime it with speed, start, duration, and sample FPS, and write a MotionClip JSON.",
+            "inputSchema": object_schema(json!({
+                "input": { "type": "string", "description": "Input .bvh, .fbx, or .json motion file." },
+                "output": { "type": "string", "description": "Output MotionClip JSON path." },
+                "speed": { "type": "number", "minimum": 0.01, "default": 1 },
+                "start_s": { "type": "number", "minimum": 0, "default": 0 },
+                "duration_s": { "type": "number", "minimum": 0.001 },
+                "sample_fps": { "type": "number", "minimum": 1, "maximum": 240 }
+            }), &["input", "output"])
+        }),
+        json!({
+            "name": "blend_motion",
+            "description": "Blend two motion clips (.bvh, ASCII .fbx, or MotionClip .json) by weight 0..1 (0 is clip A, 1 is clip B), matching joints by name, and optionally write the blended MotionClip JSON.",
+            "inputSchema": object_schema(json!({
+                "path_a": { "type": "string", "description": "First motion clip path." },
+                "path_b": { "type": "string", "description": "Second motion clip path." },
+                "weight": { "type": "number", "minimum": 0, "maximum": 1, "description": "Blend weight towards clip B." },
+                "name": { "type": "string", "description": "Output clip name (default 'blend')." },
+                "output": { "type": "string", "description": "Optional output MotionClip JSON path." }
+            }), &["path_a", "path_b", "weight"])
+        }),
+        json!({
+            "name": "apply_motion_to_rig",
+            "description": "Import a BVH or ASCII FBX clip, retime it, retarget it by joint name onto a saved simulation result's rig, add or replace the rig clip, and write the result JSON.",
+            "inputSchema": object_schema(json!({
+                "motion_path": { "type": "string", "description": "Source .bvh or .fbx motion file." },
+                "result_path": { "type": "string", "description": "Simulation result JSON with a rig." },
+                "output_path": { "type": "string", "description": "Output result path (default overwrites result_path)." },
+                "clip_name": { "type": "string", "description": "Name of the clip added to the rig (default clip name)." },
+                "speed": { "type": "number", "minimum": 0.01, "default": 1 },
+                "start_s": { "type": "number", "minimum": 0, "default": 0 },
+                "duration_s": { "type": "number", "minimum": 0.001 },
+                "sample_fps": { "type": "number", "minimum": 1, "maximum": 240 }
+            }), &["motion_path", "result_path"])
         }),
     ]
 }

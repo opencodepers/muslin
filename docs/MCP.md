@@ -332,3 +332,15 @@ cargo test -p muslin-cli mcp_subcommand_speaks_stdio_and_drives_the_core
 ```
 
 The MCP crate tests cover protocol negotiation, notification handling, tool schemas, a full edit/simulate/export/render flow, `edit_piece` actions and errors, the T-shirt avatar simulation, the layered physics/edit/export flow (`v03_layered_physics_edits_and_exports_work`), the v0.4 design review/accept/simulate/export flow for prompt, structured spec (including `aline`), and sketch (`v04_design_prompt_sketch_review_accept_loop_and_exports_work`), `render_viewport` (PNG assertions when a Vulkan adapter is available; otherwise only the clear no-adapter error is accepted), the v0.5 custom avatar measurements/pose blend/per-piece fabric/pressure mode/solver and `run_regression` test (`v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work`), the v0.7 FBX/decimation/materials/UV-mode/import round-trip test (`v07_fbx_decimate_materials_uv_modes_and_import_mesh_round_trip`), the v1.3 dart/sewing-timing/quad-retopo/MTL test (`dart_manipulation_sewing_timing_and_quad_retopo_tools_work`), staleness, argument and execution errors, and in-memory streaming. The CLI test spawns the real `muslin mcp --load` binary, writes JSON-RPC lines to stdin, and checks the responses and the exported OBJ file.
+
+## v1.9.0 tools (58 total)
+
+- `grade_table` -> size measurement table (XS-XXL: bust, waist, hip, shoulder, back length in cm).
+- `grade_rules {base}` -> per-size grading rules from the base size.
+- `grade_pattern {base, size?, sizes?, spacing_mm?, save_path?, export_path?, apply?}` -> graded pattern or nest; returns the rule, table row, and pattern summary; optionally saves `.muslin` and/or writes SVG/DXF; `apply` replaces the server pattern.
+- `export_pattern {path, format?}` -> writes the current pattern as SVG or ASCII DXF with outlines, seams, internal lines, darts, pleats, and embedded metadata.
+- `import_motion {path, name?, retime?, clip_name?, result_path?, output_path?, save_path?}` -> imports BVH or ASCII FBX motion, retimes it, and optionally retargets it onto a result's rig and writes the result JSON; returns clip and retime summary.
+- `retime_motion {input, output, speed?, start_s?, duration_s?, sample_fps?}` -> retimes a BVH/FBX/clip JSON and writes MotionClip JSON.
+- `blend_motion {path_a, path_b, weight, name?, output?}` -> blends two clips by weight and writes the blended MotionClip JSON.
+- `apply_motion_to_rig {motion_path, result_path, output_path?, clip_name?, speed?, start_s?, duration_s?, sample_fps?}` -> loads a result with a rig, retimes and retargets the motion clip onto it, and writes the updated result.
+- `edit_piece` adds actions `move_dart`, `resize_dart`, `remove_dart`, `move_pleat`, `resize_pleat`, `set_pleat_spacing`, `set_pleat_fold`; `add_pleat` accepts `pleat_spacing` and `pleat_fold_direction`.

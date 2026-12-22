@@ -8,9 +8,10 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, SeamLine,
-    SeamRef, SegmentGeometry, SewingRelation, UNITS_MM,
+    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, Pleat,
+    SeamLine, SeamRef, SegmentGeometry, SewingRelation, UNITS_MM,
 };
+use crate::pattern_export::{scale_pattern_geometry, xml_unescape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
@@ -165,6 +166,31 @@ pub fn import_pattern_str(
 ) -> Result<(Pattern, PatternImportReport)> {
     let started = Instant::now();
     options.validate()?;
+    // Exported Muslin files carry the full pattern JSON as metadata; restore it exactly.
+    let metadata = match format {
+        PatternFormat::Svg => extract_svg_metadata(source),
+        PatternFormat::Dxf => extract_dxf_metadata(source),
+    };
+    if let Some(json) = metadata {
+        let mut pattern: Pattern = serde_json::from_str(&json).map_err(|err| {
+            import_error(format!(
+                "could not read embedded Muslin pattern metadata: {err}"
+            ))
+        })?;
+        finalize_metadata_pattern(&mut pattern, name, options)?;
+        return Ok((
+            pattern.clone(),
+            import_report(&pattern, format, "mm", options.scale, started),
+        ));
+    }
+    if format == PatternFormat::Svg && source.contains("muslin-piece") {
+        let mut pattern = parse_muslin_svg_pattern(source, name, options)?;
+        finalize_metadata_pattern(&mut pattern, name, options)?;
+        return Ok((
+            pattern.clone(),
+            import_report(&pattern, format, "mm", options.scale, started),
+        ));
+    }
     let raw = match format {
         PatternFormat::Svg => parse_svg(source)?,
         PatternFormat::Dxf => parse_dxf(source)?,
@@ -172,6 +198,19 @@ pub fn import_pattern_str(
     let scale = raw.mm_per_unit * options.scale;
     let pattern = build_pattern(name, &raw, scale, options)?;
     pattern.validate()?;
+    Ok((
+        pattern.clone(),
+        import_report(&pattern, format, &raw.source_units, scale, started),
+    ))
+}
+
+fn import_report(
+    pattern: &Pattern,
+    format: PatternFormat,
+    source_units: &str,
+    mm_per_unit: f64,
+    started: Instant,
+) -> PatternImportReport {
     let hole_count = pattern
         .pieces
         .iter()
@@ -189,18 +228,234 @@ pub fn import_pattern_str(
         .iter()
         .map(|piece| piece.seam_lines.len())
         .sum();
-    let report = PatternImportReport {
+    PatternImportReport {
         format: format.as_str().to_owned(),
-        source_units: raw.source_units.clone(),
-        mm_per_unit: scale,
+        source_units: source_units.to_owned(),
+        mm_per_unit,
         piece_count: pattern.pieces.len(),
         hole_count,
         grainline_count,
         seam_count,
         sewing_relation_count: pattern.sewing.len(),
         elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
-    };
-    Ok((pattern, report))
+    }
+}
+
+fn finalize_metadata_pattern(
+    pattern: &mut Pattern,
+    name: &str,
+    options: &PatternImportOptions,
+) -> Result<()> {
+    pattern.name = name.to_owned();
+    pattern.schema_version = crate::pattern::SCHEMA_VERSION;
+    pattern.units = UNITS_MM.to_owned();
+    scale_pattern_geometry(pattern, options.scale);
+    if options.layer != 0 {
+        for piece in &mut pattern.pieces {
+            piece.layer = options.layer;
+        }
+    }
+    pattern.validate()?;
+    Ok(())
+}
+
+fn extract_svg_metadata(source: &str) -> Option<String> {
+    let marker = "id=\"muslin-pattern-json\"";
+    let start = source.find("<metadata")?;
+    let open_end = source[start..].find('>')? + start;
+    let open_tag = &source[start..=open_end];
+    if !open_tag.contains(marker) {
+        return None;
+    }
+    let body_start = open_end + 1;
+    let body_end = source[body_start..].find("</metadata>")? + body_start;
+    Some(xml_unescape(source[body_start..body_end].trim()))
+}
+
+fn extract_dxf_metadata(source: &str) -> Option<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut started = false;
+    let mut json = String::new();
+    let mut i = 0usize;
+    while i + 1 < lines.len() {
+        if lines[i].trim() == "999" {
+            let value = lines[i + 1].trim();
+            if value == "MUSLIN_JSON:" {
+                started = true;
+            } else if let Some(rest) = value.strip_prefix("MUSLIN_JSON+:") {
+                if started {
+                    json.push_str(rest);
+                }
+            }
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    if started {
+        Some(json)
+    } else {
+        None
+    }
+}
+
+/// Fallback parser for exported SVGs whose embedded metadata was stripped: rebuilds pieces,
+/// internal lines, darts, and pleats from `muslin-*` classes and `data-*` attributes.
+fn parse_muslin_svg_pattern(
+    source: &str,
+    name: &str,
+    options: &PatternImportOptions,
+) -> Result<Pattern> {
+    let mut pieces: Vec<PatternPiece> = Vec::new();
+    let mut darts: Vec<(String, InternalLine)> = Vec::new();
+    let mut pleats: Vec<Pleat> = Vec::new();
+    let mut index = 0usize;
+    let mut seg_counter = 0usize;
+    while let Some(rel) = source[index..].find("<path") {
+        let start = index + rel;
+        let Some(end_rel) = source[start..].find('>') else {
+            break;
+        };
+        let end = start + end_rel;
+        let tag = source[start..end].trim();
+        let tag = tag.trim_start_matches('<').trim_end_matches('/').trim();
+        index = end + 1;
+        let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
+        let attrs = parse_attrs(&tag[name_end..]);
+        let class = attr_lower(&attrs, "class");
+        let piece_id = attrs.get("data-piece-id").cloned().unwrap_or_default();
+        match class.as_str() {
+            "muslin-piece" => {
+                let d = attrs.get("d").map(String::as_str).unwrap_or("");
+                let points = parse_svg_path(d)?;
+                if points.len() < 3 {
+                    continue;
+                }
+                let outline = polygon_path(&points, &mut seg_counter)?;
+                let id = if piece_id.trim().is_empty() {
+                    format!("piece_{}", pieces.len() + 1)
+                } else {
+                    piece_id
+                };
+                let piece_name = attrs
+                    .get("data-piece-name")
+                    .cloned()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| id.clone());
+                let layer = attrs
+                    .get("data-layer")
+                    .and_then(|value| value.trim().parse::<i32>().ok())
+                    .unwrap_or(options.layer);
+                pieces.push(PatternPiece {
+                    id,
+                    name: piece_name,
+                    layer,
+                    outline,
+                    seam_lines: Vec::new(),
+                    internal_lines: Vec::new(),
+                });
+            }
+            "muslin-internal" => {
+                let d = attrs.get("d").map(String::as_str).unwrap_or("");
+                let points = parse_svg_path(d)?;
+                if points.len() < 2 {
+                    continue;
+                }
+                let Some(piece) = pieces.iter_mut().find(|piece| piece.id == piece_id) else {
+                    continue;
+                };
+                let kind = match attr_lower(&attrs, "data-kind").as_str() {
+                    "grainline" | "grain" => InternalLineKind::Grainline,
+                    "hole" => InternalLineKind::Hole,
+                    "dart" => InternalLineKind::Dart,
+                    _ => InternalLineKind::Guide,
+                };
+                let closed = attr_lower(&attrs, "data-kind") == "hole";
+                let mut segments = Vec::new();
+                for (i, point) in points.iter().skip(1).enumerate() {
+                    segments.push(PathSegment {
+                        id: format!("n{i}"),
+                        geometry: SegmentGeometry::Line { to: *point },
+                    });
+                }
+                if closed {
+                    segments.push(PathSegment {
+                        id: "close".to_owned(),
+                        geometry: SegmentGeometry::Line { to: points[0] },
+                    });
+                }
+                let line_id = attrs
+                    .get("data-line-id")
+                    .cloned()
+                    .filter(|value| !value.trim().is_empty())
+                    .unwrap_or_else(|| {
+                        unique_internal_id(
+                            piece,
+                            &format!("line_{}", piece.internal_lines.len() + 1),
+                        )
+                    });
+                let line_name = attrs
+                    .get("data-line-name")
+                    .cloned()
+                    .unwrap_or_else(|| line_id.clone());
+                piece.internal_lines.push(InternalLine {
+                    id: line_id,
+                    name: line_name,
+                    kind,
+                    path: BezierPath {
+                        start: points[0],
+                        segments,
+                        closed,
+                    },
+                    dart: None,
+                });
+            }
+            "muslin-dart" => {
+                if let Some(json) = attrs.get("data-json") {
+                    if let Ok(line) = serde_json::from_str::<InternalLine>(&xml_unescape(json)) {
+                        darts.push((piece_id.clone(), line));
+                    }
+                }
+            }
+            "muslin-pleat" => {
+                if let Some(json) = attrs.get("data-json") {
+                    if let Ok(pleat) = serde_json::from_str::<Pleat>(&xml_unescape(json)) {
+                        pleats.push(pleat);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if pieces.is_empty() {
+        return Err(import_error(format!(
+            "pattern '{}' has no closed outline pieces",
+            name
+        )));
+    }
+    for (piece_id, line) in darts {
+        if let Some(piece) = pieces.iter_mut().find(|piece| piece.id == piece_id) {
+            if piece
+                .internal_lines
+                .iter()
+                .all(|existing| existing.id != line.id)
+            {
+                piece.internal_lines.push(line);
+            }
+        }
+    }
+    Ok(Pattern {
+        schema_version: crate::pattern::SCHEMA_VERSION,
+        units: UNITS_MM.to_owned(),
+        name: name.to_owned(),
+        pieces,
+        sewing: Vec::new(),
+        pins: Vec::new(),
+        tacks: Vec::new(),
+        pleats,
+        trims: Vec::new(),
+        buttonholes: Vec::new(),
+    })
 }
 
 fn import_error(message: impl Into<String>) -> MuslinError {

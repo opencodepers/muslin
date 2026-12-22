@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.8.0");
+    assert_eq!(result["serverInfo"]["version"], "1.9.0");
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,9 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.8.0");
+    assert_eq!(regression["report"]["muslin_version"], "1.9.0");
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.8.0");
+    assert_eq!(tools["server"]["version"], "1.9.0");
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1754,7 +1754,7 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
 #[test]
 fn v15_trim_and_block_tools_work() {
     let mut server = McpServer::new();
-    assert_eq!(TOOL_NAMES.len(), 50);
+    assert_eq!(TOOL_NAMES.len(), 58);
     let ensemble = ok_tool(
         &mut server,
         1,
@@ -2045,4 +2045,216 @@ fn v16_buttonholes_fastened_buttons_zipper_sew_and_rig_tools_work() {
     assert!(sim["summary"]["fastened_button_count"].as_u64().unwrap() >= 1);
     assert!(sim["summary"]["zipper_open_count"].as_u64().unwrap() > 0);
     assert!(sim["frames_captured"].as_u64().unwrap() >= 2);
+}
+
+#[test]
+fn v19_grading_edit_motion_tools_work() {
+    let mut server = McpServer::new();
+    let dir = temp_dir("v19");
+    let table = ok_tool(&mut server, 1, "grade_table", json!({}));
+    assert_eq!(table["sizes"].as_array().unwrap().len(), 6);
+    assert_eq!(table["sizes"][0]["label"], "XS");
+    assert_eq!(table["sizes"][5]["label"], "XXL");
+    assert_eq!(table["sizes"][5]["bust_cm"], 118.0);
+
+    ok_tool(
+        &mut server,
+        2,
+        "create_pattern",
+        json!({ "template": "ensemble", "name": "MCP graded tee" }),
+    );
+    let rules = ok_tool(&mut server, 3, "grade_rules", json!({ "base": "m" }));
+    assert_eq!(rules["rules"].as_array().unwrap().len(), 6);
+    assert_eq!(rules["rules"][5]["to"], "xxl");
+    let xs = ok_tool(
+        &mut server,
+        4,
+        "grade_pattern",
+        json!({ "base": "m", "size": "xs", "save_path": dir.join("tee-xs.muslin").to_string_lossy() }),
+    );
+    assert_eq!(xs["targets"], json!(["xs"]));
+    assert!(xs["rule"]["scale_x"].as_f64().unwrap() < 1.0);
+    assert!(dir.join("tee-xs.muslin").exists());
+    let nest = ok_tool(
+        &mut server,
+        5,
+        "grade_pattern",
+        json!({
+            "base": "m",
+            "as_nest": true,
+            "save_path": dir.join("tee-nest.muslin").to_string_lossy(),
+            "export_path": dir.join("tee-nest.svg").to_string_lossy()
+        }),
+    );
+    assert_eq!(nest["nest"], true);
+    assert_eq!(nest["targets"].as_array().unwrap().len(), 6);
+    assert!(nest["pattern"]["piece_count"].as_u64().unwrap() >= 24);
+    assert!(dir.join("tee-nest.svg").exists());
+    let dxf = ok_tool(
+        &mut server,
+        6,
+        "export_pattern",
+        json!({ "path": dir.join("tee.dxf").to_string_lossy() }),
+    );
+    assert_eq!(dxf["format"], "dxf");
+    assert!(dxf["pleats"].as_u64().unwrap() >= 1);
+
+    ok_tool(
+        &mut server,
+        7,
+        "create_pattern",
+        json!({ "template": "panel" }),
+    );
+    let dart = ok_tool(
+        &mut server,
+        8,
+        "edit_piece",
+        json!({
+            "action": "add_dart", "piece": "panel", "line_id": "d1", "line_name": "Bust dart",
+            "apex_x": 20.0, "apex_y": 240.0, "leg_a_x": -10.0, "leg_a_y": 420.0,
+            "leg_b_x": 50.0, "leg_b_y": 420.0
+        }),
+    );
+    assert_eq!(dart["action"], "add_dart");
+    ok_tool(
+        &mut server,
+        9,
+        "edit_piece",
+        json!({ "action": "move_dart", "piece": "panel", "line_id": "d1", "dx_mm": 10.0, "dy_mm": -5.0 }),
+    );
+    ok_tool(
+        &mut server,
+        10,
+        "edit_piece",
+        json!({ "action": "resize_dart", "piece": "panel", "line_id": "d1", "intake_mm": 30.0, "length_mm": 150.0 }),
+    );
+    let pleat = ok_tool(
+        &mut server,
+        11,
+        "edit_piece",
+        json!({
+            "action": "add_pleat", "piece": "panel", "pleat_id": "p1", "pleat_name": "Skirt pleat",
+            "start_x": -50.0, "start_y": 420.0, "end_x": -50.0, "end_y": 180.0,
+            "width_mm": 40.0, "depth_mm": 15.0, "pleat_kind": "knife",
+            "pleat_count": 3, "pleat_spacing": 45.0, "pleat_fold_direction": 1
+        }),
+    );
+    assert_eq!(pleat["action"], "add_pleat");
+    ok_tool(
+        &mut server,
+        12,
+        "edit_piece",
+        json!({ "action": "move_pleat", "piece": "panel", "pleat_id": "p1", "dx_mm": 5.0, "dy_mm": 0.0 }),
+    );
+    ok_tool(
+        &mut server,
+        13,
+        "edit_piece",
+        json!({ "action": "resize_pleat", "piece": "panel", "pleat_id": "p1", "width_mm": 38.0, "depth_mm": 18.0 }),
+    );
+    ok_tool(
+        &mut server,
+        14,
+        "edit_piece",
+        json!({ "action": "set_pleat_spacing", "piece": "panel", "pleat_id": "p1", "spacing_mm": 50.0 }),
+    );
+    ok_tool(
+        &mut server,
+        15,
+        "edit_piece",
+        json!({ "action": "set_pleat_fold", "piece": "panel", "pleat_id": "p1", "pleat_kind": "box", "pleat_fold_direction": 0 }),
+    );
+    let pattern = ok_tool(&mut server, 16, "get_pattern", json!({}));
+    assert_eq!(pattern["pattern"]["pleats"][0]["spacing_mm"], 50.0);
+    assert_eq!(pattern["pattern"]["pleats"][0]["kind"], "box");
+    ok_tool(
+        &mut server,
+        17,
+        "edit_piece",
+        json!({ "action": "remove_dart", "piece": "panel", "line_id": "d1" }),
+    );
+    let after = ok_tool(&mut server, 18, "get_pattern", json!({}));
+    let darts = after["pattern"]["pieces"][0]["internal_lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|line| line["kind"] == "dart")
+        .count();
+    assert_eq!(darts, 0);
+
+    let motion_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/motion/walk.bvh");
+    let imported = ok_tool(
+        &mut server,
+        19,
+        "import_motion",
+        json!({ "path": motion_path.to_string_lossy(), "speed": 1.5 }),
+    );
+    assert_eq!(imported["clip"]["source_format"], "bvh");
+    assert_eq!(imported["clip"]["keys"], 31);
+    assert!(
+        imported["retimed"]["duration_s"].as_f64().unwrap()
+            < imported["clip"]["duration_s"].as_f64().unwrap()
+    );
+    let retimed_path = dir.join("walk-retimed.json");
+    let retimed = ok_tool(
+        &mut server,
+        20,
+        "retime_motion",
+        json!({
+            "input": motion_path.to_string_lossy(),
+            "output": retimed_path.to_string_lossy(),
+            "speed": 2.0, "start_s": 0.1, "sample_fps": 30.0
+        }),
+    );
+    assert_eq!(retimed["clip"]["fps"], 30.0);
+    assert!(retimed_path.exists());
+    let fbxp = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/motion/wave.fbx");
+    let blend_path = dir.join("blend.json");
+    let blended = ok_tool(
+        &mut server,
+        21,
+        "blend_motion",
+        json!({
+            "path_a": retimed_path.to_string_lossy(),
+            "path_b": fbxp.to_string_lossy(),
+            "weight": 0.5, "name": "walk_wave", "output": blend_path.to_string_lossy()
+        }),
+    );
+    assert_eq!(blended["clip"]["name"], "walk_wave");
+    assert!(blend_path.exists());
+
+    let pattern = create_pattern(TemplateKind::Tshirt, Some("Rig tee"));
+    let config = muslin_core::SimConfig {
+        steps: 10,
+        spacing_mm: 75.0,
+        iterations: 4,
+        substeps: 1,
+        avatar: true,
+        rig_animation: true,
+        ..Default::default()
+    };
+    let result = muslin_core::simulate_with_frames(&pattern, &config, 4, |_| {}).unwrap();
+    assert!(result.rig.is_some());
+    let result_path = dir.join("result.json");
+    result.save(&result_path).unwrap();
+    let output_path = dir.join("result-motion.json");
+    let applied = ok_tool(
+        &mut server,
+        22,
+        "apply_motion_to_rig",
+        json!({
+            "motion_path": motion_path.to_string_lossy(),
+            "result_path": result_path.to_string_lossy(),
+            "output_path": output_path.to_string_lossy(),
+            "clip_name": "mocap_walk", "speed": 1.25
+        }),
+    );
+    assert_eq!(applied["rig_clip"]["name"], "mocap_walk");
+    assert!(applied["rig_clip"]["tracks"].as_u64().unwrap() >= 1);
+    assert!(output_path.exists());
+    let loaded = muslin_core::SimulationResult::load(&output_path).unwrap();
+    let rig = loaded.rig.unwrap();
+    assert!(rig.clips.iter().any(|clip| clip.name == "mocap_walk"));
+    let _ = fs::remove_dir_all(&dir);
 }

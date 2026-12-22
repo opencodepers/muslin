@@ -18,12 +18,15 @@ pub mod fbx;
 pub mod fit;
 pub mod geom2d;
 pub mod gltf;
+pub mod grading;
 pub mod library;
 pub mod math;
 pub mod mesh;
 pub mod meshio;
+pub mod motion;
 pub mod patch;
 pub mod pattern;
+pub mod pattern_export;
 pub mod pattern_import;
 pub mod pipeline;
 pub mod regression;
@@ -65,12 +68,13 @@ pub use design::{
 };
 pub use edit::{
     add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing,
-    add_tack, add_trim, fasten_button, remove_buttonhole, remove_internal_line, remove_piece,
-    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece,
-    rotate_dart, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
-    set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_tack_release, set_trim,
-    set_zipper_open, sew_seams, transfer_dart, unsew_seams, update_dart, upsert_piece, PointField,
-    SegmentKind,
+    add_tack, add_trim, fasten_button, move_dart, move_pleat, remove_buttonhole, remove_dart,
+    remove_internal_line, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
+    remove_tack, remove_trim, rename_piece, resize_dart, resize_pleat, rotate_dart,
+    set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
+    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
+    set_tack, set_tack_release, set_trim, set_zipper_open, sew_seams, transfer_dart, unsew_seams,
+    update_dart, upsert_piece, PointField, SegmentKind,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -84,6 +88,10 @@ pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, Fabri
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
 pub use fit::{critique, fit_lines, FitMetrics};
 pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
+pub use grading::{
+    grade_in_place, grade_nest, grade_pattern, grading_rule, grading_rules, measurement_table,
+    measurements_for, GradeMeasurements, GradeSize, GradingRule, SizeMeasurementRow,
+};
 pub use library::{
     default_library_dir, list_library, load_from_library, remove_from_library,
     resolve_library_path, save_to_library, slugify, LibraryEntry, LIBRARY_ENV,
@@ -98,6 +106,12 @@ pub use meshio::{
     mesh_document_from_processed, mesh_document_summary, write_mesh_document_json, MeshDocument,
     MeshDocumentStats, MeshMaterial,
 };
+pub use motion::{
+    blend_motion_clips, blend_rig_clips, import_bvh_motion, import_fbx_motion, import_motion_file,
+    load_motion_clip, motion_clip_duration, motion_joint_mapping, retarget_motion_to_rig,
+    retime_motion_clip, rig_clip_duration, write_motion_clip, MotionClip, MotionJointTrack,
+    MotionRetime,
+};
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
     BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
@@ -105,6 +119,7 @@ pub use pattern::{
     SegmentGeometry, SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind,
     SCHEMA_VERSION, UNITS_MM,
 };
+pub use pattern_export::{export_pattern_dxf, export_pattern_svg, write_pattern_file};
 pub use pattern_import::{
     import_pattern_file, import_pattern_str, PatternFormat, PatternImportOptions,
     PatternImportReport,

@@ -1773,6 +1773,8 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
                                 depth_mm: 13.0,
                                 kind: crate::pattern::PleatKind::Knife,
                                 count: 1,
+                                spacing_mm: 0.0,
+                                fold_direction: 1,
                             });
                         }
                     };
@@ -1825,6 +1827,8 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
                             depth_mm: 13.0,
                             kind: crate::pattern::PleatKind::Knife,
                             count: 1,
+                            spacing_mm: 0.0,
+                            fold_direction: 1,
                         });
                     }
                 }

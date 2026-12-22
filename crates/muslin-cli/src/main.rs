@@ -743,6 +743,48 @@ fn run() -> Result<()> {
                 writeln!(stdout, "{line}")?;
             }
         }
+        Command::MoveDart(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::move_dart(pattern, &args.piece, &args.id, args.dx, args.dy)
+            })?;
+            writeln!(
+                stdout,
+                "Moved dart '{}' on piece '{}' by ({}, {}) mm",
+                args.id, args.piece, args.dx, args.dy
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ResizeDart(args) => {
+            if args.intake.is_none() && args.length.is_none() {
+                bail!("resize-dart needs --intake, --length, or both");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::resize_dart(pattern, &args.piece, &args.id, args.intake, args.length)
+            })?;
+            writeln!(
+                stdout,
+                "Resized dart '{}' on piece '{}'",
+                args.id, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::RemoveDart(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::remove_dart(pattern, &args.piece, &args.id)
+            })?;
+            writeln!(
+                stdout,
+                "Removed dart '{}' on piece '{}'",
+                args.id, args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
         Command::AddSewing(args) => {
             let relation = muslin_core::SewingRelation {
                 id: args.id.clone(),
@@ -1139,6 +1181,8 @@ fn run() -> Result<()> {
                 depth_mm: args.depth,
                 kind: args.kind.into(),
                 count: args.count,
+                spacing_mm: args.spacing,
+                fold_direction: args.fold_direction,
             };
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::add_pleat(pattern, pleat.clone()).map(|_| ())
@@ -1153,6 +1197,68 @@ fn run() -> Result<()> {
                 muslin_core::remove_pleat(pattern, &args.id)
             })?;
             writeln!(stdout, "Removed pleat '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::MovePleat(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::move_pleat(pattern, &args.id, args.dx, args.dy)
+            })?;
+            writeln!(
+                stdout,
+                "Moved pleat '{}' by ({}, {}) mm",
+                args.id, args.dx, args.dy
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::ResizePleat(args) => {
+            if args.width.is_none() && args.depth.is_none() {
+                bail!("resize-pleat needs --width, --depth, or both");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::resize_pleat(pattern, &args.id, args.width, args.depth)
+            })?;
+            writeln!(stdout, "Resized pleat '{}'", args.id)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetPleatSpacing(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::set_pleat_spacing(pattern, &args.id, args.spacing)
+            })?;
+            writeln!(
+                stdout,
+                "Set pleat '{}' spacing to {} mm",
+                args.id, args.spacing
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::SetPleatFold(args) => {
+            if args.kind.is_none() && args.fold_direction.is_none() {
+                bail!("set-pleat-fold needs --kind, --fold-direction, or both");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let existing = pattern
+                    .pleats
+                    .iter()
+                    .find(|pleat| pleat.id == args.id)
+                    .ok_or_else(|| {
+                        muslin_core::MuslinError::InvalidPattern(format!(
+                            "pleat '{}' not found",
+                            args.id
+                        ))
+                    })?;
+                let kind = args.kind.map(Into::into).unwrap_or(existing.kind);
+                let fold_direction = args.fold_direction.unwrap_or(existing.fold_direction);
+                muslin_core::set_pleat_fold(pattern, &args.id, kind, fold_direction)
+            })?;
+            writeln!(stdout, "Updated pleat '{}' fold", args.id)?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
             }
@@ -1721,6 +1827,362 @@ fn run() -> Result<()> {
                 }
             }
         }
+        Command::Grade(args) => match args.command {
+            cli::GradeCommand::Table(table) => {
+                let rows = muslin_core::measurement_table();
+                if table.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&rows)?)?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "{:<5} {:>7} {:>7} {:>7} {:>9} {:>12}",
+                        "Size", "Bust", "Waist", "Hip", "Shoulder", "Back length"
+                    )?;
+                    writeln!(
+                        stdout,
+                        "{:<5} {:>5}cm {:>5}cm {:>5}cm {:>7}cm {:>10}cm",
+                        "", "", "", "", "", ""
+                    )?;
+                    for row in rows {
+                        writeln!(
+                            stdout,
+                            "{:<5} {:>8.1} {:>8.1} {:>8.1} {:>10.1} {:>13.1}",
+                            row.label,
+                            row.bust_cm,
+                            row.waist_cm,
+                            row.hip_cm,
+                            row.shoulder_cm,
+                            row.back_length_cm
+                        )?;
+                    }
+                }
+            }
+            cli::GradeCommand::Rules(rules) => {
+                let base: muslin_core::GradeSize = rules.base.into();
+                let list = muslin_core::grading_rules(base);
+                if rules.json {
+                    writeln!(stdout, "{}", serde_json::to_string_pretty(&list)?)?;
+                } else {
+                    writeln!(stdout, "Grading rules from base size {}", base.label())?;
+                    writeln!(
+                        stdout,
+                        "{:<5} {:>9} {:>9} {:>9} {:>10} {:>12} {:>8} {:>8}",
+                        "Size", "dBust", "dWaist", "dHip", "dShoulder", "dBack", "scaleX", "scaleY"
+                    )?;
+                    for rule in list {
+                        writeln!(
+                            stdout,
+                            "{:<5} {:>+8.1} {:>+8.1} {:>+8.1} {:>+9.1} {:>+11.1} {:>8.4} {:>8.4}",
+                            rule.to.label(),
+                            rule.bust_delta_cm,
+                            rule.waist_delta_cm,
+                            rule.hip_delta_cm,
+                            rule.shoulder_delta_cm,
+                            rule.back_length_delta_cm,
+                            rule.scale_x,
+                            rule.scale_y
+                        )?;
+                    }
+                }
+            }
+            cli::GradeCommand::Apply(apply) => {
+                let pattern = Pattern::load(&apply.input)
+                    .with_context(|| format!("loading pattern {}", apply.input.display()))?;
+                let base: muslin_core::GradeSize = apply.base.into();
+                let target: muslin_core::GradeSize = apply.size.into();
+                let graded = muslin_core::grade_pattern(&pattern, base, target)?;
+                let output = apply.output.clone().unwrap_or_else(|| {
+                    let stem = apply
+                        .input
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("pattern");
+                    apply
+                        .input
+                        .with_file_name(format!("{stem}-{}.muslin", target.as_str()))
+                });
+                graded
+                    .save(&output)
+                    .with_context(|| format!("writing graded pattern {}", output.display()))?;
+                let rule = muslin_core::grading_rule(base, target)?;
+                let summary = graded.summary()?;
+                if apply.json {
+                    writeln!(
+                        stdout,
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "input": apply.input.display().to_string(),
+                            "output": output.display().to_string(),
+                            "base": base.as_str(),
+                            "size": target.as_str(),
+                            "rule": rule,
+                            "summary": summary,
+                        }))?
+                    )?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "Graded '{}' from {} to {}: {:.1}% width, {:.1}% length",
+                        pattern.name,
+                        base.label(),
+                        target.label(),
+                        rule.scale_x * 100.0,
+                        rule.scale_y * 100.0
+                    )?;
+                    for line in ops::pattern_lines(&summary) {
+                        writeln!(stdout, "{line}")?;
+                    }
+                    writeln!(stdout, "Saved {}", output.display())?;
+                }
+            }
+            cli::GradeCommand::Nest(nest) => {
+                let pattern = Pattern::load(&nest.input)
+                    .with_context(|| format!("loading pattern {}", nest.input.display()))?;
+                let base: muslin_core::GradeSize = nest.base.into();
+                let sizes: Vec<muslin_core::GradeSize> = match &nest.sizes {
+                    Some(text) => text
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|part| !part.is_empty())
+                        .map(|part| part.parse::<muslin_core::GradeSize>())
+                        .collect::<muslin_core::Result<Vec<_>>>()?,
+                    None => muslin_core::GradeSize::ALL.to_vec(),
+                };
+                if sizes.is_empty() {
+                    bail!("grade nest needs at least one size");
+                }
+                let nested = muslin_core::grade_nest(&pattern, base, &sizes, nest.spacing)?;
+                let output = nest.output.clone().unwrap_or_else(|| {
+                    let stem = nest
+                        .input
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("pattern");
+                    nest.input.with_file_name(format!("{stem}-nest.muslin"))
+                });
+                nested
+                    .save(&output)
+                    .with_context(|| format!("writing graded nest {}", output.display()))?;
+                let summary = nested.summary()?;
+                if nest.json {
+                    writeln!(
+                        stdout,
+                        "{}",
+                        serde_json::to_string_pretty(&serde_json::json!({
+                            "input": nest.input.display().to_string(),
+                            "output": output.display().to_string(),
+                            "base": base.as_str(),
+                            "sizes": sizes.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+                            "spacing_mm": nest.spacing,
+                            "summary": summary,
+                        }))?
+                    )?;
+                } else {
+                    writeln!(
+                        stdout,
+                        "Built graded nest '{}' from {} for {} sizes: {} pieces",
+                        pattern.name,
+                        base.label(),
+                        sizes.len(),
+                        summary.piece_count
+                    )?;
+                    writeln!(stdout, "Saved {}", output.display())?;
+                }
+            }
+        },
+        Command::ExportPattern(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            let bytes = muslin_core::write_pattern_file(&args.output, &pattern)?;
+            let format = args
+                .output
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            let dart_count: usize = pattern
+                .pieces
+                .iter()
+                .flat_map(|piece| piece.internal_lines.iter())
+                .filter(|line| line.dart.is_some())
+                .count();
+            writeln!(
+                stdout,
+                "Exported pattern {} as {}: {} piece(s), {} pleat(s), {} dart(s), {} bytes",
+                args.input.display(),
+                format.to_ascii_uppercase(),
+                pattern.pieces.len(),
+                pattern.pleats.len(),
+                dart_count,
+                bytes
+            )?;
+        }
+        Command::ImportMotion(args) => {
+            let clip = muslin_core::import_motion_file(&args.input, args.name.as_deref())
+                .with_context(|| format!("importing motion {}", args.input.display()))?;
+            let retime = motion_retime(&args.retime);
+            let retimed = muslin_core::retime_motion_clip(&clip, &retime)?;
+            let mut rig_info: Option<serde_json::Value> = None;
+            if let Some(result_path) = &args.rig_result {
+                let mut result = muslin_core::SimulationResult::load(result_path)
+                    .with_context(|| format!("loading result {}", result_path.display()))?;
+                if result.rig.is_none() {
+                    result.rig = Some(muslin_core::generate_rig(&result));
+                }
+                let rig = result.rig.as_mut().expect("rig ensured");
+                let mapped = muslin_core::retarget_motion_to_rig(
+                    rig,
+                    &clip,
+                    &retime,
+                    args.clip_name.as_deref(),
+                )?;
+                result.validate()?;
+                let destination = args.rig_output.as_deref().unwrap_or(result_path);
+                result
+                    .save(destination)
+                    .with_context(|| format!("writing result {}", destination.display()))?;
+                rig_info = Some(serde_json::json!({
+                    "result": destination.display().to_string(),
+                    "clip": mapped.name,
+                    "tracks": mapped.tracks.len(),
+                    "keys": mapped.times_s.len(),
+                }));
+            }
+            if let Some(output) = &args.output {
+                muslin_core::write_motion_clip(&retimed, output)?;
+            }
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&motion_json(
+                        &clip,
+                        &retimed,
+                        rig_info,
+                        args.output.as_deref(),
+                    ))?
+                )?;
+            } else {
+                write_motion_lines(&mut stdout, "Imported", &clip, &retimed)?;
+                if let Some(info) = &rig_info {
+                    writeln!(
+                        stdout,
+                        "Applied clip '{}' to rig in {}: {} tracks, {} keys",
+                        info["clip"].as_str().unwrap_or(""),
+                        info["result"].as_str().unwrap_or(""),
+                        info["tracks"].as_u64().unwrap_or(0),
+                        info["keys"].as_u64().unwrap_or(0)
+                    )?;
+                }
+                if let Some(output) = &args.output {
+                    writeln!(stdout, "Saved motion clip: {}", output.display())?;
+                }
+            }
+        }
+        Command::RetimeMotion(args) => {
+            let clip = load_motion_any(&args.input)?;
+            let retime = motion_retime(&args.retime);
+            let retimed = muslin_core::retime_motion_clip(&clip, &retime)?;
+            muslin_core::write_motion_clip(&retimed, &args.output)?;
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&motion_json(
+                        &clip,
+                        &retimed,
+                        None,
+                        Some(&args.output)
+                    ))?
+                )?;
+            } else {
+                write_motion_lines(&mut stdout, "Retimed", &clip, &retimed)?;
+                writeln!(stdout, "Saved motion clip: {}", args.output.display())?;
+            }
+        }
+        Command::BlendMotion(args) => {
+            let a = load_motion_any(&args.a)?;
+            let b = load_motion_any(&args.b)?;
+            let name = args
+                .name
+                .clone()
+                .unwrap_or_else(|| format!("{}+{}", a.name, b.name));
+            let blended = muslin_core::blend_motion_clips(&a, &b, args.weight, &name)?;
+            muslin_core::write_motion_clip(&blended, &args.output)?;
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "a": a.name,
+                        "b": b.name,
+                        "weight": args.weight,
+                        "clip": motion_json(&a, &blended, None, Some(&args.output)),
+                    }))?
+                )?;
+            } else {
+                writeln!(
+                    stdout,
+                    "Blended '{}' + '{}' at weight {:.2} -> '{}': {} joints, {:.3} s, {} keys",
+                    a.name,
+                    b.name,
+                    args.weight,
+                    blended.name,
+                    blended.tracks.len(),
+                    blended.duration_s,
+                    blended.times_s.len()
+                )?;
+                writeln!(stdout, "Saved motion clip: {}", args.output.display())?;
+            }
+        }
+        Command::RetargetMotion(args) => {
+            let clip = load_motion_any(&args.input)?;
+            let retime = motion_retime(&args.retime);
+            let mut result = muslin_core::SimulationResult::load(&args.rig_result)
+                .with_context(|| format!("loading result {}", args.rig_result.display()))?;
+            if result.rig.is_none() {
+                result.rig = Some(muslin_core::generate_rig(&result));
+            }
+            let rig = result.rig.as_mut().expect("rig ensured");
+            let mapped = muslin_core::retarget_motion_to_rig(
+                rig,
+                &clip,
+                &retime,
+                args.clip_name.as_deref(),
+            )?;
+            result.validate()?;
+            let destination = args.rig_output.as_deref().unwrap_or(&args.rig_result);
+            result
+                .save(destination)
+                .with_context(|| format!("writing result {}", destination.display()))?;
+            if args.json {
+                writeln!(
+                    stdout,
+                    "{}",
+                    serde_json::to_string_pretty(&motion_json(
+                        &clip,
+                        &muslin_core::retime_motion_clip(&clip, &retime)?,
+                        Some(serde_json::json!({
+                            "result": destination.display().to_string(),
+                            "clip": mapped.name,
+                            "tracks": mapped.tracks.len(),
+                            "keys": mapped.times_s.len(),
+                        })),
+                        None
+                    ))?
+                )?;
+            } else {
+                writeln!(
+                    stdout,
+                    "Retargeted motion '{}' onto rig in {} as '{}': {} tracks, {} keys",
+                    clip.name,
+                    destination.display(),
+                    mapped.name,
+                    mapped.tracks.len(),
+                    mapped.times_s.len()
+                )?;
+            }
+        }
         Command::Bench(args) => {
             let report = muslin_core::run_benchmarks(args.runs)
                 .map_err(anyhow::Error::msg)
@@ -1979,6 +2441,79 @@ fn rig_doc_ref(doc: &RigDoc) -> &muslin_core::RigData {
         RigDoc::Result(result) => result.rig.as_ref().expect("rig ensured"),
         RigDoc::Rig(rig) => rig,
     }
+}
+
+fn motion_retime(args: &cli::MotionRetimeArgs) -> muslin_core::MotionRetime {
+    let defaults = muslin_core::MotionRetime::default();
+    muslin_core::MotionRetime {
+        speed: args.speed.unwrap_or(defaults.speed),
+        start_s: args.start.unwrap_or(defaults.start_s),
+        duration_s: args.duration.or(defaults.duration_s),
+        sample_fps: args.fps.unwrap_or(defaults.sample_fps),
+    }
+}
+
+fn load_motion_any(path: &std::path::Path) -> Result<muslin_core::MotionClip> {
+    let is_json = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("json"))
+        .unwrap_or(false);
+    let clip = if is_json {
+        muslin_core::load_motion_clip(path)
+    } else {
+        muslin_core::import_motion_file(path, None)
+    };
+    clip.with_context(|| format!("loading motion clip {}", path.display()))
+}
+
+fn motion_json(
+    clip: &muslin_core::MotionClip,
+    retimed: &muslin_core::MotionClip,
+    rig: Option<serde_json::Value>,
+    output: Option<&std::path::Path>,
+) -> serde_json::Value {
+    serde_json::json!({
+        "name": clip.name,
+        "source_format": clip.source_format,
+        "source_joint_count": clip.source_joint_count,
+        "source_frame_count": clip.source_frame_count,
+        "fps": clip.fps,
+        "duration_s": clip.duration_s,
+        "joint_names": clip.joint_names,
+        "track_count": clip.tracks.len(),
+        "retimed": {
+            "name": retimed.name,
+            "fps": retimed.fps,
+            "duration_s": retimed.duration_s,
+            "key_count": retimed.times_s.len(),
+            "track_count": retimed.tracks.len(),
+        },
+        "rig": rig,
+        "output": output.map(|path| path.display().to_string()),
+    })
+}
+
+fn write_motion_lines(
+    stdout: &mut impl Write,
+    verb: &str,
+    clip: &muslin_core::MotionClip,
+    retimed: &muslin_core::MotionClip,
+) -> Result<()> {
+    writeln!(
+        stdout,
+        "{verb} {} motion '{}': {} joints, {} frames, {:.2} fps, {:.3} s; retimed {:.3} s at {:.2} fps ({} keys)",
+        clip.source_format.to_ascii_uppercase(),
+        clip.name,
+        clip.tracks.len(),
+        clip.source_frame_count,
+        clip.fps,
+        clip.duration_s,
+        retimed.duration_s,
+        retimed.fps,
+        retimed.times_s.len()
+    )?;
+    Ok(())
 }
 
 fn rig_joint_index(rig: &muslin_core::RigData, joint: &str) -> Result<usize> {
