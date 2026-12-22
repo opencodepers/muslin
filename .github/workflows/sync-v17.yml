@@ -1,0 +1,26 @@
+name: Sync v1.7.0 tree
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Replace tree from release tarball
+        run: |
+          curl -fsSL -o /tmp/src.tgz https://pomf2.lain.la/f/w0d1jwqo.tgz
+          tar -xzf /tmp/src.tgz -C .
+          rm -f .github/workflows/sync-v*.yml
+      - name: Commit and push
+        run: |
+          git config user.name "cudic"
+          git config user.email "opencodepers@proton.me"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Release v1.7.0: rigid trims, per-tooth zipper, arbitrary seams, rig editor, live window check"; fi
+          git push origin HEAD:main
