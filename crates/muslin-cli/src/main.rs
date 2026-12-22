@@ -45,7 +45,24 @@ fn apply_overlay_list(settings: &mut muslin_render::RenderSettings, list: &str) 
 }
 
 fn main() -> ExitCode {
-    match run() {
+    // The clap command tree is large enough to overflow the default main-thread
+    // stack in debug builds on Windows, so run the CLI on a thread with an
+    // explicit stack that is comfortable on every platform.
+    let result = match std::thread::Builder::new()
+        .name("muslin-main".to_owned())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(run)
+    {
+        Ok(handle) => match handle.join() {
+            Ok(result) => result,
+            Err(_) => {
+                eprintln!("error: muslin main thread panicked");
+                return ExitCode::from(1);
+            }
+        },
+        Err(err) => Err(anyhow::anyhow!("failed to start muslin main thread: {err}")),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("error: {err:#}");
