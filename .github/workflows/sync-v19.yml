@@ -1,0 +1,33 @@
+name: sync-v19
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+      pass:
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch v1.9.0 files
+        env:
+          URL: ${{ inputs.url }}
+          PASS: ${{ inputs.pass }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$URL" -o /tmp/v19.enc
+          openssl enc -d -aes-256-cbc -pbkdf2 -pass env:PASS -in /tmp/v19.enc -out /tmp/v19.tar.gz
+          tar -xzf /tmp/v19.tar.gz -C .
+      - name: Commit v1.9.0
+        run: |
+          set -euo pipefail
+          git rm -f .github/workflows/sync-v19.yml
+          git add -A
+          git -c user.name="opencodepers" -c user.email="opencodepers@users.noreply.github.com" commit -m "feat: Muslin v1.9.0 grading, dart/pleat editing, motion import, pattern export"
+          git push origin HEAD:main
