@@ -1,0 +1,25 @@
+name: debug-win-v18
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run workspace tests
+        shell: bash
+        run: |
+          set +e
+          cargo test --workspace --locked --no-fail-fast > test.log 2>&1
+          status=$?
+          grep -nE 'FAILED|panicked at|test result: FAILED|error\[E|assertion' test.log | head -60 > summary.txt || true
+          while IFS= read -r line; do echo "::error::${line:0:350}"; done < summary.txt
+          exit $status
+        continue-on-error: true
