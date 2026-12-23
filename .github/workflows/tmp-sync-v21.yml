@@ -1,0 +1,33 @@
+name: temp sync v21
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Sync tree, commit, tag
+        env:
+          SYNC_URL: ${{ inputs.url }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$SYNC_URL" -o /tmp/sync.tar.gz
+          tar -xzf /tmp/sync.tar.gz -C .
+          rm -f .github/workflows/tmp-sync-v21.yml
+          git config user.name "cudic"
+          git config user.email "opencodepers@proton.me"
+          git add -A
+          git commit -m "release: Muslin v2.1.0 - manual UV seams and packing, field-aligned edge loops, notches and seam allowance"
+          git push origin HEAD:main
+          git tag -a v2.1.0 -m "Muslin v2.1.0 - Manual UV, edge loops and seam allowance"
+          git push origin v2.1.0
+          git log -1 --oneline
+          git show -s --format='%H %P' v2.1.0
