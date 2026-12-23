@@ -308,10 +308,19 @@ Decisions D-109+ are recorded in [DECISIONS.md](DECISIONS.md); release notes are
 - [x] Rigging, animation caching, and garment animation export: v1.6.0 generates a 13-joint skeleton, skin weights, and solver-baked walk/turn clips and exports them to glTF/GLB (validated with Khronos glTF-Validator); v1.7.0 adds joint editing, IK handles, clip retargeting, and valid rig/GLB export from the editor and CLI/MCP; v1.9.0 adds real BVH/ASCII FBX motion clip import, retime, rig retarget, and two-clip blend.
 - [x] Arbitrary seam sewing: v1.7.0 `sew_seams`/`unsew_seams`/`list_sewing` sew and unsew any seam pair on any pieces (editor, CLI, MCP), including same-piece seams, and relations survive drape.
 - [ ] Collaboration, cloud, and plugin surfaces.
-- [ ] Manual UV seam/packing editor and field-aligned edge-loop retopology (automatic seam-aware UVs with overlap check, target-edge quad retopo, and QEM budgets are shipped).
+- [x] Manual UV seam/packing editor and field-aligned edge-loop retopology: v2.1.0 adds hand-picked UV seams in 3D and atlas, island move/rotate/scale/repack with live overlap and undo/redo, plus field-aligned edge-loop retopo reporting quad ratio, loop count, boundary edges, surface distance, and field alignment (target-edge mode kept).
 - [ ] Neural or learned pattern/image generation and photographic texture painting (v2.0.0 uses deterministic procedural generation and procedural atlas paint).
-- [ ] Industry interchange and pipeline integrations: v1.8.0 imports SVG/DXF patterns; v1.9.0 adds SVG/DXF pattern export with darts and pleats, and BVH/ASCII FBX motion-capture import with retime and blend. Binary FBX, notches/seam allowance, and full DCC pipeline integrations remain open.
+- [x] Industry interchange and pipeline integrations: v1.8.0 imports SVG/DXF patterns; v1.9.0 adds SVG/DXF pattern export with darts and pleats, and BVH/ASCII FBX motion-capture import with retime and blend; v2.1.0 adds pattern notches and per-piece/per-edge seam allowance, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. Binary FBX, SVG/DXF re-import of notch/seam-allowance metadata, and full DCC pipeline integrations remain open.
 - [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`; v1.8.0: compact spatial-hash self-collision on `k11fifbu5e`); further optimisation remains open.
+
+## v2.1.0 - Manual UV, edge loops and seam allowance (2026-12-23, shipped)
+
+- [x] Manual UV seam picking by hand in the 3D viewport and 2D atlas, mark/unmark; island list with per-island move/rotate/scale and repack; live overlap badge; undo/redo; saved in the pattern document (`uv_edit`). CLI `uv-edit` and 10 MCP `uv_*` tools.
+- [x] Field-aligned edge-loop retopology following the surface curvature field; reports quad ratio, loop count, boundary edges, surface distance, and field alignment on fixed scenes; target-edge mode kept. CLI `retopologize --mode`, `generate --retopo-mode`; MCP `retopologize_mesh` mode/relax.
+- [x] Pattern notches (single/double/V) and per-piece/per-edge seam allowance, shown in the 2D pattern, written to SVG/DXF export, and carried into the sewn simulation. CLI `add-notch`/`set-notch`/`remove-notch`/`list-notches`/`set-seam-allowance`/`list-seam-allowances`; six MCP tools.
+- [x] UI at full quality with Primer light/dark tokens, Octicon SVGs only, no typed glyphs/emoji, no half panels; six new 1440x900 screenshots (`v21-*`).
+- [x] Docs and release: README, CHANGELOG, ROADMAP, MATRIX, DECISIONS (D-115+), SPEC, CLI, MCP, EXPORT, AI, PERFORMANCE, `docs/releases/v2.1.0.md`, benchmark JSON/MD on VM `w8f40yayit`; annotated tag `v2.1.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums verified with `sha256sum -c`.
+- [ ] Open after v2.1.0: pattern SVG/DXF import of notch/seam-allowance metadata; signed/notarised macOS builds; binary FBX; full DCC integrations; collaboration/cloud/plugins; neural or photographic generation.
 
 ## Cross-cutting work
 

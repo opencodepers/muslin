@@ -130,6 +130,10 @@ fn bodice_grades_to_every_size_monotonically() {
         pleats: Vec::new(),
         trims: Vec::new(),
         buttonholes: Vec::new(),
+
+        notches: Vec::new(),
+        seam_allowances: Vec::new(),
+        uv_edit: None,
     };
     base.validate().unwrap();
     let base_summary = base.summary().unwrap();

@@ -2,6 +2,24 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-23
+
+"Manual UV, edge loops and seam allowance". Adds manual UV seam picking and island packing, field-aligned edge-loop retopology, and pattern notches with per-piece/per-edge seam allowance. Pattern and result schema stay `1`; MCP has **80 tools** (16 new).
+
+### Added
+- **Manual UV seam and packing editor:** pick/unmark per-edge UV seams in the 3D viewport and 2D atlas, stored in the pattern document (`uv_edit`); island list with move, rotate, scale, repack, overlap badge, and undo/redo. CLI `muslin uv-edit --action mark-seam|unmark-seam|islands|move-island|rotate-island|scale-island|repack|overlap|undo|redo`; MCP `uv_mark_seam`, `uv_unmark_seam`, `uv_move_island`, `uv_rotate_island`, `uv_scale_island`, `uv_repack`, `uv_undo`, `uv_redo`, `uv_list_islands`, `uv_overlap`.
+- **Field-aligned edge-loop retopology:** `field-aligned` mode follows the surface curvature field and reports quad ratio, loop count, boundary edges, surface distance, and field alignment; `field_relax_iterations` (default 2); target-edge mode kept as `target-edge`. CLI `muslin retopologize --mode field-aligned|target-edge` and `muslin generate --retopo-mode`; MCP `retopologize_mesh` `mode`/`relax_iterations`; editor retopo mode combo and Field relax control.
+- **Pattern notches and seam allowance:** notch marks on outline segments (single, double, V; position, depth, label) and per-piece/per-edge seam allowance in mm, drawn in the 2D pattern, exported to pattern SVG/DXF, and carried into the sewn simulation. CLI `add-notch`, `set-notch`, `remove-notch`, `list-notches`, `set-seam-allowance`, `list-seam-allowances`; MCP `add_notch`, `set_notch`, `remove_notch`, `list_notches`, `set_seam_allowance`, `list_seam_allowances`.
+- **Editor:** *Manual UV seams & packing* panel and *Notches & seam allowance* panel, retopo field controls, new demos `generate-uv-edit` and `pattern-markings`, preview picking for UV seams and 3D seams.
+- **Docs and screenshots:** six 1440x900 Primer light/dark screenshots (`v21-uv-*`, `v21-retopo-field-*`, `v21-pattern-markings-*`), `docs/releases/v2.1.0.md`, `docs/benchmarks/v2.1.0*.{json,md}` on VM `w8f40yayit`.
+
+### Fixed
+- UV flatten rejects folded LSCM solutions in favour of pattern projection and clamps UV spikes; `pick_uv_edge` uses triangle-corner UVs so split-vertex atlases render and pick correctly.
+- `generate` workflow no longer reports a "Field alignment" metric for target-edge retopology, where it does not apply.
+
+### Testing
+- Workspace tests: 261 passed, 0 failed (including new `tests/v21.rs`, `tests/v21_cli.rs`, and MCP protocol tests for 80 tools).
+
 ## [2.0.0] - 2026-12-22
 
 Adds the **offline AI workflow**: a prompt, structured spec, or clean front/back sketch becomes validated pattern pieces, a sewn garment on the avatar, a fitted simulation, target-edge quad retopology, seam-aware UV unwrapping with a real island-overlap check, a baked fabric-paint texture, and textured OBJ/FBX/glTF/GLB exports. Everything is local and deterministic — no cloud API, API key, or runtime model download. The generator is a procedural generator driven by parsed garment intents plus a contour tracer, not a neural model. MCP has **64 tools** (six new); pattern schema and result schema stay `1`.

@@ -1611,6 +1611,8 @@ pub fn build_generate_options(args: &GeneratePipelineArgs) -> Result<GenerateOpt
         flow,
         target_edge_mm: Some(args.retopo_edge),
         uv_method: args.uv_mode.into(),
+        retopo_mode: args.retopo_mode.into(),
+        field_relax_iterations: 2,
         texture,
     })
 }

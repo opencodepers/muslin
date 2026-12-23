@@ -51,6 +51,103 @@ pub struct Pattern {
     /// Buttonholes marked on pattern pieces. A button trim can fasten through one.
     #[serde(default)]
     pub buttonholes: Vec<Buttonhole>,
+    /// Notch marks on pattern piece edges.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notches: Vec<Notch>,
+    /// Seam allowance rules: per piece when `segment` is absent, per edge otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seam_allowances: Vec<SeamAllowanceRule>,
+    /// Manual UV seam and island edit state saved with the pattern document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
+}
+
+/// Kind of notch mark on a pattern edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotchKind {
+    /// One slit into the piece.
+    #[default]
+    Single,
+    /// Two parallel slits into the piece.
+    Double,
+    /// Two slits that meet in a V.
+    V,
+}
+
+impl NotchKind {
+    /// Stable lowercase id.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Double => "double",
+            Self::V => "v",
+        }
+    }
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Single => "Single",
+            Self::Double => "Double",
+            Self::V => "V",
+        }
+    }
+}
+
+impl std::str::FromStr for NotchKind {
+    type Err = MuslinError;
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "single" | "one" => Ok(Self::Single),
+            "double" | "two" => Ok(Self::Double),
+            "v" | "vee" => Ok(Self::V),
+            other => Err(MuslinError::InvalidPattern(format!(
+                "unknown notch kind '{other}' (expected single, double, or v)"
+            ))),
+        }
+    }
+}
+
+/// A notch mark on one outline segment of a pattern piece.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notch {
+    /// Stable identifier, unique in the pattern.
+    pub id: String,
+    /// Piece that owns the notch.
+    pub piece: String,
+    /// Outline segment id the notch sits on.
+    pub segment: String,
+    /// Position along the segment in [0, 1], measured by arc length.
+    pub t: f64,
+    /// Notch shape.
+    #[serde(default)]
+    pub kind: NotchKind,
+    /// Slit depth into the piece in millimetres.
+    #[serde(default = "default_notch_depth_mm")]
+    pub depth_mm: f64,
+    /// Optional matching label; notches with the same label align at seams.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+fn default_notch_depth_mm() -> f64 {
+    8.0
+}
+
+/// A seam allowance rule in millimetres. `segment = None` sets the piece default;
+/// `segment = Some(id)` overrides one outline edge.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamAllowanceRule {
+    /// Piece identifier.
+    pub piece: String,
+    /// Outline segment id for an edge rule, or `None` for the whole piece.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment: Option<String>,
+    /// Allowance in millimetres (0 removes the rule).
+    pub allow_mm: f64,
 }
 
 /// A single pattern piece with a closed Bezier outline.

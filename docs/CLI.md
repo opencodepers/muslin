@@ -838,3 +838,14 @@ status
 - MCP has 64 tools (six new: `generate_garment`, `generate_from_sketch`, `retopologize_mesh`, `unwrap_uv`, `bake_fabric_texture`, `export_textured_mesh`).
 - Editor `--mode ai` opens AI Studio; demos `--ui-demo generate`, `generate-input`, `generate-pattern`, `generate-sew`, `generate-sim`, `generate-retopo`, `generate-uv`, `generate-texture`, `generate-export`; screenshots `assets/showcase/v20-{ai,retopo}-{light,dark}.png`.
 - Main CI stays on `macos-15-intel`; the v1.9.0 tag was not moved.
+
+## v2.1.0 commands and options
+
+- `muslin uv-edit INPUT --action mark-seam|unmark-seam|islands|move-island|rotate-island|scale-island|repack|overlap|undo|redo [--a A --b B] [--island N] [--dx --dy] [--degrees D] [--factor F] [--steps N] [--spacing MM] [--substeps N] [--iterations N] [--no-avatar] [--no-save] [--state-out FILE.uv.json]`. Edits the manual UV edit document saved inside the pattern `.muslin`; prints JSON by default.
+- `muslin add-notch INPUT --piece P --segment S --t T [--kind single|double|v] [--depth MM] [--label L] [--id ID] [-o OUT]`; `muslin set-notch INPUT --id ID [--segment S] [--t T] [--kind ...] [--depth MM] [--label L] [-o OUT]`; `muslin remove-notch INPUT --id ID [-o OUT]`; `muslin list-notches INPUT [--json]`.
+- `muslin set-seam-allowance INPUT --piece P --mm MM [--segment S] [-o OUT]` (omit `--segment` for the whole piece; `--mm 0` removes the rule); `muslin list-seam-allowances INPUT [--json]`.
+- `muslin retopologize INPUT [--mode field-aligned|target-edge] [--target-edge-mm MM] [--uv-mode seam-aware|shelf] [--steps --spacing --substeps --iterations --no-avatar] [-o OUT.obj] [--json]`. Field-aligned reports mode, edge loops, boundary edges, surface distance (mean/max), and field alignment; target-edge keeps the original mode and is not given a field-alignment metric.
+- `muslin generate` and `muslin generate-sketch` accept `--retopo-mode target-edge|field-aligned` (default `field-aligned`) and report the same retopo metrics in the retopo step.
+- MCP has 80 tools (16 new: `uv_mark_seam`, `uv_unmark_seam`, `uv_move_island`, `uv_rotate_island`, `uv_scale_island`, `uv_repack`, `uv_undo`, `uv_redo`, `uv_list_islands`, `uv_overlap`, `add_notch`, `set_notch`, `remove_notch`, `list_notches`, `set_seam_allowance`, `list_seam_allowances`); `retopologize_mesh` accepts `mode` and `relax_iterations`.
+- Editor `--ui-demo generate-uv-edit`, `generate-retopo`, `pattern-markings`; screenshots `assets/showcase/v21-*.png`. Main CI stays on `macos-15-intel`; `v1.9.0` and `v2.0.0` tags were not moved.
+- Benchmarks: `muslin bench --runs 5 --json docs/benchmarks/v2.1.0.json --markdown docs/benchmarks/v2.1.0.md`; workflow/edit measurements in `docs/benchmarks/v2.1.0-workflows.{json,md}` on VM `w8f40yayit`.

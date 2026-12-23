@@ -2055,14 +2055,174 @@ fn run() -> Result<()> {
                 .count();
             writeln!(
                 stdout,
-                "Exported pattern {} as {}: {} piece(s), {} pleat(s), {} dart(s), {} bytes",
+                "Exported pattern {} as {}: {} piece(s), {} pleat(s), {} dart(s), {} notch(es), {} seam allowance rule(s), {} bytes",
                 args.input.display(),
                 format.to_ascii_uppercase(),
                 pattern.pieces.len(),
                 pattern.pleats.len(),
                 dart_count,
+                pattern.notches.len(),
+                pattern.seam_allowances.len(),
                 bytes
             )?;
+        }
+        Command::UvEdit(args) => {
+            run_uv_edit(&args, &mut stdout)?;
+        }
+        Command::AddNotch(args) => {
+            let mut advanced = None;
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let notch = muslin_core::add_notch(
+                    pattern,
+                    &args.piece,
+                    &args.segment,
+                    args.t,
+                    args.kind.into(),
+                    args.depth,
+                    args.label.clone(),
+                    args.id.clone(),
+                )?;
+                advanced = Some(notch);
+                Ok(())
+            })?;
+            let notch = advanced.expect("add_notch sets the notch");
+            let destination = args.output.as_deref().unwrap_or(&args.input);
+            writeln!(
+                stdout,
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "added": notch,
+                    "pattern": destination.display().to_string(),
+                    "piece_count": summary.piece_count,
+                }))?
+            )?;
+        }
+        Command::SetNotch(args) => {
+            let mut advanced = None;
+            let _ = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                let notch = muslin_core::set_notch(
+                    pattern,
+                    &args.id,
+                    args.segment.as_deref(),
+                    args.t,
+                    args.kind.map(Into::into),
+                    args.depth,
+                    args.label.clone().map(Some),
+                )?;
+                advanced = Some(notch);
+                Ok(())
+            })?;
+            let notch = advanced.expect("set_notch sets the notch");
+            let destination = args.output.as_deref().unwrap_or(&args.input);
+            writeln!(
+                stdout,
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "updated": notch,
+                    "pattern": destination.display().to_string(),
+                }))?
+            )?;
+        }
+        Command::RemoveNotch(args) => {
+            let mut removed = None;
+            let _ = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                removed = Some(muslin_core::remove_notch(pattern, &args.id)?);
+                Ok(())
+            })?;
+            let removed = removed.expect("remove_notch sets the removed notch");
+            let destination = args.output.as_deref().unwrap_or(&args.input);
+            writeln!(
+                stdout,
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "removed": removed,
+                    "pattern": destination.display().to_string(),
+                }))?
+            )?;
+        }
+        Command::ListNotches(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            if args.json {
+                let summary = muslin_core::markings_summary(&pattern);
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&summary)?)?;
+            } else if pattern.notches.is_empty() {
+                writeln!(stdout, "No notches on {}", args.input.display())?;
+            } else {
+                for notch in &pattern.notches {
+                    writeln!(
+                        stdout,
+                        "{}: piece={} segment={} t={:.3} kind={} depth={:.1}mm{}",
+                        notch.id,
+                        notch.piece,
+                        notch.segment,
+                        notch.t,
+                        notch.kind.as_str(),
+                        notch.depth_mm,
+                        notch
+                            .label
+                            .as_deref()
+                            .map(|label| format!(" label={label}"))
+                            .unwrap_or_default()
+                    )?;
+                }
+            }
+        }
+        Command::SetSeamAllowance(args) => {
+            let mut advanced = None;
+            let _ = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                match &args.segment {
+                    Some(segment) => muslin_core::set_edge_seam_allowance(
+                        pattern,
+                        &args.piece,
+                        segment,
+                        args.mm,
+                    )?,
+                    None => muslin_core::set_piece_seam_allowance(pattern, &args.piece, args.mm)?,
+                }
+                advanced = Some(muslin_core::markings_summary(pattern));
+                Ok(())
+            })?;
+            let summary = advanced.expect("markings summary set");
+            let destination = args.output.as_deref().unwrap_or(&args.input);
+            writeln!(
+                stdout,
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "piece": args.piece,
+                    "segment": args.segment,
+                    "allow_mm": args.mm,
+                    "pattern": destination.display().to_string(),
+                    "seam_allowances": summary.seam_allowances,
+                }))?
+            )?;
+        }
+        Command::ListSeamAllowances(args) => {
+            let pattern = Pattern::load(&args.input)
+                .with_context(|| format!("loading pattern {}", args.input.display()))?;
+            if args.json {
+                let summary = muslin_core::markings_summary(&pattern);
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&summary)?)?;
+            } else if pattern.seam_allowances.is_empty() {
+                writeln!(
+                    stdout,
+                    "No seam allowance rules on {}",
+                    args.input.display()
+                )?;
+            } else {
+                for rule in &pattern.seam_allowances {
+                    writeln!(
+                        stdout,
+                        "piece={} segment={} allowance={:.1}mm",
+                        rule.piece,
+                        rule.segment.as_deref().unwrap_or("(piece default)"),
+                        rule.allow_mm
+                    )?;
+                }
+            }
+        }
+        Command::Retopologize(args) => {
+            run_retopologize(&args, &mut stdout)?;
         }
         Command::ImportMotion(args) => {
             let clip = muslin_core::import_motion_file(&args.input, args.name.as_deref())
@@ -2573,6 +2733,303 @@ fn rig_joint_index(rig: &muslin_core::RigData, joint: &str) -> Result<usize> {
         .iter()
         .position(|candidate| candidate.name == joint)
         .ok_or_else(|| anyhow::anyhow!("rig joint '{joint}' not found"))
+}
+
+fn quick_sim_config(
+    steps: usize,
+    spacing: f64,
+    substeps: usize,
+    iterations: usize,
+    no_avatar: bool,
+) -> muslin_core::SimConfig {
+    muslin_core::SimConfig {
+        avatar: !no_avatar,
+        steps,
+        spacing_mm: spacing,
+        substeps,
+        iterations,
+        ..muslin_core::SimConfig::default()
+    }
+}
+
+fn require_uv_edge(args: &cli::UvEditArgs) -> Result<(u32, u32)> {
+    let a = args
+        .a
+        .ok_or_else(|| anyhow::anyhow!("--a is required for {}", args.action.as_str()))?;
+    let b = args
+        .b
+        .ok_or_else(|| anyhow::anyhow!("--b is required for {}", args.action.as_str()))?;
+    Ok((a, b))
+}
+
+fn run_uv_edit(args: &cli::UvEditArgs, stdout: &mut impl Write) -> Result<()> {
+    use cli::UvEditActionArg as Action;
+    let mut pattern = Pattern::load(&args.input)
+        .with_context(|| format!("loading pattern {}", args.input.display()))?;
+    let config = quick_sim_config(
+        args.steps,
+        args.spacing,
+        args.substeps,
+        args.iterations,
+        args.no_avatar,
+    );
+    config.validate().map_err(anyhow::Error::msg)?;
+    let result = muslin_core::simulate(&pattern, &config)?;
+    let created_document = pattern.uv_edit.is_none();
+    let mut document = pattern
+        .uv_edit
+        .clone()
+        .unwrap_or_else(|| muslin_core::UvEditDocument::new(&pattern.name, &result));
+    document.validate_against(&result).map_err(|err| {
+        anyhow::anyhow!(
+            "{err}; use the simulation flags that match the mesh the UV edit was created with (--steps/--spacing/--substeps/--iterations/--no-avatar)"
+        )
+    })?;
+    let (layout, _) = document.apply(&result)?;
+    let island_count = layout.islands.len();
+    let changed = match args.action {
+        Action::MarkSeam => {
+            let (a, b) = require_uv_edge(args)?;
+            document.mark_seam(&result, a, b)?
+        }
+        Action::UnmarkSeam => {
+            let (a, b) = require_uv_edge(args)?;
+            document.unmark_seam(&result, a, b)?
+        }
+        Action::Islands | Action::Overlap => false,
+        Action::MoveIsland => {
+            let island = args
+                .island
+                .ok_or_else(|| anyhow::anyhow!("--island is required for move-island"))?;
+            document.move_island(island, args.dx, args.dy, island_count)?
+        }
+        Action::RotateIsland => {
+            let island = args
+                .island
+                .ok_or_else(|| anyhow::anyhow!("--island is required for rotate-island"))?;
+            let degrees = args
+                .degrees
+                .ok_or_else(|| anyhow::anyhow!("--degrees is required for rotate-island"))?;
+            document.rotate_island(island, degrees, island_count)?
+        }
+        Action::ScaleIsland => {
+            let island = args
+                .island
+                .ok_or_else(|| anyhow::anyhow!("--island is required for scale-island"))?;
+            let factor = args
+                .factor
+                .ok_or_else(|| anyhow::anyhow!("--factor is required for scale-island"))?;
+            document.scale_island(island, factor, island_count)?
+        }
+        Action::Repack => document.repack(),
+        Action::Undo => document.undo(),
+        Action::Redo => document.redo(),
+    };
+    let (layout, overlap) = document.apply(&result)?;
+    if let Some(path) = &args.state_out {
+        document.save(path)?;
+    }
+    pattern.uv_edit = Some(document.clone());
+    if !args.no_save {
+        pattern
+            .save(&args.input)
+            .with_context(|| format!("writing pattern {}", args.input.display()))?;
+    }
+    let seams = document.seam_set();
+    let slots = muslin_core::uv::uv_island_uv_slots(&result, &layout, &seams);
+    let islands: Vec<serde_json::Value> = layout
+        .islands
+        .iter()
+        .enumerate()
+        .map(|(index, info)| {
+            let transform = document.island_transform(index);
+            serde_json::json!({
+                "index": index,
+                "piece": info.piece,
+                "triangle_count": info.triangle_count,
+                "vertex_count": info.vertex_count,
+                "flatten": info.flatten,
+                "rotated": info.rotated,
+                "atlas_width": info.atlas_width,
+                "atlas_height": info.atlas_height,
+                "uv_count": slots.get(index).map(Vec::len).unwrap_or(0),
+                "transform": {
+                    "offset": transform.offset,
+                    "rotation_deg": transform.rotation_deg,
+                    "scale": transform.scale,
+                },
+            })
+        })
+        .collect();
+    let badge = if overlap.overlap_free {
+        "overlap-free".to_owned()
+    } else {
+        format!("{} overlapping pair(s)", overlap.overlapping_pairs)
+    };
+    let value = serde_json::json!({
+        "action": args.action.as_str(),
+        "changed": changed,
+        "pattern": args.input.display().to_string(),
+        "saved": !args.no_save,
+        "created_document": created_document,
+        "manual_seams": document.manual_seams,
+        "seam_count": document.manual_seams.len(),
+        "island_count": layout.islands.len(),
+        "overlap_free": overlap.overlap_free,
+        "overlapping_pairs": overlap.overlapping_pairs,
+        "overlapping_islands": overlap.overlapping_islands,
+        "checked_islands": overlap.checked_islands,
+        "overlap_badge": badge,
+        "islands": islands,
+        "undo_depth": document.undo.len(),
+        "redo_depth": document.redo.len(),
+        "atlas_coverage": layout.atlas_coverage,
+        "stats": layout.stats,
+        "mesh": {
+            "vertices": result.positions_m.len(),
+            "triangles": result.triangles.len(),
+        },
+    });
+    writeln!(stdout, "{}", serde_json::to_string_pretty(&value)?)?;
+    Ok(())
+}
+
+fn retopo_mesh_obj_string(
+    result: &muslin_core::SimulationResult,
+    mesh: &muslin_core::RetopoMesh,
+) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "# Muslin {} field-aligned quad retopo",
+        result.muslin_version
+    );
+    let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    let _ = writeln!(out, "# mode: {}", mesh.mode);
+    let _ = writeln!(out, "# vertices: {}", mesh.positions_m.len());
+    let _ = writeln!(out, "# quads: {}", mesh.quads.len());
+    let _ = writeln!(out, "# leftover triangles: {}", mesh.triangles.len());
+    let _ = writeln!(
+        out,
+        "# edge loops: {}, boundary edges: {}",
+        mesh.loop_count, mesh.boundary_edges
+    );
+    let _ = writeln!(
+        out,
+        "# surface distance mean (mm): {:.4}, max (mm): {:.4}",
+        mesh.surface_distance_mean_mm, mesh.surface_distance_max_mm
+    );
+    let _ = writeln!(out, "o muslin_cloth_retopo");
+    for point in &mesh.positions_m {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", point.x, point.y, point.z);
+    }
+    for uv in &mesh.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], uv[1]);
+    }
+    for normal in &mesh.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", normal.x, normal.y, normal.z);
+    }
+    for (piece_index, piece) in result.pieces.iter().enumerate() {
+        let _ = writeln!(out, "g {}", piece.id.replace(char::is_whitespace, "_"));
+        for (quad, &owner) in mesh.quads.iter().zip(&mesh.quad_pieces) {
+            if owner != piece_index {
+                continue;
+            }
+            let a = quad[0] as usize + 1;
+            let b = quad[1] as usize + 1;
+            let c = quad[2] as usize + 1;
+            let d = quad[3] as usize + 1;
+            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c} {d}/{d}/{d}");
+        }
+    }
+    out
+}
+
+fn run_retopologize(args: &cli::RetopologizeArgs, stdout: &mut impl Write) -> Result<()> {
+    let pattern = Pattern::load(&args.input)
+        .with_context(|| format!("loading pattern {}", args.input.display()))?;
+    let config = quick_sim_config(
+        args.steps,
+        args.spacing,
+        args.substeps,
+        args.iterations,
+        args.no_avatar,
+    );
+    config.validate().map_err(anyhow::Error::msg)?;
+    let result = muslin_core::simulate(&pattern, &config)?;
+    let uv_method: muslin_core::UvMethod = args.uv_mode.into();
+    let mesh = match args.mode {
+        cli::RetopoModeArg::TargetEdge => {
+            muslin_core::retopologize_with_edge_length(&result, args.target_edge_mm, uv_method)?
+        }
+        cli::RetopoModeArg::FieldAligned => muslin_core::field_aligned_retopology(
+            &result,
+            &muslin_core::FieldRetopoOptions {
+                uv_method,
+                target_edge_mm: args.target_edge_mm,
+                target_quads: None,
+                relax_iterations: 2,
+            },
+        )?,
+    };
+    let overlap = muslin_core::uv_overlap_report(&result, &mesh.uv_layout)?;
+    if let Some(out) = &args.out {
+        if let Some(parent) = out.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let text = retopo_mesh_obj_string(&result, &mesh);
+        std::fs::write(out, text.as_bytes())
+            .with_context(|| format!("writing retopologised OBJ {}", out.display()))?;
+    }
+    let value = serde_json::json!({
+        "mode": mesh.mode.to_string(),
+        "pattern": args.input.display().to_string(),
+        "target_edge_mm": args.target_edge_mm,
+        "mean_edge_mm": mesh.mean_edge_mm,
+        "quad_ratio": mesh.quad_coverage(),
+        "quads": mesh.quads.len(),
+        "triangles": mesh.triangles.len(),
+        "vertices": mesh.positions_m.len(),
+        "quad_only": mesh.quad_only,
+        "loop_count": mesh.loop_count,
+        "boundary_edges": mesh.boundary_edges,
+        "surface_distance_mean_mm": mesh.surface_distance_mean_mm,
+        "surface_distance_max_mm": mesh.surface_distance_max_mm,
+        "field_alignment_deg": mesh.field_alignment_deg,
+        "uv_island_count": mesh.uv_layout.island_count,
+        "uv_method": mesh.uv_method.to_string(),
+        "overlap_free": overlap.overlap_free,
+        "overlapping_pairs": overlap.overlapping_pairs,
+        "source_triangles": mesh.source_triangle_count,
+        "out": args.out.as_ref().map(|path| path.display().to_string()),
+    });
+    if args.json {
+        writeln!(stdout, "{}", serde_json::to_string_pretty(&value)?)?;
+    } else {
+        writeln!(
+            stdout,
+            "Retopologised {} with mode {}: {} quad(s), quad ratio {:.3}, {} edge loop(s), {} boundary edge(s), mean edge {:.2} mm, surface distance mean {:.3} mm / max {:.3} mm, field alignment {:.1} deg, {} UV island(s), overlap-free: {}",
+            args.input.display(),
+            mesh.mode,
+            mesh.quads.len(),
+            mesh.quad_coverage(),
+            mesh.loop_count,
+            mesh.boundary_edges,
+            mesh.mean_edge_mm,
+            mesh.surface_distance_mean_mm,
+            mesh.surface_distance_max_mm,
+            mesh.field_alignment_deg,
+            mesh.uv_layout.island_count,
+            if overlap.overlap_free { "yes" } else { "no" }
+        )?;
+        if let Some(out) = &args.out {
+            writeln!(stdout, "Wrote {}", out.display())?;
+        }
+    }
+    Ok(())
 }
 
 fn edit_rig_doc(

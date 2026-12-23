@@ -27,6 +27,8 @@ fn fast_options() -> GenerateOptions {
         },
         target_edge_mm: Some(50.0),
         uv_method: UvMethod::SeamAware,
+        retopo_mode: muslin_core::RetopoMode::TargetEdge,
+        field_relax_iterations: 2,
         texture: FabricPaint {
             pattern: FabricPattern::Checks,
             size: 128,

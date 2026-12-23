@@ -307,3 +307,14 @@ Arbitrary seam relations are pattern data only and do not change the export form
 - `export_pattern_svg(pattern)` and `export_pattern_dxf(pattern)` (plus `write_pattern_file`) write pattern outlines, seam lines, internal lines/holes/grain lines, full darts, and pleats as ordinary vector geometry (SVG paths with `muslin-*` classes; DXF layers `MUSLIN_PIECE`, `MUSLIN_SEAM`, `MUSLIN_INTERNAL`, `MUSLIN_DART`, `MUSLIN_PLEAT`). Both files embed the complete `.muslin` pattern as metadata (SVG `<metadata>` and DXF group-code 999 comments), so `import_pattern_str` restores outlines, curves, internal lines, darts, pleats, and sewing exactly. External tools see plain vector geometry.
 - `import_motion_file(path, name)` reads `.bvh` (HIERARCHY/OFFSET/CHANNELS/MOTION) and ASCII FBX 7.x animation curves (Model + AnimationCurveNode + AnimationCurve + Connections, FBX ticks to seconds, Lcl Rotation/Translation, Euler XYZ). Binary FBX is rejected with a clear error. Samples are in `examples/motion/`.
 - `retime_motion_clip` resamples with speed, source start, optional duration, and sample FPS; `blend_motion_clips` interpolates matched joints with quaternion slerp; `retarget_motion_to_rig` maps source names to the generated 13-joint rig (hips/pelvis -> root, spine -> spine, chest/spine1/spine2 -> chest, arm/forearm/thigh/shin by side) and stores a `RigClip` for glTF/GLB rig export and timeline preview.
+
+## v2.1.0 pattern notches and seam allowance
+
+Pattern SVG and DXF export now carry pattern markings in addition to outlines, seams, internal lines, darts, and pleats:
+
+- **Seam allowance:** each piece with a piece-level or per-edge rule gets an offset outline written as a `muslin-seam-allowance` path/polyline (SVG) or polyline (DXF), offset by the millimetre allowance; per-edge overrides shape only their segment range. SVG metadata and DXF group data record the allowance values.
+- **Notches:** each `NotchMark` is written as a `muslin-notch` entity at its arc-length position on the outline segment, with slit/dot geometry sized by `depth_mm`, the kind (single, double, V), its id, and optional label, and matching metadata.
+- **Simulation:** the sewn garment uses the seam-allowance offset cut outline and matches notches as seam constraints, so exported geometry and simulated pieces agree.
+- **Import limit:** pattern SVG/DXF *import* still restores outlines, seams, internal lines, darts, and pleats only; `muslin-seam-allowance` and `muslin-notch` metadata is not parsed back yet.
+
+The same data is available as JSON through CLI `list-notches` / `list-seam-allowances` and MCP `list_notches` / `list_seam_allowances`.

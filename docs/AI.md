@@ -193,3 +193,7 @@ Demo states: `--ui-demo generate`, `generate-input`, `generate-pattern`, `genera
 - CLI, MCP, and the editor call the same `muslin-core` functions.
 - Determinism is claimed on the same machine and build. The fit loop uses the same deterministic PBD solver as the rest of Muslin; v2.0.0 has no solver change and claims no speedup.
 - Full measurements (workflow wall times, quads, UV islands, texture sizes, fixed scenes) are recorded in [PERFORMANCE.md](PERFORMANCE.md) and `docs/benchmarks/v2.0.0*.{json,md}`.
+
+## v2.1.0 additions
+
+The AI workflow now defaults to **field-aligned edge-loop retopology** (`--retopo-mode field-aligned`; `target-edge` remains as an option). The retopo step reports quad ratio, loop count, boundary edges, surface distance (mean/max), and field alignment; the editor exposes a retopo mode combo and *Field relax* control. The AI Studio editor also gains the *Manual UV seams & packing* panel (pick seams in the 3D viewport or 2D atlas, island move/rotate/scale/repack, overlap badge, undo/redo) and the *Notches & seam allowance* panel. MCP has 80 tools (16 new): ten `uv_*` tools, six notch/seam-allowance tools, and `retopologize_mesh` `mode`/`relax_iterations`. Benchmarks are in `docs/benchmarks/v2.1.0-workflows.{json,md}` on VM `w8f40yayit`: field-aligned lean prompt workflow 1,810.0 ms wall median with 4,575 quads (quad ratio 1.0000), 898 loops, 526 boundary edges, 23.8 deg field alignment; target-edge 948.1 ms. Field mode is slower because it solves and relaxes the curvature field; no speedup is claimed.

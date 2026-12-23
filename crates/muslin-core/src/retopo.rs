@@ -29,6 +29,48 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+/// Retopology mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RetopoMode {
+    /// Existing target-edge (or target-quad) Catmull-Clark quad remesh.
+    #[default]
+    TargetEdge,
+    /// Field-aligned edge-loop retopology that follows the curvature field.
+    FieldAligned,
+}
+
+impl RetopoMode {
+    /// Parse a retopology mode name.
+    pub fn parse(value: &str) -> Result<Self> {
+        value.trim().to_ascii_lowercase().replace('-', "_").parse()
+    }
+}
+
+impl std::fmt::Display for RetopoMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TargetEdge => "target_edge",
+            Self::FieldAligned => "field_aligned",
+        })
+    }
+}
+
+impl std::str::FromStr for RetopoMode {
+    type Err = MuslinError;
+    fn from_str(value: &str) -> Result<Self> {
+        match value.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "target_edge" | "target" | "edge" | "existing" => Ok(Self::TargetEdge),
+            "field_aligned" | "field" | "loops" | "edge_loop" | "edge_loops" => {
+                Ok(Self::FieldAligned)
+            }
+            other => Err(MuslinError::Export(format!(
+                "unknown retopo mode '{other}' (expected target_edge or field_aligned)"
+            ))),
+        }
+    }
+}
+
 /// Options for retopology and UV layout.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RetopoOptions {
@@ -77,6 +119,19 @@ pub struct RetopoMesh {
     /// Approximate side length of the square UV atlas in millimetres, derived from surface area
     /// and atlas coverage.
     pub uv_atlas_size_mm: f64,
+    /// Retopology mode that produced this mesh.
+    pub mode: RetopoMode,
+    /// Number of edge loops (connected quad-edge strips along both directions).
+    pub loop_count: usize,
+    /// Number of quad boundary edges (edges that belong to one quad).
+    pub boundary_edges: usize,
+    /// Mean distance from output vertices to the source surface in millimetres.
+    pub surface_distance_mean_mm: f64,
+    /// Maximum distance from output vertices to the source surface in millimetres.
+    pub surface_distance_max_mm: f64,
+    /// Mean angle between quad edges and the curvature cross-field in degrees (0 is perfectly
+    /// aligned; target-edge meshes report 0 and are not field-guided).
+    pub field_alignment_deg: f64,
 }
 
 impl RetopoMesh {
@@ -127,7 +182,7 @@ pub fn smooth_normals(result: &SimulationResult) -> Vec<Vec3> {
     normals
 }
 
-fn smooth_quad_normals(positions: &[Vec3], quads: &[[u32; 4]]) -> Vec<Vec3> {
+pub(crate) fn smooth_quad_normals(positions: &[Vec3], quads: &[[u32; 4]]) -> Vec<Vec3> {
     let mut normals = vec![Vec3::zero(); positions.len()];
     for quad in quads {
         let a = quad[0] as usize;
@@ -339,6 +394,9 @@ pub fn retopologize_with_options(
     let normals = smooth_quad_normals(&positions_m, &quads);
     let quad_only = true;
     let mean_edge_mm = mean_quad_edge_mm(&positions_m, &quads);
+    let (loop_count, boundary_edges) = crate::edge_loops::quad_loop_stats(&quads);
+    let (surface_distance_mean_mm, surface_distance_max_mm) =
+        crate::edge_loops::surface_distance_stats(result, &positions_m);
     Ok(RetopoMesh {
         positions_m,
         normals,
@@ -357,6 +415,12 @@ pub fn retopologize_with_options(
         mean_edge_mm,
         quad_only,
         uv_atlas_size_mm,
+        mode: RetopoMode::TargetEdge,
+        loop_count,
+        boundary_edges,
+        surface_distance_mean_mm,
+        surface_distance_max_mm,
+        field_alignment_deg: 0.0,
     })
 }
 
@@ -434,6 +498,9 @@ pub fn retopologize_with_edge_length(
     } = data;
     let normals = smooth_quad_normals(&positions_m, &quads);
     let mean_edge_mm = mean_quad_edge_mm(&positions_m, &quads);
+    let (loop_count, boundary_edges) = crate::edge_loops::quad_loop_stats(&quads);
+    let (surface_distance_mean_mm, surface_distance_max_mm) =
+        crate::edge_loops::surface_distance_stats(result, &positions_m);
     Ok(RetopoMesh {
         positions_m,
         normals,
@@ -452,6 +519,12 @@ pub fn retopologize_with_edge_length(
         mean_edge_mm,
         quad_only: true,
         uv_atlas_size_mm,
+        mode: RetopoMode::TargetEdge,
+        loop_count,
+        boundary_edges,
+        surface_distance_mean_mm,
+        surface_distance_max_mm,
+        field_alignment_deg: 0.0,
     })
 }
 

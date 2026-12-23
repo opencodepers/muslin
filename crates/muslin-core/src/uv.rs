@@ -127,6 +127,142 @@ pub struct UvLayout {
     pub islands: Vec<UvIslandInfo>,
     /// Distortion statistics over the whole layout.
     pub stats: UvDistortionStats,
+    /// Per-triangle UV corner indices into [`UvLayout::uvs`]. `None` means the triangle's
+    /// vertex indices are used directly. Manual seam cuts append duplicated UV entries to
+    /// `uvs` and set this mapping so both sides of a cut keep their own UVs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_uvs: Option<Vec<[u32; 3]>>,
+}
+
+/// UV coordinates for the three corners of one triangle in a layout.
+pub fn triangle_uvs(
+    layout: &UvLayout,
+    triangle_index: usize,
+    triangle: &[u32; 3],
+) -> [[f64; 2]; 3] {
+    match &layout.corner_uvs {
+        Some(corners) => {
+            let mapped = corners.get(triangle_index).copied().unwrap_or([0, 0, 0]);
+            [
+                layout
+                    .uvs
+                    .get(mapped[0] as usize)
+                    .copied()
+                    .unwrap_or_default(),
+                layout
+                    .uvs
+                    .get(mapped[1] as usize)
+                    .copied()
+                    .unwrap_or_default(),
+                layout
+                    .uvs
+                    .get(mapped[2] as usize)
+                    .copied()
+                    .unwrap_or_default(),
+            ]
+        }
+        None => [
+            layout
+                .uvs
+                .get(triangle[0] as usize)
+                .copied()
+                .unwrap_or_default(),
+            layout
+                .uvs
+                .get(triangle[1] as usize)
+                .copied()
+                .unwrap_or_default(),
+            layout
+                .uvs
+                .get(triangle[2] as usize)
+                .copied()
+                .unwrap_or_default(),
+        ],
+    }
+}
+
+/// Measure distortion for a layout, honouring per-triangle UV corner indices.
+pub fn measure_layout_distortion(
+    result: &SimulationResult,
+    layout: &UvLayout,
+) -> UvDistortionStats {
+    if layout.corner_uvs.is_none() {
+        return measure_uv_distortion(&result.positions_m, &result.triangles, &layout.uvs);
+    }
+    let mut count = 0usize;
+    let mut stretch_sum = 0.0f64;
+    let mut stretch_max = 0.0f64;
+    let mut area_scales: Vec<f64> = Vec::with_capacity(result.triangles.len());
+    let mut total_uv_area = 0.0f64;
+    let mut total_3d_area = 0.0f64;
+    for (triangle_index, triangle) in result.triangles.iter().enumerate() {
+        let (a, b, c) = (
+            triangle[0] as usize,
+            triangle[1] as usize,
+            triangle[2] as usize,
+        );
+        if a >= result.positions_m.len()
+            || b >= result.positions_m.len()
+            || c >= result.positions_m.len()
+        {
+            continue;
+        }
+        let uvs = triangle_uvs(layout, triangle_index, triangle);
+        let Some((stretch, area_scale, uv_area)) = triangle_metrics(
+            result.positions_m[a],
+            result.positions_m[b],
+            result.positions_m[c],
+            uvs[0],
+            uvs[1],
+            uvs[2],
+        ) else {
+            continue;
+        };
+        count += 1;
+        stretch_sum += stretch;
+        stretch_max = stretch_max.max(stretch);
+        area_scales.push(area_scale);
+        total_uv_area += uv_area;
+        total_3d_area += 0.5
+            * (result.positions_m[b] - result.positions_m[a])
+                .cross(result.positions_m[c] - result.positions_m[a])
+                .length();
+    }
+    if count == 0 || total_3d_area <= 1e-18 {
+        return UvDistortionStats::default();
+    }
+    let global_scale = (total_uv_area / total_3d_area).sqrt();
+    if global_scale <= 1e-18 {
+        return UvDistortionStats {
+            triangle_count: count,
+            stretch_error_mean: stretch_sum / count as f64,
+            stretch_error_max: stretch_max,
+            area_error_mean: 50.0,
+            area_error_max: 50.0,
+            texel_scale: 0.0,
+        };
+    }
+    let mut area_error_sum = 0.0f64;
+    let mut area_error_max = 0.0f64;
+    let global_area_scale = global_scale * global_scale;
+    for scale in &area_scales {
+        let ratio = scale / global_area_scale;
+        let err = if ratio <= 1e-15 {
+            50.0
+        } else {
+            ratio.ln().abs()
+        };
+        area_error_sum += err;
+        area_error_max = area_error_max.max(err);
+    }
+    UvDistortionStats {
+        triangle_count: count,
+        stretch_error_mean: stretch_sum / count as f64,
+        stretch_error_max: stretch_max,
+        area_error_mean: area_error_sum / count as f64,
+        area_error_max,
+        texel_scale: global_scale,
+    }
 }
 
 /// Seam edge set derived from seam lines (unordered vertex pairs).
@@ -407,6 +543,7 @@ pub fn shelf_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
         fallback_count: rects.len(),
         islands,
         stats,
+        corner_uvs: None,
     })
 }
 
@@ -414,10 +551,15 @@ struct RawIsland {
     piece: usize,
     vertices: Vec<u32>,
     triangles: Vec<[usize; 3]>,
+    global_triangles: Vec<usize>,
 }
 
-fn build_islands(result: &SimulationResult) -> (Vec<RawIsland>, usize, usize) {
-    let seams = seam_edge_set(result);
+fn build_islands_with_seams(
+    result: &SimulationResult,
+    manual_seams: &BTreeSet<(u32, u32)>,
+) -> (Vec<RawIsland>, usize, usize) {
+    let mut seams = seam_edge_set(result);
+    seams.extend(manual_seams.iter().copied());
     let vertex_count = result.positions_m.len();
     let mut edge_triangles: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
     let tri_piece: Vec<usize> = (0..result.triangles.len())
@@ -502,6 +644,7 @@ fn build_islands(result: &SimulationResult) -> (Vec<RawIsland>, usize, usize) {
             piece,
             vertices,
             triangles,
+            global_triangles: tri_indices,
         });
     }
     (islands, seam_cut_edges, boundary_cut_edges)
@@ -808,6 +951,78 @@ struct FlattenedIsland {
     area_error_mean: f64,
 }
 
+fn has_flipped_triangle(uvs: &[[f64; 2]], triangles: &[[usize; 3]]) -> bool {
+    let mut total = 0.0f64;
+    let mut areas = Vec::with_capacity(triangles.len());
+    for tri in triangles {
+        let (a, b, c) = (tri[0], tri[1], tri[2]);
+        let area = (uvs[b][0] - uvs[a][0]) * (uvs[c][1] - uvs[a][1])
+            - (uvs[b][1] - uvs[a][1]) * (uvs[c][0] - uvs[a][0]);
+        total += area.abs();
+        areas.push(area);
+    }
+    let tolerance = total.max(1e-18) * 1e-6;
+    areas.iter().any(|&area| area < -tolerance)
+}
+
+/// Pull isolated UV spike vertices (far outside their 1-ring) back to their neighbour average.
+/// A tiny number of poorly conditioned LSCM vertices can otherwise stretch a few triangles
+/// across the whole atlas. Normal layouts are untouched because the threshold is six times the
+/// island's median UV edge length.
+fn clamp_uv_spikes(uvs: &mut [[f64; 2]], triangles: &[[usize; 3]]) {
+    let n = uvs.len();
+    if n < 4 || triangles.is_empty() {
+        return;
+    }
+    let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut lengths: Vec<f64> = Vec::new();
+    for tri in triangles {
+        for k in 0..3 {
+            let a = tri[k];
+            let b = tri[(k + 1) % 3];
+            if a >= n || b >= n || a == b {
+                continue;
+            }
+            if !adjacency[a].contains(&b) {
+                adjacency[a].push(b);
+            }
+            if !adjacency[b].contains(&a) {
+                adjacency[b].push(a);
+            }
+            let dx = uvs[b][0] - uvs[a][0];
+            let dy = uvs[b][1] - uvs[a][1];
+            lengths.push((dx * dx + dy * dy).sqrt());
+        }
+    }
+    if lengths.is_empty() {
+        return;
+    }
+    lengths.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = lengths[lengths.len() / 2].max(1e-9);
+    let threshold = median * 6.0;
+    for _ in 0..8 {
+        let mut moved = 0usize;
+        for vertex in 0..n {
+            let neighbors = &adjacency[vertex];
+            if neighbors.len() < 2 {
+                continue;
+            }
+            let count = neighbors.len() as f64;
+            let mean_x = neighbors.iter().map(|&j| uvs[j][0]).sum::<f64>() / count;
+            let mean_y = neighbors.iter().map(|&j| uvs[j][1]).sum::<f64>() / count;
+            let dx = uvs[vertex][0] - mean_x;
+            let dy = uvs[vertex][1] - mean_y;
+            if (dx * dx + dy * dy).sqrt() > threshold {
+                uvs[vertex] = [mean_x, mean_y];
+                moved += 1;
+            }
+        }
+        if moved == 0 {
+            break;
+        }
+    }
+}
+
 fn flatten_island(result: &SimulationResult, island: &RawIsland) -> Option<FlattenedIsland> {
     let n = island.vertices.len();
     if n < 3 || island.triangles.is_empty() {
@@ -895,6 +1110,9 @@ fn flatten_island(result: &SimulationResult, island: &RawIsland) -> Option<Flatt
             }
         }
     }
+    // A folded LSCM solution (any flipped triangle) is rejected in favour of the pattern
+    // projection so the atlas stays readable and the texture bake has no overlapping triangles.
+    let lscm = lscm.filter(|uvs| !has_flipped_triangle(uvs, &island.triangles));
     let lscm_metrics = lscm
         .as_ref()
         .map(|uvs| local_distortion(&positions, &island.triangles, uvs));
@@ -934,6 +1152,7 @@ fn flatten_island(result: &SimulationResult, island: &RawIsland) -> Option<Flatt
             uv[1] *= factor;
         }
     }
+    clamp_uv_spikes(&mut chosen_uvs, &island.triangles);
     Some(FlattenedIsland {
         piece: island.piece,
         global_vertices: island.vertices.clone(),
@@ -1051,9 +1270,18 @@ fn pack_rects(rects: &[(f64, f64)], padding: f64) -> (f64, Vec<PackedRect>) {
 
 /// Seam-aware UV unwrap: cut along seams and boundaries, flatten each island, and pack one atlas.
 pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
+    seam_aware_uv_layout_with_seams(result, &BTreeSet::new())
+}
+
+/// Seam-aware UV unwrap with extra per-edge manual seams cut before flattening.
+pub fn seam_aware_uv_layout_with_seams(
+    result: &SimulationResult,
+    manual_seams: &BTreeSet<(u32, u32)>,
+) -> Result<UvLayout> {
     result.validate()?;
     let vertex_count = result.positions_m.len();
-    let (raw_islands, seam_cut_edges, boundary_cut_edges) = build_islands(result);
+    let (raw_islands, seam_cut_edges, boundary_cut_edges) =
+        build_islands_with_seams(result, manual_seams);
     let mut flattened = Vec::new();
     for island in &raw_islands {
         match flatten_island(result, island) {
@@ -1103,13 +1331,19 @@ pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
     let sizes: Vec<(f64, f64)> = local_norm.iter().map(|(w, h, _, _)| (*w, *h)).collect();
     let (side, placed) = pack_rects(&sizes, padding_m);
     let mut uvs = vec![[0.0f64; 2]; vertex_count];
+    let split_vertices = !manual_seams.is_empty();
+    let mut corner_uvs: Option<Vec<[u32; 3]>> = if split_vertices {
+        Some(vec![[0; 3]; result.triangles.len()])
+    } else {
+        None
+    };
+    let mut extra_uvs: Vec<[f64; 2]> = Vec::new();
+    let mut uvs_filled = vec![false; vertex_count];
     let mut islands_info = Vec::with_capacity(flattened.len());
     let mut fallback_count = 0usize;
-    let mut rotated_flags = vec![false; flattened.len()];
     let mut rect_by_index: Vec<Option<&PackedRect>> = vec![None; flattened.len()];
     for rect in &placed {
         rect_by_index[rect.index] = Some(rect);
-        rotated_flags[rect.index] = rect.rotated;
     }
     for (index, island) in flattened.iter().enumerate() {
         let Some(rect) = rect_by_index[index] else {
@@ -1118,22 +1352,48 @@ pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
         if island.fallback {
             fallback_count += 1;
         }
-        let (w, h, _, _) = local_norm[index];
-        for (local, &g) in island.global_vertices.iter().enumerate() {
-            if g as usize >= vertex_count {
-                continue;
-            }
+        let (w, _, _, _) = local_norm[index];
+        let packed_uv = |local: usize| -> [f64; 2] {
             let uv = island.uvs[local];
-            let (lx, ly, lw, lh) = if rect.rotated {
+            let (lx, ly) = if rect.rotated {
                 // Rotate 90 degrees inside the island bounding box.
-                (uv[1], w - uv[0], h, w)
+                (uv[1], w - uv[0])
             } else {
-                (uv[0], uv[1], w, h)
+                (uv[0], uv[1])
             };
-            let _ = (lw, lh);
-            let u = (rect.x + lx) / side;
-            let v = (rect.y + ly) / side;
-            uvs[g as usize] = [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
+            [
+                ((rect.x + lx) / side).clamp(0.0, 1.0),
+                ((rect.y + ly) / side).clamp(0.0, 1.0),
+            ]
+        };
+        if split_vertices {
+            let base_slot = (vertex_count + extra_uvs.len()) as u32;
+            let mut slots = Vec::with_capacity(island.global_vertices.len());
+            for (local, &g) in island.global_vertices.iter().enumerate() {
+                let uv = packed_uv(local);
+                extra_uvs.push(uv);
+                slots.push(base_slot + local as u32);
+                let g = g as usize;
+                if g < vertex_count && !uvs_filled[g] {
+                    uvs[g] = uv;
+                    uvs_filled[g] = true;
+                }
+            }
+            if let Some(corners) = corner_uvs.as_mut() {
+                for (local_tri_index, tri) in raw_islands[index].triangles.iter().enumerate() {
+                    let global_tri = raw_islands[index].global_triangles[local_tri_index];
+                    if let Some(slot) = corners.get_mut(global_tri) {
+                        *slot = [slots[tri[0]], slots[tri[1]], slots[tri[2]]];
+                    }
+                }
+            }
+        } else {
+            for (local, &g) in island.global_vertices.iter().enumerate() {
+                if g as usize >= vertex_count {
+                    continue;
+                }
+                uvs[g as usize] = packed_uv(local);
+            }
         }
         islands_info.push(UvIslandInfo {
             piece: island.piece,
@@ -1148,14 +1408,16 @@ pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
             rotated: rect.rotated,
         });
     }
-    let stats = measure_uv_distortion(&result.positions_m, &result.triangles, &uvs);
+    if split_vertices {
+        uvs.extend_from_slice(&extra_uvs);
+    }
     let coverage = flattened
         .iter()
         .zip(&local_norm)
         .map(|(_, (w, h, _, _))| w * h)
         .sum::<f64>()
         / (side * side);
-    Ok(UvLayout {
+    let mut layout = UvLayout {
         uvs,
         method: UvMethod::SeamAware,
         island_count: flattened.len(),
@@ -1165,8 +1427,11 @@ pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
         atlas_coverage: coverage,
         fallback_count,
         islands: islands_info,
-        stats,
-    })
+        stats: UvDistortionStats::default(),
+        corner_uvs,
+    };
+    layout.stats = measure_layout_distortion(result, &layout);
+    Ok(layout)
 }
 
 /// Result of checking a UV layout for overlapping islands.
@@ -1224,13 +1489,22 @@ fn uv_triangle_overlap(a: [Vec2; 3], b: [Vec2; 3]) -> bool {
 /// after seam/boundary cuts, and each island pair is tested triangle-by-triangle with a
 /// separating-axis test. Touching at an edge or vertex is not counted as overlap.
 pub fn uv_overlap_report(result: &SimulationResult, layout: &UvLayout) -> Result<UvOverlapReport> {
+    uv_overlap_report_with_seams(result, layout, &BTreeSet::new())
+}
+
+/// Detect island overlap using extra manual seam cuts for the island decomposition.
+pub fn uv_overlap_report_with_seams(
+    result: &SimulationResult,
+    layout: &UvLayout,
+    manual_seams: &BTreeSet<(u32, u32)>,
+) -> Result<UvOverlapReport> {
     result.validate()?;
-    if layout.uvs.len() != result.positions_m.len() {
+    if layout.corner_uvs.is_none() && layout.uvs.len() != result.positions_m.len() {
         return Err(MuslinError::Export(
             "cannot check UV overlap: layout UV count does not match vertex count".to_owned(),
         ));
     }
-    let (islands, _, _) = build_islands(result);
+    let (islands, _, _) = build_islands_with_seams(result, manual_seams);
     struct IslandData {
         bbox: (f64, f64, f64, f64),
         triangles: Vec<[Vec2; 3]>,
@@ -1242,12 +1516,14 @@ pub fn uv_overlap_report(result: &SimulationResult, layout: &UvLayout) -> Result
         let mut min_y = f64::INFINITY;
         let mut max_y = f64::NEG_INFINITY;
         let mut triangles = Vec::with_capacity(island.triangles.len());
-        for tri in &island.triangles {
+        for (local_tri_index, tri) in island.triangles.iter().enumerate() {
+            let global_tri = island.global_triangles[local_tri_index];
+            let global_triangle = result.triangles[global_tri];
+            let corner_uvs = triangle_uvs(layout, global_tri, &global_triangle);
             let mut points = [Vec2::zero(); 3];
             let mut valid = true;
-            for (k, &local) in tri.iter().enumerate() {
-                let global = island.vertices[local] as usize;
-                let uv = layout.uvs[global];
+            let _ = tri;
+            for (k, uv) in corner_uvs.iter().enumerate() {
                 if !uv[0].is_finite() || !uv[1].is_finite() {
                     valid = false;
                     break;
@@ -1310,6 +1586,42 @@ pub fn uv_overlap_report(result: &SimulationResult, layout: &UvLayout) -> Result
         overlapping_islands,
         checked_islands: data.len(),
     })
+}
+
+/// Globe vertex lists of the UV islands produced by the seam-aware unwrap, in layout order.
+pub fn uv_island_vertex_sets(
+    result: &SimulationResult,
+    manual_seams: &BTreeSet<(u32, u32)>,
+) -> Vec<Vec<u32>> {
+    let (islands, _, _) = build_islands_with_seams(result, manual_seams);
+    islands.into_iter().map(|island| island.vertices).collect()
+}
+
+/// UV slot indices owned by each island of a layout, in island order. When the layout uses
+/// split seam vertices, the slots are the per-triangle corner indices; otherwise they are the
+/// island vertex indices.
+pub fn uv_island_uv_slots(
+    result: &SimulationResult,
+    layout: &UvLayout,
+    manual_seams: &BTreeSet<(u32, u32)>,
+) -> Vec<Vec<u32>> {
+    let (islands, _, _) = build_islands_with_seams(result, manual_seams);
+    if let Some(corners) = &layout.corner_uvs {
+        islands
+            .iter()
+            .map(|island| {
+                let mut set = BTreeSet::new();
+                for &global_tri in &island.global_triangles {
+                    if let Some(tri_corners) = corners.get(global_tri) {
+                        set.extend(tri_corners.iter().copied());
+                    }
+                }
+                set.into_iter().collect()
+            })
+            .collect()
+    } else {
+        islands.into_iter().map(|island| island.vertices).collect()
+    }
 }
 
 /// Build a UV layout with the requested method.

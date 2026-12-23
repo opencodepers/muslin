@@ -156,6 +156,23 @@ fn pattern_bounds(pattern: &Pattern) -> (f64, f64, f64, f64) {
         for point in piece.outline.flatten(0.5) {
             include(point);
         }
+        let allowances = crate::markings::effective_allowances(pattern, piece);
+        if let Ok(offset) = crate::markings::offset_piece_outline(piece, &allowances, 0.5) {
+            for point in offset.ring {
+                include(point);
+            }
+        }
+        for notch in &pattern.notches {
+            if notch.piece == piece.id {
+                if let Some(geometry) = crate::markings::notch_geometry(piece, notch, 0.2) {
+                    include(geometry.point);
+                    for (a, b) in geometry.lines {
+                        include(a);
+                        include(b);
+                    }
+                }
+            }
+        }
         for line in &piece.internal_lines {
             for point in line.path.flatten(0.5) {
                 include(point);
@@ -359,6 +376,68 @@ pub fn export_pattern_svg(pattern: &Pattern) -> String {
         );
     }
     let _ = writeln!(svg, "    </g>");
+    let _ = writeln!(
+        svg,
+        "    <g id=\"seam-allowance\" fill=\"none\" stroke=\"#8250df\" stroke-width=\"0.45\" stroke-dasharray=\"2 1.5\">"
+    );
+    for piece in &pattern.pieces {
+        let allowances = crate::markings::effective_allowances(pattern, piece);
+        let offset =
+            crate::markings::offset_piece_outline(piece, &allowances, 0.5).unwrap_or_else(|_| {
+                crate::markings::OffsetOutline {
+                    segments: Vec::new(),
+                    ring: Vec::new(),
+                    has_offset: false,
+                }
+            });
+        if !offset.has_offset || offset.ring.len() < 3 {
+            continue;
+        }
+        let mut d = String::new();
+        for (index, point) in offset.ring.iter().enumerate() {
+            if index == 0 {
+                let _ = write!(d, "M {} {}", fmt_num(point.x), fmt_num(point.y));
+            } else {
+                let _ = write!(d, " L {} {}", fmt_num(point.x), fmt_num(point.y));
+            }
+        }
+        d.push_str(" Z");
+        let default_mm = crate::markings::piece_allowance(pattern, &piece.id);
+        let _ = writeln!(
+            svg,
+            "      <path class=\"muslin-seam-allowance\" data-piece-id=\"{}\" data-allowance-mm=\"{}\" d=\"{}\"/>",
+            xml_escape(&piece.id),
+            fmt_num(default_mm),
+            d
+        );
+    }
+    let _ = writeln!(svg, "    </g>");
+    let _ = writeln!(
+        svg,
+        "    <g id=\"notches\" fill=\"none\" stroke=\"#cf222e\" stroke-width=\"0.6\">"
+    );
+    for piece in &pattern.pieces {
+        for notch in &pattern.notches {
+            if notch.piece != piece.id {
+                continue;
+            }
+            let Some(geometry) = crate::markings::notch_geometry(piece, notch, 0.2) else {
+                continue;
+            };
+            let _ = writeln!(
+                svg,
+                "      <path class=\"muslin-notch\" data-notch-id=\"{}\" data-piece-id=\"{}\" data-segment-id=\"{}\" data-kind=\"{}\" data-t=\"{}\" data-depth-mm=\"{}\" d=\"{}\"/>",
+                xml_escape(&notch.id),
+                xml_escape(&notch.piece),
+                xml_escape(&notch.segment),
+                notch.kind.as_str(),
+                fmt_num(notch.t),
+                fmt_num(notch.depth_mm),
+                crate::markings::notch_path_d(&geometry.lines)
+            );
+        }
+    }
+    let _ = writeln!(svg, "    </g>");
     let json = serde_json::to_string(pattern).unwrap_or_else(|_| "{}".to_owned());
     let _ = writeln!(
         svg,
@@ -393,6 +472,8 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
         ("MUSLIN_HOLE", "8"),
         ("MUSLIN_DART", "2"),
         ("MUSLIN_PLEAT", "30"),
+        ("MUSLIN_SEAM_ALLOWANCE", "6"),
+        ("MUSLIN_NOTCH", "1"),
     ];
     push_pair(&mut dxf, 0, "SECTION");
     push_pair(&mut dxf, 2, "TABLES");
@@ -481,6 +562,34 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
                 for window in points.windows(2) {
                     push_line(&mut dxf, layer, window[0], window[1]);
                 }
+            }
+        }
+    }
+    for piece in &pattern.pieces {
+        let allowances = crate::markings::effective_allowances(pattern, piece);
+        if let Ok(offset) = crate::markings::offset_piece_outline(piece, &allowances, 0.5) {
+            if offset.has_offset && offset.ring.len() >= 3 {
+                let mut ring = offset.ring;
+                if ring.len() > 1
+                    && ring
+                        .first()
+                        .and_then(|a| ring.last().map(|b| a.distance(*b) <= 1e-6))
+                        .unwrap_or(false)
+                {
+                    ring.pop();
+                }
+                push_lwpoly(&mut dxf, "MUSLIN_SEAM_ALLOWANCE", &ring, true);
+            }
+        }
+        for notch in &pattern.notches {
+            if notch.piece != piece.id {
+                continue;
+            }
+            let Some(geometry) = crate::markings::notch_geometry(piece, notch, 0.2) else {
+                continue;
+            };
+            for (a, b) in geometry.lines {
+                push_line(&mut dxf, "MUSLIN_NOTCH", a, b);
             }
         }
     }

@@ -963,6 +963,10 @@ mod tests {
             pleats: Vec::new(),
             trims: Vec::new(),
             buttonholes: Vec::new(),
+
+            notches: Vec::new(),
+            seam_allowances: Vec::new(),
+            uv_edit: None,
         };
         let ids = insert_block(
             &mut pattern,

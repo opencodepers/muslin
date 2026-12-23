@@ -1,0 +1,303 @@
+{
+  "host": "w8f40yayit",
+  "cpu_count": 2,
+  "cpu_model": "Intel(R) Xeon(R) E-2386G CPU @ 3.50GHz",
+  "os": "linux",
+  "arch": "x86_64",
+  "release_binary": "target/release/muslin 2.1.0",
+  "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim",
+  "tests": [
+    {
+      "tag": "generate-field",
+      "runs": 5,
+      "wall_ms": {
+        "median": 1810.0,
+        "min": 1794.8,
+        "max": 1828.0,
+        "runs": [
+          1816.9,
+          1810.0,
+          1802.3,
+          1794.8,
+          1828.0
+        ]
+      },
+      "reported_total_ms": {
+        "median": 1805.6,
+        "min": 1790.5,
+        "max": 1823.9,
+        "runs": [
+          1810.7,
+          1805.6,
+          1798.1,
+          1790.5,
+          1823.9
+        ]
+      },
+      "retopo": {
+        "mode": "field_aligned",
+        "target_edge_mm": 25.0,
+        "mean_edge_mm": 18.736,
+        "quads": 4575,
+        "quad_ratio": 1.0,
+        "loop_count": 898,
+        "boundary_edges": 526,
+        "surface_distance_mean_mm": 0.0,
+        "surface_distance_max_mm": 0.0,
+        "field_alignment_deg": 23.8
+      },
+      "uv": {
+        "island_count": 4,
+        "overlap_free": true,
+        "atlas_coverage": 0.4317
+      },
+      "texture_png_bytes": 787072
+    },
+    {
+      "tag": "generate-target",
+      "runs": 5,
+      "wall_ms": {
+        "median": 948.1,
+        "min": 899.4,
+        "max": 1496.8,
+        "runs": [
+          948.1,
+          1026.4,
+          1496.8,
+          943.2,
+          899.4
+        ]
+      },
+      "reported_total_ms": {
+        "median": 944.0,
+        "min": 895.4,
+        "max": 1488.4,
+        "runs": [
+          944.0,
+          1021.0,
+          1488.4,
+          935.4,
+          895.4
+        ]
+      },
+      "retopo": {
+        "mode": "target_edge",
+        "target_edge_mm": 25.0,
+        "mean_edge_mm": 18.659,
+        "quads": 4575,
+        "quad_ratio": 1.0,
+        "loop_count": 898,
+        "boundary_edges": 526,
+        "surface_distance_mean_mm": 0.834,
+        "surface_distance_max_mm": 12.173,
+        "field_alignment_deg": null
+      },
+      "uv": {
+        "island_count": 4,
+        "overlap_free": true,
+        "atlas_coverage": 0.4317
+      },
+      "texture_png_bytes": 787072
+    },
+    {
+      "tag": "add-notch",
+      "runs": 10,
+      "wall_ms": {
+        "median": 3.0,
+        "min": 2.9,
+        "max": 3.5,
+        "runs": [
+          3.5,
+          3.2,
+          3.0,
+          2.9,
+          3.0,
+          2.9,
+          3.0,
+          2.9,
+          3.0,
+          3.0
+        ]
+      }
+    },
+    {
+      "tag": "set-seam-allowance",
+      "runs": 10,
+      "wall_ms": {
+        "median": 3.0,
+        "min": 2.9,
+        "max": 4.1,
+        "runs": [
+          3.0,
+          2.9,
+          2.9,
+          3.0,
+          3.0,
+          2.9,
+          4.1,
+          3.2,
+          3.0,
+          2.9
+        ]
+      }
+    },
+    {
+      "tag": "uv-edit-islands",
+      "runs": 5,
+      "wall_ms": {
+        "median": 34.0,
+        "min": 33.8,
+        "max": 34.3,
+        "runs": [
+          34.3,
+          34.0,
+          33.8,
+          34.0,
+          34.2
+        ]
+      },
+      "island_count": 4,
+      "overlap_free": true
+    }
+  ],
+  "fixed_retopology": [
+    {
+      "template": "tshirt",
+      "runs": 3,
+      "field_aligned": {
+        "wall_ms": {
+          "median": 273.3,
+          "min": 271.5,
+          "max": 279.8,
+          "runs": [
+            279.8,
+            273.3,
+            271.5
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 2313,
+        "loop_count": 475,
+        "boundary_edges": 342,
+        "surface_distance_mean_mm": 1.4681339355073124e-14,
+        "surface_distance_max_mm": 2.383840817285749e-13,
+        "mean_edge_mm": 19.781,
+        "field_alignment_deg": 23.76,
+        "overlap_free": true
+      },
+      "target_edge": {
+        "wall_ms": {
+          "median": 106.5,
+          "min": 105.6,
+          "max": 107.0,
+          "runs": [
+            105.6,
+            106.5,
+            107.0
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 2313,
+        "loop_count": 475,
+        "boundary_edges": 342,
+        "surface_distance_mean_mm": 0.177193264749893,
+        "surface_distance_max_mm": 10.186910527390275,
+        "mean_edge_mm": 19.826,
+        "field_alignment_deg": null,
+        "overlap_free": true
+      }
+    },
+    {
+      "template": "panel",
+      "runs": 3,
+      "field_aligned": {
+        "wall_ms": {
+          "median": 31.0,
+          "min": 30.6,
+          "max": 31.1,
+          "runs": [
+            30.6,
+            31.1,
+            31.0
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 432,
+        "loop_count": 96,
+        "boundary_edges": 92,
+        "surface_distance_mean_mm": 2.4856683797388935e-14,
+        "surface_distance_max_mm": 2.391654643720554e-13,
+        "mean_edge_mm": 40.256,
+        "field_alignment_deg": 23.12,
+        "overlap_free": true
+      },
+      "target_edge": {
+        "wall_ms": {
+          "median": 14.1,
+          "min": 14.1,
+          "max": 14.3,
+          "runs": [
+            14.3,
+            14.1,
+            14.1
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 432,
+        "loop_count": 96,
+        "boundary_edges": 92,
+        "surface_distance_mean_mm": 2.172207429562466e-14,
+        "surface_distance_max_mm": 2.407706197318431e-13,
+        "mean_edge_mm": 40.531,
+        "field_alignment_deg": null,
+        "overlap_free": true
+      }
+    },
+    {
+      "template": "ensemble",
+      "runs": 3,
+      "field_aligned": {
+        "wall_ms": {
+          "median": 582.0,
+          "min": 573.2,
+          "max": 589.4,
+          "runs": [
+            573.2,
+            582.0,
+            589.4
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 2946,
+        "loop_count": 607,
+        "boundary_edges": 444,
+        "surface_distance_mean_mm": 1.3057723563798023e-14,
+        "surface_distance_max_mm": 2.3724523730670964e-13,
+        "mean_edge_mm": 22.092,
+        "field_alignment_deg": 23.72,
+        "overlap_free": true
+      },
+      "target_edge": {
+        "wall_ms": {
+          "median": 250.5,
+          "min": 249.5,
+          "max": 254.1,
+          "runs": [
+            254.1,
+            250.5,
+            249.5
+          ]
+        },
+        "quad_ratio": 1.0,
+        "quads": 2946,
+        "loop_count": 607,
+        "boundary_edges": 444,
+        "surface_distance_mean_mm": 0.7756290144633682,
+        "surface_distance_max_mm": 11.43326190887573,
+        "mean_edge_mm": 22.013,
+        "field_alignment_deg": null,
+        "overlap_free": true
+      }
+    }
+  ]
+}

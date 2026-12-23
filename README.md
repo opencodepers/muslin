@@ -10,12 +10,12 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/version-v2.0.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.0.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/version-v2.1.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.1.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v2.0.0 turns a prompt, spec, or clean front/back sketch into a real garment offline: pattern pieces, seams, avatar drape, target-edge quad retopology, seam-aware UV unwrapping with an overlap check, baked fabric textures, and textured OBJ/FBX/glTF/GLB exports.** The AI workflow is an offline deterministic procedural generator and contour tracer, not a neural model: no cloud API, no API key, no runtime model download. The editor adds an **AI Studio** workspace with eight real step previews and a cyan quad-edge retopo overlay in the 3D viewport, in Primer light and dark with Octicons only. MCP has **64 tools**; schemas stay `1`, older files still load. Measured on `k11fifbu5e` (release CLI): default prompt workflow 5,399 ms wall median, lean prompt workflow 787.5 ms, lean sketch front+back workflow 110.8 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
-## Quick start (v2.0.0)
+> **v2.1.0 adds a manual UV seam and packing editor, field-aligned edge-loop retopology, and pattern notches with per-piece and per-edge seam allowance.** Pick UV seams by hand in the 3D viewport and 2D atlas, move/rotate/scale/repack islands with a live overlap badge and undo/redo; follow the cloth curvature field so quads run in edge loops (target-edge mode stays available); mark single/double/V notches and seam allowance in mm, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. It builds on v2.0.0's offline prompt/spec/sketch garment workflow. Pattern and result schema stay `1`; MCP has **80 tools** (16 new), the editor panels use Primer light/dark with Octicons only, and older files still load. Measured on VM `w8f40yayit` (release CLI): field-aligned prompt workflow 1,810.0 ms wall median (4,575 quads, 898 loops, 526 boundary edges, 23.8 deg field alignment), target-edge 948.1 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
+## Quick start (v2.1.0)
 
 ```sh
 # Prompt or structured spec in, full garment out (14 files: pattern, preview,
@@ -37,6 +37,26 @@ muslin-editor --screenshot ai.png --ui-demo generate --mode ai
 The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for exactly what it can and cannot do. Existing commands (`design`, `sketch`, `design-to-mesh`, `simulate`, `export`, `render-3d`) are unchanged.
 
 ## Showcase
+
+### v2.1.0 manual UV seams, field retopology, and pattern markings
+
+Manual UV seams and packing in the AI Studio editor: island list, move/rotate/scale, repack, overlap badge, undo/redo, and seam picking in the viewport and atlas.
+
+![Manual UV seam and packing editor in Primer light mode](assets/showcase/v21-uv-light.png)
+
+![Manual UV seam and packing editor in Primer dark mode](assets/showcase/v21-uv-dark.png)
+
+Field-aligned edge-loop retopology: mode and Field relax controls with quad ratio, loop count, boundary edges, surface distance, and field alignment metrics.
+
+![Field-aligned edge-loop retopology in Primer light mode](assets/showcase/v21-retopo-field-light.png)
+
+![Field-aligned edge-loop retopology in Primer dark mode](assets/showcase/v21-retopo-field-dark.png)
+
+Pattern notches and seam allowance: dashed allowance outline, notch slits, dots and labels in the 2D pattern, with the Notches & seam allowance inspector.
+
+![Pattern notches and seam allowance in Primer light mode](assets/showcase/v21-pattern-markings-light.png)
+
+![Pattern notches and seam allowance in Primer dark mode](assets/showcase/v21-pattern-markings-dark.png)
 
 ### v2.0.0 AI workflow, target-edge retopo, and fabric textures
 
@@ -411,6 +431,7 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 ## What works
 
+- **Manual UV seams and packing, field-aligned edge-loop retopology, and pattern notches with seam allowance (v2.1.0):** `uv_edit.rs` stores hand-picked UV seams and island transforms in the pattern document (`uv_edit`), with move/rotate/scale/repack, live overlap badge, and undo/redo; `edge_loops.rs` and `retopo.rs` add `field_aligned` edge-loop mode (default `field_relax_iterations` 2) reporting quad ratio, loop count, boundary edges, surface distance, and field alignment, with `target-edge` still available; `markings.rs` adds single/double/V notches and per-piece/per-edge seam allowance in mm, drawn in 2D, written to SVG/DXF export, and used in the sewn simulation. CLI adds `uv-edit`, `add-notch`, `set-notch`, `remove-notch`, `list-notches`, `set-seam-allowance`, `list-seam-allowances`, and `retopologize --mode`; MCP has 80 tools (16 new) and `retopologize_mesh` mode/relax_iterations. Measured on VM `w8f40yayit` (release CLI): field-aligned lean prompt workflow **1,810.0 ms** wall median with 4,575 quads (quad ratio 1.0000), **898** edge loops, **526** boundary edges, 23.8 deg field alignment; target-edge **948.1 ms**; fixed-pattern field retopo: T-shirt 475 loops, panel 96, ensemble 607. Full tables in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and `docs/benchmarks/v2.1.0*.{json,md}`. SVG/DXF import of notch/seam-allowance metadata is still open.
 - **Offline AI workflow, target-edge retopo, UV overlap check, and baked fabric textures (v2.0.0):** `generate.rs` runs prompt/spec/sketch -> pattern -> sew -> avatar fit loop -> target-edge quad retopo -> seam-aware UV with a real island-overlap report -> fabric-paint texture -> textured OBJ/FBX/glTF/GLB, fully local and deterministic. `muslin generate` and `muslin generate-sketch` write 14 files; MCP adds `generate_garment`, `generate_from_sketch`, `retopologize_mesh`, `unwrap_uv`, `bake_fabric_texture`, and `export_textured_mesh` (64 tools). The AI Studio editor workspace (`--mode ai`) shows eight real step previews and a 3D retopo quad overlay in Primer light/dark. Measured on `k11fifbu5e` (release CLI): default prompt workflow **5,399.2 ms** wall median (3 runs), lean prompt workflow **787.5 ms** (10 runs), lean sketch front+back workflow **110.8 ms** (10 runs); full tables in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). See [docs/AI.md](docs/AI.md) for the honest procedural limits.
 
 - **Six-size grading with a real measurement table and graded nests (v1.9.0):** `crates/muslin-core/src/grading.rs` adds `GradeSize { Xs, S, M, L, Xl, Xxl }`, `GradeMeasurements`, `SizeMeasurementRow`, `measurement_table()`, `measurements_for(size)`, `GradingRule`, `grading_rules(base)`, `grading_rule(base, target)`, `grade_in_place`, `grade_pattern(pattern, base, target)`, and `grade_nest(pattern, base, sizes, spacing_mm)`. Table in cm: XS 82/64/88/38/39, S 88/70/94/39.5/40, M 94/76/100/41/41, L 102/84/108/43/42, XL 110/92/116/45/43, XXL 118/100/124/47/44 (bust, waist, hip, shoulder, back length). A rule scales X by the bust ratio and Y by the back-length ratio about each piece's bounding-box centre, and scales outlines, internal lines, darts, pins, tacks, pleats, trims, and buttonholes with their piece. `grade_nest` lays one copy per size side by side with `@{size}` ids and `[SIZE]` names and remaps every reference. Editor Grading panel shows the table, base size, nest gap, Show graded nest, Grade to size, and Export all sizes (12 SVG/DXF files, one pair per size); CLI `grade table|rules|apply|nest`; MCP `grade_table`, `grade_rules`, `grade_pattern`. Measured on `k11fifbu5e` (release CLI, median of 10 runs): grade M -> XXL **4.440 ms** (4.102-5.491 ms), six-size nest **5.544 ms** (5.456-7.642 ms).
@@ -786,7 +807,7 @@ No FPS value is derived from these numbers. Windowed frame rate and hardware GPU
 crates/muslin-core   pattern model, SVG/DXF pattern import, layered pressure settings, trims, buttonholes, trim colliders, blocks/sew_block, pleats, rig, bench, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
 crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/trim/blocks/export + design assistant + AI Studio (eight real step previews, retopo overlay)
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 64 tools, protocol tests
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 80 tools, protocol tests
 crates/muslin-cli    muslin binary: new, open, design, sketch, generate, generate-sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, bench, export-rig, pattern edits (including trims, buttonholes, blocks, sew-block, set-sewing-stage), batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), patterns/ SVG and DXF samples, regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart

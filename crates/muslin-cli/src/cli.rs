@@ -174,9 +174,32 @@ pub enum Command {
     ImportPattern(ImportPatternArgs),
     /// Show the size table, per-size grading rules, grade a pattern, or build a graded nest.
     Grade(GradeArgs),
-    /// Export a pattern to SVG or ASCII DXF with outlines, darts, and pleats.
+    /// Export a pattern to SVG or ASCII DXF with outlines, darts, pleats, notches, and seam allowance.
     #[command(name = "export-pattern")]
     ExportPattern(ExportPatternArgs),
+    /// Edit manual UV seams and island packing stored in the pattern document.
+    #[command(name = "uv-edit")]
+    UvEdit(UvEditArgs),
+    /// Add a notch mark on a pattern outline segment.
+    #[command(name = "add-notch")]
+    AddNotch(AddNotchArgs),
+    /// Change an existing notch mark.
+    #[command(name = "set-notch")]
+    SetNotch(SetNotchArgs),
+    /// Remove a notch mark by id.
+    #[command(name = "remove-notch")]
+    RemoveNotch(RemoveNotchArgs),
+    /// List notch marks on a pattern.
+    #[command(name = "list-notches")]
+    ListNotches(ListNotchesArgs),
+    /// Set per-piece or per-edge seam allowance in millimetres.
+    #[command(name = "set-seam-allowance")]
+    SetSeamAllowance(SetSeamAllowanceArgs),
+    /// List seam allowance rules on a pattern.
+    #[command(name = "list-seam-allowances")]
+    ListSeamAllowances(ListSeamAllowancesArgs),
+    /// Retopologise a simulated pattern with target-edge or field-aligned edge-loop mode.
+    Retopologize(RetopologizeArgs),
     /// Import a BVH or ASCII FBX motion clip, retime it, and optionally apply it to a result rig.
     #[command(name = "import-motion")]
     ImportMotion(ImportMotionArgs),
@@ -391,6 +414,24 @@ impl From<UvModeArg> for muslin_core::UvMethod {
         match value {
             UvModeArg::SeamAware => muslin_core::UvMethod::SeamAware,
             UvModeArg::Shelf => muslin_core::UvMethod::Shelf,
+        }
+    }
+}
+
+/// Retopology mode option.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum RetopoModeArg {
+    #[value(name = "target-edge", alias = "target", alias = "target_edge")]
+    TargetEdge,
+    #[value(name = "field-aligned", alias = "field", alias = "field_aligned")]
+    FieldAligned,
+}
+
+impl From<RetopoModeArg> for muslin_core::RetopoMode {
+    fn from(value: RetopoModeArg) -> Self {
+        match value {
+            RetopoModeArg::TargetEdge => muslin_core::RetopoMode::TargetEdge,
+            RetopoModeArg::FieldAligned => muslin_core::RetopoMode::FieldAligned,
         }
     }
 }
@@ -2523,6 +2564,9 @@ pub struct GeneratePipelineArgs {
     /// Target quad edge length in millimetres for retopology.
     #[arg(long, default_value_t = 25.0)]
     pub retopo_edge: f64,
+    /// Retopology mode: target-edge or field-aligned edge loops.
+    #[arg(long, value_enum, default_value = "target-edge")]
+    pub retopo_mode: RetopoModeArg,
     /// UV unwrap mode: seam-aware LSCM or legacy shelf.
     #[arg(long, value_enum, default_value = "seam-aware")]
     pub uv_mode: UvModeArg,
@@ -3122,6 +3166,263 @@ pub struct ExportPatternArgs {
     /// Output path; `.svg` or `.dxf` picks the format.
     #[arg(short, long)]
     pub output: PathBuf,
+}
+
+/// Manual UV edit actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum UvEditActionArg {
+    #[value(name = "mark-seam")]
+    MarkSeam,
+    #[value(name = "unmark-seam")]
+    UnmarkSeam,
+    Islands,
+    #[value(name = "move-island")]
+    MoveIsland,
+    #[value(name = "rotate-island")]
+    RotateIsland,
+    #[value(name = "scale-island")]
+    ScaleIsland,
+    Repack,
+    Overlap,
+    Undo,
+    Redo,
+}
+
+impl UvEditActionArg {
+    /// Stable action name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::MarkSeam => "mark-seam",
+            Self::UnmarkSeam => "unmark-seam",
+            Self::Islands => "islands",
+            Self::MoveIsland => "move-island",
+            Self::RotateIsland => "rotate-island",
+            Self::ScaleIsland => "scale-island",
+            Self::Repack => "repack",
+            Self::Overlap => "overlap",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+        }
+    }
+}
+
+/// Notch kind option for the notch commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum NotchKindArg {
+    #[default]
+    Single,
+    Double,
+    V,
+}
+
+impl From<NotchKindArg> for muslin_core::NotchKind {
+    fn from(value: NotchKindArg) -> Self {
+        match value {
+            NotchKindArg::Single => muslin_core::NotchKind::Single,
+            NotchKindArg::Double => muslin_core::NotchKind::Double,
+            NotchKindArg::V => muslin_core::NotchKind::V,
+        }
+    }
+}
+
+/// Arguments for `muslin uv-edit`.
+#[derive(Debug, Args)]
+pub struct UvEditArgs {
+    /// Pattern `.muslin` file to simulate and edit. The UV edit state is saved inside it.
+    pub input: PathBuf,
+    /// Action to run on the manual UV edit document.
+    #[arg(long, value_enum)]
+    pub action: UvEditActionArg,
+    /// First vertex index for mark-seam / unmark-seam.
+    #[arg(long)]
+    pub a: Option<u32>,
+    /// Second vertex index for mark-seam / unmark-seam.
+    #[arg(long)]
+    pub b: Option<u32>,
+    /// Island index for move-island / rotate-island / scale-island.
+    #[arg(long)]
+    pub island: Option<usize>,
+    /// X offset in UV units for move-island.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub dx: f64,
+    /// Y offset in UV units for move-island.
+    #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
+    pub dy: f64,
+    /// Rotation in degrees for rotate-island.
+    #[arg(long, allow_hyphen_values = true)]
+    pub degrees: Option<f64>,
+    /// Scale factor for scale-island.
+    #[arg(long)]
+    pub factor: Option<f64>,
+    /// Simulation time steps for the mesh the seams refer to.
+    #[arg(long, default_value_t = 40)]
+    pub steps: usize,
+    /// Mesh spacing in millimetres for the mesh the seams refer to.
+    #[arg(long, default_value_t = 45.0)]
+    pub spacing: f64,
+    /// Solver substeps per step for the mesh the seams refer to.
+    #[arg(long, default_value_t = 1)]
+    pub substeps: usize,
+    /// Constraint iterations per substep for the mesh the seams refer to.
+    #[arg(long, default_value_t = 5)]
+    pub iterations: usize,
+    /// Simulate without the avatar mannequin.
+    #[arg(long)]
+    pub no_avatar: bool,
+    /// Do not save the pattern file back after the edit.
+    #[arg(long)]
+    pub no_save: bool,
+    /// Also write the standalone UV edit document JSON to this path.
+    #[arg(long)]
+    pub state_out: Option<PathBuf>,
+}
+
+/// Arguments for `muslin add-notch`.
+#[derive(Debug, Args)]
+pub struct AddNotchArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece that owns the notch.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment id the notch sits on.
+    #[arg(long)]
+    pub segment: String,
+    /// Position along the segment in [0, 1] measured by arc length.
+    #[arg(long)]
+    pub t: f64,
+    /// Notch shape.
+    #[arg(long, value_enum, default_value_t = NotchKindArg::Single)]
+    pub kind: NotchKindArg,
+    /// Slit depth into the piece in millimetres.
+    #[arg(long, default_value_t = 8.0)]
+    pub depth: f64,
+    /// Optional matching label.
+    #[arg(long)]
+    pub label: Option<String>,
+    /// Optional notch id (default `notch-N`).
+    #[arg(long)]
+    pub id: Option<String>,
+    /// Write the edited pattern here instead of overwriting the input.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin set-notch`.
+#[derive(Debug, Args)]
+pub struct SetNotchArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Notch id to change.
+    #[arg(long)]
+    pub id: String,
+    /// New outline segment id.
+    #[arg(long)]
+    pub segment: Option<String>,
+    /// New position along the segment in [0, 1].
+    #[arg(long)]
+    pub t: Option<f64>,
+    /// New notch shape.
+    #[arg(long, value_enum)]
+    pub kind: Option<NotchKindArg>,
+    /// New slit depth in millimetres.
+    #[arg(long)]
+    pub depth: Option<f64>,
+    /// New matching label.
+    #[arg(long)]
+    pub label: Option<String>,
+    /// Write the edited pattern here instead of overwriting the input.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin remove-notch`.
+#[derive(Debug, Args)]
+pub struct RemoveNotchArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Notch id to remove.
+    #[arg(long)]
+    pub id: String,
+    /// Write the edited pattern here instead of overwriting the input.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin list-notches`.
+#[derive(Debug, Args)]
+pub struct ListNotchesArgs {
+    /// Pattern file to read.
+    pub input: PathBuf,
+    /// Print the marking summary as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin set-seam-allowance`.
+#[derive(Debug, Args)]
+pub struct SetSeamAllowanceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece to change.
+    #[arg(long)]
+    pub piece: String,
+    /// Outline segment id for a per-edge rule; omit for the whole piece.
+    #[arg(long)]
+    pub segment: Option<String>,
+    /// Seam allowance in millimetres (0 removes the rule).
+    #[arg(long, allow_hyphen_values = true)]
+    pub mm: f64,
+    /// Write the edited pattern here instead of overwriting the input.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin list-seam-allowances`.
+#[derive(Debug, Args)]
+pub struct ListSeamAllowancesArgs {
+    /// Pattern file to read.
+    pub input: PathBuf,
+    /// Print the marking summary as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// Arguments for `muslin retopologize`.
+#[derive(Debug, Args)]
+pub struct RetopologizeArgs {
+    /// Pattern file to simulate and retopologise.
+    pub input: PathBuf,
+    /// Retopology mode: target-edge or field-aligned edge loops.
+    #[arg(long, value_enum, default_value = "field-aligned")]
+    pub mode: RetopoModeArg,
+    /// Target quad edge length in millimetres.
+    #[arg(long, default_value_t = 25.0)]
+    pub target_edge_mm: f64,
+    /// Simulation time steps.
+    #[arg(long, default_value_t = 40)]
+    pub steps: usize,
+    /// Mesh spacing in millimetres.
+    #[arg(long, default_value_t = 45.0)]
+    pub spacing: f64,
+    /// Solver substeps per step.
+    #[arg(long, default_value_t = 1)]
+    pub substeps: usize,
+    /// Constraint iterations per substep.
+    #[arg(long, default_value_t = 5)]
+    pub iterations: usize,
+    /// Simulate without the avatar mannequin.
+    #[arg(long)]
+    pub no_avatar: bool,
+    /// UV layout method for the output mesh.
+    #[arg(long, value_enum, default_value = "seam-aware")]
+    pub uv_mode: UvModeArg,
+    /// Write a quad OBJ of the retopologised mesh here.
+    #[arg(short, long)]
+    pub out: Option<PathBuf>,
+    /// Print the metrics as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 /// Shared retime options for motion commands.

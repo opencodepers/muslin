@@ -1,7 +1,7 @@
-# Muslin MCP server (v2.0.0)
+# Muslin MCP server (v2.1.0)
 
 Muslin ships a built-in Model Context Protocol server so AI agents and editors can drive patterns, simulations, and exports. It runs inside the same `muslin` binary and uses the same `muslin-core` code as the CLI. v0.3.0 added fabric presets, self-collision, layers, wind, pressure, tacks, pleats, avatar sizes and poses, frame capture, and the `export_mesh` tool. v0.4.0 added the offline deterministic design assistant: seven tools for prompt/spec/sketch drafting, review, acceptance, sewing proposals, and the fit/retry simulation loop. v0.5.0 added custom avatar measurements, pose blending, per-piece fabric overrides, implicit pressure mode, the optional XPBD solver, and `run_regression` for the deterministic scene pack. v0.6.0 added 3D studio options to `render_viewport`: procedural fabric material previews, camera presets with orthographic/fit-to-garment, lighting/background/floor presets, inspection overlays, and turntable frames. v0.7.0 adds seam-aware UVs, QEM decimation/uniform remesh, ASCII FBX export, per-fabric glTF materials, UV/mesh diagnostics in `export_mesh`, and the `import_mesh` tool for OBJ/ASCII FBX/mesh JSON round-trips, for 22 tools total. v1.0.0 adds `remove_sewing`, `validate_pattern`, and `pattern_library` (list/save/open/remove), for 25 tools total. v1.1.0 adds sewing stages (`add_sewing` `stage`, `set_sewing_stage`, `run_simulation` `sewing_ramp_steps`) and automatic fit resize (`auto_fit_pattern`), for 27 tools total. v1.2.0 was a UI release (GitHub Primer light/dark, Octicons, theme setting) with no MCP changes. v1.3.0 adds full dart edits (`edit_piece` actions `add_dart`, `set_dart`, `rotate_dart`, `transfer_dart`), explicit sewing timing (`add_sewing` timing args and new `set_sewing_timing`), and the all-quad retopo budget (`export_mesh` `retopo_quads` and quad-only detail), for 28 tools total. v1.4.0 adds `search_fabrics` and avatar import/animation arguments (29 tools). v1.5.0 adds `add_trim`, `list_trims`, `move_trim`, `remove_trim`, `list_blocks`, and `insert_block`, plus `pleat_kind`/`pleat_count` on `edit_piece add_pleat`, for 35 tools total. v1.6.0 adds `add_buttonhole`, `list_buttonholes`, `remove_buttonhole`, `fasten_button`, `unfasten_button`, `set_zipper`, `sew_block`, and `unsew_block`, plus `run_simulation` `rig_animation` and the `rig` response block, for 43 tools total. v1.7.0 adds `sew_seams`, `unsew_seams`, `list_sewing`, `edit_rig`, `retarget_rig`, and `export_rig`, for 49 tools total. v2.0.0 adds six tools for the offline end-to-end workflow, target-edge retopology, UV overlap checking, fabric-paint texture baking, and textured exports, for 64 tools total. It is rule-based and uses no network or API keys.
- v1.8.0 adds SVG/DXF pattern import (`import_pattern`), per-layer fabric and pressure overrides plus body walk/turn motion in `run_simulation`, for 50 tools total. v1.9.0 adds 8 tools (58 total). v2.0.0 adds 6 tools (64 total).
+ v1.8.0 adds SVG/DXF pattern import (`import_pattern`), per-layer fabric and pressure overrides plus body walk/turn motion in `run_simulation`, for 50 tools total. v1.9.0 adds 8 tools (58 total). v2.0.0 adds 6 tools (64 total). v2.1.0 adds 16 tools (80 total): ten `uv_*` tools for the manual UV seam and packing editor and six notch/seam-allowance tools; `retopologize_mesh` gains `mode` (target-edge or field-aligned) and `relax_iterations`.
 ## Start the server
 
 ```sh
@@ -370,3 +370,33 @@ Example agent flow:
 1. `generate_garment {"prompt":"long sleeve wrap dress, relaxed fit, knee length, denim","steps":40,"spacing_mm":40,"fit_iterations":0,"target_edge_mm":25,"texture_pattern":"denim_twill","texture_size":512}` -> inspect `steps`, `retopo.quads`, `uv.overlap_free`, `texture.png_bytes`.
 2. `export_textured_mesh {"path":"out/dress.glb","format":"glb"}` -> writes `out/dress.glb` with the baked PNG embedded as `baseColorTexture`.
 3. Optional: modify the texture with `bake_fabric_texture {"pattern":"checks","size":512}` then export `format:"obj"` (writes OBJ, MTL, and `_texture.png`) or `format:"retopo"`.
+
+## v2.1.0 tools (80 total, 16 new)
+
+Manual UV seam and packing editor:
+
+| Tool | Purpose |
+| --- | --- |
+| `uv_mark_seam` | Mark a source-mesh edge as a UV seam (vertex indices). |
+| `uv_unmark_seam` | Remove a previously marked UV seam edge. |
+| `uv_list_islands` | List UV islands with their bounds and stats. |
+| `uv_move_island` | Move an island by `dx`, `dy` in UV units. |
+| `uv_rotate_island` | Rotate an island by degrees. |
+| `uv_scale_island` | Scale an island by a factor. |
+| `uv_repack` | Re-pack all islands into the atlas with padding. |
+| `uv_overlap` | Report island overlap (overlap-free or overlapping pairs). |
+| `uv_undo` | Undo the last UV edit action. |
+| `uv_redo` | Redo the last undone UV edit action. |
+
+Pattern notches and seam allowance:
+
+| Tool | Purpose |
+| --- | --- |
+| `add_notch` | Add a single, double, or V notch on an outline segment at arc-length `t`. |
+| `set_notch` | Change a notch's segment, position, kind, depth, or label. |
+| `remove_notch` | Remove a notch by id. |
+| `list_notches` | List notch marks on the pattern. |
+| `set_seam_allowance` | Set a per-piece or per-edge seam allowance in mm (`0` removes it). |
+| `list_seam_allowances` | List seam allowance rules on the pattern. |
+
+`retopologize_mesh` now accepts `mode` (`target-edge` or `field-aligned`, default `field-aligned`) and `relax_iterations` (0-16, default 2); field-aligned results include `loop_count`, `boundary_edges`, `surface_distance_mean_mm`, `surface_distance_max_mm`, and `field_alignment_deg`. UV edit state and markings are saved in the pattern document. Benchmarks: `docs/benchmarks/v2.1.0-workflows.{json,md}` on VM `w8f40yayit`.

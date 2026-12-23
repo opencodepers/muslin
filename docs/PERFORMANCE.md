@@ -2,6 +2,58 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v2.1.0 measurements (2026-12-23, host `w8f40yayit`)
+
+### Machine and build
+
+- **VM/host:** `w8f40yayit`, 2 logical CPUs, Intel(R) Xeon(R) E-2386G CPU @ 3.50GHz, linux x86_64.
+- **Build:** `cargo build --release --locked -p muslin-cli -p muslin-app`, version 2.1.0, `--release` profile.
+- **Method:** release CLI `target/release/muslin 2.1.0`. Fixed scenes: `muslin bench --runs 5 --json docs/benchmarks/v2.1.0.json --markdown docs/benchmarks/v2.1.0.md` (one process, per-scene median). Workflows: 5 runs each with prompt `"long sleeve wrap dress, relaxed fit, knee length, denim"`, lean flags `--steps 40 --spacing 40 --fit-iterations 0 --retopo-edge 25 --texture-pattern denim_twill --texture-size 512`, field-aligned vs target-edge; fixed patterns `tshirt`, `panel`, `ensemble` via `retopologize --target-edge-mm 25` (3 runs each); editing commands 10 runs (markings) or 5 runs (`uv-edit`). Process wall time includes startup; reported total is CLI JSON `total_ms`.
+- **Full data:** `docs/benchmarks/v2.1.0.json`, `docs/benchmarks/v2.1.0-workflows.json` and their `.md` renderings. No speedup is claimed: the solver is unchanged in v2.1.0.
+
+### Workflow: field-aligned vs target-edge retopology (same VM, 5 runs)
+
+| Workflow | Retopo mode | Wall median ms | Wall range ms | Reported total median ms | Quads | Quad ratio | Loop count | Boundary edges | Mean edge mm | Surface distance mean / max mm | Field alignment deg | UV islands | Overlap-free |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- |
+| `generate` lean | `field_aligned` | 1,810.0 | 1,794.8-1,828.0 | 1,805.6 | 4,575 | 1.0000 | 898 | 526 | 18.736 | 0.000e+00 / 0.000e+00 | 23.80 | 4 | true |
+| `generate` lean | `target_edge` | 948.1 | 899.4-1,496.8 | 944.0 | 4,575 | 1.0000 | 898 | 526 | 18.659 | 8.340e-01 / 1.217e+01 | n/a | 4 | true |
+
+### Fixed pattern retopology (target edge 25 mm, 3 runs each)
+
+| Template | Mode | Wall median ms | Quad ratio | Quads | Loop count | Boundary edges | Mean edge mm | Surface distance mean / max mm | Field alignment deg |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| tshirt | field-aligned | 273.3 | 1.0000 | 2,313 | 475 | 342 | 19.781 | 1.468e-14 / 2.384e-13 | 23.76 |
+| tshirt | target-edge | 106.5 | 1.0000 | 2,313 | 475 | 342 | 19.826 | 1.772e-01 / 1.019e+01 | n/a |
+| panel | field-aligned | 31.0 | 1.0000 | 432 | 96 | 92 | 40.256 | 2.486e-14 / 2.392e-13 | 23.12 |
+| panel | target-edge | 14.1 | 1.0000 | 432 | 96 | 92 | 40.531 | 2.172e-14 / 2.408e-13 | n/a |
+| ensemble | field-aligned | 582.0 | 1.0000 | 2,946 | 607 | 444 | 22.092 | 1.306e-14 / 2.372e-13 | 23.72 |
+| ensemble | target-edge | 250.5 | 1.0000 | 2,946 | 607 | 444 | 22.013 | 7.756e-01 / 1.143e+01 | n/a |
+
+### Editing commands (release CLI)
+
+| Command | Runs | Wall median ms | Wall range ms |
+| --- | ---: | ---: | ---: |
+| `add-notch` | 10 | 3.0 | 2.9-3.5 |
+| `set-seam-allowance` | 10 | 3.0 | 2.9-4.1 |
+| `uv-edit` (islands; also re-simulates the pattern) | 5 | 34.0 | 33.8-34.3 |
+
+Surface distance is the distance from final retopo vertices to the source cloth surface. Field-aligned relaxation projects vertices onto the source surface, so measured distance is about zero (`1e-14` mm on fixed patterns, `0.000` mm on the generated dress); this is a property of the construction, not a fit-quality score. Target-edge keeps non-zero distance and does not report field alignment. Field-aligned is slower than target-edge on the same input because it builds and relaxes the curvature field; no speedup is claimed.
+
+### Fixed benchmark scenes (v2.1.0, 5 runs)
+
+| Scene | Steps | Particles | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tshirt_avatar_60 | 60 | 1410 | 141.0 | 140.0 | 9.4 |
+| layered_outfit_avatar_40 | 40 | 1644 | 109.3 | 110.0 | 9.8 |
+| ensemble_trims_avatar_60 | 60 | 1282 | 419.2 | 420.0 | 9.9 |
+| stack_three_layer_flat_60 | 60 | 810 | 45.1 | 50.0 | 9.9 |
+| pressure_layers_1 | 45 | 772 | 51.1 | 50.0 | 9.9 |
+| pressure_layers_2 | 45 | 1544 | 110.2 | 110.0 | 10.0 |
+| pressure_layers_3 | 45 | 2316 | 153.8 | 150.0 | 10.8 |
+| motion_still_45 | 45 | 585 | 35.4 | 40.0 | 10.8 |
+| motion_walk_45 | 45 | 585 | 36.7 | 40.0 | 10.8 |
+| motion_turn_45 | 45 | 585 | 40.1 | 40.0 | 10.8 |
+
 ## v2.0.0 measurements (2026-12-22, host `k11fifbu5e`)
 
 ### Machine and build

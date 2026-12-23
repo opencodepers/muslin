@@ -31,11 +31,13 @@ use muslin_core::{
     TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use muslin_core::{
-    bake_fabric_texture, export_fbx_with_texture, generate_from_prompt, generate_from_sketch,
-    generate_from_spec, retopologize_with_edge_length, uv_overlap_report, write_glb_with_texture,
-    write_gltf_with_texture, write_obj_with_texture, write_texture_png, write_textured_retopo_obj,
-    BakedTexture, FabricPaint, FabricPattern, GenerateOptions, GeneratedDesign, RetopoMesh,
-    UvLayout, UvOverlapReport,
+    add_notch, bake_fabric_texture, export_fbx_with_texture, field_aligned_retopology,
+    generate_from_prompt, generate_from_sketch, generate_from_spec, markings_summary, remove_notch,
+    retopologize_with_edge_length, set_edge_seam_allowance, set_notch, set_piece_seam_allowance,
+    uv_overlap_report, write_glb_with_texture, write_gltf_with_texture, write_obj_with_texture,
+    write_texture_png, write_textured_retopo_obj, BakedTexture, FabricPaint, FabricPattern,
+    FieldRetopoOptions, GenerateOptions, GeneratedDesign, NotchKind, RetopoMesh, RetopoMode,
+    UvEditDocument, UvLayout, UvOverlapReport,
 };
 use muslin_core::{
     blend_motion_clips, grade_nest, grade_pattern, grading_rule, grading_rules, import_motion_file,
@@ -160,6 +162,22 @@ pub const TOOL_NAMES: &[&str] = &[
     "unwrap_uv",
     "bake_fabric_texture",
     "export_textured_mesh",
+    "uv_mark_seam",
+    "uv_unmark_seam",
+    "uv_move_island",
+    "uv_rotate_island",
+    "uv_scale_island",
+    "uv_repack",
+    "uv_undo",
+    "uv_redo",
+    "uv_list_islands",
+    "uv_overlap",
+    "add_notch",
+    "set_notch",
+    "remove_notch",
+    "list_notches",
+    "set_seam_allowance",
+    "list_seam_allowances",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -174,6 +192,9 @@ pub struct McpServer {
     uv_layout: Option<UvLayout>,
     baked_texture: Option<BakedTexture>,
     baked_paint: Option<FabricPaint>,
+    uv_edit: Option<UvEditDocument>,
+    uv_edit_layout: Option<UvLayout>,
+    uv_edit_overlap: Option<UvOverlapReport>,
 }
 
 impl McpServer {
@@ -263,7 +284,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v2.0.0 offline MCP server. Generate a complete garment locally from one text prompt or structured spec with generate_garment, or from a clean SVG/PNG front-and-back line sketch with generate_from_sketch: parsed intents or traced contours become pattern pieces, sewing, an avatar try-on simulation, target-edge quad retopology, a seam-aware UV unwrap checked for overlaps, and a baked fabric-paint texture atlas (plain, stripes, checks, denim twill). No network, API key, or runtime model download is used; the generator is deterministic and procedural, not a neural image-to-pattern model. Refine the mesh with retopologize_mesh, unwrap_uv, and bake_fabric_texture, then write textured OBJ/MTL, retopo OBJ, ASCII FBX, glTF, or GLB with export_textured_mesh. Existing design_from_prompt/design_from_spec/design_from_sketch, simulate_design, run_simulation, export_mesh, render_preview, render_viewport, and regression tools remain available."
+                        "instructions": "Muslin v2.1.0 offline MCP server. Generate a complete garment locally from one text prompt or structured spec with generate_garment, or from a clean SVG/PNG front-and-back line sketch with generate_from_sketch: parsed intents or traced contours become pattern pieces, sewing, an avatar try-on simulation, target-edge quad retopology, a seam-aware UV unwrap checked for overlaps, and a baked fabric-paint texture atlas (plain, stripes, checks, denim twill). No network, API key, or runtime model download is used; the generator is deterministic and procedural, not a neural image-to-pattern model. Refine the mesh with retopologize_mesh (mode target-edge or field-aligned), unwrap_uv, and bake_fabric_texture, then write textured OBJ/MTL, retopo OBJ, ASCII FBX, glTF, or GLB with export_textured_mesh. v2.1.0 adds manual UV seam and packing tools (uv_mark_seam, uv_unmark_seam, uv_move_island, uv_rotate_island, uv_scale_island, uv_repack, uv_undo, uv_redo, uv_list_islands, uv_overlap) and pattern notch/seam-allowance tools (add_notch, set_notch, remove_notch, list_notches, set_seam_allowance, list_seam_allowances). Existing design_from_prompt/design_from_spec/design_from_sketch, simulate_design, run_simulation, export_mesh, render_preview, render_viewport, and regression tools remain available."
                     }),
                 ))
             }
@@ -2513,6 +2534,7 @@ impl McpServer {
                     args.accent_color.as_deref(),
                     args.stripe_width,
                     args.stripe_spacing,
+                    args.retopo_mode.as_deref(),
                 )?;
                 let generated = match (args.prompt.as_deref(), args.spec.as_ref()) {
                     (Some(prompt), None) => {
@@ -2553,6 +2575,7 @@ impl McpServer {
                     args.accent_color.as_deref(),
                     args.stripe_width,
                     args.stripe_spacing,
+                    args.retopo_mode.as_deref(),
                 )?;
                 let sketch_options = SketchOptions {
                     target_mm: args
@@ -2567,6 +2590,179 @@ impl McpServer {
                 let paint = options.texture.clone();
                 self.store_generated(generated, paint)
             }
+            "uv_mark_seam" | "uv_unmark_seam" => {
+                let args: UvEdgeArgs = parse_tool_args(name, arguments)?;
+                let result = self.require_result()?.clone();
+                let mut document = self.current_uv_document()?;
+                let changed = if name == "uv_mark_seam" {
+                    document
+                        .mark_seam(&result, args.a, args.b)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                } else {
+                    document
+                        .unmark_seam(&result, args.a, args.b)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                };
+                let (layout, overlap) = self.apply_uv_document(document.clone())?;
+                Ok(uv_edit_report(changed, &document, &layout, &overlap))
+            }
+            "uv_move_island" | "uv_rotate_island" | "uv_scale_island" => {
+                let result = self.require_result()?.clone();
+                let mut document = self.current_uv_document()?;
+                let (base_layout, _) = document
+                    .apply(&result)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let island_count = base_layout.islands.len();
+                let changed = match name {
+                    "uv_move_island" => {
+                        let args: UvMoveIslandArgs = parse_tool_args(name, arguments)?;
+                        document
+                            .move_island(args.island, args.dx, args.dy, island_count)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    "uv_rotate_island" => {
+                        let args: UvRotateIslandArgs = parse_tool_args(name, arguments)?;
+                        document
+                            .rotate_island(args.island, args.degrees, island_count)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    _ => {
+                        let args: UvScaleIslandArgs = parse_tool_args(name, arguments)?;
+                        document
+                            .scale_island(args.island, args.factor, island_count)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                };
+                let (layout, overlap) = self.apply_uv_document(document.clone())?;
+                Ok(uv_edit_report(changed, &document, &layout, &overlap))
+            }
+            "uv_repack" | "uv_undo" | "uv_redo" | "uv_list_islands" | "uv_overlap" => {
+                let _: NoArgs = parse_tool_args(name, arguments)?;
+                let mut document = self.current_uv_document()?;
+                let changed = match name {
+                    "uv_repack" => document.repack(),
+                    "uv_undo" => document.undo(),
+                    "uv_redo" => document.redo(),
+                    _ => false,
+                };
+                let (layout, overlap) = self.apply_uv_document(document.clone())?;
+                Ok(uv_edit_report(changed, &document, &layout, &overlap))
+            }
+            "add_notch" => {
+                let args: AddNotchArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                require_non_empty(name, "segment", &args.segment)?;
+                let kind = match args.kind.as_deref() {
+                    Some(value) => value
+                        .parse::<NotchKind>()
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    None => NotchKind::Single,
+                };
+                let depth = args
+                    .depth_mm
+                    .unwrap_or(muslin_core::markings::DEFAULT_NOTCH_DEPTH_MM);
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let notch = add_notch(
+                    pattern,
+                    &args.piece,
+                    &args.segment,
+                    args.t,
+                    kind,
+                    depth,
+                    args.label,
+                    args.id,
+                )
+                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = markings_summary(pattern);
+                self.mark_simulation_stale();
+                Ok(json!({ "notch": notch, "markings": summary }))
+            }
+            "set_notch" => {
+                let args: SetNotchArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let kind = match args.kind.as_deref() {
+                    Some(value) => Some(
+                        value
+                            .parse::<NotchKind>()
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    ),
+                    None => None,
+                };
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let notch = set_notch(
+                    pattern,
+                    &args.id,
+                    args.segment.as_deref(),
+                    args.t,
+                    kind,
+                    args.depth_mm,
+                    args.label.map(Some),
+                )
+                .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = markings_summary(pattern);
+                self.mark_simulation_stale();
+                Ok(json!({ "notch": notch, "markings": summary }))
+            }
+            "remove_notch" => {
+                let args: RemoveNotchArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "id", &args.id)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                let notch = remove_notch(pattern, &args.id)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let summary = markings_summary(pattern);
+                self.mark_simulation_stale();
+                Ok(json!({ "removed": notch, "markings": summary }))
+            }
+            "list_notches" | "list_seam_allowances" => {
+                let _: NoArgs = parse_tool_args(name, arguments)?;
+                let pattern = self.require_pattern()?;
+                let summary = markings_summary(pattern);
+                if name == "list_notches" {
+                    Ok(json!({
+                        "count": summary.notch_count,
+                        "notches": summary.notches,
+                    }))
+                } else {
+                    Ok(json!({
+                        "count": summary.seam_allowance_count,
+                        "seam_allowances": summary.seam_allowances,
+                    }))
+                }
+            }
+            "set_seam_allowance" => {
+                let args: SetSeamAllowanceArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "piece", &args.piece)?;
+                let pattern = self
+                    .pattern
+                    .as_mut()
+                    .ok_or_else(|| ToolFailure::Tool(NO_PATTERN_MESSAGE.to_owned()))?;
+                if let Some(segment) = args.segment.as_deref() {
+                    require_non_empty(name, "segment", segment)?;
+                    set_edge_seam_allowance(pattern, &args.piece, segment, args.allow_mm)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                } else {
+                    set_piece_seam_allowance(pattern, &args.piece, args.allow_mm)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                }
+                let summary = markings_summary(pattern);
+                self.mark_simulation_stale();
+                Ok(json!({
+                    "piece": args.piece,
+                    "segment": args.segment,
+                    "allow_mm": args.allow_mm,
+                    "markings": summary,
+                    "stale": self.simulation_stale,
+                }))
+            }
             "retopologize_mesh" => {
                 let args: RetopologizeMeshArgs = parse_tool_args(name, arguments)?;
                 if args.target_edge_mm.is_some() && args.target_quads.is_some() {
@@ -2577,16 +2773,49 @@ impl McpServer {
                 }
                 let result = self.require_result()?.clone();
                 let uv_method = parse_uv_method(args.uv_method.as_deref())?;
-                let mesh = match args.target_quads {
-                    Some(target_quads) => muslin_core::retopologize_with_options(
-                        &result,
-                        &RetopoOptions {
-                            uv_method,
-                            target_quads: Some(target_quads),
-                        },
-                    )
-                    .map_err(|err| ToolFailure::Tool(err.to_string()))?,
-                    None => {
+                let mode = match args.mode.as_deref() {
+                    Some(value) => RetopoMode::parse(value)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    None => RetopoMode::TargetEdge,
+                };
+                let mesh = match (mode, args.target_quads) {
+                    (RetopoMode::FieldAligned, target_quads) => {
+                        let edge = args.target_edge_mm.unwrap_or(25.0);
+                        if !(2.0..=500.0).contains(&edge) {
+                            return Err(ToolFailure::Tool(
+                                "Invalid arguments for tool 'retopologize_mesh': 'target_edge_mm' must be in [2, 500] millimetres"
+                                    .to_owned(),
+                            ));
+                        }
+                        let relax_iterations = args.relax_iterations.unwrap_or(2);
+                        if relax_iterations > 16 {
+                            return Err(ToolFailure::Tool(
+                                "Invalid arguments for tool 'retopologize_mesh': 'relax_iterations' must be in [0, 16]"
+                                    .to_owned(),
+                            ));
+                        }
+                        field_aligned_retopology(
+                            &result,
+                            &FieldRetopoOptions {
+                                uv_method,
+                                target_edge_mm: edge,
+                                target_quads,
+                                relax_iterations,
+                            },
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    (RetopoMode::TargetEdge, Some(target_quads)) => {
+                        muslin_core::retopologize_with_options(
+                            &result,
+                            &RetopoOptions {
+                                uv_method,
+                                target_quads: Some(target_quads),
+                            },
+                        )
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    (RetopoMode::TargetEdge, None) => {
                         let edge = args.target_edge_mm.unwrap_or(25.0);
                         if !(2.0..=500.0).contains(&edge) {
                             return Err(ToolFailure::Tool(
@@ -2983,6 +3212,9 @@ impl McpServer {
         self.uv_layout = None;
         self.baked_texture = None;
         self.baked_paint = None;
+        self.uv_edit = None;
+        self.uv_edit_layout = None;
+        self.uv_edit_overlap = None;
     }
 
     fn store_generated(
@@ -2999,8 +3231,61 @@ impl McpServer {
         self.uv_layout = Some(generated.retopo.uv_layout.clone());
         self.baked_texture = Some(generated.texture.clone());
         self.baked_paint = Some(paint);
+        self.uv_edit = self
+            .pattern
+            .as_ref()
+            .and_then(|pattern| pattern.uv_edit.clone());
+        self.uv_edit_layout = None;
+        self.uv_edit_overlap = None;
         self.generated = Some(generated);
         Ok(report)
+    }
+
+    fn current_uv_document(&self) -> std::result::Result<UvEditDocument, ToolFailure> {
+        let result = self.require_result()?;
+        let pattern_name = self
+            .pattern
+            .as_ref()
+            .map(|pattern| pattern.name.clone())
+            .unwrap_or_else(|| result.pattern_name.clone());
+        let document = self
+            .uv_edit
+            .clone()
+            .or_else(|| {
+                self.pattern
+                    .as_ref()
+                    .and_then(|pattern| pattern.uv_edit.clone())
+            })
+            .unwrap_or_else(|| UvEditDocument::new(pattern_name, result));
+        document
+            .validate_against(result)
+            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+        Ok(document)
+    }
+
+    fn apply_uv_document(
+        &mut self,
+        document: UvEditDocument,
+    ) -> std::result::Result<(UvLayout, UvOverlapReport), ToolFailure> {
+        let result = self.require_result()?.clone();
+        let mut document = document;
+        let (layout, overlap) = document
+            .apply(&result)
+            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+        self.uv_edit = Some(document.clone());
+        self.uv_edit_layout = Some(layout.clone());
+        self.uv_edit_overlap = Some(overlap.clone());
+        self.uv_layout = Some(layout.clone());
+        self.baked_texture = None;
+        self.baked_paint = None;
+        if let Some(retopo) = self.retopo.as_mut() {
+            retopo.uv_layout = layout.clone();
+            retopo.uv_stats = layout.stats.clone();
+        }
+        if let Some(pattern) = self.pattern.as_mut() {
+            pattern.uv_edit = Some(document);
+        }
+        Ok((layout, overlap))
     }
 
     fn mark_simulation_stale(&mut self) {
@@ -4232,6 +4517,8 @@ struct GenerateArgs {
     stripe_width: Option<f64>,
     #[serde(default)]
     stripe_spacing: Option<f64>,
+    #[serde(default)]
+    retopo_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4274,6 +4561,8 @@ struct GenerateSketchArgs {
     stripe_width: Option<f64>,
     #[serde(default)]
     stripe_spacing: Option<f64>,
+    #[serde(default)]
+    retopo_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -4285,6 +4574,86 @@ struct RetopologizeMeshArgs {
     target_quads: Option<usize>,
     #[serde(default)]
     uv_method: Option<String>,
+    #[serde(default)]
+    mode: Option<String>,
+    #[serde(default)]
+    relax_iterations: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UvEdgeArgs {
+    a: u32,
+    b: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UvMoveIslandArgs {
+    island: usize,
+    dx: f64,
+    dy: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UvRotateIslandArgs {
+    island: usize,
+    degrees: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UvScaleIslandArgs {
+    island: usize,
+    factor: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddNotchArgs {
+    piece: String,
+    segment: String,
+    t: f64,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    depth_mm: Option<f64>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetNotchArgs {
+    id: String,
+    #[serde(default)]
+    segment: Option<String>,
+    #[serde(default)]
+    t: Option<f64>,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    depth_mm: Option<f64>,
+    #[serde(default)]
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RemoveNotchArgs {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetSeamAllowanceArgs {
+    piece: String,
+    #[serde(default)]
+    segment: Option<String>,
+    allow_mm: f64,
 }
 
 #[derive(Deserialize)]
@@ -4572,6 +4941,7 @@ fn build_generate_options(
     accent_color: Option<&str>,
     stripe_width: Option<f64>,
     stripe_spacing: Option<f64>,
+    retopo_mode: Option<&str>,
 ) -> std::result::Result<GenerateOptions, ToolFailure> {
     let mut options = GenerateOptions::default();
     let fit_iterations = fit_iterations.unwrap_or(2);
@@ -4628,6 +4998,10 @@ fn build_generate_options(
     }
     options.target_edge_mm = Some(edge);
     options.uv_method = parse_uv_method(uv_method)?;
+    if let Some(value) = retopo_mode {
+        options.retopo_mode =
+            RetopoMode::parse(value).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    }
     options.texture = paint_from_parts(
         texture_pattern,
         texture_size,
@@ -4638,6 +5012,55 @@ fn build_generate_options(
         DEFAULT_MCP_TEXTURE_SIZE,
     )?;
     Ok(options)
+}
+
+fn uv_edit_report(
+    changed: bool,
+    document: &UvEditDocument,
+    layout: &UvLayout,
+    overlap: &UvOverlapReport,
+) -> Value {
+    let islands: Vec<Value> = layout
+        .islands
+        .iter()
+        .enumerate()
+        .map(|(index, info)| {
+            let transform = document.island_transform(index);
+            json!({
+                "index": index,
+                "piece": info.piece,
+                "triangle_count": info.triangle_count,
+                "vertex_count": info.vertex_count,
+                "flatten": info.flatten,
+                "atlas_width": info.atlas_width,
+                "atlas_height": info.atlas_height,
+                "rotated": info.rotated,
+                "transform": {
+                    "offset": transform.offset,
+                    "rotation_deg": transform.rotation_deg,
+                    "scale": transform.scale,
+                },
+            })
+        })
+        .collect();
+    let badge = if overlap.overlap_free {
+        "overlap-free".to_owned()
+    } else {
+        format!("{} overlapping pair(s)", overlap.overlapping_pairs)
+    };
+    json!({
+        "changed": changed,
+        "manual_seams": document.manual_seams,
+        "manual_seam_count": document.manual_seams.len(),
+        "island_count": layout.island_count,
+        "islands": islands,
+        "overlap": overlap_json(overlap),
+        "overlap_free": overlap.overlap_free,
+        "overlap_badge": badge,
+        "undo_depth": document.undo.len(),
+        "redo_depth": document.redo.len(),
+        "uv": uv_json(layout, overlap),
+    })
 }
 
 fn overlap_json(report: &UvOverlapReport) -> Value {
@@ -4679,6 +5102,13 @@ fn retopo_json(mesh: &RetopoMesh) -> Value {
         "source_triangles": mesh.source_triangle_count,
         "uv_method": mesh.uv_method.to_string(),
         "uv_atlas_size_mm": mesh.uv_atlas_size_mm,
+        "mode": mesh.mode.to_string(),
+        "quad_ratio": mesh.quad_coverage(),
+        "loop_count": mesh.loop_count,
+        "boundary_edges": mesh.boundary_edges,
+        "surface_distance_mean_mm": mesh.surface_distance_mean_mm,
+        "surface_distance_max_mm": mesh.surface_distance_max_mm,
+        "field_alignment_deg": mesh.field_alignment_deg,
     })
 }
 
@@ -5578,6 +6008,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture animation frames every N steps (0 disables)." },
                 "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target quad edge length for retopology in millimetres." },
                 "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV unwrap method." },
+                "retopo_mode": { "type": "string", "enum": ["target_edge", "field_aligned"], "default": "target_edge", "description": "Retopology mode: existing target-edge remesh, or field-aligned edge loops that follow the curvature field." },
                 "texture_pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "default": "plain", "description": "Fabric-paint pattern baked from the UV layout." },
                 "texture_size": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 512, "description": "Square texture size in pixels." },
                 "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Base fabric colour as 6 hex digits, for example #566e94." },
@@ -5603,6 +6034,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture animation frames every N steps (0 disables)." },
                 "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target quad edge length for retopology in millimetres." },
                 "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV unwrap method." },
+                "retopo_mode": { "type": "string", "enum": ["target_edge", "field_aligned"], "default": "target_edge", "description": "Retopology mode: existing target-edge remesh, or field-aligned edge loops that follow the curvature field." },
                 "texture_pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "default": "plain", "description": "Fabric-paint pattern baked from the UV layout." },
                 "texture_size": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 512, "description": "Square texture size in pixels." },
                 "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Base fabric colour as 6 hex digits, for example #566e94." },
@@ -5617,7 +6049,9 @@ pub fn tool_definitions() -> Vec<Value> {
             "inputSchema": object_schema(json!({
                 "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target mean quad edge length in millimetres; provide this or target_quads, not both." },
                 "target_quads": { "type": "integer", "minimum": 4, "description": "Optional upper quad budget (QEM decimation then Catmull-Clark); seam constraints may keep the actual count above the budget." },
-                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV layout method." }
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV layout method." },
+                "mode": { "type": "string", "enum": ["target_edge", "field_aligned"], "default": "target_edge", "description": "Retopology mode: existing target-edge remesh, or field-aligned edge loops that follow the curvature field." },
+                "relax_iterations": { "type": "integer", "minimum": 0, "maximum": 16, "default": 2, "description": "Field-guided relaxation passes for field_aligned mode." }
             }), &[])
         }),
         json!({
@@ -5656,6 +6090,123 @@ pub fn tool_definitions() -> Vec<Value> {
                 "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "description": "Target quad edge length for retopo format when recomputing the mesh." },
                 "target_quads": { "type": "integer", "minimum": 4, "description": "Optional quad budget for retopo format." }
             }), &["path", "format"])
+        }),
+        json!({
+            "name": "uv_mark_seam",
+            "description": "Mark one simulated-mesh edge as a manual UV seam in the session's UV edit document. The edge is validated against the current simulation result; the layout is recomputed with the extra cut, packed, transformed, and checked for island overlap. Stores the document in the current pattern so save_pattern persists it in the .muslin JSON. Fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "a": { "type": "integer", "minimum": 0, "description": "First mesh vertex index." },
+                "b": { "type": "integer", "minimum": 0, "description": "Second mesh vertex index." }
+            }), &["a", "b"])
+        }),
+        json!({
+            "name": "uv_unmark_seam",
+            "description": "Remove a manual UV seam edge from the session's UV edit document, then recompute the UV layout, island transforms, overlap check, and pattern document. Fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "a": { "type": "integer", "minimum": 0, "description": "First mesh vertex index." },
+                "b": { "type": "integer", "minimum": 0, "description": "Second mesh vertex index." }
+            }), &["a", "b"])
+        }),
+        json!({
+            "name": "uv_move_island",
+            "description": "Move one UV island by a UV-space offset in the session's UV edit document, clamp the moved UVs to the atlas, recompute the overlap check, and store the document in the pattern. Returns the island list with transforms and the live overlap badge.",
+            "inputSchema": object_schema(json!({
+                "island": { "type": "integer", "minimum": 0, "description": "Island index from uv_list_islands." },
+                "dx": { "type": "number", "description": "Horizontal offset in UV units." },
+                "dy": { "type": "number", "description": "Vertical offset in UV units." }
+            }), &["island", "dx", "dy"])
+        }),
+        json!({
+            "name": "uv_rotate_island",
+            "description": "Rotate one UV island in degrees about its bounding-box centre in the session's UV edit document, then recompute the layout, overlap check, and stored pattern document.",
+            "inputSchema": object_schema(json!({
+                "island": { "type": "integer", "minimum": 0, "description": "Island index from uv_list_islands." },
+                "degrees": { "type": "number", "description": "Rotation in degrees (positive is counter-clockwise in UV space)." }
+            }), &["island", "degrees"])
+        }),
+        json!({
+            "name": "uv_scale_island",
+            "description": "Scale one UV island by a positive factor about its bounding-box centre in the session's UV edit document, then recompute the layout, overlap check, and stored pattern document.",
+            "inputSchema": object_schema(json!({
+                "island": { "type": "integer", "minimum": 0, "description": "Island index from uv_list_islands." },
+                "factor": { "type": "number", "exclusiveMinimum": 0, "description": "Uniform scale factor (1 keeps the size)." }
+            }), &["island", "factor"])
+        }),
+        json!({
+            "name": "uv_repack",
+            "description": "Clear all island move/rotate/scale transforms and repack the UV islands from scratch. Records an undo snapshot in the UV edit document, then recomputes the layout, overlap check, and stored pattern document.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "uv_undo",
+            "description": "Undo the last manual UV seam or island transform change. Undo and redo snapshots are stored in the UV edit document and persist in the pattern file.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "uv_redo",
+            "description": "Redo the next manual UV seam or island transform change from the redo stack in the UV edit document.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "uv_list_islands",
+            "description": "List the UV islands of the current simulation result using the session's manual seam and transform document: index, piece, triangle and vertex counts, flatten method, atlas size, and transform. Also returns the overlap badge and UV stats.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "uv_overlap",
+            "description": "Run the island-by-island triangle overlap check on the current manual UV layout and return the overlap-free badge, overlapping pair count, and overlapping island count.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "add_notch",
+            "description": "Add a notch mark to an outline segment of a pattern piece. Notches are drawn in the 2D pattern, exported to SVG and DXF, and mapped to cloth particles in the sewn simulation result. Marks the simulation stale.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Piece identifier." },
+                "segment": { "type": "string", "description": "Outline segment identifier." },
+                "t": { "type": "number", "minimum": 0, "maximum": 1, "description": "Position along the segment by arc length in [0, 1]." },
+                "kind": { "type": "string", "enum": ["single", "double", "v"], "default": "single", "description": "Notch shape." },
+                "depth_mm": { "type": "number", "minimum": 0.5, "maximum": 100, "default": 8, "description": "Slit depth into the piece in millimetres." },
+                "label": { "type": "string", "description": "Optional matching label." },
+                "id": { "type": "string", "description": "Optional notch identifier (default notch-N)." }
+            }), &["piece", "segment", "t"])
+        }),
+        json!({
+            "name": "set_notch",
+            "description": "Change an existing notch's segment, position, kind, depth, or label. Marks the simulation stale and returns the updated notch and markings summary.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Notch identifier." },
+                "segment": { "type": "string", "description": "New outline segment identifier." },
+                "t": { "type": "number", "minimum": 0, "maximum": 1, "description": "New position along the segment in [0, 1]." },
+                "kind": { "type": "string", "enum": ["single", "double", "v"], "description": "New notch shape." },
+                "depth_mm": { "type": "number", "minimum": 0.5, "maximum": 100, "description": "New slit depth in millimetres." },
+                "label": { "type": "string", "description": "New matching label." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "remove_notch",
+            "description": "Remove a notch mark by identifier from the current pattern. Marks the simulation stale.",
+            "inputSchema": object_schema(json!({
+                "id": { "type": "string", "description": "Notch identifier." }
+            }), &["id"])
+        }),
+        json!({
+            "name": "list_notches",
+            "description": "List every notch mark on the current pattern with piece, segment, position, kind, depth, and label.",
+            "inputSchema": object_schema(json!({}), &[])
+        }),
+        json!({
+            "name": "set_seam_allowance",
+            "description": "Set a seam allowance in millimetres for a whole piece (omit segment) or one outline edge (with segment). Zero removes the rule. The allowance offsets the cloth outline used by the sewn simulation and is drawn in the 2D pattern, SVG, and DXF exports. Marks the simulation stale.",
+            "inputSchema": object_schema(json!({
+                "piece": { "type": "string", "description": "Piece identifier." },
+                "segment": { "type": "string", "description": "Optional outline segment identifier for a per-edge rule; omit for the per-piece default." },
+                "allow_mm": { "type": "number", "minimum": 0, "maximum": 100, "description": "Seam allowance in millimetres." }
+            }), &["piece", "allow_mm"])
+        }),
+        json!({
+            "name": "list_seam_allowances",
+            "description": "List every seam allowance rule on the current pattern: piece, optional segment id, and allowance in millimetres.",
+            "inputSchema": object_schema(json!({}), &[])
         }),
     ]
 }

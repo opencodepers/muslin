@@ -2299,6 +2299,33 @@ fn view_projection(camera: &Camera, aspect: f32) -> [[f32; 4]; 4] {
     mul_mat4(proj, view)
 }
 
+/// Project a world point in metres to pixel coordinates inside a viewport of `width` x
+/// `height` using the same camera matrix as the viewport renderer. Returns `None` when the
+/// point is behind the camera or the projection is not finite.
+pub fn project_to_viewport(
+    camera: &Camera,
+    width: f32,
+    height: f32,
+    point: [f32; 3],
+) -> Option<[f32; 2]> {
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let m = view_projection(camera, width / height);
+    let x = m[0][0] * point[0] + m[1][0] * point[1] + m[2][0] * point[2] + m[3][0];
+    let y = m[0][1] * point[0] + m[1][1] * point[1] + m[2][1] * point[2] + m[3][1];
+    let w = m[0][3] * point[0] + m[1][3] * point[1] + m[2][3] * point[2] + m[3][3];
+    if !x.is_finite() || !y.is_finite() || w <= 1e-6 {
+        return None;
+    }
+    let ndc_x = x / w;
+    let ndc_y = y / w;
+    Some([
+        (ndc_x * 0.5 + 0.5) * width,
+        (1.0 - (ndc_y * 0.5 + 0.5)) * height,
+    ])
+}
+
 // ---------------------------------------------------------------------------
 // Measurement readout: a small built-in 5x7 bitmap font drawn into the RGBA buffer.
 // ---------------------------------------------------------------------------

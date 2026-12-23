@@ -25,6 +25,7 @@ use muslin_core::templates::{add_rectangular_panel, create_pattern};
 use muslin_core::texture::{
     write_texture_png, write_textured_retopo_obj, FabricPaint, FabricPattern,
 };
+use muslin_core::uv::triangle_uvs;
 use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
@@ -46,6 +47,11 @@ use muslin_core::{
     PressureMode, RetopoOptions, RigClip, RigData, SeamRef, SegmentGeometry, SegmentKind,
     SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
     TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+};
+use muslin_core::{
+    add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
+    pick_uv_edge, remove_notch, set_edge_seam_allowance, set_piece_seam_allowance, NotchKind,
+    UvEditDocument,
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
@@ -697,6 +703,21 @@ pub struct MuslinApp {
     ai_prompt: String,
     ai_sketch: String,
     ai_target_edge: f64,
+    ai_retopo_mode: muslin_core::RetopoMode,
+    ai_retopo_relax: usize,
+    ai_uv_edit: Option<UvEditDocument>,
+    ai_uv_selected_island: usize,
+    ai_island_du: f64,
+    ai_island_dv: f64,
+    ai_island_rot_deg: f64,
+    ai_island_scale: f64,
+    mark_segment: String,
+    mark_notch_t: f64,
+    mark_notch_kind: NotchKind,
+    mark_notch_depth: f64,
+    mark_notch_label: String,
+    mark_piece_allowance_mm: f64,
+    mark_edge_allowance_mm: f64,
     ai_uv_method: UvMethod,
     ai_texture_pattern: FabricPattern,
     ai_base_color: [u8; 3],
@@ -879,6 +900,21 @@ impl MuslinApp {
             ai_prompt: "long sleeve a-line knee dress in denim".to_owned(),
             ai_sketch: String::new(),
             ai_target_edge: 30.0,
+            ai_retopo_mode: muslin_core::RetopoMode::FieldAligned,
+            ai_retopo_relax: 2,
+            ai_uv_edit: None,
+            ai_uv_selected_island: 0,
+            ai_island_du: 0.05,
+            ai_island_dv: 0.0,
+            ai_island_rot_deg: 15.0,
+            ai_island_scale: 0.85,
+            mark_segment: String::new(),
+            mark_notch_t: 0.5,
+            mark_notch_kind: NotchKind::Single,
+            mark_notch_depth: 8.0,
+            mark_notch_label: String::new(),
+            mark_piece_allowance_mm: 10.0,
+            mark_edge_allowance_mm: 15.0,
             ai_uv_method: UvMethod::SeamAware,
             ai_texture_pattern: FabricPattern::DenimTwill,
             ai_base_color: [62, 90, 128],
@@ -931,6 +967,7 @@ impl MuslinApp {
                 | "generate-sim"
                 | "generate-retopo"
                 | "generate-uv"
+                | "generate-uv-edit"
                 | "generate-texture"
                 | "generate-export"
         ) {
@@ -943,6 +980,7 @@ impl MuslinApp {
             self.headless_scroll_offset = 0.0;
             self.ai_step = ai_step_for_demo(demo).to_owned();
             self.ai_target_edge = 30.0;
+            self.ai_retopo_mode = muslin_core::RetopoMode::FieldAligned;
             self.ai_texture_size = 512;
             self.ai_texture_pattern = FabricPattern::DenimTwill;
             self.start_ai_generate();
@@ -1097,6 +1135,8 @@ impl MuslinApp {
             },
             target_edge_mm: Some(self.ai_target_edge),
             uv_method: self.ai_uv_method,
+            retopo_mode: self.ai_retopo_mode,
+            field_relax_iterations: self.ai_retopo_relax,
             texture: self.ai_paint(),
         })
     }
@@ -1258,8 +1298,336 @@ impl MuslinApp {
         }
         self.history.push(self.pattern.clone());
         self.history_index = self.history.len() - 1;
+        self.ai_init_uv_state();
         self.refresh_validation();
         self.status_message = summary;
+    }
+
+    fn ai_init_uv_state(&mut self) {
+        self.ai_uv_selected_island = 0;
+        let Some(result) = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.result.clone())
+        else {
+            self.ai_uv_edit = None;
+            return;
+        };
+        let mut doc = self
+            .pattern
+            .uv_edit
+            .clone()
+            .filter(|doc| doc.validate_against(&result).is_ok())
+            .unwrap_or_else(|| UvEditDocument::new(self.pattern.name.clone(), &result));
+        match doc.apply(&result) {
+            Ok((layout, overlap)) => {
+                self.ai_uv_edit = Some(doc.clone());
+                self.pattern.uv_edit = Some(doc);
+                if let Some(data) = self.ai_generated.as_mut() {
+                    data.flow.pattern.uv_edit = self.pattern.uv_edit.clone();
+                    data.retopo.uv_layout = layout;
+                    data.uv_overlap = overlap;
+                }
+                self.ai_preview_dirty = true;
+            }
+            Err(err) => {
+                self.ai_uv_edit = None;
+                self.ai_error = Some(format!("UV edit could not be applied: {err}"));
+            }
+        }
+    }
+
+    fn ai_sync_uv(&mut self) {
+        let Some(result) = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.result.clone())
+        else {
+            return;
+        };
+        let Some(doc) = self.ai_uv_edit.as_mut() else {
+            return;
+        };
+        match doc.apply(&result) {
+            Ok((layout, overlap)) => {
+                let islands = layout.island_count;
+                let seams = doc.manual_seams.len();
+                if let Some(data) = self.ai_generated.as_mut() {
+                    data.retopo.uv_layout = layout;
+                    data.uv_overlap = overlap.clone();
+                    if let Some(step) = data.steps.iter_mut().find(|step| step.id == "uv") {
+                        step.summary = format!(
+                            "Unwrapped {islands} island(s) with seam-aware LSCM; {seams} manual seam(s); {} overlapping pair(s).",
+                            overlap.overlapping_pairs
+                        );
+                        for metric in &mut step.metrics {
+                            if metric.label == "Islands" {
+                                metric.value = islands.to_string();
+                            }
+                        }
+                    }
+                }
+                self.pattern.uv_edit = Some(doc.clone());
+                if let Some(data) = self.ai_generated.as_mut() {
+                    data.flow.pattern.uv_edit = self.pattern.uv_edit.clone();
+                }
+                self.ai_error = None;
+                self.dirty = true;
+                self.ai_preview_dirty = true;
+                self.status_message = if overlap.overlap_free {
+                    format!("UV edit: {seams} manual seam(s), {islands} island(s), overlap-free")
+                } else {
+                    format!(
+                        "UV edit: {seams} manual seam(s), {islands} island(s), {} overlapping pair(s)",
+                        overlap.overlapping_pairs
+                    )
+                };
+            }
+            Err(err) => {
+                self.ai_error = Some(format!("UV edit failed: {err}"));
+            }
+        }
+    }
+
+    fn ai_toggle_uv_seam(&mut self, edge: (u32, u32)) {
+        let Some(result) = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.result.clone())
+        else {
+            return;
+        };
+        let Some(doc) = self.ai_uv_edit.as_mut() else {
+            return;
+        };
+        let seams = doc.seam_set();
+        let key = (edge.0.min(edge.1), edge.0.max(edge.1));
+        let outcome = if seams.contains(&key) {
+            doc.unmark_seam(&result, edge.0, edge.1).map(|_| false)
+        } else {
+            doc.mark_seam(&result, edge.0, edge.1)
+        };
+        match outcome {
+            Ok(added) => {
+                self.ai_error = None;
+                self.ai_sync_uv();
+                self.status_message = if added {
+                    format!("UV seam marked on edge {}-{}", key.0, key.1)
+                } else {
+                    format!("UV seam unmarked on edge {}-{}", key.0, key.1)
+                };
+            }
+            Err(err) => self.ai_error = Some(format!("UV seam edit failed: {err}")),
+        }
+    }
+
+    fn ai_pick_uv_at(&mut self, pos: Pos2, rect: Rect) {
+        let square = fit_rect_in(rect.shrink(18.0), 1.0);
+        if !square.contains(pos) || square.width() <= 0.0 || square.height() <= 0.0 {
+            return;
+        }
+        let uv = [
+            ((pos.x - square.left()) / square.width()) as f64,
+            (1.0 - (pos.y - square.top()) / square.height()) as f64,
+        ];
+        let Some(data) = self.ai_generated.as_ref() else {
+            return;
+        };
+        let edge = pick_uv_edge(
+            &data.flow.result,
+            &data.retopo.uv_layout,
+            uv,
+            16.0 / square.width() as f64,
+        );
+        if let Some(edge) = edge {
+            self.ai_toggle_uv_seam(edge);
+        } else {
+            self.status_message = "No mesh edge near the click in the UV atlas.".to_owned();
+        }
+    }
+
+    fn ai_pick_seam_3d(&mut self, pos: Pos2, image_rect: Rect) {
+        if !image_rect.contains(pos) || image_rect.width() <= 0.0 || image_rect.height() <= 0.0 {
+            return;
+        }
+        let Some(result) = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.result.clone())
+        else {
+            return;
+        };
+        let w = AI_PREVIEW_SIZE[0] as f32;
+        let h = AI_PREVIEW_SIZE[1] as f32;
+        let projected: Vec<Option<[f32; 2]>> = result
+            .positions_m
+            .iter()
+            .map(|p| {
+                muslin_render::project_to_viewport(
+                    &self.camera,
+                    w,
+                    h,
+                    [p.x as f32, p.y as f32, p.z as f32],
+                )
+            })
+            .collect();
+        let to_local = |pt: [f32; 2]| -> [f32; 2] {
+            [
+                pt[0] * image_rect.width() / w,
+                pt[1] * image_rect.height() / h,
+            ]
+        };
+        let local = [pos.x - image_rect.left(), pos.y - image_rect.top()];
+        let mut best: Option<((u32, u32), f32)> = None;
+        for (a, b) in mesh_edges(&result) {
+            let (Some(pa), Some(pb)) = (
+                projected.get(a as usize).copied().flatten(),
+                projected.get(b as usize).copied().flatten(),
+            ) else {
+                continue;
+            };
+            let pa = to_local(pa);
+            let pb = to_local(pb);
+            let dx = pb[0] - pa[0];
+            let dy = pb[1] - pa[1];
+            let len_sq = dx * dx + dy * dy;
+            let t = if len_sq <= 1e-6 {
+                0.0
+            } else {
+                (((local[0] - pa[0]) * dx + (local[1] - pa[1]) * dy) / len_sq).clamp(0.0, 1.0)
+            };
+            let cx = pa[0] + dx * t;
+            let cy = pa[1] + dy * t;
+            let distance = ((local[0] - cx).powi(2) + (local[1] - cy).powi(2)).sqrt();
+            if distance <= 14.0 && best.is_none_or(|(_, d)| distance < d) {
+                best = Some(((a, b), distance));
+            }
+        }
+        if let Some((edge, _)) = best {
+            self.ai_toggle_uv_seam(edge);
+        } else {
+            self.status_message = "No mesh edge near the click in the 3D view.".to_owned();
+        }
+    }
+
+    fn ai_apply_demo_uv_edit(&mut self) {
+        let Some(result) = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.result.clone())
+        else {
+            return;
+        };
+        let candidate = demo_uv_cut_path(&result, 0);
+        let base_islands = self
+            .ai_generated
+            .as_ref()
+            .map(|data| data.flow.pattern.uv_edit.clone())
+            .is_some();
+        if candidate.len() >= 2 {
+            if let Some(doc) = self.ai_uv_edit.as_mut() {
+                for &(a, b) in &candidate {
+                    let _ = doc.mark_seam(&result, a, b);
+                }
+            }
+            self.ai_sync_uv();
+            let islands = self
+                .ai_generated
+                .as_ref()
+                .map(|data| data.retopo.uv_layout.island_count)
+                .unwrap_or(0);
+            let base = muslin_core::uv::seam_aware_uv_layout(&result)
+                .map(|layout| layout.island_count)
+                .unwrap_or(0);
+            if islands > base {
+                if base_islands {
+                    self.dirty = true;
+                }
+                self.ai_step = "uv".to_owned();
+                self.ai_preview_dirty = true;
+                return;
+            }
+            // The path did not split the piece; reset and fall back to a single seam edge.
+            if let Some(doc) = self.ai_uv_edit.as_mut() {
+                *doc = UvEditDocument::new(self.pattern.name.clone(), &result);
+            }
+        }
+        let mut interior: Vec<(u32, u32)> = Vec::new();
+        for (a, b) in mesh_edges(&result) {
+            let key = (a.min(b), a.max(b));
+            let count = result
+                .triangles
+                .iter()
+                .filter(|tri| {
+                    (0..3).any(|k| {
+                        let (x, y) = (tri[k], tri[(k + 1) % 3]);
+                        (x.min(y), x.max(y)) == key
+                    })
+                })
+                .count();
+            if count == 2 {
+                interior.push((a, b));
+            }
+        }
+        let seams: Vec<(u32, u32)> = if interior.len() >= 12 {
+            vec![
+                interior[interior.len() * 2 / 5],
+                interior[interior.len() * 3 / 5],
+            ]
+        } else {
+            interior.iter().take(2).copied().collect()
+        };
+        if let Some(doc) = self.ai_uv_edit.as_mut() {
+            for (a, b) in seams {
+                let _ = doc.mark_seam(&result, a, b);
+            }
+        }
+        self.ai_sync_uv();
+        self.ai_step = "uv".to_owned();
+        self.ai_preview_dirty = true;
+    }
+
+    fn apply_demo_markings(&mut self) {
+        let Some(piece) = self.pattern.pieces.first() else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let segments: Vec<String> = piece
+            .outline
+            .segments
+            .iter()
+            .map(|segment| segment.id.clone())
+            .collect();
+        let _ = set_piece_seam_allowance(&mut self.pattern, &piece_id, 10.0);
+        if segments.len() >= 2 {
+            let _ = set_edge_seam_allowance(&mut self.pattern, &piece_id, &segments[0], 16.0);
+            let _ = add_notch(
+                &mut self.pattern,
+                &piece_id,
+                &segments[1],
+                0.5,
+                NotchKind::Single,
+                9.0,
+                Some("center".to_owned()),
+                Some("notch-center".to_owned()),
+            );
+            if segments.len() >= 3 {
+                let _ = add_notch(
+                    &mut self.pattern,
+                    &piece_id,
+                    &segments[2],
+                    0.35,
+                    NotchKind::Double,
+                    10.0,
+                    Some("match".to_owned()),
+                    None,
+                );
+            }
+        }
+        self.mark_segment = segments.first().cloned().unwrap_or_default();
+        self.history = vec![self.pattern.clone()];
+        self.history_index = 0;
+        self.refresh_validation();
     }
 
     fn ensure_ai_textures(&mut self, ctx: &egui::Context) {
@@ -1505,6 +1873,36 @@ impl MuslinApp {
                         .suffix(" mm"),
                 );
                 ui.end_row();
+                ui.label(RichText::new("Retopo mode").size(12.0).color(muted()));
+                egui::ComboBox::from_id_salt("ai-retopo-mode")
+                    .selected_text(match self.ai_retopo_mode {
+                        muslin_core::RetopoMode::TargetEdge => "Target edge",
+                        muslin_core::RetopoMode::FieldAligned => "Field-aligned loops",
+                    })
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.ai_retopo_mode,
+                            muslin_core::RetopoMode::TargetEdge,
+                            "Target edge",
+                        );
+                        ui.selectable_value(
+                            &mut self.ai_retopo_mode,
+                            muslin_core::RetopoMode::FieldAligned,
+                            "Field-aligned loops",
+                        );
+                    });
+                ui.end_row();
+                if self.ai_retopo_mode == muslin_core::RetopoMode::FieldAligned {
+                    ui.label(RichText::new("Field relax").size(12.0).color(muted()));
+                    ui.add(
+                        egui::DragValue::new(&mut self.ai_retopo_relax)
+                            .speed(1.0)
+                            .range(0..=6)
+                            .suffix(" passes"),
+                    );
+                    ui.end_row();
+                }
                 ui.label(RichText::new("Fit retries").size(12.0).color(muted()));
                 ui.add(
                     egui::DragValue::new(&mut self.ai_fit_iterations)
@@ -1638,6 +2036,191 @@ impl MuslinApp {
                     }
                 }
             });
+            ui.add_space(6.0);
+            let uv_panel_top = ui.cursor().top();
+            section_label(ui, "Manual UV seams & packing");
+            let uv_summary = self.ai_generated.as_ref().map(|data| {
+                (
+                    data.retopo.uv_layout.island_count,
+                    data.retopo.uv_layout.seam_cut_edges,
+                    data.uv_overlap.overlap_free,
+                    data.uv_overlap.overlapping_pairs,
+                )
+            });
+            let uv_doc_info = self
+                .ai_uv_edit
+                .as_ref()
+                .map(|doc| (doc.undo.len(), doc.redo.len(), doc.manual_seams.len()));
+            if let (
+                Some((islands, cuts, overlap_free, overlap_pairs)),
+                Some((undo_len, redo_len, seams)),
+            ) = (uv_summary, uv_doc_info)
+            {
+                ui.label(
+                    RichText::new(format!(
+                        "{islands} island(s) · {seams} manual seam(s) · {cuts} seam cut(s)"
+                    ))
+                    .size(11.0)
+                    .color(muted()),
+                );
+                ui.horizontal_wrapped(|ui| {
+                    let (badge, color) = if overlap_free {
+                        ("Overlap-free", success())
+                    } else {
+                        ("Overlap detected", danger())
+                    };
+                    pill(ui, badge, color);
+                    ui.label(
+                        RichText::new(format!("{overlap_pairs} overlapping pair(s)"))
+                            .size(11.0)
+                            .color(if overlap_free { faint() } else { danger() }),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    if icon_button(ui, "undo-2", "Undo UV edit", false, undo_len > 0).clicked() {
+                        if let Some(doc) = self.ai_uv_edit.as_mut() {
+                            doc.undo();
+                        }
+                        self.ai_sync_uv();
+                    }
+                    if icon_button(ui, "redo-2", "Redo UV edit", false, redo_len > 0).clicked() {
+                        if let Some(doc) = self.ai_uv_edit.as_mut() {
+                            doc.redo();
+                        }
+                        self.ai_sync_uv();
+                    }
+                    if action_button(ui, "rotate-ccw", "Repack", false, true).clicked() {
+                        if let Some(doc) = self.ai_uv_edit.as_mut() {
+                            doc.repack();
+                        }
+                        self.ai_sync_uv();
+                    }
+                });
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new("Islands (select to transform)")
+                        .size(11.0)
+                        .color(faint()),
+                );
+                let rows: Vec<String> = (0..islands)
+                    .map(
+                        |island| match self.ai_uv_edit.as_ref().map(|doc| doc.island_transform(island)) {
+                            Some(t) => format!(
+                                "Island {island} · move ({:+.2}, {:+.2}) · rot {:.0}° · scale {:.2}",
+                                t.offset[0], t.offset[1], t.rotation_deg, t.scale
+                            ),
+                            None => format!("Island {island}"),
+                        },
+                    )
+                    .collect();
+                let mut island_clicked = None;
+                egui::ScrollArea::vertical()
+                    .id_salt("ai-uv-islands")
+                    .max_height(70.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for (island, label) in rows.iter().enumerate() {
+                            let selected = self.ai_uv_selected_island == island;
+                            if ui
+                                .selectable_label(selected, RichText::new(label).size(11.0))
+                                .clicked()
+                            {
+                                island_clicked = Some(island);
+                            }
+                        }
+                    });
+                if let Some(island) = island_clicked {
+                    self.ai_uv_selected_island = island;
+                }
+                let selected_island = self.ai_uv_selected_island.min(islands.saturating_sub(1));
+                if islands > 0 {
+                    ui.label(
+                        RichText::new(format!("Selected island {selected_island}"))
+                            .size(11.0)
+                            .color(faint()),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Move U").size(11.0).color(muted()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.ai_island_du)
+                                .speed(0.01)
+                                .range(-1.0..=1.0),
+                        );
+                        ui.label(RichText::new("V").size(11.0).color(muted()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.ai_island_dv)
+                                .speed(0.01)
+                                .range(-1.0..=1.0),
+                        );
+                        if action_button(ui, "move", "Move", false, true).clicked() {
+                            if let Some(doc) = self.ai_uv_edit.as_mut() {
+                                let _ = doc.move_island(
+                                    selected_island,
+                                    self.ai_island_du,
+                                    self.ai_island_dv,
+                                    islands,
+                                );
+                            }
+                            self.ai_sync_uv();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Rotate").size(11.0).color(muted()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.ai_island_rot_deg)
+                                .speed(1.0)
+                                .range(-180.0..=180.0)
+                                .suffix("°"),
+                        );
+                        if action_button(ui, "rotate-3d", "Rotate", false, true).clicked() {
+                            if let Some(doc) = self.ai_uv_edit.as_mut() {
+                                let _ = doc.rotate_island(
+                                    selected_island,
+                                    self.ai_island_rot_deg,
+                                    islands,
+                                );
+                            }
+                            self.ai_sync_uv();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Scale").size(11.0).color(muted()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.ai_island_scale)
+                                .speed(0.01)
+                                .range(0.1..=3.0),
+                        );
+                        if action_button(ui, "maximize-2", "Scale", false, true).clicked() {
+                            if let Some(doc) = self.ai_uv_edit.as_mut() {
+                                let _ = doc.scale_island(
+                                    selected_island,
+                                    self.ai_island_scale,
+                                    islands,
+                                );
+                            }
+                            self.ai_sync_uv();
+                        }
+                    });
+                }
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Click an edge in the atlas, or in the 3D view on the Simulate or Retopo step, to mark or unmark a manual seam.")
+                            .size(10.5)
+                            .color(faint()),
+                    )
+                    .wrap(),
+                );
+            }
+            let uv_panel_bottom = ui.cursor().top();
+            if self.headless_ui.as_deref() == Some("generate-uv-edit")
+                && self.headless_scroll_offset == 0.0
+            {
+                self.headless_scroll_offset = (uv_panel_top - TOP_BAR_HEIGHT - 16.0).max(0.0);
+            } else if self.headless_ui.as_deref() == Some("generate-retopo")
+                && self.headless_scroll_offset == 0.0
+            {
+                self.headless_scroll_offset = (uv_panel_bottom - TOP_BAR_HEIGHT - 2.0).max(0.0);
+            }
             ui.add_space(6.0);
             section_label(ui, "Pipeline steps");
             for (index, step) in info.steps.iter().enumerate() {
@@ -1890,7 +2473,7 @@ impl MuslinApp {
                 let strip_h = 112.0;
                 let preview_h = (ui.available_height() - strip_h - 10.0).max(220.0);
                 let preview_size = Vec2::new(ui.available_width(), preview_h);
-                let (rect, _) = ui.allocate_exact_size(preview_size, Sense::hover());
+                let (rect, preview_response) = ui.allocate_exact_size(preview_size, Sense::click());
                 ai_preview_content(
                     ui,
                     rect,
@@ -1909,6 +2492,20 @@ impl MuslinApp {
                     strip_h,
                 ) {
                     action_step = Some(clicked);
+                }
+                if preview_response.clicked() {
+                    if let Some(pos) = preview_response.interact_pointer_pos() {
+                        if step_id == "uv" {
+                            self.ai_pick_uv_at(pos, rect);
+                        } else if step_id == "retopo" || step_id == "simulate" {
+                            let inner = rect.shrink(6.0);
+                            let image_rect = fit_rect_in(
+                                inner,
+                                AI_PREVIEW_SIZE[0] as f32 / AI_PREVIEW_SIZE[1] as f32,
+                            );
+                            self.ai_pick_seam_3d(pos, image_rect);
+                        }
+                    }
                 }
             });
         if let Some(step) = action_step {
@@ -2082,6 +2679,9 @@ impl MuslinApp {
             self.generate_ai_sync()
                 .map_err(|err| format!("headless AI generation failed: {err}"))?;
             self.ai_step = demo_step;
+            if demo == "generate-uv-edit" {
+                self.ai_apply_demo_uv_edit();
+            }
             self.ai_preview_dirty = true;
             self.sync_layer_settings();
             self.headless_scroll_offset = 0.0;
@@ -2106,6 +2706,17 @@ impl MuslinApp {
             self.selected_piece = Some(0);
             self.selected_sewing = None;
             self.view.initialized = false;
+        }
+        if headless.ui_demo.as_deref() == Some("pattern-markings") {
+            self.pattern = create_pattern(TemplateKind::Panel, None);
+            self.result = None;
+            self.frames.clear();
+            self.current_frame = 0;
+            self.selected_piece = Some(0);
+            self.selected_sewing = None;
+            self.selected_vertex = None;
+            self.view.initialized = false;
+            self.apply_demo_markings();
         }
         if matches!(
             headless.ui_demo.as_deref(),
@@ -7792,6 +8403,267 @@ impl MuslinApp {
                 }
             }
         }
+        if let Some(index) = self.selected_piece {
+            let piece_info = self.pattern.pieces.get(index).map(|piece| {
+                (
+                    piece.id.clone(),
+                    piece
+                        .outline
+                        .segments
+                        .iter()
+                        .map(|segment| segment.id.clone())
+                        .collect::<Vec<_>>(),
+                )
+            });
+            if let Some((piece_id, segment_ids)) = piece_info {
+                let piece_default = muslin_core::piece_allowance(&self.pattern, &piece_id);
+                if !segment_ids.contains(&self.mark_segment) {
+                    self.mark_segment = segment_ids.first().cloned().unwrap_or_default();
+                }
+                ui.add_space(10.0);
+                section_label(ui, "Notches & seam allowance");
+                let markings_frame = egui::Frame::new()
+                    .fill(surface_2())
+                    .stroke(Stroke::new(1.0_f32, line()))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("Piece seam allowance · {piece_id}"))
+                                .size(11.5)
+                                .color(muted()),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.mark_piece_allowance_mm)
+                                    .speed(0.5)
+                                    .range(0.0..=100.0)
+                                    .suffix(" mm"),
+                            );
+                            if action_button(ui, "check", "Set piece", false, true).clicked() {
+                                let before = self.pattern.clone();
+                                match set_piece_seam_allowance(
+                                    &mut self.pattern,
+                                    &piece_id,
+                                    self.mark_piece_allowance_mm,
+                                ) {
+                                    Ok(()) => self.on_pattern_edited(&format!(
+                                        "Set seam allowance on '{piece_id}' to {:.1} mm",
+                                        self.mark_piece_allowance_mm
+                                    )),
+                                    Err(err) => {
+                                        self.pattern = before;
+                                        self.reject_edit(
+                                            format!("Seam allowance: {err}"),
+                                            Some(piece_id.clone()),
+                                            None,
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Edge").size(11.5).color(muted()));
+                            egui::ComboBox::from_id_salt("mark-segment-combo")
+                                .selected_text(self.mark_segment.clone())
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for seg in &segment_ids {
+                                        ui.selectable_value(
+                                            &mut self.mark_segment,
+                                            seg.clone(),
+                                            seg,
+                                        );
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.mark_edge_allowance_mm)
+                                    .speed(0.5)
+                                    .range(0.0..=100.0)
+                                    .suffix(" mm"),
+                            );
+                            if action_button(ui, "check", "Set edge", false, true).clicked() {
+                                let before = self.pattern.clone();
+                                match set_edge_seam_allowance(
+                                    &mut self.pattern,
+                                    &piece_id,
+                                    &self.mark_segment,
+                                    self.mark_edge_allowance_mm,
+                                ) {
+                                    Ok(()) => self.on_pattern_edited(&format!(
+                                        "Set edge allowance on '{piece_id}.{}' to {:.1} mm",
+                                        self.mark_segment, self.mark_edge_allowance_mm
+                                    )),
+                                    Err(err) => {
+                                        self.pattern = before;
+                                        self.reject_edit(
+                                            format!("Edge allowance: {err}"),
+                                            Some(piece_id.clone()),
+                                            Some(self.mark_segment.clone()),
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.label(RichText::new("Notch on edge").size(11.5).color(muted()));
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::DragValue::new(&mut self.mark_notch_t)
+                                    .speed(0.02)
+                                    .range(0.0..=1.0)
+                                    .prefix("t "),
+                            );
+                            egui::ComboBox::from_id_salt("mark-notch-kind")
+                                .selected_text(match self.mark_notch_kind {
+                                    NotchKind::Single => "Single",
+                                    NotchKind::Double => "Double",
+                                    NotchKind::V => "V",
+                                })
+                                .width(72.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.mark_notch_kind,
+                                        NotchKind::Single,
+                                        "Single",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.mark_notch_kind,
+                                        NotchKind::Double,
+                                        "Double",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.mark_notch_kind,
+                                        NotchKind::V,
+                                        "V",
+                                    );
+                                });
+                            ui.add(
+                                egui::DragValue::new(&mut self.mark_notch_depth)
+                                    .speed(0.5)
+                                    .range(0.5..=100.0)
+                                    .suffix(" mm"),
+                            );
+                        });
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.mark_notch_label)
+                                    .hint_text("label (optional)")
+                                    .desired_width(96.0),
+                            );
+                            if action_button(ui, "plus", "Add notch", false, true).clicked() {
+                                let label = if self.mark_notch_label.trim().is_empty() {
+                                    None
+                                } else {
+                                    Some(self.mark_notch_label.trim().to_owned())
+                                };
+                                let before = self.pattern.clone();
+                                match add_notch(
+                                    &mut self.pattern,
+                                    &piece_id,
+                                    &self.mark_segment,
+                                    self.mark_notch_t,
+                                    self.mark_notch_kind,
+                                    self.mark_notch_depth,
+                                    label,
+                                    None,
+                                ) {
+                                    Ok(notch) => {
+                                        self.mark_notch_label.clear();
+                                        self.on_pattern_edited(&format!(
+                                            "Added notch '{}' on {piece_id}.{}",
+                                            notch.id, notch.segment
+                                        ));
+                                    }
+                                    Err(err) => {
+                                        self.pattern = before;
+                                        self.reject_edit(
+                                            format!("Notch: {err}"),
+                                            Some(piece_id.clone()),
+                                            Some(self.mark_segment.clone()),
+                                        );
+                                    }
+                                }
+                            }
+                        });
+                        let notch_rows: Vec<(String, String)> = self
+                            .pattern
+                            .notches
+                            .iter()
+                            .filter(|notch| notch.piece == piece_id)
+                            .map(|notch| {
+                                (
+                                    notch.id.clone(),
+                                    format!(
+                                        "{} · {} · {:.2} · {:.1} mm",
+                                        notch.segment,
+                                        match notch.kind {
+                                            NotchKind::Single => "single",
+                                            NotchKind::Double => "double",
+                                            NotchKind::V => "v",
+                                        },
+                                        notch.t,
+                                        notch.depth_mm
+                                    ),
+                                )
+                            })
+                            .collect();
+                        if notch_rows.is_empty() {
+                            ui.label(
+                                RichText::new("No notches on this piece.")
+                                    .size(11.0)
+                                    .color(faint()),
+                            );
+                        }
+                        for (notch_id, detail) in notch_rows {
+                            ui.horizontal(|ui| {
+                                let text = format!("{notch_id} · {detail}");
+                                let width = (ui.available_width() - 38.0).max(60.0);
+                                ui.add_sized(
+                                    [width, 20.0],
+                                    egui::Label::new(RichText::new(text).size(10.5).color(muted()))
+                                        .truncate(),
+                                );
+                                if icon_button(ui, "trash-2", "Remove notch", false, true).clicked()
+                                {
+                                    let before = self.pattern.clone();
+                                    match remove_notch(&mut self.pattern, &notch_id) {
+                                        Ok(_) => self.on_pattern_edited(&format!(
+                                            "Removed notch '{notch_id}'"
+                                        )),
+                                        Err(err) => {
+                                            self.pattern = before;
+                                            self.reject_edit(
+                                                format!("Remove notch: {err}"),
+                                                Some(piece_id.clone()),
+                                                None,
+                                            );
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                        if piece_default > 0.0 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Piece default allowance: {piece_default:.1} mm"
+                                ))
+                                .size(10.5)
+                                .color(faint()),
+                            );
+                        }
+                    });
+                if self.headless_ui.as_deref() == Some("pattern-markings")
+                    && self.headless_scroll_offset == 0.0
+                {
+                    self.headless_scroll_offset =
+                        (markings_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                }
+            }
+        }
         let segment_info = self.selected_vertex.as_ref().and_then(|vertex| {
             let piece = self.pattern.pieces.get(vertex.piece)?;
             let segment_id = vertex.segment.clone()?;
@@ -10548,6 +11420,54 @@ impl MuslinApp {
                     line.kind == InternalLineKind::Grainline || line.kind == InternalLineKind::Dart,
                 );
             }
+            // Seam allowance outline and notch marks.
+            let allowances = effective_allowances(&self.pattern, piece);
+            if allowances.iter().any(|&mm| mm > 0.0) {
+                if let Ok(offset) = offset_piece_outline(piece, &allowances, 0.5) {
+                    if offset.has_offset && offset.ring.len() >= 2 {
+                        let mut pts: Vec<Pos2> = offset
+                            .ring
+                            .iter()
+                            .map(|&point| self.world_to_screen(rect, point))
+                            .collect();
+                        pts.push(pts[0]);
+                        stroke_polyline_dashed(
+                            painter,
+                            &pts,
+                            Stroke::new(1.4_f32, alpha(info(), 230)),
+                            true,
+                        );
+                    }
+                }
+            }
+            for geometry in self
+                .pattern
+                .notches
+                .iter()
+                .filter(|notch| notch.piece == piece.id)
+                .filter_map(|notch| notch_geometry(piece, notch, 0.5))
+            {
+                for (a, b) in &geometry.lines {
+                    painter.line_segment(
+                        [
+                            self.world_to_screen(rect, *a),
+                            self.world_to_screen(rect, *b),
+                        ],
+                        Stroke::new(2.2_f32, danger()),
+                    );
+                }
+                let dot = self.world_to_screen(rect, geometry.point);
+                painter.circle_filled(dot, 3.6, danger());
+                if let Some(label) = &geometry.notch.label {
+                    painter.text(
+                        dot + Vec2::new(6.0, -10.0),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::new(10.5, FontFamily::Monospace),
+                        danger(),
+                    );
+                }
+            }
             // Outline.
             let selected = self.selected_piece == Some(index);
             let piece_issues: Vec<&ValidationIssue> = self
@@ -11895,6 +12815,100 @@ struct AiInspectorInfo {
     steps: Vec<muslin_core::WorkflowStep>,
 }
 
+/// Shortest mesh-edge path across piece `piece_index` from its top boundary to its bottom
+/// boundary near the piece's centre line. Cutting every edge on this path splits the UV island.
+fn demo_uv_cut_path(result: &muslin_core::SimulationResult, piece_index: usize) -> Vec<(u32, u32)> {
+    let Some(piece) = result.pieces.get(piece_index) else {
+        return Vec::new();
+    };
+    let [start_tri, end_tri] = piece.triangle_range;
+    let mut edge_count: std::collections::BTreeMap<(u32, u32), usize> =
+        std::collections::BTreeMap::new();
+    let mut vertices: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
+    for tri in result.triangles.iter().take(end_tri).skip(start_tri) {
+        for k in 0..3 {
+            let a = tri[k];
+            let b = tri[(k + 1) % 3];
+            let key = (a.min(b), a.max(b));
+            *edge_count.entry(key).or_insert(0) += 1;
+            vertices.insert(a);
+        }
+    }
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &v in &vertices {
+        let p = result.positions_m[v as usize];
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+    }
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return Vec::new();
+    }
+    let cx = (min_x + max_x) * 0.5;
+    let mut boundary: Vec<u32> = Vec::new();
+    for (&(a, b), &count) in &edge_count {
+        if count == 1 {
+            boundary.push(a);
+            boundary.push(b);
+        }
+    }
+    boundary.sort_unstable();
+    boundary.dedup();
+    let pick = |target_y: f64| -> Option<u32> {
+        boundary.iter().copied().min_by(|&a, &b| {
+            let pa = result.positions_m[a as usize];
+            let pb = result.positions_m[b as usize];
+            let da = (pa.x - cx).powi(2) + (pa.y - target_y).powi(2);
+            let db = (pb.x - cx).powi(2) + (pb.y - target_y).powi(2);
+            da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+        })
+    };
+    let (Some(source), Some(sink)) = (pick(max_y), pick(min_y)) else {
+        return Vec::new();
+    };
+    if source == sink {
+        return Vec::new();
+    }
+    let mut adjacency: std::collections::BTreeMap<u32, Vec<u32>> =
+        std::collections::BTreeMap::new();
+    for &(a, b) in edge_count.keys() {
+        adjacency.entry(a).or_default().push(b);
+        adjacency.entry(b).or_default().push(a);
+    }
+    let mut queue = std::collections::VecDeque::new();
+    let mut parent: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+    queue.push_back(source);
+    parent.insert(source, source);
+    while let Some(v) = queue.pop_front() {
+        if v == sink {
+            break;
+        }
+        if let Some(neighbors) = adjacency.get(&v) {
+            for &n in neighbors {
+                if let std::collections::btree_map::Entry::Vacant(entry) = parent.entry(n) {
+                    entry.insert(v);
+                    queue.push_back(n);
+                }
+            }
+        }
+    }
+    if !parent.contains_key(&sink) {
+        return Vec::new();
+    }
+    let mut path = Vec::new();
+    let mut current = sink;
+    while current != source {
+        let prev = parent[&current];
+        path.push((prev, current));
+        current = prev;
+    }
+    path
+}
+
 fn ai_step_for_demo(demo: &str) -> &'static str {
     match demo {
         "generate-input" => "input",
@@ -11902,7 +12916,7 @@ fn ai_step_for_demo(demo: &str) -> &'static str {
         "generate-sew" => "sew",
         "generate-sim" | "generate-simulate" => "simulate",
         "generate-retopo" | "generate-retopo-overlay" => "retopo",
-        "generate-uv" => "uv",
+        "generate-uv" | "generate-uv-edit" => "uv",
         "generate-export" => "export",
         _ => "texture",
     }
@@ -12198,7 +13212,7 @@ fn draw_ai_uv(painter: &egui::Painter, rect: Rect, data: &GeneratedDesign, compa
         );
     }
     let result = &data.flow.result;
-    let uvs = &data.retopo.uv_layout.uvs;
+    let layout = &data.retopo.uv_layout;
     let map_uv = |uv: [f64; 2]| {
         Pos2::new(
             square.left() + uv[0].clamp(0.0, 1.0) as f32 * square.width(),
@@ -12206,12 +13220,7 @@ fn draw_ai_uv(painter: &egui::Painter, rect: Rect, data: &GeneratedDesign, compa
         )
     };
     for (triangle_index, triangle) in result.triangles.iter().enumerate() {
-        let a = triangle[0] as usize;
-        let b = triangle[1] as usize;
-        let c = triangle[2] as usize;
-        if a >= uvs.len() || b >= uvs.len() || c >= uvs.len() {
-            continue;
-        }
+        let corner = triangle_uvs(layout, triangle_index, triangle);
         let piece_index = result
             .pieces
             .iter()
@@ -12222,10 +13231,38 @@ fn draw_ai_uv(painter: &egui::Painter, rect: Rect, data: &GeneratedDesign, compa
             .unwrap_or(0);
         let color = piece_color(piece_index);
         p.add(Shape::convex_polygon(
-            vec![map_uv(uvs[a]), map_uv(uvs[b]), map_uv(uvs[c])],
+            vec![map_uv(corner[0]), map_uv(corner[1]), map_uv(corner[2])],
             alpha(color, if compact { 96 } else { 78 }),
             Stroke::new(if compact { 0.35_f32 } else { 0.65_f32 }, alpha(color, 190)),
         ));
+    }
+    if let Some(doc) = data.flow.pattern.uv_edit.as_ref() {
+        for seam in &doc.manual_seams {
+            let key = (seam[0].min(seam[1]), seam[0].max(seam[1]));
+            'outer: for (triangle_index, triangle) in result.triangles.iter().enumerate() {
+                let corner = triangle_uvs(layout, triangle_index, triangle);
+                for k in 0..3 {
+                    let va = triangle[k];
+                    let vb = triangle[(k + 1) % 3];
+                    if (va.min(vb), va.max(vb)) == key {
+                        let (ua, ub) = if va == key.0 {
+                            (corner[k], corner[(k + 1) % 3])
+                        } else {
+                            (corner[(k + 1) % 3], corner[k])
+                        };
+                        let pa = map_uv(ua);
+                        let pb = map_uv(ub);
+                        p.line_segment(
+                            [pa, pb],
+                            Stroke::new(if compact { 1.6_f32 } else { 3.0_f32 }, warning()),
+                        );
+                        p.circle_filled(pa, 2.5, warning());
+                        p.circle_filled(pb, 2.5, warning());
+                        break 'outer;
+                    }
+                }
+            }
+        }
     }
     p.rect_stroke(
         square,

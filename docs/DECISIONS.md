@@ -711,3 +711,31 @@ An earlier draft of `drape` pinned only the sewn centre seam and let the halves 
 - **D-112 - Fabric paint is baked from the actual UV layout and embedded per format.** `texture.rs` rasterises covered UV texels with a deterministic procedural pattern (plain, stripes, checks, denim twill) and encodes a real RGB PNG. Textured OBJ writes a sidecar `.mtl` with `map_Kd` plus `<stem>_texture.png`; textured retopo OBJ/MTL/PNG uses the quad mesh and its UVs; glTF/GLB embeds the PNG as an image bufferView and material `baseColorTexture` with `TEXCOORD_0`; ASCII FBX adds a texture block referencing `muslin_fabric_texture.png`. Legacy non-textured exports are unchanged. CLI/`GenerateOptions` default to 1024 px; MCP defaults to 512 px for faster calls. Trade-off: textures are procedural atlas paint limited to UV islands, not scans or neural textures; ASCII FBX remains unsupported by Blender.
 - **D-113 - AI Studio is a separate editor view with real previews and a wgpu retopo overlay.** `ViewMode::Ai` (`--mode ai`) adds a worker-backed Generate garment action (synchronous in headless screenshots), eight pipeline step rows with real metrics, and per-step previews from actual generated data: vector pattern/seams, 3D simulation, real quad-edge overlay in the viewport, actual UV atlas with overlap badge, actual baked texture, and an export package action writing 11 files. `ClothFrame` carries an optional `RetopoOverlay` for the cyan quad-edge line overlay; normal Studio also gets a retopo toggle. Four 1440 x 900 screenshots (`v20-ai-*`, `v20-retopo-*`) were captured in Primer light/dark with existing Octicons only. Trade-off: live-window interaction was not retested in v2.0.0; tests and headless screenshots cover the UI.
 - **D-114 - Main CI stays on `macos-15-intel` and tag v1.9.0 is not moved.** GitHub-hosted arm64 runners were starved, so main CI keeps the Intel macOS label that acquired runners reliably; the v1.9.0 tag keeps its original CI file (`macos-15`) and assets, and a one-line note was added to the v1.9.0 release notes and `docs/releases/v1.9.0.md`. Trade-off: release workflow still uses `macos-15` for the arm64 asset, which can need queue time.
+
+## D-115: Pattern-level marking state with serde defaults (v2.1.0)
+
+Notches, seam allowances, and the manual UV edit document are stored on `Pattern` as pattern-level fields (`notches`, `seam_allowances`, `uv_edit`) with `#[serde(default, skip_serializing_if = ...)]`. Schema stays `1`; older patterns load with empty markings and v2.1.0 patterns remain readable by the v2.1.0 tools. UV edit state is attached to the source mesh layout so seam vertex indices refer to the document's simulated mesh.
+
+## D-116: Manual UV edits apply to the source mesh and return a full layout (v2.1.0)
+
+`UvEditDocument::apply` returns the source-mesh `UvLayout` plus the overlap report. Split vertices keep per-corner UVs in `UvLayout.corner_uvs`, so a seam edge can split without duplicating the mesh. Island move/rotate/scale transform corner UVs inside an island; repack re-shelves islands with padding. Undo/redo is a bounded document snapshot stack saved with the pattern. The 2D atlas picks via `triangle_uvs` (corner UVs), not vertex UVs, which fixes picking after splits.
+
+## D-117: Field-aligned retopology keeps target-edge mode and projects vertices onto the source (v2.1.0)
+
+`RetopoMode::{TargetEdge, FieldAligned}` is selected by `--retopo-mode` (generate), `--mode` (retopologize and MCP `retopologize_mesh`), and the editor combo. Field mode builds a curvature-aligned direction field on the source, places seeds along the field, relaxes loops for `field_relax_iterations` rounds (default 2), and projects relaxed vertices onto the source cloth surface. Because of that projection, measured surface distance is about 1e-14 mm on fixed patterns and 0.000 mm on the generated dress; this is a construction property, not a claim of better fit, and is reported with that explanation. Target-edge mode remains the faster option and keeps its original metric values (field alignment is not reported for it).
+
+## D-118: UV flatten rejects folded LSCM and clamps spikes (v2.1.0)
+
+The seam-aware UV unwrap checks each LSCM island for flipped triangles (`has_flipped_triangle`); a folded solution is rejected and the island falls back to pattern projection. `clamp_uv_spikes` pulls outlier LSCM vertices toward the island median so atlases remain drawable and pickable. This fixed pre-existing broken atlas rendering (for example sleeves) without changing the seam-aware method or the overlap check.
+
+## D-119: Notches are segment-parametric and seam allowance is piece-or-edge scoped (v2.1.0)
+
+`NotchMark` references a piece and outline segment plus arc-length parameter `t` in [0,1], kind (single/double/v), depth in mm, and optional label, so a notch follows outline edits that preserve segment identity. Seam allowance is a piece-level millimetre value with optional per-edge overrides keyed by segment id; `0 mm` removes the rule. The 2D pattern draws the offset as a dashed outline and notches as slits/dots/labels; SVG/DXF export emits `muslin-seam-allowance` polylines and `muslin-notch` entities with matching metadata; simulation offsets the cut outline and treats matching notches as seam constraints.
+
+## D-120: Export carries notch/seam-allowance data; import does not restore it yet (v2.1.0)
+
+Pattern SVG/DXF export writes seam-allowance and notch geometry plus metadata. Pattern import still restores outlines, seams, internal lines, darts, and pleats; parsing the notch/seam-allowance metadata back is recorded as open work rather than claimed as supported. Release notes, ROADMAP, and MATRIX state this limit.
+
+## D-121: Benchmarks and CI scope for v2.1.0
+
+Measurements are taken on the build VM named in each file (`w8f40yayit`, 2 logical CPUs, Intel Xeon E-2386G, linux x86_64); no cross-machine or speedup claims are made. Field-aligned retopology is slower than target-edge on the same input and the benchmark says so. CI main stays on `macos-15-intel`; macOS arm64 and Windows x86_64 release assets are built by the release workflow and not run locally. Website repositories are untouched.

@@ -438,7 +438,7 @@ fn mcp_subcommand_speaks_stdio_and_drives_the_core() {
     assert_eq!(responses[0]["result"]["protocolVersion"], "2025-06-18");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        64
+        80
     );
 
     let pattern_result = &responses[2]["result"];
@@ -2224,7 +2224,7 @@ fn v10_core_loop_without_json_edits_works() {
     assert_eq!(responses.len(), 14, "{stdout}");
     assert_eq!(
         responses[1]["result"]["tools"].as_array().unwrap().len(),
-        64
+        80
     );
     for (index, response) in responses.iter().enumerate().skip(2).take(12) {
         assert_eq!(

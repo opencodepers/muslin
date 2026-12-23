@@ -455,6 +455,10 @@ fn parse_muslin_svg_pattern(
         pleats,
         trims: Vec::new(),
         buttonholes: Vec::new(),
+
+        notches: Vec::new(),
+        seam_allowances: Vec::new(),
+        uv_edit: None,
     })
 }
 
@@ -591,6 +595,10 @@ fn build_pattern(
         pleats: Vec::new(),
         trims: Vec::new(),
         buttonholes: Vec::new(),
+
+        notches: Vec::new(),
+        seam_allowances: Vec::new(),
+        uv_edit: None,
     })
 }
 

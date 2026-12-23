@@ -589,6 +589,9 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
         }
     }
 
+    if let Err(message) = crate::markings::validate_markings(pattern) {
+        issues.push(ValidationIssue::new(message, None, None));
+    }
     issues
 }
 

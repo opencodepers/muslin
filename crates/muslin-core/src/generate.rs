@@ -11,10 +11,11 @@
 //! generator is not an image-to-pattern neural model; see `docs/AI.md` for the limits.
 
 use crate::design::{DesignDraft, DesignSource, GarmentSpec};
+use crate::edge_loops::{field_aligned_retopology, FieldRetopoOptions};
 use crate::error::{MuslinError, Result};
 use crate::pipeline::{run_pipeline, DesignFlowOptions, DesignFlowResult};
 use crate::retopo::{
-    retopologize_with_edge_length, retopologize_with_options, RetopoMesh, RetopoOptions,
+    retopologize_with_edge_length, retopologize_with_options, RetopoMesh, RetopoMode, RetopoOptions,
 };
 use crate::sim::SimulationResult;
 use crate::sketch::{sketch_to_draft, SketchOptions, SketchTrace};
@@ -32,6 +33,10 @@ pub struct GenerateOptions {
     pub target_edge_mm: Option<f64>,
     /// UV unwrap method; defaults to seam-aware LSCM.
     pub uv_method: UvMethod,
+    /// Retopology mode; defaults to the target-edge remesh, field-aligned loops are optional.
+    pub retopo_mode: RetopoMode,
+    /// Relaxation passes for field-aligned loop retopology (0 keeps the base quad mesh).
+    pub field_relax_iterations: usize,
     /// Fabric-paint texture to bake from the UV layout.
     pub texture: FabricPaint,
 }
@@ -42,6 +47,8 @@ impl Default for GenerateOptions {
             flow: DesignFlowOptions::default(),
             target_edge_mm: Some(25.0),
             uv_method: UvMethod::SeamAware,
+            retopo_mode: RetopoMode::TargetEdge,
+            field_relax_iterations: 2,
             texture: FabricPaint::default(),
         }
     }
@@ -144,16 +151,35 @@ fn generate_inner(
     let flow = run_pipeline(draft, &options.flow)?;
     let result = &flow.result;
     let target_edge_mm = options.target_edge_mm;
-    let retopo = if let Some(edge_mm) = target_edge_mm {
-        retopologize_with_edge_length(result, edge_mm, options.uv_method)?
-    } else {
-        retopologize_with_options(
+    let retopo = match (options.retopo_mode, target_edge_mm) {
+        (RetopoMode::FieldAligned, Some(edge_mm)) => field_aligned_retopology(
+            result,
+            &FieldRetopoOptions {
+                uv_method: options.uv_method,
+                target_edge_mm: edge_mm,
+                target_quads: None,
+                relax_iterations: options.field_relax_iterations,
+            },
+        )?,
+        (RetopoMode::FieldAligned, None) => field_aligned_retopology(
+            result,
+            &FieldRetopoOptions {
+                uv_method: options.uv_method,
+                target_edge_mm: 25.0,
+                target_quads: None,
+                relax_iterations: options.field_relax_iterations,
+            },
+        )?,
+        (RetopoMode::TargetEdge, Some(edge_mm)) => {
+            retopologize_with_edge_length(result, edge_mm, options.uv_method)?
+        }
+        (RetopoMode::TargetEdge, None) => retopologize_with_options(
             result,
             &RetopoOptions {
                 uv_method: options.uv_method,
                 ..RetopoOptions::default()
             },
-        )?
+        )?,
     };
     let uv_overlap = uv_overlap_report(result, &retopo.uv_layout)?;
     let texture = bake_fabric_texture(result, &retopo.uv_layout, &options.texture)?;
@@ -329,6 +355,11 @@ fn build_steps(
             metric("Pattern", pattern.name.clone()),
             metric("Pieces", pattern.pieces.len().to_string()),
             metric("Seam lines", pattern_seam_count(pattern).to_string()),
+            metric("Notches", pattern.notches.len().to_string()),
+            metric(
+                "Seam allowance rules",
+                pattern.seam_allowances.len().to_string(),
+            ),
             metric("Pleats", pattern.pleats.len().to_string()),
             metric("Repairs", draft.repairs.len().to_string()),
         ],
@@ -424,7 +455,28 @@ fn build_steps(
             ),
             metric("Source triangles", retopo.source_triangle_count.to_string()),
             metric("Vertices", retopo.positions_m.len().to_string()),
-        ],
+            metric("Mode", retopo.mode.to_string()),
+            metric("Edge loops", retopo.loop_count.to_string()),
+            metric("Boundary edges", retopo.boundary_edges.to_string()),
+            metric(
+                "Surface distance (mean)",
+                format!("{:.3} mm", retopo.surface_distance_mean_mm),
+            ),
+            metric(
+                "Surface distance (max)",
+                format!("{:.3} mm", retopo.surface_distance_max_mm),
+            ),
+        ]
+        .into_iter()
+        .chain(if retopo.mode == RetopoMode::FieldAligned {
+            Some(metric(
+                "Field alignment",
+                format!("{:.1} deg", retopo.field_alignment_deg),
+            ))
+        } else {
+            None
+        })
+        .collect(),
     };
 
     let layout: &UvLayout = &retopo.uv_layout;

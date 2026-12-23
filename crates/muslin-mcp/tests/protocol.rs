@@ -1757,7 +1757,7 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
 #[test]
 fn v15_trim_and_block_tools_work() {
     let mut server = McpServer::new();
-    assert_eq!(TOOL_NAMES.len(), 64);
+    assert_eq!(TOOL_NAMES.len(), 80);
     let ensemble = ok_tool(
         &mut server,
         1,
@@ -2703,4 +2703,291 @@ fn v20_retopo_uv_and_texture_tools_work_on_a_simulation() {
         bad_pattern.contains("unknown fabric pattern"),
         "{bad_pattern}"
     );
+}
+
+#[test]
+fn v21_manual_uv_notches_seam_allowance_and_field_retopo_tools_work() {
+    let mut empty = McpServer::new();
+    for (id, tool, args) in [
+        (1, "uv_list_islands", json!({})),
+        (2, "uv_overlap", json!({})),
+        (
+            3,
+            "uv_move_island",
+            json!({ "island": 0, "dx": 0.1, "dy": 0.0 }),
+        ),
+        (4, "uv_mark_seam", json!({ "a": 0, "b": 1 })),
+        (5, "uv_repack", json!({})),
+    ] {
+        let err = tool_error(&mut empty, id, tool, args);
+        assert!(err.contains("No simulation result"), "{tool}: {err}");
+    }
+    let err = tool_error(&mut empty, 6, "list_notches", json!({}));
+    assert!(err.contains("No pattern"), "{err}");
+
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "MCP v21 tee" }),
+    );
+    ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 4,
+            "spacing_mm": 60.0,
+            "substeps": 1,
+            "iterations": 3
+        }),
+    );
+
+    // Manual UV island list, transforms, repack, overlap badge, and undo/redo.
+    let listed = ok_tool(&mut server, 3, "uv_list_islands", json!({}));
+    assert!(listed["island_count"].as_u64().unwrap() > 0);
+    assert_eq!(listed["overlap_badge"], "overlap-free");
+    assert_eq!(listed["overlap"]["overlap_free"], true);
+    assert_eq!(listed["changed"], false);
+    let island_count = listed["island_count"].as_u64().unwrap();
+    assert_eq!(
+        listed["islands"].as_array().unwrap().len() as u64,
+        island_count
+    );
+    assert_eq!(listed["islands"][0]["transform"]["scale"], 1.0);
+
+    let bad_edge = tool_error(
+        &mut server,
+        4,
+        "uv_mark_seam",
+        json!({ "a": 0, "b": 999_999 }),
+    );
+    assert!(bad_edge.contains("outside the mesh"), "{bad_edge}");
+    let bad_island = tool_error(
+        &mut server,
+        5,
+        "uv_move_island",
+        json!({ "island": 999, "dx": 0.01, "dy": 0.0 }),
+    );
+    assert!(bad_island.contains("does not exist"), "{bad_island}");
+
+    let moved = ok_tool(
+        &mut server,
+        6,
+        "uv_move_island",
+        json!({ "island": 0, "dx": 0.02, "dy": 0.01 }),
+    );
+    assert_eq!(moved["changed"], true);
+    assert_eq!(
+        moved["islands"][0]["transform"]["offset"],
+        json!([0.02, 0.01])
+    );
+    assert!(moved["overlap_badge"].is_string());
+    let rotated = ok_tool(
+        &mut server,
+        7,
+        "uv_rotate_island",
+        json!({ "island": 0, "degrees": 15.0 }),
+    );
+    assert_eq!(rotated["changed"], true);
+    assert_eq!(rotated["islands"][0]["transform"]["rotation_deg"], 15.0);
+    let scaled = ok_tool(
+        &mut server,
+        8,
+        "uv_scale_island",
+        json!({ "island": 0, "factor": 0.9 }),
+    );
+    assert_eq!(scaled["changed"], true);
+    assert!((scaled["islands"][0]["transform"]["scale"].as_f64().unwrap() - 0.9).abs() < 1e-9);
+    assert!(scaled["undo_depth"].as_u64().unwrap() >= 3);
+    let undone = ok_tool(&mut server, 9, "uv_undo", json!({}));
+    assert_eq!(undone["changed"], true);
+    assert_eq!(undone["redo_depth"], 1);
+    let redone = ok_tool(&mut server, 10, "uv_redo", json!({}));
+    assert_eq!(redone["changed"], true);
+    let repacked = ok_tool(&mut server, 11, "uv_repack", json!({}));
+    assert_eq!(repacked["changed"], true);
+    assert_eq!(
+        repacked["islands"][0]["transform"]["offset"],
+        json!([0.0, 0.0])
+    );
+    assert_eq!(repacked["islands"][0]["transform"]["scale"], 1.0);
+    let overlap = ok_tool(&mut server, 12, "uv_overlap", json!({}));
+    assert_eq!(overlap["overlap"]["overlap_free"], true);
+    assert_eq!(overlap["overlap_badge"], "overlap-free");
+
+    // The UV edit document is stored in the pattern document and saved with it.
+    let dir = temp_dir("v21");
+    let saved_path = dir.join("v21-uv.muslin");
+    ok_tool(
+        &mut server,
+        13,
+        "save_pattern",
+        json!({ "path": saved_path.display().to_string() }),
+    );
+    let saved_text = fs::read_to_string(&saved_path).unwrap();
+    assert!(
+        saved_text.contains("\"uv_edit\""),
+        "uv_edit is saved in the .muslin JSON"
+    );
+    assert!(saved_text.contains("\"transforms\""));
+    assert!(saved_text.contains("\"undo\""));
+
+    // Notches and seam allowance.
+    let pattern = ok_tool(&mut server, 14, "get_pattern", json!({}));
+    let piece = pattern["pattern"]["pieces"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let segment = pattern["pattern"]["pieces"][0]["outline"]["segments"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_segment = pattern["pattern"]["pieces"][0]["outline"]["segments"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let added = ok_tool(
+        &mut server,
+        15,
+        "add_notch",
+        json!({
+            "piece": piece,
+            "segment": segment,
+            "t": 0.5,
+            "kind": "double",
+            "depth_mm": 9.0,
+            "label": "cf"
+        }),
+    );
+    assert_eq!(added["notch"]["id"], "notch-1");
+    assert_eq!(added["notch"]["kind"], "double");
+    assert_eq!(added["markings"]["notch_count"], 1);
+    let second = ok_tool(
+        &mut server,
+        16,
+        "add_notch",
+        json!({ "piece": piece, "segment": other_segment, "t": 0.25, "kind": "v", "depth_mm": 6.0 }),
+    );
+    assert_eq!(second["notch"]["id"], "notch-2");
+    assert_eq!(second["notch"]["kind"], "v");
+    let listed_notches = ok_tool(&mut server, 17, "list_notches", json!({}));
+    assert_eq!(listed_notches["count"], 2);
+    let moved_notch = ok_tool(
+        &mut server,
+        18,
+        "set_notch",
+        json!({ "id": "notch-1", "t": 0.4, "kind": "single", "depth_mm": 11.0 }),
+    );
+    assert_eq!(moved_notch["notch"]["kind"], "single");
+    assert_eq!(moved_notch["notch"]["depth_mm"], 11.0);
+    assert_eq!(moved_notch["notch"]["t"], 0.4);
+    let bad_notch = tool_error(
+        &mut server,
+        19,
+        "add_notch",
+        json!({ "piece": piece, "segment": "missing", "t": 0.5 }),
+    );
+    assert!(bad_notch.contains("no outline segment"), "{bad_notch}");
+    let removed = ok_tool(&mut server, 20, "remove_notch", json!({ "id": "notch-2" }));
+    assert_eq!(removed["removed"]["id"], "notch-2");
+    assert_eq!(removed["markings"]["notch_count"], 1);
+
+    let piece_allowance = ok_tool(
+        &mut server,
+        21,
+        "set_seam_allowance",
+        json!({ "piece": piece, "allow_mm": 10.0 }),
+    );
+    assert_eq!(piece_allowance["markings"]["seam_allowance_count"], 1);
+    assert_eq!(piece_allowance["stale"], true);
+    let edge_allowance = ok_tool(
+        &mut server,
+        22,
+        "set_seam_allowance",
+        json!({ "piece": piece, "segment": segment, "allow_mm": 18.0 }),
+    );
+    assert_eq!(edge_allowance["markings"]["seam_allowance_count"], 2);
+    let listed_allowances = ok_tool(&mut server, 23, "list_seam_allowances", json!({}));
+    assert_eq!(listed_allowances["count"], 2);
+    let cleared_edge = ok_tool(
+        &mut server,
+        24,
+        "set_seam_allowance",
+        json!({ "piece": piece, "segment": segment, "allow_mm": 0.0 }),
+    );
+    assert_eq!(cleared_edge["markings"]["seam_allowance_count"], 1);
+    let cleared_piece = ok_tool(
+        &mut server,
+        25,
+        "set_seam_allowance",
+        json!({ "piece": piece, "allow_mm": 0.0 }),
+    );
+    assert_eq!(cleared_piece["markings"]["seam_allowance_count"], 0);
+
+    // Field-aligned edge-loop retopology and target-edge option.
+    let field = ok_tool(
+        &mut server,
+        26,
+        "retopologize_mesh",
+        json!({ "mode": "field_aligned", "target_edge_mm": 40.0, "relax_iterations": 2 }),
+    );
+    assert_eq!(field["retopo"]["mode"], "field_aligned");
+    assert_eq!(field["retopo"]["quad_ratio"], 1.0);
+    assert!(field["retopo"]["loop_count"].as_u64().unwrap() > 0);
+    assert!(field["retopo"]["boundary_edges"].as_u64().unwrap() > 0);
+    let mean = field["retopo"]["surface_distance_mean_mm"]
+        .as_f64()
+        .unwrap();
+    let max = field["retopo"]["surface_distance_max_mm"].as_f64().unwrap();
+    assert!(mean.is_finite() && mean >= 0.0 && max >= mean);
+    let alignment = field["retopo"]["field_alignment_deg"].as_f64().unwrap();
+    assert!(alignment.is_finite() && (0.0..=45.0).contains(&alignment));
+    let target = ok_tool(
+        &mut server,
+        27,
+        "retopologize_mesh",
+        json!({ "target_edge_mm": 40.0 }),
+    );
+    assert_eq!(target["retopo"]["mode"], "target_edge");
+    assert_eq!(target["retopo"]["quad_ratio"], 1.0);
+    let bad_mode = tool_error(
+        &mut server,
+        28,
+        "retopologize_mesh",
+        json!({ "mode": "bogus" }),
+    );
+    assert!(bad_mode.contains("unknown retopo mode"), "{bad_mode}");
+    let bad_generate_mode = tool_error(
+        &mut server,
+        29,
+        "generate_garment",
+        json!({ "prompt": "tee", "retopo_mode": "bogus" }),
+    );
+    assert!(
+        bad_generate_mode.contains("unknown retopo mode"),
+        "{bad_generate_mode}"
+    );
+
+    // Reopen the saved pattern: the UV edit document is restored in the pattern file.
+    ok_tool(
+        &mut server,
+        30,
+        "open_pattern",
+        json!({ "path": saved_path.display().to_string() }),
+    );
+    let reopened = ok_tool(&mut server, 31, "get_pattern", json!({}));
+    assert!(reopened["pattern"]["uv_edit"].is_object());
+    assert_eq!(reopened["pattern"]["uv_edit"]["format"], "muslin-uv-edit");
+    assert_eq!(reopened["pattern"]["uv_edit"]["version"], 1);
+    assert!(
+        reopened["pattern"]["uv_edit"]["island_count"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }

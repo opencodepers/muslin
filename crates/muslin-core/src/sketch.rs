@@ -312,6 +312,10 @@ fn build_sketch_draft(
         pleats: Vec::new(),
         trims: Vec::new(),
         buttonholes: Vec::new(),
+
+        notches: Vec::new(),
+        seam_allowances: Vec::new(),
+        uv_edit: None,
     };
     let repairs = repair_and_validate(&mut pattern)?;
     let sewing_plan = propose_sewing(&pattern);

@@ -16,8 +16,8 @@ use crate::math::{Vec2, Vec3};
 type PleatFold = (Vec2, Vec2, f64, f64, PleatKind, u32, f64, i32);
 
 use crate::pattern::{
-    BezierPath, Buttonhole, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind,
-    TackTarget, Trim, TrimKind,
+    Buttonhole, InternalLineKind, Pattern, PatternPiece, PinTarget, PleatKind, TackTarget, Trim,
+    TrimKind,
 };
 use crate::trims::{
     build_buttonhole_mesh, build_trim_mesh, TrimBinding, TrimBodyKind, TrimColliderKind,
@@ -149,6 +149,23 @@ pub struct SeamParticleChain {
     pub seam: String,
     /// Global particle indices along the seam, in seam direction.
     pub particles: Vec<usize>,
+}
+
+/// A pattern notch mapped to a cloth particle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotchParticle {
+    /// Notch identifier.
+    pub notch: String,
+    /// Piece identifier that owns the notch.
+    pub piece: String,
+    /// Global cloth particle index at the notch position.
+    pub particle: usize,
+    /// Optional matching label.
+    pub label: Option<String>,
+    /// Notch shape.
+    pub kind: crate::pattern::NotchKind,
+    /// Pattern-space position in millimetres.
+    pub position_mm: Vec2,
 }
 
 /// One trim's mesh and its bindings to cloth triangles.
@@ -296,6 +313,8 @@ pub struct ClothTopology {
     pub sewing_reports: Vec<SewingMeshReport>,
     /// Particle chains for every seam line, used for 3D seam overlays.
     pub seam_particles: Vec<SeamParticleChain>,
+    /// Pattern notches mapped to cloth particles.
+    pub notch_particles: Vec<NotchParticle>,
     /// Total flattened pattern area in square metres.
     pub total_area_m2: f64,
     /// Layer order of each particle, copied from its piece.
@@ -330,6 +349,13 @@ struct BuiltPiece {
     pleat_lifts_mm: Vec<f64>,
     crease_local_pairs: Vec<[usize; 2]>,
     grain_direction: Vec2,
+    notch_local: Vec<(
+        String,
+        Option<String>,
+        crate::pattern::NotchKind,
+        usize,
+        Vec2,
+    )>,
 }
 
 /// Build the cloth topology for a pattern.
@@ -356,7 +382,14 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                 )
             })
             .collect();
-        built_pieces.push(build_piece(piece, config, &piece_pleats)?);
+        let allowances = crate::markings::effective_allowances(pattern, piece);
+        built_pieces.push(build_piece(
+            piece,
+            config,
+            &piece_pleats,
+            &allowances,
+            &pattern.notches,
+        )?);
     }
 
     let mut pattern_positions_mm = Vec::new();
@@ -877,6 +910,21 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         }
     }
 
+    let mut notch_particles = Vec::new();
+    for (piece_index, piece) in pattern.pieces.iter().enumerate() {
+        let offset = particle_offsets[piece_index];
+        for (notch, label, kind, local, position_mm) in &built_pieces[piece_index].notch_local {
+            notch_particles.push(NotchParticle {
+                notch: notch.clone(),
+                piece: piece.id.clone(),
+                particle: offset + local,
+                label: label.clone(),
+                kind: *kind,
+                position_mm: *position_mm,
+            });
+        }
+    }
+
     Ok(ClothTopology {
         pattern_name: pattern.name.clone(),
         pieces,
@@ -894,6 +942,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
         tack_release_steps,
         sewing_reports,
         seam_particles,
+        notch_particles,
         total_area_m2,
         layer_of_particle,
         shear_edges,
@@ -933,24 +982,17 @@ fn build_piece(
     piece: &PatternPiece,
     config: &MeshConfig,
     pleats: &[PleatFold],
+    allowances: &[f64],
+    notches: &[crate::pattern::Notch],
 ) -> Result<BuiltPiece> {
     let spacing = config.spacing_mm;
     let mut boundary: Vec<Vec2> = Vec::new();
     let mut segment_ranges: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let offset_outline =
+        crate::markings::offset_piece_outline(piece, allowances, config.flatten_tolerance_mm)?;
 
     for (index, segment) in piece.outline.segments.iter().enumerate() {
-        let start = piece.outline.segment_start(index).ok_or_else(|| {
-            MuslinError::Mesh(format!(
-                "piece '{}': missing start point for segment '{}'",
-                piece.id, segment.id
-            ))
-        })?;
-        let mut dense = vec![start];
-        dense.extend(BezierPath::flatten_segment(
-            start,
-            &segment.geometry,
-            config.flatten_tolerance_mm,
-        ));
+        let dense = offset_outline.segments[index].clone();
         let length = polyline_length(&dense);
         if length <= 1e-6 {
             return Err(MuslinError::Mesh(format!(
@@ -1142,6 +1184,24 @@ fn build_piece(
     let cleaned = clean_ring(&boundary);
     let (pleat_offsets_mm, pleat_lifts_mm, crease_local_pairs, grain_direction) =
         build_folds_and_grain(piece, &points, boundary_count, spacing, pleats);
+    let mut notch_local = Vec::new();
+    for notch in notches.iter().filter(|notch| notch.piece == piece.id) {
+        if let Some(&(start, count)) = segment_ranges.get(&notch.segment) {
+            if count == 0 {
+                continue;
+            }
+            let local = (start
+                + ((notch.t.clamp(0.0, 1.0) * count as f64).round() as usize) % count)
+                % boundary_count;
+            notch_local.push((
+                notch.id.clone(),
+                notch.label.clone(),
+                notch.kind,
+                local,
+                boundary[local],
+            ));
+        }
+    }
     Ok(BuiltPiece {
         positions_mm: points,
         triangles,
@@ -1152,6 +1212,7 @@ fn build_piece(
         pleat_lifts_mm,
         crease_local_pairs,
         grain_direction,
+        notch_local,
     })
 }
 

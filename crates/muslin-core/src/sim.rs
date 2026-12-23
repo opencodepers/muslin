@@ -795,6 +795,24 @@ pub struct ResultSeamLine {
     pub particles: Vec<usize>,
 }
 
+/// A pattern notch mapped to one cloth particle in a simulation result.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultNotchMark {
+    /// Notch identifier.
+    pub notch: String,
+    /// Piece identifier that owns the notch.
+    pub piece: String,
+    /// Global particle index at the notch position.
+    pub particle: usize,
+    /// Optional matching label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Notch shape.
+    #[serde(default)]
+    pub kind: crate::pattern::NotchKind,
+}
+
 /// Target of a resolved tack overlay.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -1118,6 +1136,9 @@ pub struct SimulationResult {
     /// Seam particle chains for 3D seam overlays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seam_lines: Vec<ResultSeamLine>,
+    /// Pattern notches mapped to cloth particles.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notch_marks: Vec<ResultNotchMark>,
     /// Pinned particle indices for 3D pin overlays.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_particles: Vec<usize>,
@@ -1232,6 +1253,18 @@ impl SimulationResult {
             if seam.particles.iter().any(|&index| index >= vertex_count) {
                 return Err(MuslinError::Simulation(
                     "result seam line references a particle outside the particle range".to_owned(),
+                ));
+            }
+        }
+        for notch in &self.notch_marks {
+            if notch.notch.trim().is_empty() {
+                return Err(MuslinError::Simulation(
+                    "result notch mark has an empty notch id".to_owned(),
+                ));
+            }
+            if notch.particle >= vertex_count {
+                return Err(MuslinError::Simulation(
+                    "result notch mark references a particle outside the particle range".to_owned(),
                 ));
             }
         }
@@ -2234,6 +2267,17 @@ where
             particles: seam.particles.clone(),
         })
         .collect();
+    let notch_marks: Vec<ResultNotchMark> = topology
+        .notch_particles
+        .iter()
+        .map(|notch| ResultNotchMark {
+            notch: notch.notch.clone(),
+            piece: notch.piece.clone(),
+            particle: notch.particle,
+            label: notch.label.clone(),
+            kind: notch.kind,
+        })
+        .collect();
     let tacks: Vec<ResultTack> = topology
         .tack_pairs
         .iter()
@@ -2342,6 +2386,7 @@ where
         pattern_positions_mm: topology.pattern_positions_mm.clone(),
         frames: captured_frames,
         seam_lines,
+        notch_marks,
         pinned_particles: topology.pinned_particles.clone(),
         tacks,
         trims,

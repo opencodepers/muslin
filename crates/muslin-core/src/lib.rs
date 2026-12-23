@@ -10,6 +10,7 @@ pub mod blocks;
 pub mod body;
 pub mod decimate;
 pub mod design;
+pub mod edge_loops;
 pub mod edit;
 pub mod error;
 pub mod export;
@@ -21,6 +22,7 @@ pub mod geom2d;
 pub mod gltf;
 pub mod grading;
 pub mod library;
+pub mod markings;
 pub mod math;
 pub mod mesh;
 pub mod meshio;
@@ -40,6 +42,7 @@ pub mod templates;
 pub mod texture;
 pub mod trims;
 pub mod uv;
+pub mod uv_edit;
 pub mod validation;
 
 pub use avatar::{
@@ -67,6 +70,10 @@ pub use design::{
     build_from_spec, parse_prompt, BuiltDesign, Collar, DesignDraft, DesignSource,
     DesignUnderstanding, Fit as GarmentFit, GarmentLength, GarmentSpec, GarmentType, Neckline,
     SleeveLength, UnderstandingField,
+};
+pub use edge_loops::{
+    curvature_field, field_aligned_retopology, quad_loop_stats, retopologize_field_aligned,
+    surface_distance_stats, FieldRetopoOptions,
 };
 pub use edit::{
     add_buttonhole, add_dart, add_internal_line, add_pleat, add_point, add_seam, add_sewing,
@@ -107,6 +114,12 @@ pub use library::{
     default_library_dir, list_library, load_from_library, remove_from_library,
     resolve_library_path, save_to_library, slugify, LibraryEntry, LIBRARY_ENV,
 };
+pub use markings::{
+    add_notch, effective_allowances, markings_summary, notch_geometries, notch_geometry,
+    offset_piece_outline, piece_allowance, remove_notch, segment_allowance,
+    set_edge_seam_allowance, set_notch, set_piece_seam_allowance, validate_markings,
+    MarkingsSummary, NotchGeometry, OffsetOutline,
+};
 pub use math::{Vec2, Vec3};
 pub use mesh::{
     build_topology, BuiltTrim, BuiltTrimBody, BuiltTrimTooth, ClothTopology, MeshConfig,
@@ -125,10 +138,10 @@ pub use motion::{
 };
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
-    BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
-    PatternPiece, PatternSummary, PinGroup, PinTarget, Pleat, PleatKind, SeamLine, SeamRef,
-    SegmentGeometry, SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind,
-    SCHEMA_VERSION, UNITS_MM,
+    BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, Notch, NotchKind,
+    PathSegment, Pattern, PatternPiece, PatternSummary, PinGroup, PinTarget, Pleat, PleatKind,
+    SeamAllowanceRule, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack, TackTarget, Trim,
+    TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pattern_export::{export_pattern_dxf, export_pattern_svg, write_pattern_file};
 pub use pattern_import::{
@@ -146,7 +159,8 @@ pub use regression::{
 pub use retopo::{
     retopo_obj_string, retopo_obj_string_with_edge_length, retopo_obj_string_with_options,
     retopologize, retopologize_with_edge_length, retopologize_with_options, write_retopo_obj,
-    write_retopo_obj_with_edge_length, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
+    write_retopo_obj_with_edge_length, write_retopo_obj_with_options, RetopoMesh, RetopoMode,
+    RetopoOptions,
 };
 pub use rig::{
     add_ik_handle, add_joint, apply_ik_handle, generate_rig, ik_chain, move_joint, remove_joint,
@@ -175,8 +189,14 @@ pub use trims::{
     TrimBodySpec, TrimCollider, TrimColliderKind, TrimMesh, TrimToothSpec, TrimVertex,
 };
 pub use uv::{
-    compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
-    uv_overlap_report, UvDistortionStats, UvIslandInfo, UvLayout, UvMethod, UvOverlapReport,
+    compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout,
+    seam_aware_uv_layout_with_seams, shelf_uv_layout, uv_island_vertex_sets, uv_overlap_report,
+    uv_overlap_report_with_seams, UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,
+    UvOverlapReport,
+};
+pub use uv_edit::{
+    mesh_edges, pick_uv_edge, UvEditDocument, UvEditSnapshot, UvIslandTransform, UV_EDIT_FORMAT,
+    UV_EDIT_VERSION,
 };
 pub use validation::{validation_issues, ValidationIssue};
 
