@@ -1,0 +1,4020 @@
+{
+  "host": "k11fifbu5e",
+  "cpu_count": 2,
+  "release_binary": "target/release/muslin 2.0.0",
+  "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim",
+  "tests": [
+    {
+      "tag": "generate-lean",
+      "runs": 10,
+      "wall_ms": {
+        "median": 787.5,
+        "min": 782.5,
+        "max": 812.3,
+        "runs": [
+          787.0,
+          812.3,
+          782.5,
+          789.7,
+          791.0,
+          791.6,
+          786.6,
+          785.3,
+          788.0,
+          783.1
+        ]
+      },
+      "reported_total_ms": {
+        "median": 782.3,
+        "min": 777.4,
+        "max": 806.8,
+        "runs": [
+          781.7,
+          806.8,
+          777.4,
+          784.7,
+          786.0,
+          786.5,
+          781.4,
+          780.2,
+          782.9,
+          777.9
+        ]
+      },
+      "generation_ms": {
+        "median": 673.0,
+        "min": 669.0,
+        "max": 698.4,
+        "runs": [
+          673.3,
+          698.4,
+          669.0,
+          676.9,
+          673.5,
+          671.2,
+          672.7,
+          672.2,
+          674.5,
+          670.6
+        ]
+      },
+      "export_ms": {
+        "median": 108.2,
+        "min": 107.1,
+        "max": 115.2,
+        "runs": [
+          108.2,
+          108.1,
+          108.3,
+          107.6,
+          112.4,
+          115.2,
+          108.5,
+          107.9,
+          108.2,
+          107.1
+        ]
+      },
+      "last": {
+        "muslin_version": "2.0.0",
+        "mode": "prompt",
+        "input": "long sleeve wrap dress, relaxed fit, knee length, denim",
+        "source": {
+          "kind": "prompt",
+          "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim"
+        },
+        "understanding": {
+          "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim",
+          "fields": [
+            {
+              "field": "garment",
+              "value": "dress",
+              "source": "prompt"
+            },
+            {
+              "field": "length",
+              "value": "knee (980 mm nominal)",
+              "source": "prompt"
+            },
+            {
+              "field": "fit",
+              "value": "relaxed",
+              "source": "prompt"
+            },
+            {
+              "field": "sleeves",
+              "value": "long",
+              "source": "prompt"
+            },
+            {
+              "field": "neckline",
+              "value": "crew",
+              "source": "inferred"
+            },
+            {
+              "field": "collar",
+              "value": "none",
+              "source": "inferred"
+            },
+            {
+              "field": "pleats",
+              "value": "none",
+              "source": "inferred"
+            },
+            {
+              "field": "fabric",
+              "value": "denim",
+              "source": "prompt"
+            },
+            {
+              "field": "colour",
+              "value": "indigo",
+              "source": "inferred"
+            },
+            {
+              "field": "ease",
+              "value": "116 mm",
+              "source": "inferred"
+            }
+          ],
+          "assumptions": [
+            "colour defaulted to indigo for denim"
+          ],
+          "unrecognized": [
+            "wrap",
+            "relaxed"
+          ],
+          "summary": "relaxed knee dress in indigo denim"
+        },
+        "spec": {
+          "garment": "dress",
+          "length": "knee",
+          "fit": "relaxed",
+          "sleeves": "long",
+          "neckline": "crew",
+          "collar": "none",
+          "pleats": 0,
+          "fabric": "denim",
+          "colour": "indigo",
+          "ease_mm": 116.0,
+          "length_scale": 1.0
+        },
+        "trace": null,
+        "pieces": [
+          "front",
+          "back",
+          "sleeve_right",
+          "sleeve_left"
+        ],
+        "pattern": {
+          "name": "relaxed knee dress in indigo denim",
+          "units": "mm",
+          "piece_count": 4,
+          "seam_line_count": 26,
+          "internal_line_count": 4,
+          "sewing_count": 10,
+          "sewing_stage_count": 1,
+          "pin_count": 0,
+          "tack_count": 0,
+          "pleat_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "total_area_m2": 1.5788214730920396
+        },
+        "sewing_plan": {
+          "tolerance_percent": 15.0,
+          "pairs": [
+            {
+              "id": "sew-back-armhole-left-to-sleeve-right-cap-back",
+              "name": "Back body back.armhole_left to sleeve_right.cap_back",
+              "a": {
+                "piece": "back",
+                "seam": "armhole_left"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "cap_back"
+              },
+              "reverse_b": true,
+              "length_a_mm": 272.5207630879272,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.520763087927207,
+              "length_diff_percent": 8.263870551639773
+            },
+            {
+              "id": "sew-back-armhole-right-to-sleeve-left-cap-back",
+              "name": "Back body back.armhole_right to sleeve_left.cap_back",
+              "a": {
+                "piece": "back",
+                "seam": "armhole_right"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "cap_back"
+              },
+              "reverse_b": false,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-armhole-left-to-sleeve-left-cap-front",
+              "name": "Front body front.armhole_left to sleeve_left.cap_front",
+              "a": {
+                "piece": "front",
+                "seam": "armhole_left"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "cap_front"
+              },
+              "reverse_b": false,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-armhole-right-to-sleeve-right-cap-front",
+              "name": "Front body front.armhole_right to sleeve_right.cap_front",
+              "a": {
+                "piece": "front",
+                "seam": "armhole_right"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "cap_front"
+              },
+              "reverse_b": true,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-shoulder-left-to-back-shoulder-right",
+              "name": "Front body front.shoulder_left to back.shoulder_right",
+              "a": {
+                "piece": "front",
+                "seam": "shoulder_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "shoulder_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 117.66059999999999,
+              "length_b_mm": 117.66059999999999,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-shoulder-right-to-back-shoulder-left",
+              "name": "Front body front.shoulder_right to back.shoulder_left",
+              "a": {
+                "piece": "front",
+                "seam": "shoulder_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "shoulder_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 117.66060000000002,
+              "length_b_mm": 117.66060000000002,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-side-left-to-back-side-right",
+              "name": "Front body front.side_left to back.side_right",
+              "a": {
+                "piece": "front",
+                "seam": "side_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 718.0,
+              "length_b_mm": 718.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-side-right-to-back-side-left",
+              "name": "Front body front.side_right to back.side_left",
+              "a": {
+                "piece": "front",
+                "seam": "side_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 718.0,
+              "length_b_mm": 718.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-sleeve-left-underarm-left-to-sleeve-left-underarm-right",
+              "name": "Left sleeve sleeve_left.underarm_left to sleeve_left.underarm_right",
+              "a": {
+                "piece": "sleeve_left",
+                "seam": "underarm_left"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "underarm_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 560.0,
+              "length_b_mm": 560.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-sleeve-right-underarm-left-to-sleeve-right-underarm-right",
+              "name": "Right sleeve sleeve_right.underarm_left to sleeve_right.underarm_right",
+              "a": {
+                "piece": "sleeve_right",
+                "seam": "underarm_left"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "underarm_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 560.0,
+              "length_b_mm": 560.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            }
+          ],
+          "mismatches": [],
+          "unpaired": [],
+          "open_edges": [
+            {
+              "piece": "front",
+              "seam": "neckline",
+              "name": "Neckline",
+              "length_mm": 263.94434491532337,
+              "category": "open_edge"
+            },
+            {
+              "piece": "front",
+              "seam": "hem",
+              "name": "Hem",
+              "length_mm": 538.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "neckline",
+              "name": "Neckline",
+              "length_mm": 208.34384991736061,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "hem",
+              "name": "Hem",
+              "length_mm": 538.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "sleeve_right",
+              "seam": "hem",
+              "name": "Sleeve hem",
+              "length_mm": 500.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "sleeve_left",
+              "seam": "hem",
+              "name": "Sleeve hem",
+              "length_mm": 500.0,
+              "category": "open_edge"
+            }
+          ]
+        },
+        "fit_report": {
+          "pattern_name": "relaxed knee dress in indigo denim",
+          "design": "relaxed knee dress in indigo denim",
+          "max_iterations": 0,
+          "iterations": [
+            {
+              "iteration": 0,
+              "label": "baseline",
+              "ease_mm": 116.0,
+              "length_scale": 1.0,
+              "length_mm": 980.0,
+              "adjustment": null,
+              "metrics": {
+                "strain_mean": 0.02685033712592569,
+                "strain_max": 1.9448237213030561,
+                "stitch_gap_mean_mm": 0.05870335900994646,
+                "stitch_gap_max_mm": 0.948333128321909,
+                "body_penetration_count": 0,
+                "body_penetration_ratio": 0.0,
+                "body_penetration_max_mm": 0.0,
+                "body_gap_mean_mm": 22.831652159354807,
+                "body_gap_min_mm": 1.9974638872742545,
+                "cloth_collision_pair_count": 30,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9881329113924051,
+                "particle_count": 1169,
+                "triangle_count": 2067,
+                "fit_score": 68.02915215314493,
+                "fit_ok": false,
+                "notes": [
+                  "mean cloth strain 2.7% is above the 2% target",
+                  "30 close same-piece particle pairs (possible fold interpenetration)"
+                ]
+              },
+              "run_ms": 191.129554,
+              "selected_as_best": true
+            }
+          ],
+          "best_iteration": 0,
+          "best_fit_score": 68.02915215314493,
+          "best_fit_ok": false,
+          "simulation": {
+            "steps": 40,
+            "spacing_mm": 40.0,
+            "substeps": 2,
+            "iterations": 8,
+            "fabric": "denim",
+            "body_size": "m",
+            "body_pose": "a_pose",
+            "avatar": true
+          },
+          "decision": "kept baseline iteration 0 (score 68.03)",
+          "fitting_time_ms": 191.220305,
+          "simulation_time_ms": 189.401567
+        },
+        "simulation": {
+          "pattern_name": "relaxed knee dress in indigo denim",
+          "particle_count": 1169,
+          "triangle_count": 2067,
+          "pinned_particle_count": 0,
+          "stretch_constraint_count": 3232,
+          "bend_constraint_count": 2969,
+          "stitch_constraint_count": 104,
+          "sewing_relation_count": 10,
+          "sewing_max_stage": 0,
+          "sewing_ramp_steps": 0,
+          "total_area_m2": 1.5791561360326853,
+          "fabric_mass_kg": 0.6000793316924309,
+          "step_count": 40,
+          "dt_s": 0.008333333333333333,
+          "substep_count": 2,
+          "solver_iteration_count": 8,
+          "simulated_time_s": 0.3333333333333333,
+          "ground_contact_particle_count": 0,
+          "bounds_min_m": [
+            -0.41179681318693306,
+            0.5281078285983222,
+            -0.14030335694898072
+          ],
+          "bounds_max_m": [
+            0.41359220586652845,
+            1.4837179030011163,
+            0.14490381607189812
+          ],
+          "mean_drop_m": -0.05322530137875514,
+          "stretch_error_max_ratio": 1.9448237213030561,
+          "stretch_error_mean_ratio": 0.02685033712592569,
+          "stitch_gap_max_mm": 0.948333128321909,
+          "stitch_gap_mean_mm": 0.05870335900994646,
+          "max_speed_m_s": 0.675817154880308,
+          "kinetic_energy_j": 0.005343453615142692,
+          "shear_constraint_count": 1129,
+          "fold_constraint_count": 0,
+          "tack_constraint_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "fastened_button_count": 0,
+          "zipper_constraint_count": 0,
+          "zipper_open_count": 0,
+          "trim_collision_count": 0,
+          "trim_collider_count": 0,
+          "trim_body_count": 0,
+          "trim_body_collision_count": 0,
+          "zipper_tooth_count": 0,
+          "zipper_open_tooth_count": 0,
+          "fabric": "denim",
+          "self_collision": true,
+          "body_size": "medium",
+          "body_pose": "a_pose",
+          "pressure_pa": 0.0,
+          "wind_speed_m_s": 0.0,
+          "pressure_mode": "direct",
+          "solver": "pbd",
+          "body_motion": "none",
+          "body_motion_start_step": 0,
+          "body_motion_end_step": 0,
+          "body_motion_cycles": 1,
+          "body_motion_peak_displacement_m": 0.0
+        },
+        "steps": [
+          {
+            "id": "input",
+            "label": "Input",
+            "status": "done",
+            "summary": "Parsed garment intents from the prompt with the offline grammar.",
+            "metrics": [
+              {
+                "label": "Input",
+                "value": "text prompt"
+              },
+              {
+                "label": "Prompt",
+                "value": "\"long sleeve wrap dress, relaxed fit, knee length, denim\""
+              },
+              {
+                "label": "Garment",
+                "value": "dress"
+              },
+              {
+                "label": "Sleeves",
+                "value": "long"
+              },
+              {
+                "label": "Neckline",
+                "value": "crew"
+              },
+              {
+                "label": "Fit",
+                "value": "relaxed"
+              },
+              {
+                "label": "Length",
+                "value": "knee"
+              },
+              {
+                "label": "Fabric",
+                "value": "denim"
+              },
+              {
+                "label": "Colour",
+                "value": "indigo"
+              },
+              {
+                "label": "Unrecognized",
+                "value": "wrap, relaxed"
+              },
+              {
+                "label": "Assumptions",
+                "value": "colour defaulted to indigo for denim"
+              }
+            ]
+          },
+          {
+            "id": "pattern",
+            "label": "Pattern",
+            "status": "done",
+            "summary": "Built 4 pattern piece(s) for 'relaxed knee dress in indigo denim'.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "relaxed knee dress in indigo denim"
+              },
+              {
+                "label": "Pieces",
+                "value": "4"
+              },
+              {
+                "label": "Seam lines",
+                "value": "26"
+              },
+              {
+                "label": "Pleats",
+                "value": "0"
+              },
+              {
+                "label": "Repairs",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "sew",
+            "label": "Sew",
+            "status": "done",
+            "summary": "Proposed and applied 10 sewing relation(s) with 0 length mismatch(es).",
+            "metrics": [
+              {
+                "label": "Sewing relations",
+                "value": "10"
+              },
+              {
+                "label": "Proposed pairs",
+                "value": "10"
+              },
+              {
+                "label": "Mismatches",
+                "value": "0"
+              },
+              {
+                "label": "Unpaired seams",
+                "value": "0"
+              },
+              {
+                "label": "Tolerance",
+                "value": "15%"
+              }
+            ]
+          },
+          {
+            "id": "simulate",
+            "label": "Simulate",
+            "status": "done",
+            "summary": "Simulated on the avatar with 1 fit iteration(s); best score 68.0, fit checks open.",
+            "metrics": [
+              {
+                "label": "Solver steps",
+                "value": "40"
+              },
+              {
+                "label": "Mesh spacing",
+                "value": "40 mm"
+              },
+              {
+                "label": "Fabric",
+                "value": "denim"
+              },
+              {
+                "label": "Fit iterations",
+                "value": "1"
+              },
+              {
+                "label": "Best iteration",
+                "value": "0"
+              },
+              {
+                "label": "Fit score",
+                "value": "68.03"
+              },
+              {
+                "label": "Fit checks",
+                "value": "open"
+              },
+              {
+                "label": "Simulation time",
+                "value": "189.4 ms"
+              },
+              {
+                "label": "Fitting time",
+                "value": "191.2 ms"
+              },
+              {
+                "label": "Cloth particles",
+                "value": "1169"
+              },
+              {
+                "label": "Cloth triangles",
+                "value": "2067"
+              }
+            ]
+          },
+          {
+            "id": "retopo",
+            "label": "Retopology",
+            "status": "done",
+            "summary": "Remeshed to 4575 quad(s) (100% quads) at 18.7 mm mean edge.",
+            "metrics": [
+              {
+                "label": "Target edge",
+                "value": "25.0 mm"
+              },
+              {
+                "label": "Mean quad edge",
+                "value": "18.7 mm"
+              },
+              {
+                "label": "Quads",
+                "value": "4575"
+              },
+              {
+                "label": "Leftover triangles",
+                "value": "0"
+              },
+              {
+                "label": "Quad coverage",
+                "value": "100.0%"
+              },
+              {
+                "label": "Source triangles",
+                "value": "2067"
+              },
+              {
+                "label": "Vertices",
+                "value": "4842"
+              }
+            ]
+          },
+          {
+            "id": "uv",
+            "label": "UV unwrap",
+            "status": "done",
+            "summary": "Unwrapped 4 island(s) with seam_aware; no overlapping islands.",
+            "metrics": [
+              {
+                "label": "Method",
+                "value": "seam_aware"
+              },
+              {
+                "label": "Islands",
+                "value": "4"
+              },
+              {
+                "label": "Seam cuts",
+                "value": "263"
+              },
+              {
+                "label": "Boundary cuts",
+                "value": "263"
+              },
+              {
+                "label": "Atlas coverage",
+                "value": "43.2%"
+              },
+              {
+                "label": "Island padding",
+                "value": "0.020 UV"
+              },
+              {
+                "label": "Fallback islands",
+                "value": "0"
+              },
+              {
+                "label": "Overlap check",
+                "value": "overlap-free"
+              },
+              {
+                "label": "UV stretch (mean)",
+                "value": "0.1278"
+              },
+              {
+                "label": "UV area error (mean)",
+                "value": "0.2240"
+              }
+            ]
+          },
+          {
+            "id": "texture",
+            "label": "Fabric texture",
+            "status": "done",
+            "summary": "Baked Denim twill fabric-paint texture (512 x 512 px) from the UV layout.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Denim twill"
+              },
+              {
+                "label": "Resolution",
+                "value": "512 x 512 px"
+              },
+              {
+                "label": "Coverage",
+                "value": "24.1% of texels"
+              },
+              {
+                "label": "PNG bytes",
+                "value": "787072"
+              },
+              {
+                "label": "Base colour",
+                "value": "#566e94"
+              }
+            ]
+          },
+          {
+            "id": "export",
+            "label": "Export",
+            "status": "ready",
+            "summary": "Retopo mesh, UVs, and baked texture are ready for OBJ, FBX, glTF, and GLB export.",
+            "metrics": [
+              {
+                "label": "Mesh",
+                "value": "4575 quads + UVs"
+              },
+              {
+                "label": "Texture",
+                "value": "512 x 512 px PNG"
+              },
+              {
+                "label": "Formats",
+                "value": "OBJ + MTL, FBX, glTF, GLB"
+              },
+              {
+                "label": "Pipeline time",
+                "value": "191.2 ms"
+              }
+            ]
+          }
+        ],
+        "retopo": {
+          "target_edge_mm": 25.0,
+          "mean_edge_mm": 18.658767545352674,
+          "quads": 4575,
+          "triangles": 0,
+          "quad_coverage": 1.0,
+          "quad_only": true,
+          "source_triangles": 2067,
+          "vertices": 4842,
+          "uv_atlas_size_mm": 1781.673009470621
+        },
+        "uv": {
+          "method": "seam_aware",
+          "island_count": 4,
+          "seam_cut_edges": 263,
+          "boundary_cut_edges": 263,
+          "atlas_padding": 0.019716056871374423,
+          "atlas_coverage": 0.4319143317280785,
+          "fallback_count": 0,
+          "stretch_error_mean": 0.1277751730719145,
+          "overlap_free": true,
+          "overlapping_pairs": 0,
+          "checked_islands": 4
+        },
+        "texture": {
+          "pattern": "denim_twill",
+          "width": 512,
+          "height": 512,
+          "base_color": "566e94",
+          "accent_color": "e8e2d4",
+          "png_bytes": 787072,
+          "covered_fraction": 0.24053955078125
+        },
+        "outputs": [
+          {
+            "label": "pattern",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/pattern.muslin",
+            "bytes": 15969
+          },
+          {
+            "label": "software preview",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/preview.svg",
+            "bytes": 296927
+          },
+          {
+            "label": "baked texture PNG",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured OBJ",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model.obj",
+            "bytes": 177022
+          },
+          {
+            "label": "textured OBJ material",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model.mtl",
+            "bytes": 194
+          },
+          {
+            "label": "textured OBJ texture",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model_texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured retopo quad OBJ with UVs",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/retopo.obj",
+            "bytes": 667443
+          },
+          {
+            "label": "retopo material",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/retopo.mtl",
+            "bytes": 195
+          },
+          {
+            "label": "retopo texture",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/retopo_texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured glTF",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model.gltf",
+            "bytes": 1159889
+          },
+          {
+            "label": "textured GLB",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model.glb",
+            "bytes": 870540
+          },
+          {
+            "label": "textured FBX",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/model.fbx",
+            "bytes": 288482
+          },
+          {
+            "label": "FBX texture",
+            "path": "/tmp/muslin-v20-m-generate-lean-9/muslin_fabric_texture.png",
+            "bytes": 787072
+          }
+        ],
+        "generation_ms": 670.607642,
+        "export_ms": 107.131,
+        "total_ms": 777.87
+      }
+    },
+    {
+      "tag": "generate-sketch-lean",
+      "runs": 10,
+      "wall_ms": {
+        "median": 110.8,
+        "min": 110.0,
+        "max": 139.4,
+        "runs": [
+          111.0,
+          110.7,
+          110.9,
+          111.0,
+          110.3,
+          139.4,
+          110.6,
+          110.5,
+          110.0,
+          128.2
+        ]
+      },
+      "reported_total_ms": {
+        "median": 106.0,
+        "min": 105.6,
+        "max": 133.9,
+        "runs": [
+          106.1,
+          105.9,
+          106.1,
+          106.1,
+          105.9,
+          133.9,
+          105.9,
+          105.7,
+          105.6,
+          122.9
+        ]
+      },
+      "generation_ms": {
+        "median": 62.3,
+        "min": 62.1,
+        "max": 90.0,
+        "runs": [
+          62.3,
+          62.3,
+          62.2,
+          62.3,
+          62.3,
+          90.0,
+          62.3,
+          62.1,
+          62.1,
+          78.8
+        ]
+      },
+      "export_ms": {
+        "median": 43.5,
+        "min": 43.4,
+        "max": 43.8,
+        "runs": [
+          43.7,
+          43.4,
+          43.7,
+          43.6,
+          43.4,
+          43.8,
+          43.4,
+          43.4,
+          43.4,
+          43.8
+        ]
+      },
+      "last": {
+        "muslin_version": "2.0.0",
+        "mode": "sketch",
+        "input": "examples/sketch-front-back.svg",
+        "source": {
+          "kind": "sketch",
+          "path": "examples/sketch-front-back.svg",
+          "format": "svg"
+        },
+        "understanding": {
+          "prompt": "",
+          "fields": [
+            {
+              "field": "path",
+              "value": "examples/sketch-front-back.svg",
+              "source": "sketch"
+            },
+            {
+              "field": "source",
+              "value": "svg",
+              "source": "sketch"
+            },
+            {
+              "field": "outline",
+              "value": "44 traced points -> 4 simplified points -> 4 curves + 0 lines",
+              "source": "sketch"
+            },
+            {
+              "field": "size",
+              "value": "280 x 560 mm",
+              "source": "inferred"
+            },
+            {
+              "field": "pieces",
+              "value": "front + back (traced sheet)",
+              "source": "sketch"
+            }
+          ],
+          "assumptions": [
+            "sketch scaled so its longest side is 560 mm",
+            "two largest closed contours read left-to-right as front and back; each is scaled so its own longest side is target_mm"
+          ],
+          "unrecognized": [],
+          "summary": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))"
+        },
+        "spec": null,
+        "trace": {
+          "format": "svg",
+          "source_width": 600.0,
+          "source_height": 500.0,
+          "contour_points": 44,
+          "simplified_points": 4,
+          "cubic_segments": 4,
+          "line_segments": 0,
+          "closed": true,
+          "area_mm2": 157712.16031312943,
+          "width_mm": 280.0,
+          "height_mm": 560.0,
+          "back_proposed": false,
+          "front_back_sheet": true,
+          "piece_count": 2
+        },
+        "pieces": [
+          "front",
+          "back"
+        ],
+        "pattern": {
+          "name": "Sketch pattern (svg)",
+          "units": "mm",
+          "piece_count": 2,
+          "seam_line_count": 8,
+          "internal_line_count": 2,
+          "sewing_count": 2,
+          "sewing_stage_count": 1,
+          "pin_count": 0,
+          "tack_count": 0,
+          "pleat_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "total_area_m2": 0.3155283012531698
+        },
+        "sewing_plan": {
+          "tolerance_percent": 15.0,
+          "pairs": [
+            {
+              "id": "sew-front-side-left-to-back-side-right",
+              "name": "Front piece front.side_left to back.side_right",
+              "a": {
+                "piece": "front",
+                "seam": "side_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 566.2765620926451,
+              "length_b_mm": 566.276562092645,
+              "length_diff_mm": 1.1368683772161603e-13,
+              "length_diff_percent": 2.0076203984408666e-14
+            },
+            {
+              "id": "sew-front-side-right-to-back-side-left",
+              "name": "Front piece front.side_right to back.side_left",
+              "a": {
+                "piece": "front",
+                "seam": "side_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 566.276562092645,
+              "length_b_mm": 566.2765620926451,
+              "length_diff_mm": -1.1368683772161603e-13,
+              "length_diff_percent": -2.0076203984408666e-14
+            }
+          ],
+          "mismatches": [],
+          "unpaired": [],
+          "open_edges": [
+            {
+              "piece": "front",
+              "seam": "bottom",
+              "name": "Bottom edge",
+              "length_mm": 313.1414457848806,
+              "category": "open_edge"
+            },
+            {
+              "piece": "front",
+              "seam": "top",
+              "name": "Top edge",
+              "length_mm": 203.39960982760056,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "bottom",
+              "name": "Bottom edge",
+              "length_mm": 313.1414457848806,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "top",
+              "name": "Top edge",
+              "length_mm": 203.39960982760056,
+              "category": "open_edge"
+            }
+          ]
+        },
+        "fit_report": {
+          "pattern_name": "Sketch pattern (svg)",
+          "design": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))",
+          "max_iterations": 0,
+          "iterations": [
+            {
+              "iteration": 0,
+              "label": "baseline",
+              "ease_mm": 0.0,
+              "length_scale": 1.0,
+              "length_mm": 0.0,
+              "adjustment": null,
+              "metrics": {
+                "strain_mean": 0.004679616560920995,
+                "strain_max": 0.13815286669441332,
+                "stitch_gap_mean_mm": 0.0,
+                "stitch_gap_max_mm": 0.0,
+                "body_penetration_count": 0,
+                "body_penetration_ratio": 0.0,
+                "body_penetration_max_mm": 0.0,
+                "body_gap_mean_mm": 20.15356289321638,
+                "body_gap_min_mm": 3.491153574139588,
+                "cloth_collision_pair_count": 0,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9504337050805453,
+                "particle_count": 248,
+                "triangle_count": 404,
+                "fit_score": 82.35791620251452,
+                "fit_ok": true,
+                "notes": [
+                  "all measured fit checks are within target"
+                ]
+              },
+              "run_ms": 57.984763,
+              "selected_as_best": true
+            }
+          ],
+          "best_iteration": 0,
+          "best_fit_score": 82.35791620251452,
+          "best_fit_ok": true,
+          "simulation": {
+            "steps": 40,
+            "spacing_mm": 40.0,
+            "substeps": 2,
+            "iterations": 8,
+            "fabric": "cotton_poplin",
+            "body_size": "m",
+            "body_pose": "a_pose",
+            "avatar": true
+          },
+          "decision": "kept baseline iteration 0 (score 82.36)",
+          "fitting_time_ms": 58.024628,
+          "simulation_time_ms": 56.811671000000004
+        },
+        "simulation": {
+          "pattern_name": "Sketch pattern (svg)",
+          "particle_count": 248,
+          "triangle_count": 404,
+          "pinned_particle_count": 0,
+          "stretch_constraint_count": 650,
+          "bend_constraint_count": 558,
+          "stitch_constraint_count": 30,
+          "sewing_relation_count": 2,
+          "sewing_max_stage": 0,
+          "sewing_ramp_steps": 0,
+          "total_area_m2": 0.31424061298613565,
+          "fabric_mass_kg": 0.04713609194792044,
+          "step_count": 40,
+          "dt_s": 0.008333333333333333,
+          "substep_count": 2,
+          "solver_iteration_count": 8,
+          "simulated_time_s": 0.3333333333333333,
+          "ground_contact_particle_count": 0,
+          "bounds_min_m": [
+            -0.2045792691289331,
+            0.8936803944551172,
+            -0.11766833674371084
+          ],
+          "bounds_max_m": [
+            0.20557079879182277,
+            1.5623394087261266,
+            0.1419506292131442
+          ],
+          "mean_drop_m": -0.09799191650630634,
+          "stretch_error_max_ratio": 0.13815286669441332,
+          "stretch_error_mean_ratio": 0.004679616560920995,
+          "stitch_gap_max_mm": 0.0,
+          "stitch_gap_mean_mm": 0.0,
+          "max_speed_m_s": 1.0619291725592213,
+          "kinetic_energy_j": 0.013198169306833357,
+          "shear_constraint_count": 260,
+          "fold_constraint_count": 0,
+          "tack_constraint_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "fastened_button_count": 0,
+          "zipper_constraint_count": 0,
+          "zipper_open_count": 0,
+          "trim_collision_count": 0,
+          "trim_collider_count": 0,
+          "trim_body_count": 0,
+          "trim_body_collision_count": 0,
+          "zipper_tooth_count": 0,
+          "zipper_open_tooth_count": 0,
+          "fabric": "cotton_poplin",
+          "self_collision": true,
+          "body_size": "medium",
+          "body_pose": "a_pose",
+          "pressure_pa": 0.0,
+          "wind_speed_m_s": 0.0,
+          "pressure_mode": "direct",
+          "solver": "pbd",
+          "body_motion": "none",
+          "body_motion_start_step": 0,
+          "body_motion_end_step": 0,
+          "body_motion_cycles": 1,
+          "body_motion_peak_displacement_m": 0.0
+        },
+        "steps": [
+          {
+            "id": "input",
+            "label": "Input",
+            "status": "done",
+            "summary": "Traced closed contour(s) from the sketch into pattern outlines.",
+            "metrics": [
+              {
+                "label": "Input",
+                "value": "sketch (svg)"
+              },
+              {
+                "label": "Path",
+                "value": "examples/sketch-front-back.svg"
+              },
+              {
+                "label": "Sheet",
+                "value": "front + back contours"
+              },
+              {
+                "label": "Traced outline",
+                "value": "44 -> 4 points"
+              }
+            ]
+          },
+          {
+            "id": "pattern",
+            "label": "Pattern",
+            "status": "done",
+            "summary": "Built 2 pattern piece(s) for 'Sketch pattern (svg)'.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Sketch pattern (svg)"
+              },
+              {
+                "label": "Pieces",
+                "value": "2"
+              },
+              {
+                "label": "Seam lines",
+                "value": "8"
+              },
+              {
+                "label": "Pleats",
+                "value": "0"
+              },
+              {
+                "label": "Repairs",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "sew",
+            "label": "Sew",
+            "status": "done",
+            "summary": "Proposed and applied 2 sewing relation(s) with 0 length mismatch(es).",
+            "metrics": [
+              {
+                "label": "Sewing relations",
+                "value": "2"
+              },
+              {
+                "label": "Proposed pairs",
+                "value": "2"
+              },
+              {
+                "label": "Mismatches",
+                "value": "0"
+              },
+              {
+                "label": "Unpaired seams",
+                "value": "0"
+              },
+              {
+                "label": "Tolerance",
+                "value": "15%"
+              }
+            ]
+          },
+          {
+            "id": "simulate",
+            "label": "Simulate",
+            "status": "done",
+            "summary": "Simulated on the avatar with 1 fit iteration(s); best score 82.4, fit checks passed.",
+            "metrics": [
+              {
+                "label": "Solver steps",
+                "value": "40"
+              },
+              {
+                "label": "Mesh spacing",
+                "value": "40 mm"
+              },
+              {
+                "label": "Fabric",
+                "value": "cotton_poplin"
+              },
+              {
+                "label": "Fit iterations",
+                "value": "1"
+              },
+              {
+                "label": "Best iteration",
+                "value": "0"
+              },
+              {
+                "label": "Fit score",
+                "value": "82.36"
+              },
+              {
+                "label": "Fit checks",
+                "value": "passed"
+              },
+              {
+                "label": "Simulation time",
+                "value": "56.8 ms"
+              },
+              {
+                "label": "Fitting time",
+                "value": "58.0 ms"
+              },
+              {
+                "label": "Cloth particles",
+                "value": "248"
+              },
+              {
+                "label": "Cloth triangles",
+                "value": "404"
+              }
+            ]
+          },
+          {
+            "id": "retopo",
+            "label": "Retopology",
+            "status": "done",
+            "summary": "Remeshed to 1290 quad(s) (100% quads) at 24.2 mm mean edge.",
+            "metrics": [
+              {
+                "label": "Target edge",
+                "value": "25.0 mm"
+              },
+              {
+                "label": "Mean quad edge",
+                "value": "24.2 mm"
+              },
+              {
+                "label": "Quads",
+                "value": "1290"
+              },
+              {
+                "label": "Leftover triangles",
+                "value": "0"
+              },
+              {
+                "label": "Quad coverage",
+                "value": "100.0%"
+              },
+              {
+                "label": "Source triangles",
+                "value": "404"
+              },
+              {
+                "label": "Vertices",
+                "value": "1386"
+              }
+            ]
+          },
+          {
+            "id": "uv",
+            "label": "UV unwrap",
+            "status": "done",
+            "summary": "Unwrapped 2 island(s) with seam_aware; no overlapping islands.",
+            "metrics": [
+              {
+                "label": "Method",
+                "value": "seam_aware"
+              },
+              {
+                "label": "Islands",
+                "value": "2"
+              },
+              {
+                "label": "Seam cuts",
+                "value": "88"
+              },
+              {
+                "label": "Boundary cuts",
+                "value": "88"
+              },
+              {
+                "label": "Atlas coverage",
+                "value": "78.6%"
+              },
+              {
+                "label": "Island padding",
+                "value": "0.027 UV"
+              },
+              {
+                "label": "Fallback islands",
+                "value": "0"
+              },
+              {
+                "label": "Overlap check",
+                "value": "overlap-free"
+              },
+              {
+                "label": "UV stretch (mean)",
+                "value": "0.5788"
+              },
+              {
+                "label": "UV area error (mean)",
+                "value": "0.1071"
+              }
+            ]
+          },
+          {
+            "id": "texture",
+            "label": "Fabric texture",
+            "status": "done",
+            "summary": "Baked Checks fabric-paint texture (512 x 512 px) from the UV layout.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Checks"
+              },
+              {
+                "label": "Resolution",
+                "value": "512 x 512 px"
+              },
+              {
+                "label": "Coverage",
+                "value": "54.8% of texels"
+              },
+              {
+                "label": "PNG bytes",
+                "value": "787072"
+              },
+              {
+                "label": "Base colour",
+                "value": "#566e94"
+              }
+            ]
+          },
+          {
+            "id": "export",
+            "label": "Export",
+            "status": "ready",
+            "summary": "Retopo mesh, UVs, and baked texture are ready for OBJ, FBX, glTF, and GLB export.",
+            "metrics": [
+              {
+                "label": "Mesh",
+                "value": "1290 quads + UVs"
+              },
+              {
+                "label": "Texture",
+                "value": "512 x 512 px PNG"
+              },
+              {
+                "label": "Formats",
+                "value": "OBJ + MTL, FBX, glTF, GLB"
+              },
+              {
+                "label": "Pipeline time",
+                "value": "58.0 ms"
+              }
+            ]
+          }
+        ],
+        "retopo": {
+          "target_edge_mm": 25.0,
+          "mean_edge_mm": 24.168021229395265,
+          "quads": 1290,
+          "triangles": 0,
+          "quad_coverage": 1.0,
+          "quad_only": true,
+          "source_triangles": 404,
+          "vertices": 1386,
+          "uv_atlas_size_mm": 851.8474130996789
+        },
+        "uv": {
+          "method": "seam_aware",
+          "island_count": 2,
+          "seam_cut_edges": 88,
+          "boundary_cut_edges": 88,
+          "atlas_padding": 0.02659167049633231,
+          "atlas_coverage": 0.7856854886505673,
+          "fallback_count": 0,
+          "stretch_error_mean": 0.5788024896578611,
+          "overlap_free": true,
+          "overlapping_pairs": 0,
+          "checked_islands": 2
+        },
+        "texture": {
+          "pattern": "checks",
+          "width": 512,
+          "height": 512,
+          "base_color": "566e94",
+          "accent_color": "e8e2d4",
+          "png_bytes": 787072,
+          "covered_fraction": 0.5482139587402344
+        },
+        "outputs": [
+          {
+            "label": "pattern",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/pattern.muslin",
+            "bytes": 5959
+          },
+          {
+            "label": "software preview",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/preview.svg",
+            "bytes": 60292
+          },
+          {
+            "label": "baked texture PNG",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured OBJ",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model.obj",
+            "bytes": 34503
+          },
+          {
+            "label": "textured OBJ material",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model.mtl",
+            "bytes": 194
+          },
+          {
+            "label": "textured OBJ texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model_texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured retopo quad OBJ with UVs",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/retopo.obj",
+            "bytes": 181021
+          },
+          {
+            "label": "retopo material",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/retopo.mtl",
+            "bytes": 195
+          },
+          {
+            "label": "retopo texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/retopo_texture.png",
+            "bytes": 787072
+          },
+          {
+            "label": "textured glTF",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model.gltf",
+            "bytes": 1073862
+          },
+          {
+            "label": "textured GLB",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model.glb",
+            "bytes": 805900
+          },
+          {
+            "label": "textured FBX",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/model.fbx",
+            "bytes": 59053
+          },
+          {
+            "label": "FBX texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-lean-9/muslin_fabric_texture.png",
+            "bytes": 787072
+          }
+        ],
+        "generation_ms": 78.80232400000001,
+        "export_ms": 43.801,
+        "total_ms": 122.855
+      }
+    },
+    {
+      "tag": "generate-default",
+      "runs": 3,
+      "wall_ms": {
+        "median": 5399.2,
+        "min": 5389.4,
+        "max": 5409.6,
+        "runs": [
+          5399.2,
+          5409.6,
+          5389.4
+        ]
+      },
+      "reported_total_ms": {
+        "median": 5393.9,
+        "min": 5383.2,
+        "max": 5402.5,
+        "runs": [
+          5393.9,
+          5402.5,
+          5383.2
+        ]
+      },
+      "generation_ms": {
+        "median": 5123.0,
+        "min": 5121.5,
+        "max": 5148.2,
+        "runs": [
+          5121.5,
+          5148.2,
+          5123.0
+        ]
+      },
+      "export_ms": {
+        "median": 260.0,
+        "min": 254.1,
+        "max": 272.3,
+        "runs": [
+          272.3,
+          254.1,
+          260.0
+        ]
+      },
+      "last": {
+        "muslin_version": "2.0.0",
+        "mode": "prompt",
+        "input": "long sleeve wrap dress, relaxed fit, knee length, denim",
+        "source": {
+          "kind": "prompt",
+          "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim"
+        },
+        "understanding": {
+          "prompt": "long sleeve wrap dress, relaxed fit, knee length, denim",
+          "fields": [
+            {
+              "field": "garment",
+              "value": "dress",
+              "source": "prompt"
+            },
+            {
+              "field": "length",
+              "value": "knee (980 mm nominal)",
+              "source": "prompt"
+            },
+            {
+              "field": "fit",
+              "value": "relaxed",
+              "source": "prompt"
+            },
+            {
+              "field": "sleeves",
+              "value": "long",
+              "source": "prompt"
+            },
+            {
+              "field": "neckline",
+              "value": "crew",
+              "source": "inferred"
+            },
+            {
+              "field": "collar",
+              "value": "none",
+              "source": "inferred"
+            },
+            {
+              "field": "pleats",
+              "value": "none",
+              "source": "inferred"
+            },
+            {
+              "field": "fabric",
+              "value": "denim",
+              "source": "prompt"
+            },
+            {
+              "field": "colour",
+              "value": "indigo",
+              "source": "inferred"
+            },
+            {
+              "field": "ease",
+              "value": "116 mm",
+              "source": "inferred"
+            }
+          ],
+          "assumptions": [
+            "colour defaulted to indigo for denim"
+          ],
+          "unrecognized": [
+            "wrap",
+            "relaxed"
+          ],
+          "summary": "relaxed knee dress in indigo denim"
+        },
+        "spec": {
+          "garment": "dress",
+          "length": "knee",
+          "fit": "relaxed",
+          "sleeves": "long",
+          "neckline": "crew",
+          "collar": "none",
+          "pleats": 0,
+          "fabric": "denim",
+          "colour": "indigo",
+          "ease_mm": 116.0,
+          "length_scale": 1.0
+        },
+        "trace": null,
+        "pieces": [
+          "front",
+          "back",
+          "sleeve_right",
+          "sleeve_left"
+        ],
+        "pattern": {
+          "name": "relaxed knee dress in indigo denim",
+          "units": "mm",
+          "piece_count": 4,
+          "seam_line_count": 26,
+          "internal_line_count": 4,
+          "sewing_count": 10,
+          "sewing_stage_count": 1,
+          "pin_count": 0,
+          "tack_count": 0,
+          "pleat_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "total_area_m2": 1.5788214730920396
+        },
+        "sewing_plan": {
+          "tolerance_percent": 15.0,
+          "pairs": [
+            {
+              "id": "sew-back-armhole-left-to-sleeve-right-cap-back",
+              "name": "Back body back.armhole_left to sleeve_right.cap_back",
+              "a": {
+                "piece": "back",
+                "seam": "armhole_left"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "cap_back"
+              },
+              "reverse_b": true,
+              "length_a_mm": 272.5207630879272,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.520763087927207,
+              "length_diff_percent": 8.263870551639773
+            },
+            {
+              "id": "sew-back-armhole-right-to-sleeve-left-cap-back",
+              "name": "Back body back.armhole_right to sleeve_left.cap_back",
+              "a": {
+                "piece": "back",
+                "seam": "armhole_right"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "cap_back"
+              },
+              "reverse_b": false,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-armhole-left-to-sleeve-left-cap-front",
+              "name": "Front body front.armhole_left to sleeve_left.cap_front",
+              "a": {
+                "piece": "front",
+                "seam": "armhole_left"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "cap_front"
+              },
+              "reverse_b": false,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-armhole-right-to-sleeve-right-cap-front",
+              "name": "Front body front.armhole_right to sleeve_right.cap_front",
+              "a": {
+                "piece": "front",
+                "seam": "armhole_right"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "cap_front"
+              },
+              "reverse_b": true,
+              "length_a_mm": 272.52076308792715,
+              "length_b_mm": 250.0,
+              "length_diff_mm": 22.52076308792715,
+              "length_diff_percent": 8.263870551639753
+            },
+            {
+              "id": "sew-front-shoulder-left-to-back-shoulder-right",
+              "name": "Front body front.shoulder_left to back.shoulder_right",
+              "a": {
+                "piece": "front",
+                "seam": "shoulder_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "shoulder_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 117.66059999999999,
+              "length_b_mm": 117.66059999999999,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-shoulder-right-to-back-shoulder-left",
+              "name": "Front body front.shoulder_right to back.shoulder_left",
+              "a": {
+                "piece": "front",
+                "seam": "shoulder_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "shoulder_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 117.66060000000002,
+              "length_b_mm": 117.66060000000002,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-side-left-to-back-side-right",
+              "name": "Front body front.side_left to back.side_right",
+              "a": {
+                "piece": "front",
+                "seam": "side_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 718.0,
+              "length_b_mm": 718.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-front-side-right-to-back-side-left",
+              "name": "Front body front.side_right to back.side_left",
+              "a": {
+                "piece": "front",
+                "seam": "side_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 718.0,
+              "length_b_mm": 718.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-sleeve-left-underarm-left-to-sleeve-left-underarm-right",
+              "name": "Left sleeve sleeve_left.underarm_left to sleeve_left.underarm_right",
+              "a": {
+                "piece": "sleeve_left",
+                "seam": "underarm_left"
+              },
+              "b": {
+                "piece": "sleeve_left",
+                "seam": "underarm_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 560.0,
+              "length_b_mm": 560.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            },
+            {
+              "id": "sew-sleeve-right-underarm-left-to-sleeve-right-underarm-right",
+              "name": "Right sleeve sleeve_right.underarm_left to sleeve_right.underarm_right",
+              "a": {
+                "piece": "sleeve_right",
+                "seam": "underarm_left"
+              },
+              "b": {
+                "piece": "sleeve_right",
+                "seam": "underarm_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 560.0,
+              "length_b_mm": 560.0,
+              "length_diff_mm": 0.0,
+              "length_diff_percent": 0.0
+            }
+          ],
+          "mismatches": [],
+          "unpaired": [],
+          "open_edges": [
+            {
+              "piece": "front",
+              "seam": "neckline",
+              "name": "Neckline",
+              "length_mm": 263.94434491532337,
+              "category": "open_edge"
+            },
+            {
+              "piece": "front",
+              "seam": "hem",
+              "name": "Hem",
+              "length_mm": 538.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "neckline",
+              "name": "Neckline",
+              "length_mm": 208.34384991736061,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "hem",
+              "name": "Hem",
+              "length_mm": 538.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "sleeve_right",
+              "seam": "hem",
+              "name": "Sleeve hem",
+              "length_mm": 500.0,
+              "category": "open_edge"
+            },
+            {
+              "piece": "sleeve_left",
+              "seam": "hem",
+              "name": "Sleeve hem",
+              "length_mm": 500.0,
+              "category": "open_edge"
+            }
+          ]
+        },
+        "fit_report": {
+          "pattern_name": "relaxed knee dress in indigo denim",
+          "design": "relaxed knee dress in indigo denim",
+          "max_iterations": 2,
+          "iterations": [
+            {
+              "iteration": 0,
+              "label": "baseline",
+              "ease_mm": 116.0,
+              "length_scale": 1.0,
+              "length_mm": 980.0,
+              "adjustment": null,
+              "metrics": {
+                "strain_mean": 0.02838421169904577,
+                "strain_max": 2.653421508953053,
+                "stitch_gap_mean_mm": 0.04856760638113923,
+                "stitch_gap_max_mm": 1.0360945758287223,
+                "body_penetration_count": 0,
+                "body_penetration_ratio": 0.0,
+                "body_penetration_max_mm": 0.0,
+                "body_gap_mean_mm": 22.301850475530404,
+                "body_gap_min_mm": 1.2912825271253898,
+                "cloth_collision_pair_count": 40,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9905956112852664,
+                "particle_count": 1923,
+                "triangle_count": 3488,
+                "fit_score": 66.31854357386936,
+                "fit_ok": false,
+                "notes": [
+                  "mean cloth strain 2.8% is above the 2% target",
+                  "40 close same-piece particle pairs (possible fold interpenetration)"
+                ]
+              },
+              "run_ms": 921.687804,
+              "selected_as_best": true
+            },
+            {
+              "iteration": 1,
+              "label": "adjustment 1",
+              "ease_mm": 130.19210584952287,
+              "length_scale": 1.0,
+              "length_mm": 980.0,
+              "adjustment": {
+                "ease_delta_mm": 14.192105849522875,
+                "length_multiplier": 1.0,
+                "ease_mm": 130.19210584952287,
+                "length_scale": 1.0,
+                "reason": "strain 2.8% and 0 body penetration particle(s) -> +14 mm ease"
+              },
+              "metrics": {
+                "strain_mean": 0.029728905077797383,
+                "strain_max": 2.3245139541096593,
+                "stitch_gap_mean_mm": 0.04125389992071332,
+                "stitch_gap_max_mm": 0.9483431056804527,
+                "body_penetration_count": 1,
+                "body_penetration_ratio": 0.0005192107995846313,
+                "body_penetration_max_mm": 2.306263813653009,
+                "body_gap_mean_mm": 22.60639325996918,
+                "body_gap_min_mm": 1.6571755988048429,
+                "cloth_collision_pair_count": 40,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9929632525410477,
+                "particle_count": 1926,
+                "triangle_count": 3491,
+                "fit_score": 65.12705781480832,
+                "fit_ok": false,
+                "notes": [
+                  "mean cloth strain 3.0% is above the 2% target",
+                  "1 cloth particles (0.1%) sit inside the avatar by up to 2.3 mm",
+                  "40 close same-piece particle pairs (possible fold interpenetration)"
+                ]
+              },
+              "run_ms": 918.508721,
+              "selected_as_best": false
+            },
+            {
+              "iteration": 2,
+              "label": "adjustment 2",
+              "ease_mm": 130.19210584952287,
+              "length_scale": 1.0,
+              "length_mm": 980.0,
+              "adjustment": {
+                "ease_delta_mm": 14.192105849522875,
+                "length_multiplier": 1.0,
+                "ease_mm": 130.19210584952287,
+                "length_scale": 1.0,
+                "reason": "strain 2.8% and 0 body penetration particle(s) -> +14 mm ease"
+              },
+              "metrics": {
+                "strain_mean": 0.029728905077797383,
+                "strain_max": 2.3245139541096593,
+                "stitch_gap_mean_mm": 0.04125389992071332,
+                "stitch_gap_max_mm": 0.9483431056804527,
+                "body_penetration_count": 1,
+                "body_penetration_ratio": 0.0005192107995846313,
+                "body_penetration_max_mm": 2.306263813653009,
+                "body_gap_mean_mm": 22.60639325996918,
+                "body_gap_min_mm": 1.6571755988048429,
+                "cloth_collision_pair_count": 40,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9929632525410477,
+                "particle_count": 1926,
+                "triangle_count": 3491,
+                "fit_score": 65.12705781480832,
+                "fit_ok": false,
+                "notes": [
+                  "mean cloth strain 3.0% is above the 2% target",
+                  "1 cloth particles (0.1%) sit inside the avatar by up to 2.3 mm",
+                  "40 close same-piece particle pairs (possible fold interpenetration)"
+                ]
+              },
+              "run_ms": 918.832893,
+              "selected_as_best": false
+            }
+          ],
+          "best_iteration": 0,
+          "best_fit_score": 66.31854357386936,
+          "best_fit_ok": false,
+          "simulation": {
+            "steps": 110,
+            "spacing_mm": 30.0,
+            "substeps": 2,
+            "iterations": 8,
+            "fabric": "denim",
+            "body_size": "m",
+            "body_pose": "a_pose",
+            "avatar": true
+          },
+          "decision": "iteration 1 rejected: score 65.13 did not beat best 66.32; iteration 2 rejected: score 65.13 did not beat best 66.32",
+          "fitting_time_ms": 2759.2058220000004,
+          "simulation_time_ms": 2751.731593
+        },
+        "simulation": {
+          "pattern_name": "relaxed knee dress in indigo denim",
+          "particle_count": 1923,
+          "triangle_count": 3488,
+          "pinned_particle_count": 0,
+          "stretch_constraint_count": 5407,
+          "bend_constraint_count": 5055,
+          "stitch_constraint_count": 136,
+          "sewing_relation_count": 10,
+          "sewing_max_stage": 0,
+          "sewing_ramp_steps": 0,
+          "total_area_m2": 1.5790786618145318,
+          "fabric_mass_kg": 0.600049891489497,
+          "step_count": 110,
+          "dt_s": 0.008333333333333333,
+          "substep_count": 2,
+          "solver_iteration_count": 8,
+          "simulated_time_s": 0.9166666666666666,
+          "ground_contact_particle_count": 0,
+          "bounds_min_m": [
+            -0.3912224913145191,
+            0.5162932657469267,
+            -0.13399792955840376
+          ],
+          "bounds_max_m": [
+            0.41425409921468254,
+            1.4850361321214252,
+            0.1573020150354366
+          ],
+          "mean_drop_m": -0.04232439261680354,
+          "stretch_error_max_ratio": 2.653421508953053,
+          "stretch_error_mean_ratio": 0.02838421169904577,
+          "stitch_gap_max_mm": 1.0360945758287223,
+          "stitch_gap_mean_mm": 0.04856760638113923,
+          "max_speed_m_s": 0.3459678470195595,
+          "kinetic_energy_j": 0.0011855603820640317,
+          "shear_constraint_count": 1883,
+          "fold_constraint_count": 0,
+          "tack_constraint_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "fastened_button_count": 0,
+          "zipper_constraint_count": 0,
+          "zipper_open_count": 0,
+          "trim_collision_count": 0,
+          "trim_collider_count": 0,
+          "trim_body_count": 0,
+          "trim_body_collision_count": 0,
+          "zipper_tooth_count": 0,
+          "zipper_open_tooth_count": 0,
+          "fabric": "denim",
+          "self_collision": true,
+          "body_size": "medium",
+          "body_pose": "a_pose",
+          "pressure_pa": 0.0,
+          "wind_speed_m_s": 0.0,
+          "pressure_mode": "direct",
+          "solver": "pbd",
+          "body_motion": "none",
+          "body_motion_start_step": 0,
+          "body_motion_end_step": 0,
+          "body_motion_cycles": 1,
+          "body_motion_peak_displacement_m": 0.0
+        },
+        "steps": [
+          {
+            "id": "input",
+            "label": "Input",
+            "status": "done",
+            "summary": "Parsed garment intents from the prompt with the offline grammar.",
+            "metrics": [
+              {
+                "label": "Input",
+                "value": "text prompt"
+              },
+              {
+                "label": "Prompt",
+                "value": "\"long sleeve wrap dress, relaxed fit, knee length, denim\""
+              },
+              {
+                "label": "Garment",
+                "value": "dress"
+              },
+              {
+                "label": "Sleeves",
+                "value": "long"
+              },
+              {
+                "label": "Neckline",
+                "value": "crew"
+              },
+              {
+                "label": "Fit",
+                "value": "relaxed"
+              },
+              {
+                "label": "Length",
+                "value": "knee"
+              },
+              {
+                "label": "Fabric",
+                "value": "denim"
+              },
+              {
+                "label": "Colour",
+                "value": "indigo"
+              },
+              {
+                "label": "Unrecognized",
+                "value": "wrap, relaxed"
+              },
+              {
+                "label": "Assumptions",
+                "value": "colour defaulted to indigo for denim"
+              }
+            ]
+          },
+          {
+            "id": "pattern",
+            "label": "Pattern",
+            "status": "done",
+            "summary": "Built 4 pattern piece(s) for 'relaxed knee dress in indigo denim'.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "relaxed knee dress in indigo denim"
+              },
+              {
+                "label": "Pieces",
+                "value": "4"
+              },
+              {
+                "label": "Seam lines",
+                "value": "26"
+              },
+              {
+                "label": "Pleats",
+                "value": "0"
+              },
+              {
+                "label": "Repairs",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "sew",
+            "label": "Sew",
+            "status": "done",
+            "summary": "Proposed and applied 10 sewing relation(s) with 0 length mismatch(es).",
+            "metrics": [
+              {
+                "label": "Sewing relations",
+                "value": "10"
+              },
+              {
+                "label": "Proposed pairs",
+                "value": "10"
+              },
+              {
+                "label": "Mismatches",
+                "value": "0"
+              },
+              {
+                "label": "Unpaired seams",
+                "value": "0"
+              },
+              {
+                "label": "Tolerance",
+                "value": "15%"
+              }
+            ]
+          },
+          {
+            "id": "simulate",
+            "label": "Simulate",
+            "status": "done",
+            "summary": "Simulated on the avatar with 3 fit iteration(s); best score 66.3, fit checks open.",
+            "metrics": [
+              {
+                "label": "Solver steps",
+                "value": "110"
+              },
+              {
+                "label": "Mesh spacing",
+                "value": "30 mm"
+              },
+              {
+                "label": "Fabric",
+                "value": "denim"
+              },
+              {
+                "label": "Fit iterations",
+                "value": "3"
+              },
+              {
+                "label": "Best iteration",
+                "value": "0"
+              },
+              {
+                "label": "Fit score",
+                "value": "66.32"
+              },
+              {
+                "label": "Fit checks",
+                "value": "open"
+              },
+              {
+                "label": "Simulation time",
+                "value": "2751.7 ms"
+              },
+              {
+                "label": "Fitting time",
+                "value": "2759.2 ms"
+              },
+              {
+                "label": "Cloth particles",
+                "value": "1923"
+              },
+              {
+                "label": "Cloth triangles",
+                "value": "3488"
+              }
+            ]
+          },
+          {
+            "id": "retopo",
+            "label": "Retopology",
+            "status": "done",
+            "summary": "Remeshed to 3942 quad(s) (100% quads) at 19.5 mm mean edge.",
+            "metrics": [
+              {
+                "label": "Target edge",
+                "value": "25.0 mm"
+              },
+              {
+                "label": "Mean quad edge",
+                "value": "19.5 mm"
+              },
+              {
+                "label": "Quads",
+                "value": "3942"
+              },
+              {
+                "label": "Leftover triangles",
+                "value": "0"
+              },
+              {
+                "label": "Quad coverage",
+                "value": "100.0%"
+              },
+              {
+                "label": "Source triangles",
+                "value": "3488"
+              },
+              {
+                "label": "Vertices",
+                "value": "4296"
+              }
+            ]
+          },
+          {
+            "id": "uv",
+            "label": "UV unwrap",
+            "status": "done",
+            "summary": "Unwrapped 4 island(s) with seam_aware; no overlapping islands.",
+            "metrics": [
+              {
+                "label": "Method",
+                "value": "seam_aware"
+              },
+              {
+                "label": "Islands",
+                "value": "4"
+              },
+              {
+                "label": "Seam cuts",
+                "value": "350"
+              },
+              {
+                "label": "Boundary cuts",
+                "value": "350"
+              },
+              {
+                "label": "Atlas coverage",
+                "value": "43.1%"
+              },
+              {
+                "label": "Island padding",
+                "value": "0.020 UV"
+              },
+              {
+                "label": "Fallback islands",
+                "value": "2"
+              },
+              {
+                "label": "Overlap check",
+                "value": "overlap-free"
+              },
+              {
+                "label": "UV stretch (mean)",
+                "value": "0.4351"
+              },
+              {
+                "label": "UV area error (mean)",
+                "value": "0.3401"
+              }
+            ]
+          },
+          {
+            "id": "texture",
+            "label": "Fabric texture",
+            "status": "done",
+            "summary": "Baked Denim twill fabric-paint texture (1024 x 1024 px) from the UV layout.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Denim twill"
+              },
+              {
+                "label": "Resolution",
+                "value": "1024 x 1024 px"
+              },
+              {
+                "label": "Coverage",
+                "value": "24.5% of texels"
+              },
+              {
+                "label": "PNG bytes",
+                "value": "3147060"
+              },
+              {
+                "label": "Base colour",
+                "value": "#566e94"
+              }
+            ]
+          },
+          {
+            "id": "export",
+            "label": "Export",
+            "status": "ready",
+            "summary": "Retopo mesh, UVs, and baked texture are ready for OBJ, FBX, glTF, and GLB export.",
+            "metrics": [
+              {
+                "label": "Mesh",
+                "value": "3942 quads + UVs"
+              },
+              {
+                "label": "Texture",
+                "value": "1024 x 1024 px PNG"
+              },
+              {
+                "label": "Formats",
+                "value": "OBJ + MTL, FBX, glTF, GLB"
+              },
+              {
+                "label": "Pipeline time",
+                "value": "2759.2 ms"
+              }
+            ]
+          }
+        ],
+        "retopo": {
+          "target_edge_mm": 25.0,
+          "mean_edge_mm": 19.5367462343479,
+          "quads": 3942,
+          "triangles": 0,
+          "quad_coverage": 1.0,
+          "quad_only": true,
+          "source_triangles": 3488,
+          "vertices": 4296,
+          "uv_atlas_size_mm": 1787.1842484527183
+        },
+        "uv": {
+          "method": "seam_aware",
+          "island_count": 4,
+          "seam_cut_edges": 350,
+          "boundary_cut_edges": 350,
+          "atlas_padding": 0.019706019123797387,
+          "atlas_coverage": 0.4314746552305204,
+          "fallback_count": 2,
+          "stretch_error_mean": 0.43512886020183134,
+          "overlap_free": true,
+          "overlapping_pairs": 0,
+          "checked_islands": 4
+        },
+        "texture": {
+          "pattern": "denim_twill",
+          "width": 1024,
+          "height": 1024,
+          "base_color": "566e94",
+          "accent_color": "e8e2d4",
+          "png_bytes": 3147060,
+          "covered_fraction": 0.24548625946044922
+        },
+        "outputs": [
+          {
+            "label": "pattern",
+            "path": "/tmp/muslin-v20-m-generate-default-2/pattern.muslin",
+            "bytes": 15969
+          },
+          {
+            "label": "software preview",
+            "path": "/tmp/muslin-v20-m-generate-default-2/preview.svg",
+            "bytes": 498705
+          },
+          {
+            "label": "baked texture PNG",
+            "path": "/tmp/muslin-v20-m-generate-default-2/texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured OBJ",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model.obj",
+            "bytes": 305709
+          },
+          {
+            "label": "textured OBJ material",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model.mtl",
+            "bytes": 194
+          },
+          {
+            "label": "textured OBJ texture",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model_texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured retopo quad OBJ with UVs",
+            "path": "/tmp/muslin-v20-m-generate-default-2/retopo.obj",
+            "bytes": 584487
+          },
+          {
+            "label": "retopo material",
+            "path": "/tmp/muslin-v20-m-generate-default-2/retopo.mtl",
+            "bytes": 195
+          },
+          {
+            "label": "retopo texture",
+            "path": "/tmp/muslin-v20-m-generate-default-2/retopo_texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured glTF",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model.gltf",
+            "bytes": 4377545
+          },
+          {
+            "label": "textured GLB",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model.glb",
+            "bytes": 3283788
+          },
+          {
+            "label": "textured FBX",
+            "path": "/tmp/muslin-v20-m-generate-default-2/model.fbx",
+            "bytes": 480294
+          },
+          {
+            "label": "FBX texture",
+            "path": "/tmp/muslin-v20-m-generate-default-2/muslin_fabric_texture.png",
+            "bytes": 3147060
+          }
+        ],
+        "generation_ms": 5123.001546,
+        "export_ms": 260.049,
+        "total_ms": 5383.213
+      }
+    },
+    {
+      "tag": "generate-sketch-default",
+      "runs": 3,
+      "wall_ms": {
+        "median": 688.2,
+        "min": 687.4,
+        "max": 688.5,
+        "runs": [
+          687.4,
+          688.2,
+          688.5
+        ]
+      },
+      "reported_total_ms": {
+        "median": 682.4,
+        "min": 682.0,
+        "max": 682.6,
+        "runs": [
+          682.0,
+          682.4,
+          682.6
+        ]
+      },
+      "generation_ms": {
+        "median": 517.2,
+        "min": 516.9,
+        "max": 518.3,
+        "runs": [
+          516.9,
+          517.2,
+          518.3
+        ]
+      },
+      "export_ms": {
+        "median": 165.0,
+        "min": 164.2,
+        "max": 165.0,
+        "runs": [
+          165.0,
+          165.0,
+          164.2
+        ]
+      },
+      "last": {
+        "muslin_version": "2.0.0",
+        "mode": "sketch",
+        "input": "examples/sketch-front-back.svg",
+        "source": {
+          "kind": "sketch",
+          "path": "examples/sketch-front-back.svg",
+          "format": "svg"
+        },
+        "understanding": {
+          "prompt": "",
+          "fields": [
+            {
+              "field": "path",
+              "value": "examples/sketch-front-back.svg",
+              "source": "sketch"
+            },
+            {
+              "field": "source",
+              "value": "svg",
+              "source": "sketch"
+            },
+            {
+              "field": "outline",
+              "value": "44 traced points -> 4 simplified points -> 4 curves + 0 lines",
+              "source": "sketch"
+            },
+            {
+              "field": "size",
+              "value": "280 x 560 mm",
+              "source": "inferred"
+            },
+            {
+              "field": "pieces",
+              "value": "front + back (traced sheet)",
+              "source": "sketch"
+            }
+          ],
+          "assumptions": [
+            "sketch scaled so its longest side is 560 mm",
+            "two largest closed contours read left-to-right as front and back; each is scaled so its own longest side is target_mm"
+          ],
+          "unrecognized": [],
+          "summary": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))"
+        },
+        "spec": null,
+        "trace": {
+          "format": "svg",
+          "source_width": 600.0,
+          "source_height": 500.0,
+          "contour_points": 44,
+          "simplified_points": 4,
+          "cubic_segments": 4,
+          "line_segments": 0,
+          "closed": true,
+          "area_mm2": 157712.16031312943,
+          "width_mm": 280.0,
+          "height_mm": 560.0,
+          "back_proposed": false,
+          "front_back_sheet": true,
+          "piece_count": 2
+        },
+        "pieces": [
+          "front",
+          "back"
+        ],
+        "pattern": {
+          "name": "Sketch pattern (svg)",
+          "units": "mm",
+          "piece_count": 2,
+          "seam_line_count": 8,
+          "internal_line_count": 2,
+          "sewing_count": 2,
+          "sewing_stage_count": 1,
+          "pin_count": 0,
+          "tack_count": 0,
+          "pleat_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "total_area_m2": 0.3218388672782332
+        },
+        "sewing_plan": {
+          "tolerance_percent": 15.0,
+          "pairs": [
+            {
+              "id": "sew-front-side-left-to-back-side-right",
+              "name": "Front piece front.side_left to back.side_right",
+              "a": {
+                "piece": "front",
+                "seam": "side_left"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_right"
+              },
+              "reverse_b": true,
+              "length_a_mm": 577.3569806287309,
+              "length_b_mm": 577.3569806287308,
+              "length_diff_mm": 1.1368683772161603e-13,
+              "length_diff_percent": 1.9690909010542006e-14
+            },
+            {
+              "id": "sew-front-side-right-to-back-side-left",
+              "name": "Front piece front.side_right to back.side_left",
+              "a": {
+                "piece": "front",
+                "seam": "side_right"
+              },
+              "b": {
+                "piece": "back",
+                "seam": "side_left"
+              },
+              "reverse_b": true,
+              "length_a_mm": 577.3569806287308,
+              "length_b_mm": 577.3569806287309,
+              "length_diff_mm": -1.1368683772161603e-13,
+              "length_diff_percent": -1.9690909010542006e-14
+            }
+          ],
+          "mismatches": [],
+          "unpaired": [],
+          "open_edges": [
+            {
+              "piece": "front",
+              "seam": "bottom",
+              "name": "Bottom edge",
+              "length_mm": 314.2660944092212,
+              "category": "open_edge"
+            },
+            {
+              "piece": "front",
+              "seam": "top",
+              "name": "Top edge",
+              "length_mm": 204.8067316545211,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "bottom",
+              "name": "Bottom edge",
+              "length_mm": 314.2660944092212,
+              "category": "open_edge"
+            },
+            {
+              "piece": "back",
+              "seam": "top",
+              "name": "Top edge",
+              "length_mm": 204.8067316545211,
+              "category": "open_edge"
+            }
+          ]
+        },
+        "fit_report": {
+          "pattern_name": "Sketch pattern (svg)",
+          "design": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))",
+          "max_iterations": 2,
+          "iterations": [
+            {
+              "iteration": 0,
+              "label": "baseline",
+              "ease_mm": 0.0,
+              "length_scale": 1.0,
+              "length_mm": 0.0,
+              "adjustment": null,
+              "metrics": {
+                "strain_mean": 0.005412363261926699,
+                "strain_max": 0.2617210469407208,
+                "stitch_gap_mean_mm": 0.0,
+                "stitch_gap_max_mm": 0.0,
+                "body_penetration_count": 0,
+                "body_penetration_ratio": 0.0,
+                "body_penetration_max_mm": 0.0,
+                "body_gap_mean_mm": 18.44200169867366,
+                "body_gap_min_mm": 2.7050566756990726,
+                "cloth_collision_pair_count": 0,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9558282208588957,
+                "particle_count": 418,
+                "triangle_count": 720,
+                "fit_score": 80.96866499480353,
+                "fit_ok": true,
+                "notes": [
+                  "all measured fit checks are within target"
+                ]
+              },
+              "run_ms": 188.478226,
+              "selected_as_best": false
+            },
+            {
+              "iteration": 1,
+              "label": "adjustment 1",
+              "ease_mm": 0.0,
+              "length_scale": 1.02,
+              "length_mm": 0.0,
+              "adjustment": {
+                "ease_delta_mm": 0.0,
+                "length_multiplier": 1.02,
+                "ease_mm": 0.0,
+                "length_scale": 1.02,
+                "reason": "baseline within target -> tried 2% more length"
+              },
+              "metrics": {
+                "strain_mean": 0.004909694712231181,
+                "strain_max": 0.21320330527094764,
+                "stitch_gap_mean_mm": 0.0,
+                "stitch_gap_max_mm": 0.0,
+                "body_penetration_count": 0,
+                "body_penetration_ratio": 0.0,
+                "body_penetration_max_mm": 0.0,
+                "body_gap_mean_mm": 18.373743285293173,
+                "body_gap_min_mm": 2.887488342923088,
+                "cloth_collision_pair_count": 0,
+                "ground_contact_particle_count": 0,
+                "silhouette_coverage": 0.9570917759237187,
+                "particle_count": 428,
+                "triangle_count": 736,
+                "fit_score": 81.25790592159596,
+                "fit_ok": true,
+                "notes": [
+                  "all measured fit checks are within target"
+                ]
+              },
+              "run_ms": 194.812316,
+              "selected_as_best": true
+            }
+          ],
+          "best_iteration": 1,
+          "best_fit_score": 81.25790592159596,
+          "best_fit_ok": true,
+          "simulation": {
+            "steps": 110,
+            "spacing_mm": 30.0,
+            "substeps": 2,
+            "iterations": 8,
+            "fabric": "cotton_poplin",
+            "body_size": "m",
+            "body_pose": "a_pose",
+            "avatar": true
+          },
+          "decision": "iteration 1 kept: score 81.26 (previous best 80.97); iteration 1 passed all fit checks; stopped early",
+          "fitting_time_ms": 383.34008600000004,
+          "simulation_time_ms": 381.573125
+        },
+        "simulation": {
+          "pattern_name": "Sketch pattern (svg)",
+          "particle_count": 428,
+          "triangle_count": 736,
+          "pinned_particle_count": 0,
+          "stretch_constraint_count": 1162,
+          "bend_constraint_count": 1046,
+          "stitch_constraint_count": 40,
+          "sewing_relation_count": 2,
+          "sewing_max_stage": 0,
+          "sewing_ramp_steps": 0,
+          "total_area_m2": 0.3210677944109231,
+          "fabric_mass_kg": 0.04816016916163836,
+          "step_count": 110,
+          "dt_s": 0.008333333333333333,
+          "substep_count": 2,
+          "solver_iteration_count": 8,
+          "simulated_time_s": 0.9166666666666666,
+          "ground_contact_particle_count": 0,
+          "bounds_min_m": [
+            -0.198020845157641,
+            0.870726261876238,
+            -0.15454625373968522
+          ],
+          "bounds_max_m": [
+            0.2062744536300911,
+            1.5490536716428833,
+            0.14584034422908426
+          ],
+          "mean_drop_m": -0.08376509058695958,
+          "stretch_error_max_ratio": 0.21320330527094764,
+          "stretch_error_mean_ratio": 0.004909694712231181,
+          "stitch_gap_max_mm": 0.0,
+          "stitch_gap_mean_mm": 0.0,
+          "max_speed_m_s": 0.2367766927353884,
+          "kinetic_energy_j": 6.789342646286457e-05,
+          "shear_constraint_count": 442,
+          "fold_constraint_count": 0,
+          "tack_constraint_count": 0,
+          "trim_count": 0,
+          "buttonhole_count": 0,
+          "fastened_button_count": 0,
+          "zipper_constraint_count": 0,
+          "zipper_open_count": 0,
+          "trim_collision_count": 0,
+          "trim_collider_count": 0,
+          "trim_body_count": 0,
+          "trim_body_collision_count": 0,
+          "zipper_tooth_count": 0,
+          "zipper_open_tooth_count": 0,
+          "fabric": "cotton_poplin",
+          "self_collision": true,
+          "body_size": "medium",
+          "body_pose": "a_pose",
+          "pressure_pa": 0.0,
+          "wind_speed_m_s": 0.0,
+          "pressure_mode": "direct",
+          "solver": "pbd",
+          "body_motion": "none",
+          "body_motion_start_step": 0,
+          "body_motion_end_step": 0,
+          "body_motion_cycles": 1,
+          "body_motion_peak_displacement_m": 0.0
+        },
+        "steps": [
+          {
+            "id": "input",
+            "label": "Input",
+            "status": "done",
+            "summary": "Traced closed contour(s) from the sketch into pattern outlines.",
+            "metrics": [
+              {
+                "label": "Input",
+                "value": "sketch (svg)"
+              },
+              {
+                "label": "Path",
+                "value": "examples/sketch-front-back.svg"
+              },
+              {
+                "label": "Sheet",
+                "value": "front + back contours"
+              },
+              {
+                "label": "Traced outline",
+                "value": "44 -> 4 points"
+              }
+            ]
+          },
+          {
+            "id": "pattern",
+            "label": "Pattern",
+            "status": "done",
+            "summary": "Built 2 pattern piece(s) for 'Sketch pattern (svg)'.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Sketch pattern (svg)"
+              },
+              {
+                "label": "Pieces",
+                "value": "2"
+              },
+              {
+                "label": "Seam lines",
+                "value": "8"
+              },
+              {
+                "label": "Pleats",
+                "value": "0"
+              },
+              {
+                "label": "Repairs",
+                "value": "0"
+              }
+            ]
+          },
+          {
+            "id": "sew",
+            "label": "Sew",
+            "status": "done",
+            "summary": "Proposed and applied 2 sewing relation(s) with 0 length mismatch(es).",
+            "metrics": [
+              {
+                "label": "Sewing relations",
+                "value": "2"
+              },
+              {
+                "label": "Proposed pairs",
+                "value": "2"
+              },
+              {
+                "label": "Mismatches",
+                "value": "0"
+              },
+              {
+                "label": "Unpaired seams",
+                "value": "0"
+              },
+              {
+                "label": "Tolerance",
+                "value": "15%"
+              }
+            ]
+          },
+          {
+            "id": "simulate",
+            "label": "Simulate",
+            "status": "done",
+            "summary": "Simulated on the avatar with 2 fit iteration(s); best score 81.3, fit checks passed.",
+            "metrics": [
+              {
+                "label": "Solver steps",
+                "value": "110"
+              },
+              {
+                "label": "Mesh spacing",
+                "value": "30 mm"
+              },
+              {
+                "label": "Fabric",
+                "value": "cotton_poplin"
+              },
+              {
+                "label": "Fit iterations",
+                "value": "2"
+              },
+              {
+                "label": "Best iteration",
+                "value": "1"
+              },
+              {
+                "label": "Fit score",
+                "value": "81.26"
+              },
+              {
+                "label": "Fit checks",
+                "value": "passed"
+              },
+              {
+                "label": "Simulation time",
+                "value": "381.6 ms"
+              },
+              {
+                "label": "Fitting time",
+                "value": "383.3 ms"
+              },
+              {
+                "label": "Cloth particles",
+                "value": "428"
+              },
+              {
+                "label": "Cloth triangles",
+                "value": "736"
+              }
+            ]
+          },
+          {
+            "id": "retopo",
+            "label": "Retopology",
+            "status": "done",
+            "summary": "Remeshed to 1386 quad(s) (100% quads) at 22.1 mm mean edge.",
+            "metrics": [
+              {
+                "label": "Target edge",
+                "value": "25.0 mm"
+              },
+              {
+                "label": "Mean quad edge",
+                "value": "22.1 mm"
+              },
+              {
+                "label": "Quads",
+                "value": "1386"
+              },
+              {
+                "label": "Leftover triangles",
+                "value": "0"
+              },
+              {
+                "label": "Quad coverage",
+                "value": "100.0%"
+              },
+              {
+                "label": "Source triangles",
+                "value": "736"
+              },
+              {
+                "label": "Vertices",
+                "value": "1504"
+              }
+            ]
+          },
+          {
+            "id": "uv",
+            "label": "UV unwrap",
+            "status": "done",
+            "summary": "Unwrapped 2 island(s) with seam_aware; no overlapping islands.",
+            "metrics": [
+              {
+                "label": "Method",
+                "value": "seam_aware"
+              },
+              {
+                "label": "Islands",
+                "value": "2"
+              },
+              {
+                "label": "Seam cuts",
+                "value": "116"
+              },
+              {
+                "label": "Boundary cuts",
+                "value": "116"
+              },
+              {
+                "label": "Atlas coverage",
+                "value": "78.5%"
+              },
+              {
+                "label": "Island padding",
+                "value": "0.027 UV"
+              },
+              {
+                "label": "Fallback islands",
+                "value": "0"
+              },
+              {
+                "label": "Overlap check",
+                "value": "overlap-free"
+              },
+              {
+                "label": "UV stretch (mean)",
+                "value": "0.5816"
+              },
+              {
+                "label": "UV area error (mean)",
+                "value": "0.1088"
+              }
+            ]
+          },
+          {
+            "id": "texture",
+            "label": "Fabric texture",
+            "status": "done",
+            "summary": "Baked Stripes fabric-paint texture (1024 x 1024 px) from the UV layout.",
+            "metrics": [
+              {
+                "label": "Pattern",
+                "value": "Stripes"
+              },
+              {
+                "label": "Resolution",
+                "value": "1024 x 1024 px"
+              },
+              {
+                "label": "Coverage",
+                "value": "56.9% of texels"
+              },
+              {
+                "label": "PNG bytes",
+                "value": "3147060"
+              },
+              {
+                "label": "Base colour",
+                "value": "#566e94"
+              }
+            ]
+          },
+          {
+            "id": "export",
+            "label": "Export",
+            "status": "ready",
+            "summary": "Retopo mesh, UVs, and baked texture are ready for OBJ, FBX, glTF, and GLB export.",
+            "metrics": [
+              {
+                "label": "Mesh",
+                "value": "1386 quads + UVs"
+              },
+              {
+                "label": "Texture",
+                "value": "1024 x 1024 px PNG"
+              },
+              {
+                "label": "Formats",
+                "value": "OBJ + MTL, FBX, glTF, GLB"
+              },
+              {
+                "label": "Pipeline time",
+                "value": "383.3 ms"
+              }
+            ]
+          }
+        ],
+        "retopo": {
+          "target_edge_mm": 25.0,
+          "mean_edge_mm": 22.11592614015665,
+          "quads": 1386,
+          "triangles": 0,
+          "quad_coverage": 1.0,
+          "quad_only": true,
+          "source_triangles": 736,
+          "vertices": 1504,
+          "uv_atlas_size_mm": 864.280457509269
+        },
+        "uv": {
+          "method": "seam_aware",
+          "island_count": 2,
+          "seam_cut_edges": 116,
+          "boundary_cut_edges": 116,
+          "atlas_padding": 0.02658004188448193,
+          "atlas_coverage": 0.784998473978682,
+          "fallback_count": 0,
+          "stretch_error_mean": 0.5815529572014885,
+          "overlap_free": true,
+          "overlapping_pairs": 0,
+          "checked_islands": 2
+        },
+        "texture": {
+          "pattern": "stripes",
+          "width": 1024,
+          "height": 1024,
+          "base_color": "566e94",
+          "accent_color": "e8e2d4",
+          "png_bytes": 3147060,
+          "covered_fraction": 0.5693511962890625
+        },
+        "outputs": [
+          {
+            "label": "pattern",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/pattern.muslin",
+            "bytes": 5963
+          },
+          {
+            "label": "software preview",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/preview.svg",
+            "bytes": 107437
+          },
+          {
+            "label": "baked texture PNG",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured OBJ",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model.obj",
+            "bytes": 62036
+          },
+          {
+            "label": "textured OBJ material",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model.mtl",
+            "bytes": 194
+          },
+          {
+            "label": "textured OBJ texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model_texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured retopo quad OBJ with UVs",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/retopo.obj",
+            "bytes": 197124
+          },
+          {
+            "label": "retopo material",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/retopo.mtl",
+            "bytes": 195
+          },
+          {
+            "label": "retopo texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/retopo_texture.png",
+            "bytes": 3147060
+          },
+          {
+            "label": "textured glTF",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model.gltf",
+            "bytes": 4237347
+          },
+          {
+            "label": "textured GLB",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model.glb",
+            "bytes": 3178520
+          },
+          {
+            "label": "textured FBX",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/model.fbx",
+            "bytes": 103828
+          },
+          {
+            "label": "FBX texture",
+            "path": "/tmp/muslin-v20-m-generate-sketch-default-2/muslin_fabric_texture.png",
+            "bytes": 3147060
+          }
+        ],
+        "generation_ms": 518.265434,
+        "export_ms": 164.198,
+        "total_ms": 682.636
+      }
+    }
+  ],
+  "sample_report": {
+    "muslin_version": "2.0.0",
+    "mode": "sketch",
+    "input": "examples/sketch-front-back.svg",
+    "source": {
+      "kind": "sketch",
+      "path": "examples/sketch-front-back.svg",
+      "format": "svg"
+    },
+    "understanding": {
+      "prompt": "",
+      "fields": [
+        {
+          "field": "path",
+          "value": "examples/sketch-front-back.svg",
+          "source": "sketch"
+        },
+        {
+          "field": "source",
+          "value": "svg",
+          "source": "sketch"
+        },
+        {
+          "field": "outline",
+          "value": "44 traced points -> 4 simplified points -> 4 curves + 0 lines",
+          "source": "sketch"
+        },
+        {
+          "field": "size",
+          "value": "280 x 560 mm",
+          "source": "inferred"
+        },
+        {
+          "field": "pieces",
+          "value": "front + back (traced sheet)",
+          "source": "sketch"
+        }
+      ],
+      "assumptions": [
+        "sketch scaled so its longest side is 560 mm",
+        "two largest closed contours read left-to-right as front and back; each is scaled so its own longest side is target_mm"
+      ],
+      "unrecognized": [],
+      "summary": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))"
+    },
+    "spec": null,
+    "trace": {
+      "format": "svg",
+      "source_width": 600.0,
+      "source_height": 500.0,
+      "contour_points": 44,
+      "simplified_points": 4,
+      "cubic_segments": 4,
+      "line_segments": 0,
+      "closed": true,
+      "area_mm2": 157712.16031312943,
+      "width_mm": 280.0,
+      "height_mm": 560.0,
+      "back_proposed": false,
+      "front_back_sheet": true,
+      "piece_count": 2
+    },
+    "pieces": [
+      "front",
+      "back"
+    ],
+    "pattern": {
+      "name": "Sketch pattern (svg)",
+      "units": "mm",
+      "piece_count": 2,
+      "seam_line_count": 8,
+      "internal_line_count": 2,
+      "sewing_count": 2,
+      "sewing_stage_count": 1,
+      "pin_count": 0,
+      "tack_count": 0,
+      "pleat_count": 0,
+      "trim_count": 0,
+      "buttonhole_count": 0,
+      "total_area_m2": 0.3218388672782332
+    },
+    "sewing_plan": {
+      "tolerance_percent": 15.0,
+      "pairs": [
+        {
+          "id": "sew-front-side-left-to-back-side-right",
+          "name": "Front piece front.side_left to back.side_right",
+          "a": {
+            "piece": "front",
+            "seam": "side_left"
+          },
+          "b": {
+            "piece": "back",
+            "seam": "side_right"
+          },
+          "reverse_b": true,
+          "length_a_mm": 577.3569806287309,
+          "length_b_mm": 577.3569806287308,
+          "length_diff_mm": 1.1368683772161603e-13,
+          "length_diff_percent": 1.9690909010542006e-14
+        },
+        {
+          "id": "sew-front-side-right-to-back-side-left",
+          "name": "Front piece front.side_right to back.side_left",
+          "a": {
+            "piece": "front",
+            "seam": "side_right"
+          },
+          "b": {
+            "piece": "back",
+            "seam": "side_left"
+          },
+          "reverse_b": true,
+          "length_a_mm": 577.3569806287308,
+          "length_b_mm": 577.3569806287309,
+          "length_diff_mm": -1.1368683772161603e-13,
+          "length_diff_percent": -1.9690909010542006e-14
+        }
+      ],
+      "mismatches": [],
+      "unpaired": [],
+      "open_edges": [
+        {
+          "piece": "front",
+          "seam": "bottom",
+          "name": "Bottom edge",
+          "length_mm": 314.2660944092212,
+          "category": "open_edge"
+        },
+        {
+          "piece": "front",
+          "seam": "top",
+          "name": "Top edge",
+          "length_mm": 204.8067316545211,
+          "category": "open_edge"
+        },
+        {
+          "piece": "back",
+          "seam": "bottom",
+          "name": "Bottom edge",
+          "length_mm": 314.2660944092212,
+          "category": "open_edge"
+        },
+        {
+          "piece": "back",
+          "seam": "top",
+          "name": "Top edge",
+          "length_mm": 204.8067316545211,
+          "category": "open_edge"
+        }
+      ]
+    },
+    "fit_report": {
+      "pattern_name": "Sketch pattern (svg)",
+      "design": "SVG sketch -> 4 Bezier segments (280 x 560 mm, 2 piece(s))",
+      "max_iterations": 2,
+      "iterations": [
+        {
+          "iteration": 0,
+          "label": "baseline",
+          "ease_mm": 0.0,
+          "length_scale": 1.0,
+          "length_mm": 0.0,
+          "adjustment": null,
+          "metrics": {
+            "strain_mean": 0.005412363261926699,
+            "strain_max": 0.2617210469407208,
+            "stitch_gap_mean_mm": 0.0,
+            "stitch_gap_max_mm": 0.0,
+            "body_penetration_count": 0,
+            "body_penetration_ratio": 0.0,
+            "body_penetration_max_mm": 0.0,
+            "body_gap_mean_mm": 18.44200169867366,
+            "body_gap_min_mm": 2.7050566756990726,
+            "cloth_collision_pair_count": 0,
+            "ground_contact_particle_count": 0,
+            "silhouette_coverage": 0.9558282208588957,
+            "particle_count": 418,
+            "triangle_count": 720,
+            "fit_score": 80.96866499480353,
+            "fit_ok": true,
+            "notes": [
+              "all measured fit checks are within target"
+            ]
+          },
+          "run_ms": 189.719065,
+          "selected_as_best": false
+        },
+        {
+          "iteration": 1,
+          "label": "adjustment 1",
+          "ease_mm": 0.0,
+          "length_scale": 1.02,
+          "length_mm": 0.0,
+          "adjustment": {
+            "ease_delta_mm": 0.0,
+            "length_multiplier": 1.02,
+            "ease_mm": 0.0,
+            "length_scale": 1.02,
+            "reason": "baseline within target -> tried 2% more length"
+          },
+          "metrics": {
+            "strain_mean": 0.004909694712231181,
+            "strain_max": 0.21320330527094764,
+            "stitch_gap_mean_mm": 0.0,
+            "stitch_gap_max_mm": 0.0,
+            "body_penetration_count": 0,
+            "body_penetration_ratio": 0.0,
+            "body_penetration_max_mm": 0.0,
+            "body_gap_mean_mm": 18.373743285293173,
+            "body_gap_min_mm": 2.887488342923088,
+            "cloth_collision_pair_count": 0,
+            "ground_contact_particle_count": 0,
+            "silhouette_coverage": 0.9570917759237187,
+            "particle_count": 428,
+            "triangle_count": 736,
+            "fit_score": 81.25790592159596,
+            "fit_ok": true,
+            "notes": [
+              "all measured fit checks are within target"
+            ]
+          },
+          "run_ms": 192.980944,
+          "selected_as_best": true
+        }
+      ],
+      "best_iteration": 1,
+      "best_fit_score": 81.25790592159596,
+      "best_fit_ok": true,
+      "simulation": {
+        "steps": 110,
+        "spacing_mm": 30.0,
+        "substeps": 2,
+        "iterations": 8,
+        "fabric": "cotton_poplin",
+        "body_size": "m",
+        "body_pose": "a_pose",
+        "avatar": true
+      },
+      "decision": "iteration 1 kept: score 81.26 (previous best 80.97); iteration 1 passed all fit checks; stopped early",
+      "fitting_time_ms": 382.74784,
+      "simulation_time_ms": 380.99399300000005
+    },
+    "simulation": {
+      "pattern_name": "Sketch pattern (svg)",
+      "particle_count": 428,
+      "triangle_count": 736,
+      "pinned_particle_count": 0,
+      "stretch_constraint_count": 1162,
+      "bend_constraint_count": 1046,
+      "stitch_constraint_count": 40,
+      "sewing_relation_count": 2,
+      "sewing_max_stage": 0,
+      "sewing_ramp_steps": 0,
+      "total_area_m2": 0.3210677944109231,
+      "fabric_mass_kg": 0.04816016916163836,
+      "step_count": 110,
+      "dt_s": 0.008333333333333333,
+      "substep_count": 2,
+      "solver_iteration_count": 8,
+      "simulated_time_s": 0.9166666666666666,
+      "ground_contact_particle_count": 0,
+      "bounds_min_m": [
+        -0.198020845157641,
+        0.870726261876238,
+        -0.15454625373968522
+      ],
+      "bounds_max_m": [
+        0.2062744536300911,
+        1.5490536716428833,
+        0.14584034422908426
+      ],
+      "mean_drop_m": -0.08376509058695958,
+      "stretch_error_max_ratio": 0.21320330527094764,
+      "stretch_error_mean_ratio": 0.004909694712231181,
+      "stitch_gap_max_mm": 0.0,
+      "stitch_gap_mean_mm": 0.0,
+      "max_speed_m_s": 0.2367766927353884,
+      "kinetic_energy_j": 6.789342646286457e-05,
+      "shear_constraint_count": 442,
+      "fold_constraint_count": 0,
+      "tack_constraint_count": 0,
+      "trim_count": 0,
+      "buttonhole_count": 0,
+      "fastened_button_count": 0,
+      "zipper_constraint_count": 0,
+      "zipper_open_count": 0,
+      "trim_collision_count": 0,
+      "trim_collider_count": 0,
+      "trim_body_count": 0,
+      "trim_body_collision_count": 0,
+      "zipper_tooth_count": 0,
+      "zipper_open_tooth_count": 0,
+      "fabric": "cotton_poplin",
+      "self_collision": true,
+      "body_size": "medium",
+      "body_pose": "a_pose",
+      "pressure_pa": 0.0,
+      "wind_speed_m_s": 0.0,
+      "pressure_mode": "direct",
+      "solver": "pbd",
+      "body_motion": "none",
+      "body_motion_start_step": 0,
+      "body_motion_end_step": 0,
+      "body_motion_cycles": 1,
+      "body_motion_peak_displacement_m": 0.0
+    },
+    "steps": [
+      {
+        "id": "input",
+        "label": "Input",
+        "status": "done",
+        "summary": "Traced closed contour(s) from the sketch into pattern outlines.",
+        "metrics": [
+          {
+            "label": "Input",
+            "value": "sketch (svg)"
+          },
+          {
+            "label": "Path",
+            "value": "examples/sketch-front-back.svg"
+          },
+          {
+            "label": "Sheet",
+            "value": "front + back contours"
+          },
+          {
+            "label": "Traced outline",
+            "value": "44 -> 4 points"
+          }
+        ]
+      },
+      {
+        "id": "pattern",
+        "label": "Pattern",
+        "status": "done",
+        "summary": "Built 2 pattern piece(s) for 'Sketch pattern (svg)'.",
+        "metrics": [
+          {
+            "label": "Pattern",
+            "value": "Sketch pattern (svg)"
+          },
+          {
+            "label": "Pieces",
+            "value": "2"
+          },
+          {
+            "label": "Seam lines",
+            "value": "8"
+          },
+          {
+            "label": "Pleats",
+            "value": "0"
+          },
+          {
+            "label": "Repairs",
+            "value": "0"
+          }
+        ]
+      },
+      {
+        "id": "sew",
+        "label": "Sew",
+        "status": "done",
+        "summary": "Proposed and applied 2 sewing relation(s) with 0 length mismatch(es).",
+        "metrics": [
+          {
+            "label": "Sewing relations",
+            "value": "2"
+          },
+          {
+            "label": "Proposed pairs",
+            "value": "2"
+          },
+          {
+            "label": "Mismatches",
+            "value": "0"
+          },
+          {
+            "label": "Unpaired seams",
+            "value": "0"
+          },
+          {
+            "label": "Tolerance",
+            "value": "15%"
+          }
+        ]
+      },
+      {
+        "id": "simulate",
+        "label": "Simulate",
+        "status": "done",
+        "summary": "Simulated on the avatar with 2 fit iteration(s); best score 81.3, fit checks passed.",
+        "metrics": [
+          {
+            "label": "Solver steps",
+            "value": "110"
+          },
+          {
+            "label": "Mesh spacing",
+            "value": "30 mm"
+          },
+          {
+            "label": "Fabric",
+            "value": "cotton_poplin"
+          },
+          {
+            "label": "Fit iterations",
+            "value": "2"
+          },
+          {
+            "label": "Best iteration",
+            "value": "1"
+          },
+          {
+            "label": "Fit score",
+            "value": "81.26"
+          },
+          {
+            "label": "Fit checks",
+            "value": "passed"
+          },
+          {
+            "label": "Simulation time",
+            "value": "381.0 ms"
+          },
+          {
+            "label": "Fitting time",
+            "value": "382.7 ms"
+          },
+          {
+            "label": "Cloth particles",
+            "value": "428"
+          },
+          {
+            "label": "Cloth triangles",
+            "value": "736"
+          }
+        ]
+      },
+      {
+        "id": "retopo",
+        "label": "Retopology",
+        "status": "done",
+        "summary": "Remeshed to 1386 quad(s) (100% quads) at 22.1 mm mean edge.",
+        "metrics": [
+          {
+            "label": "Target edge",
+            "value": "25.0 mm"
+          },
+          {
+            "label": "Mean quad edge",
+            "value": "22.1 mm"
+          },
+          {
+            "label": "Quads",
+            "value": "1386"
+          },
+          {
+            "label": "Leftover triangles",
+            "value": "0"
+          },
+          {
+            "label": "Quad coverage",
+            "value": "100.0%"
+          },
+          {
+            "label": "Source triangles",
+            "value": "736"
+          },
+          {
+            "label": "Vertices",
+            "value": "1504"
+          }
+        ]
+      },
+      {
+        "id": "uv",
+        "label": "UV unwrap",
+        "status": "done",
+        "summary": "Unwrapped 2 island(s) with seam_aware; no overlapping islands.",
+        "metrics": [
+          {
+            "label": "Method",
+            "value": "seam_aware"
+          },
+          {
+            "label": "Islands",
+            "value": "2"
+          },
+          {
+            "label": "Seam cuts",
+            "value": "116"
+          },
+          {
+            "label": "Boundary cuts",
+            "value": "116"
+          },
+          {
+            "label": "Atlas coverage",
+            "value": "78.5%"
+          },
+          {
+            "label": "Island padding",
+            "value": "0.027 UV"
+          },
+          {
+            "label": "Fallback islands",
+            "value": "0"
+          },
+          {
+            "label": "Overlap check",
+            "value": "overlap-free"
+          },
+          {
+            "label": "UV stretch (mean)",
+            "value": "0.5816"
+          },
+          {
+            "label": "UV area error (mean)",
+            "value": "0.1088"
+          }
+        ]
+      },
+      {
+        "id": "texture",
+        "label": "Fabric texture",
+        "status": "done",
+        "summary": "Baked Stripes fabric-paint texture (1024 x 1024 px) from the UV layout.",
+        "metrics": [
+          {
+            "label": "Pattern",
+            "value": "Stripes"
+          },
+          {
+            "label": "Resolution",
+            "value": "1024 x 1024 px"
+          },
+          {
+            "label": "Coverage",
+            "value": "56.9% of texels"
+          },
+          {
+            "label": "PNG bytes",
+            "value": "3147060"
+          },
+          {
+            "label": "Base colour",
+            "value": "#566e94"
+          }
+        ]
+      },
+      {
+        "id": "export",
+        "label": "Export",
+        "status": "ready",
+        "summary": "Retopo mesh, UVs, and baked texture are ready for OBJ, FBX, glTF, and GLB export.",
+        "metrics": [
+          {
+            "label": "Mesh",
+            "value": "1386 quads + UVs"
+          },
+          {
+            "label": "Texture",
+            "value": "1024 x 1024 px PNG"
+          },
+          {
+            "label": "Formats",
+            "value": "OBJ + MTL, FBX, glTF, GLB"
+          },
+          {
+            "label": "Pipeline time",
+            "value": "382.7 ms"
+          }
+        ]
+      }
+    ],
+    "retopo": {
+      "target_edge_mm": 25.0,
+      "mean_edge_mm": 22.11592614015665,
+      "quads": 1386,
+      "triangles": 0,
+      "quad_coverage": 1.0,
+      "quad_only": true,
+      "source_triangles": 736,
+      "vertices": 1504,
+      "uv_atlas_size_mm": 864.280457509269
+    },
+    "uv": {
+      "method": "seam_aware",
+      "island_count": 2,
+      "seam_cut_edges": 116,
+      "boundary_cut_edges": 116,
+      "atlas_padding": 0.02658004188448193,
+      "atlas_coverage": 0.784998473978682,
+      "fallback_count": 0,
+      "stretch_error_mean": 0.5815529572014885,
+      "overlap_free": true,
+      "overlapping_pairs": 0,
+      "checked_islands": 2
+    },
+    "texture": {
+      "pattern": "stripes",
+      "width": 1024,
+      "height": 1024,
+      "base_color": "566e94",
+      "accent_color": "e8e2d4",
+      "png_bytes": 3147060,
+      "covered_fraction": 0.5693511962890625
+    },
+    "outputs": [
+      {
+        "label": "pattern",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/pattern.muslin",
+        "bytes": 5963
+      },
+      {
+        "label": "software preview",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/preview.svg",
+        "bytes": 107437
+      },
+      {
+        "label": "baked texture PNG",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/texture.png",
+        "bytes": 3147060
+      },
+      {
+        "label": "textured OBJ",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model.obj",
+        "bytes": 62036
+      },
+      {
+        "label": "textured OBJ material",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model.mtl",
+        "bytes": 194
+      },
+      {
+        "label": "textured OBJ texture",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model_texture.png",
+        "bytes": 3147060
+      },
+      {
+        "label": "textured retopo quad OBJ with UVs",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/retopo.obj",
+        "bytes": 197124
+      },
+      {
+        "label": "retopo material",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/retopo.mtl",
+        "bytes": 195
+      },
+      {
+        "label": "retopo texture",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/retopo_texture.png",
+        "bytes": 3147060
+      },
+      {
+        "label": "textured glTF",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model.gltf",
+        "bytes": 4237347
+      },
+      {
+        "label": "textured GLB",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model.glb",
+        "bytes": 3178520
+      },
+      {
+        "label": "textured FBX",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/model.fbx",
+        "bytes": 103828
+      },
+      {
+        "label": "FBX texture",
+        "path": "/tmp/muslin-v20-m-generate-sketch-default-0/muslin_fabric_texture.png",
+        "bytes": 3147060
+      }
+    ],
+    "generation_ms": 516.868651,
+    "export_ms": 164.962,
+    "total_ms": 682.019
+  }
+}

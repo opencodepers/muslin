@@ -205,6 +205,15 @@ pub enum Command {
     /// Run prompt or sketch -> pattern -> sew -> simulate -> critique/iterate -> retopo -> export in one flow.
     #[command(name = "design-to-mesh")]
     DesignToMesh(DesignToMeshArgs),
+    /// Generate a garment end to end from a text prompt or spec: offline procedural pattern,
+    /// sew, fit simulation, target-edge quad retopo, seam-aware UV, fabric-paint texture, and
+    /// textured OBJ/FBX/glTF/GLB exports. Deterministic, no network or API key.
+    Generate(GenerateArgs),
+    /// Generate a garment end to end from a clean SVG/PNG sketch (front+back sheet or single contour):
+    /// trace, sew, fit simulation, target-edge quad retopo, seam-aware UV, fabric-paint texture,
+    /// and textured OBJ/FBX/glTF/GLB exports. Offline and deterministic.
+    #[command(name = "generate-sketch")]
+    GenerateSketch(GenerateSketchArgs),
     /// Resize an existing pattern with the automatic fit critique loop (ease and length).
     #[command(name = "auto-fit")]
     AutoFit(AutoFitArgs),
@@ -2479,6 +2488,85 @@ pub struct DesignToMeshArgs {
     /// Do not propose a mirrored back piece for a sketch.
     #[arg(long)]
     pub no_back: bool,
+}
+
+/// Shared options for `generate` and `generate-sketch`.
+#[derive(Debug, Args)]
+pub struct GeneratePipelineArgs {
+    /// Output directory for pattern, preview, textures, meshes, and report.
+    #[arg(long, default_value = "muslin-generate")]
+    pub out_dir: PathBuf,
+    /// Overwrite existing output files in the output directory.
+    #[arg(long)]
+    pub force: bool,
+    /// Print the generation report as JSON instead of text.
+    #[arg(long)]
+    pub json: bool,
+    /// Simulation time steps per fit iteration.
+    #[arg(long)]
+    pub steps: Option<usize>,
+    /// Mesh target spacing in millimetres.
+    #[arg(long)]
+    pub spacing: Option<f64>,
+    /// Solver substeps per step.
+    #[arg(long)]
+    pub substeps: Option<usize>,
+    /// Solver constraint iterations per substep.
+    #[arg(long, name = "solver-iterations")]
+    pub solver_iterations: Option<usize>,
+    /// Maximum automatic fit re-runs (0..=4).
+    #[arg(long, default_value_t = 2)]
+    pub fit_iterations: usize,
+    /// Capture animation frames every N steps (0 disables).
+    #[arg(long, default_value_t = 0)]
+    pub frames: usize,
+    /// Target quad edge length in millimetres for retopology.
+    #[arg(long, default_value_t = 25.0)]
+    pub retopo_edge: f64,
+    /// UV unwrap mode: seam-aware LSCM or legacy shelf.
+    #[arg(long, value_enum, default_value = "seam-aware")]
+    pub uv_mode: UvModeArg,
+    /// Fabric-paint texture pattern: plain, stripes, checks, or denim_twill.
+    #[arg(long, default_value = "plain")]
+    pub texture_pattern: String,
+    /// Base fabric colour as RRGGBB hex.
+    #[arg(long, default_value = "566e94")]
+    pub texture_color: String,
+    /// Accent colour as RRGGBB hex for stripes, checks, and denim twill.
+    #[arg(long, default_value = "e8e2d4")]
+    pub texture_accent: String,
+    /// Square texture size in pixels (64..=4096).
+    #[arg(long, default_value_t = 1024)]
+    pub texture_size: u32,
+}
+
+/// Arguments for `muslin generate`.
+#[derive(Debug, Args)]
+pub struct GenerateArgs {
+    /// Garment prompt, for example "long sleeve wrap dress, relaxed fit, knee length, denim".
+    pub prompt: Option<String>,
+    /// Read a structured garment spec JSON file instead of a prompt.
+    #[arg(long, conflicts_with = "prompt")]
+    pub spec: Option<PathBuf>,
+    /// Shared pipeline and export options.
+    #[command(flatten)]
+    pub pipeline: GeneratePipelineArgs,
+}
+
+/// Arguments for `muslin generate-sketch`.
+#[derive(Debug, Args)]
+pub struct GenerateSketchArgs {
+    /// SVG or PNG sketch file (a clean line drawing; two contours are read as front and back).
+    pub input: PathBuf,
+    /// Longest sketch side in millimetres.
+    #[arg(long)]
+    pub target_mm: Option<f64>,
+    /// Do not propose a mirrored back piece for a single-contour sketch.
+    #[arg(long)]
+    pub no_back: bool,
+    /// Shared pipeline and export options.
+    #[command(flatten)]
+    pub pipeline: GeneratePipelineArgs,
 }
 
 /// Arguments for `muslin batch`.

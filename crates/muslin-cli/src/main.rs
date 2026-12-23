@@ -545,6 +545,53 @@ fn run() -> Result<()> {
                 report.timings_ms.total
             )?;
         }
+        Command::Generate(args) => {
+            if args.prompt.is_none() && args.spec.is_none() {
+                bail!("provide a garment prompt or --spec <file>");
+            }
+            let input = if let Some(prompt) = args.prompt {
+                ops::GenerateInput::Prompt(prompt)
+            } else {
+                ops::GenerateInput::Spec(args.spec.expect("validated above"))
+            };
+            let options = ops::build_generate_options(&args.pipeline)?;
+            let (report, report_path) =
+                ops::run_generate(input, &options, &args.pipeline.out_dir, args.pipeline.force)?;
+            if args.pipeline.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&report)?)?;
+                eprintln!("Report written to {}", report_path.display());
+            } else {
+                for line in ops::generate_report_lines(&report) {
+                    writeln!(stdout, "{line}")?;
+                }
+                writeln!(stdout, "Report: {}", report_path.display())?;
+            }
+        }
+        Command::GenerateSketch(args) => {
+            let sketch_options = muslin_core::SketchOptions {
+                target_mm: args
+                    .target_mm
+                    .unwrap_or(muslin_core::sketch::DEFAULT_TARGET_MM),
+                propose_back: !args.no_back,
+                ..muslin_core::SketchOptions::default()
+            };
+            let input = ops::GenerateInput::Sketch {
+                path: args.input.clone(),
+                options: sketch_options,
+            };
+            let options = ops::build_generate_options(&args.pipeline)?;
+            let (report, report_path) =
+                ops::run_generate(input, &options, &args.pipeline.out_dir, args.pipeline.force)?;
+            if args.pipeline.json {
+                writeln!(stdout, "{}", serde_json::to_string_pretty(&report)?)?;
+                eprintln!("Report written to {}", report_path.display());
+            } else {
+                for line in ops::generate_report_lines(&report) {
+                    writeln!(stdout, "{line}")?;
+                }
+                writeln!(stdout, "Report: {}", report_path.display())?;
+            }
+        }
         Command::AddPiece(args) => {
             let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
                 muslin_core::templates::add_rectangular_panel(

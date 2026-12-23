@@ -228,14 +228,36 @@ fn build_material_json(material: &crate::fabric::FabricMaterial) -> Value {
 }
 
 fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(Value, Vec<u8>)> {
+    build_document_with_texture(result, options, None)
+}
+
+fn build_document_with_texture(
+    result: &SimulationResult,
+    options: &GltfOptions,
+    texture_paint: Option<&crate::texture::FabricPaint>,
+) -> Result<(Value, Vec<u8>)> {
     result.validate()?;
     options.process.validate()?;
     let source_vertex_count = result.positions_m.len();
-    let layout_uvs = if options.include_uvs && !result.pattern_positions_mm.is_empty() {
-        Some(compute_uv_layout(result, options.uv_method)?.uvs)
+    let layout = if (options.include_uvs || texture_paint.is_some())
+        && !result.pattern_positions_mm.is_empty()
+    {
+        Some(compute_uv_layout(result, options.uv_method)?)
     } else {
         None
     };
+    let baked_texture = match (texture_paint, layout.as_ref()) {
+        (Some(paint), Some(layout)) => {
+            Some(crate::texture::bake_fabric_texture(result, layout, paint)?)
+        }
+        (Some(_), None) => {
+            return Err(MuslinError::Export(
+                "cannot export textured glTF: result has no pattern positions for UVs".to_owned(),
+            ))
+        }
+        (None, _) => None,
+    };
+    let layout_uvs = layout.as_ref().map(|layout| layout.uvs.clone());
     let process_uvs = layout_uvs
         .clone()
         .unwrap_or_else(|| vec![[0.0, 0.0]; source_vertex_count]);
@@ -270,7 +292,20 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
     let mut material_lookup: BTreeMap<String, usize> = BTreeMap::new();
     let mut piece_materials = Vec::with_capacity(result.pieces.len());
     let mut sheen_used = false;
-    if options.include_materials {
+    if let Some(texture) = &baked_texture {
+        materials.push(json!({
+            "name": "muslin_fabric_paint",
+            "doubleSided": true,
+            "pbrMetallicRoughness": {
+                "baseColorTexture": {"index": 0},
+                "metallicFactor": 0.0,
+                "roughnessFactor": 0.85,
+            }
+        }));
+        material_lookup.insert("muslin_fabric_paint".to_owned(), 0);
+        piece_materials.resize(result.pieces.len(), 0);
+        let _ = texture;
+    } else if options.include_materials {
         for piece in &result.pieces {
             let kind = result
                 .config
@@ -315,6 +350,9 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
     }
 
     let mut builder = GltfBuilder::new();
+    let texture_image_view = baked_texture
+        .as_ref()
+        .map(|texture| builder.push_view(&texture.png_rgb, None));
     let position_accessor = builder.push_vec3(&positions, Some(34962));
     let normal_accessor = builder.push_vec3(&normals, Some(34962));
 
@@ -490,6 +528,24 @@ fn build_document(result: &SimulationResult, options: &GltfOptions) -> Result<(V
     });
     if sheen_used {
         root["extensionsUsed"] = json!(["KHR_materials_sheen"]);
+    }
+    if let Some(image_view) = texture_image_view {
+        root["images"] = json!([{
+            "name": "muslin_fabric_paint",
+            "mimeType": "image/png",
+            "bufferView": image_view,
+        }]);
+        root["textures"] = json!([{
+            "name": "muslin_fabric_paint",
+            "sampler": 0,
+            "source": 0,
+        }]);
+        root["samplers"] = json!([{
+            "magFilter": 9729,
+            "minFilter": 9987,
+            "wrapS": 10497,
+            "wrapT": 10497,
+        }]);
     }
 
     // Trims are separate nodes at the final pose. Thread and zipper teeth use a light accent
@@ -963,6 +1019,78 @@ pub fn export_glb_bytes(result: &SimulationResult, options: &GltfOptions) -> Res
     out.extend_from_slice(b"BIN\0");
     out.extend_from_slice(&bin_bytes);
     Ok(out)
+}
+
+/// Build a glTF 2.0 JSON string with a baked fabric-paint PNG embedded in the buffer as the
+/// cloth material's `baseColorTexture`.
+pub fn export_gltf_string_with_texture(
+    result: &SimulationResult,
+    options: &GltfOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<String> {
+    let (mut document, bin) = build_document_with_texture(result, options, Some(paint))?;
+    let uri = format!(
+        "data:application/octet-stream;base64,{}",
+        base64_encode(&bin)
+    );
+    document["buffers"][0]["uri"] = json!(uri);
+    let text = serde_json::to_string(&document)
+        .map_err(|err| MuslinError::Export(format!("cannot serialise glTF JSON: {err}")))?;
+    Ok(text)
+}
+
+/// Build a GLB container with a baked fabric-paint PNG embedded as the cloth baseColorTexture.
+pub fn export_glb_bytes_with_texture(
+    result: &SimulationResult,
+    options: &GltfOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<Vec<u8>> {
+    let (document, bin) = build_document_with_texture(result, options, Some(paint))?;
+    let mut json_bytes = serde_json::to_vec(&document)
+        .map_err(|err| MuslinError::Export(format!("cannot serialise glTF JSON: {err}")))?;
+    while json_bytes.len() % 4 != 0 {
+        json_bytes.push(b' ');
+    }
+    let mut bin_bytes = bin;
+    while bin_bytes.len() % 4 != 0 {
+        bin_bytes.push(0);
+    }
+    let total_length = 12 + 8 + json_bytes.len() + 8 + bin_bytes.len();
+    let total_u32 = u32::try_from(total_length)
+        .map_err(|_| MuslinError::Export("GLB output is too large".to_owned()))?;
+    let mut out = Vec::with_capacity(total_length);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&total_u32.to_le_bytes());
+    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&(bin_bytes.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&bin_bytes);
+    Ok(out)
+}
+
+/// Write a textured `.gltf` file and return bytes written.
+pub fn write_gltf_with_texture(
+    result: &SimulationResult,
+    path: &Path,
+    options: &GltfOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<usize> {
+    let text = export_gltf_string_with_texture(result, options, paint)?;
+    write_bytes(path, text.as_bytes())
+}
+
+/// Write a textured `.glb` file and return bytes written.
+pub fn write_glb_with_texture(
+    result: &SimulationResult,
+    path: &Path,
+    options: &GltfOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<usize> {
+    let bytes = export_glb_bytes_with_texture(result, options, paint)?;
+    write_bytes(path, &bytes)
 }
 
 /// Write a `.gltf` file and return the number of bytes written.

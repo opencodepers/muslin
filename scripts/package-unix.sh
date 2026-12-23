@@ -20,7 +20,7 @@ mkdir -p "$stage/examples/motion"
 cp examples/motion/walk.bvh examples/motion/wave.fbx "$stage/examples/motion/"
 mkdir -p "$stage/examples/regression"
 cp examples/tshirt.muslin examples/layered.muslin examples/pleated-skirt.muslin \
-  examples/sketch-dress.svg examples/sketch-dress.png examples/pleated-skirt.spec.json "$stage/examples/"
+  examples/sketch-dress.svg examples/sketch-dress.png examples/sketch-front-back.svg examples/pleated-skirt.spec.json "$stage/examples/"
 cp examples/regression/README.md examples/regression/*.scene.json "$stage/examples/regression/"
 
 if [ "$label" = "macos" ]; then

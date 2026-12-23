@@ -2,6 +2,46 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v2.0.0 measurements (2026-12-22, host `k11fifbu5e`)
+
+### Machine and build
+
+- **VM/host:** `k11fifbu5e`, 2 logical CPUs, AMD Ryzen 7 3800X 8-Core Processor, linux x86_64.
+- **Build:** `cargo build --release --locked -p muslin-cli -p muslin-app`, version 2.0.0, `--release` profile.
+- **Method:** release CLI `target/release/muslin 2.0.0` for the workflow rows; process wall time around the process (includes startup) and the CLI JSON `total_ms`; 10 runs for the lean workflows and 3 runs for the default-scale workflows. Fixed scenes: `target/release/muslin bench --runs 5 --json docs/benchmarks/v2.0.0.json --markdown docs/benchmarks/v2.0.0.md` in one process (per-scene median of 5 runs, deterministic hash per scene, wall/CPU time, peak RSS). Raw workflow runs are in `docs/benchmarks/v2.0.0-workflows.json`/`.md`; fixed-scene data is in `docs/benchmarks/v2.0.0.json`/`.md`.
+- **Prompt:** `"long sleeve wrap dress, relaxed fit, knee length, denim"`. Default flags are 110 steps, 30 mm spacing, 2 fit retries, target edge 25 mm, texture 1024 px. Lean flags are `--steps 40 --spacing 40 --fit-iterations 0 --retopo-edge 25 --texture-size 512`. Sketch runs use `examples/sketch-front-back.svg` (two closed contours, 2 pieces). All measured runs reported quad coverage 1.0 and zero leftover triangles.
+
+### AI workflow timings (same VM)
+
+| Workflow | Runs | Wall ms median | Wall range ms | Reported total ms median | Quads | Mean quad edge mm (target 25) | UV islands | Overlap-free | Texture PNG bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `generate` lean, `--texture-pattern denim_twill` | 10 | 787.5 | 782.5-812.3 | 782.3 | 4,575 | 18.66 | 4 | true | 787,072 |
+| `generate` default, `--texture-pattern denim_twill` | 3 | 5,399.2 | 5,389.4-5,409.6 | 5,393.9 | 3,942 | 19.54 | 4 | true | 3,147,060 |
+| `generate-sketch` lean, `--texture-pattern checks` | 10 | 110.8 | 110.0-139.4 | 106.0 | 1,290 | 24.17 | 2 | true | 787,072 |
+| `generate-sketch` default, `--texture-pattern stripes` | 3 | 688.2 | 687.4-688.5 | 682.4 | 1,386 | 22.12 | 2 | true | 3,147,060 |
+
+Lean/default prompt workflows produce 4 pieces (`front`, `back`, `sleeve_right`, `sleeve_left`); sketch workflows produce 2 pieces (`front`, `back`) with `front_back_sheet: true`, `back_proposed: false`, `piece_count: 2`, width 280 mm, height 560 mm. Texture rows are 512 x 512 or 1024 x 1024 PNGs. The target edge is a goal, not a hard guarantee: mean quad edge landed below the 25 mm target on every measured run. No speedup is claimed; v2.0.0 does not change the solver, and differences from the v1.9.0 run on the same VM are run-to-run variation.
+
+### Fixed benchmark scenes (v2.0.0, 5 runs)
+
+Machine: `k11fifbu5e` · 2 logical CPUs · AMD Ryzen 7 3800X 8-Core Processor · linux x86_64 · Muslin 2.0.0
+
+| Scene | Steps | Particles | Wall ms (median) | CPU ms (median) | Peak RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| tshirt_avatar_60 | 60 | 1410 | 178.1 | 180.0 | 9.3 |
+| layered_outfit_avatar_40 | 40 | 1644 | 141.0 | 140.0 | 9.4 |
+| ensemble_trims_avatar_60 | 60 | 1282 | 600.1 | 600.0 | 9.4 |
+| stack_three_layer_flat_60 | 60 | 810 | 61.3 | 60.0 | 9.4 |
+| pressure_layers_1 | 45 | 772 | 72.8 | 70.0 | 9.4 |
+| pressure_layers_2 | 45 | 1544 | 147.2 | 150.0 | 9.8 |
+| pressure_layers_3 | 45 | 2316 | 220.2 | 220.0 | 10.6 |
+| motion_still_45 | 45 | 585 | 53.1 | 50.0 | 10.6 |
+| motion_walk_45 | 45 | 585 | 52.7 | 50.0 | 10.6 |
+| motion_turn_45 | 45 | 585 | 53.8 | 50.0 | 10.6 |
+
+The four v1.7 reference hashes are unchanged (`tshirt_avatar_60` `3ab2837072a18f9a`, `layered_outfit_avatar_40` `70f381628236a3d7`, `ensemble_trims_avatar_60` `2ece042284727d65`, `stack_three_layer_flat_60` `e97757c3dc0e5c79`). Hardware GPU rendering is unmeasured; screenshots used llvmpipe CPU Vulkan. Live-window interactive behavior was not retested in v2.0.0.
+
+
 
 
 ## v1.8.0 measurements (2026-12-22)

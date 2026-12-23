@@ -1,6 +1,6 @@
 # Muslin examples
 
-These files work with the v0.5.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
+These files work with the v2.0.0 binaries (`muslin` and `muslin-editor`). Run commands from the repository root.
 
 | File | What it is |
 | --- | --- |
@@ -10,6 +10,7 @@ These files work with the v0.5.0 binaries (`muslin` and `muslin-editor`). Run co
 | `single-panel.muslin` | One 300 x 400 mm rectangular panel pinned along its top edge. |
 | `sketch-dress.svg` | Sample SVG sketch: one closed dress silhouette path on a white background. `muslin sketch examples/sketch-dress.svg` traces it into a two-piece draft. |
 | `sketch-dress.png` | Sample PNG sketch: 300 x 500 dark filled dress silhouette on white. Used by the trace and pipeline tests. |
+| `sketch-front-back.svg` | Clean 600 x 500 sheet with two closed contours (front and back). `muslin generate-sketch examples/sketch-front-back.svg` traces two sewn pieces and runs the full v2.0.0 pipeline. |
 | `pleated-skirt.spec.json` | Structured `GarmentSpec` example for `muslin design --spec` / `muslin design-to-mesh --spec` / MCP `design_from_spec`; matches the prompt `"pleated midi skirt in denim"`. |
 | `pleated-skirt.muslin` | Accepted two-piece, eight-pleat midi skirt pattern generated from `pleated-skirt.spec.json`; used by the regression pack. |
 | `regression/` | Eight regression scene files (`.scene.json`) plus a README; run `muslin regression --dir examples/regression --runs 2`. |
@@ -80,6 +81,31 @@ Headless editor depth demos (real UI through offscreen wgpu; no display server):
 ./target/release/muslin-editor --pattern examples/tshirt.muslin --mode studio \
   --ui-demo studio-overlays --steps 30 --fabric denim --screenshot examples/out/studio-panel.png
 ```
+
+## Generate a full garment offline (v2.0.0)
+
+`muslin generate` and `muslin generate-sketch` run the complete offline workflow: pattern pieces, seams, avatar fit simulation, target-edge quad retopology, seam-aware UV unwrap with overlap check, baked fabric-paint texture (plain, stripes, checks, denim twill), and textured OBJ/MTL/PNG, retopo OBJ/MTL/PNG, FBX, glTF, and GLB exports. No network, API key, or runtime model is used; the generator is deterministic and procedural, not neural. See [docs/AI.md](../docs/AI.md) for limits.
+
+```sh
+# Prompt in, full garment and 14 output files out.
+./target/release/muslin generate "long sleeve wrap dress, relaxed fit, knee length, denim" \
+  --texture-pattern denim_twill --out-dir examples/out/dress-generate
+
+# Structured spec.
+./target/release/muslin generate --spec examples/pleated-skirt.spec.json \
+  --out-dir examples/out/skirt-generate
+
+# Front+back sketch sheet (two closed contours), checks texture.
+./target/release/muslin generate-sketch examples/sketch-front-back.svg \
+  --texture-pattern checks --out-dir examples/out/sheet-generate
+
+# Open the editor AI Studio, or capture the headless UI state with a step preview.
+./target/release/muslin-editor --mode ai
+./target/release/muslin-editor --screenshot examples/out/ai-studio.png \
+  --mode ai --ui-demo generate --theme light --width 1440 --height 900
+```
+
+Each run writes 14 files to `--out-dir` (default `muslin-generate`): `pattern.muslin`, `preview.svg`, `texture.png`, `model.obj`, `model.mtl`, `model_texture.png`, `retopo.obj`, `retopo.mtl`, `retopo_texture.png`, `model.glb`, `model.gltf`, `model.fbx`, `muslin_fabric_texture.png`, and `report.json`. The report lists the eight workflow steps (`input`, `pattern`, `sew`, `simulate`, `retopo`, `uv`, `texture`, `export`), fit data, retopo edge stats, UV islands and overlap check, texture metadata, timings, and output paths.
 
 ## Design from a prompt, sketch, or spec (v0.4.0)
 

@@ -40,6 +40,7 @@ pub fn render_screenshot(
     if let Some(px) = app.viewport_pixel_size(width, height) {
         app.prerender_viewport(&ctx, px)?;
     }
+    app.prerender_ai_preview(&ctx)?;
     if let Some(frames) = headless_settings.turntable_frames {
         if frames > 0 {
             let dir = headless_settings

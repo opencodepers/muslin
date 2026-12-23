@@ -16,6 +16,7 @@ pub mod export;
 pub mod fabric;
 pub mod fbx;
 pub mod fit;
+pub mod generate;
 pub mod geom2d;
 pub mod gltf;
 pub mod grading;
@@ -36,6 +37,7 @@ pub mod sewing;
 pub mod sim;
 pub mod sketch;
 pub mod templates;
+pub mod texture;
 pub mod trims;
 pub mod uv;
 pub mod validation;
@@ -79,15 +81,24 @@ pub use edit::{
 pub use error::{MuslinError, Result};
 pub use export::{
     export_animation_cache, export_animation_cache_json, export_diagnostics,
-    export_fbx_with_options, export_obj_frame_string, export_obj_string, export_obj_with_options,
-    render_preview_svg, write_animation_cache, write_fbx_with_options, write_obj, write_obj_frames,
-    write_obj_with_options, write_preview_svg, AnimationCache, ExportDiagnostics, ObjOptions,
-    PreviewOptions, UvLayoutSummary,
+    export_fbx_with_options, export_fbx_with_texture, export_obj_frame_string, export_obj_string,
+    export_obj_with_options, export_obj_with_texture, render_preview_svg, write_animation_cache,
+    write_fbx_with_options, write_obj, write_obj_frames, write_obj_with_options,
+    write_obj_with_texture, write_preview_svg, AnimationCache, ExportDiagnostics, ObjOptions,
+    PreviewOptions, TexturedObj, UvLayoutSummary,
 };
 pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, FabricPresetInfo};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
 pub use fit::{critique, fit_lines, FitMetrics};
-pub use gltf::{export_glb_bytes, export_gltf_string, write_glb, write_gltf, GltfOptions};
+pub use generate::{
+    generate_from_draft, generate_from_prompt, generate_from_sketch, generate_from_spec,
+    GenerateOptions, GeneratedDesign, WorkflowMetric, WorkflowStep,
+};
+pub use gltf::{
+    export_glb_bytes, export_glb_bytes_with_texture, export_gltf_string,
+    export_gltf_string_with_texture, write_glb, write_glb_with_texture, write_gltf,
+    write_gltf_with_texture, GltfOptions,
+};
 pub use grading::{
     grade_in_place, grade_nest, grade_pattern, grading_rule, grading_rules, measurement_table,
     measurements_for, GradeMeasurements, GradeSize, GradingRule, SizeMeasurementRow,
@@ -133,8 +144,9 @@ pub use regression::{
     RegressionSceneResult, REGRESSION_SCHEMA_VERSION,
 };
 pub use retopo::{
-    retopo_obj_string, retopo_obj_string_with_options, retopologize, retopologize_with_options,
-    write_retopo_obj, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
+    retopo_obj_string, retopo_obj_string_with_edge_length, retopo_obj_string_with_options,
+    retopologize, retopologize_with_edge_length, retopologize_with_options, write_retopo_obj,
+    write_retopo_obj_with_edge_length, write_retopo_obj_with_options, RetopoMesh, RetopoOptions,
 };
 pub use rig::{
     add_ik_handle, add_joint, apply_ik_handle, generate_rig, ik_chain, move_joint, remove_joint,
@@ -153,13 +165,18 @@ pub use sim::{
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
+pub use texture::{
+    bake_fabric_texture, bake_fabric_texture_with_layout, fabric_paint_mtl,
+    textured_retopo_obj_string, write_texture_png, write_textured_retopo_obj, BakedTexture,
+    FabricPaint, FabricPattern,
+};
 pub use trims::{
     build_buttonhole_mesh, build_trim_mesh, trim_edge_polyline, TrimBinding, TrimBodyKind,
     TrimBodySpec, TrimCollider, TrimColliderKind, TrimMesh, TrimToothSpec, TrimVertex,
 };
 pub use uv::{
     compute_uv_layout, measure_uv_distortion, seam_aware_uv_layout, shelf_uv_layout,
-    UvDistortionStats, UvIslandInfo, UvLayout, UvMethod,
+    uv_overlap_report, UvDistortionStats, UvIslandInfo, UvLayout, UvMethod, UvOverlapReport,
 };
 pub use validation::{validation_issues, ValidationIssue};
 

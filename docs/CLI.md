@@ -1,4 +1,4 @@
-# Muslin CLI reference (v1.8.0)
+# Muslin CLI reference (v2.0.0)
 
 `muslin` is a single binary with the headless tools and the built-in MCP server. It exits with status `0` on success and `1` on failure. Errors go to stderr with an `error:` prefix. Normal output goes to stdout, except in `muslin mcp`, where stdout carries JSON-RPC frames only.
 
@@ -21,7 +21,9 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `design` | Turn a prompt or structured garment spec into a reviewed, validated pattern draft (preview or `--accept`) |
 | `sketch` | Trace an SVG or PNG sketch into a reviewed pattern draft (preview or `--accept`) |
 | `sewing-proposal` | Propose seams by labels/lengths with a mismatch report (preview or `--apply`) |
-| `design-to-mesh` | One-command flow: prompt/spec/sketch -> pattern -> sew -> fit loop -> retopo/UV -> exports |
+| `design-to-mesh` | One-command flow: prompt/spec/sketch -> pattern -> sew -> fit loop -> retopo/UV -> exports (preview unless `--accept`) |
+| `generate` | Offline v2.0.0 end-to-end flow: prompt/spec -> pattern -> sew -> fit loop -> target-edge quad retopo -> seam-aware UV with overlap check -> baked fabric texture -> textured OBJ/MTL/PNG, retopo OBJ/MTL/PNG, FBX, glTF, GLB, report |
+| `generate-sketch` | Same full v2.0.0 flow starting from a clean SVG/PNG sketch (two contours = front/back sheet; one contour mirrors the back) |
 | `regression` | Run a directory of regression scenes several times and check deterministic hashes and stability |
 | `simulate` | Run the cloth solver headlessly and write optional outputs |
 | `export` | Write OBJ, retopologised OBJ, FBX, glTF, GLB, OBJ frames, or an animation cache from a saved result |
@@ -56,7 +58,7 @@ Negative numeric values must use the `--flag=-value` form (for example `--x=-600
 | `add-pleat` | Add a pleat fold line with width and depth |
 | `remove-pleat` | Remove a pleat |
 | `batch` | Run a script of Muslin commands |
-| `mcp` | Serve Model Context Protocol over stdio (50 tools) |
+| `mcp` | Serve Model Context Protocol over stdio (64 tools) |
 
 ## Desktop app (`muslin-editor`)
 
@@ -64,7 +66,7 @@ The desktop app is a separate binary in the `muslin-app` crate. It opens with th
 
 ```text
 muslin-editor [pattern.muslin]
-muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first]
+muslin-editor --screenshot <out.png> [--mode studio|3d|2d|ai] [--frame last|mid|first]
               [--width 1600] [--height 1000] [--yaw DEG --pitch DEG --distance M]
               [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit]
               [--lighting studio|dusk|neutral] [--background studio|neutral|clean]
@@ -77,19 +79,20 @@ muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|fir
               [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM]
               [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]
               [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH]
-              [--ui-demo sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics]
+              [--ui-demo generate|generate-input|generate-pattern|generate-sew|generate-sim|generate-retopo|generate-uv|generate-texture|generate-export|sewing|mismatch|measurements|export-dialog|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics]
               [--theme system|light|dark]
               [--no-self-collision] [--layer-gap MM] [--steps N]
               [--design-prompt TEXT | --design-sketch FILE]
 ```
 
 - **Window mode:** `muslin-editor` or `muslin-editor pattern.muslin` opens a native window. It needs a display server and a Vulkan-capable graphics stack. The right inspector exposes a Studio section (camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, turntable frames/render), plus fabric, wind, gust, wind azimuth, pressure (all pieces or selected piece only), pressure mode, solver, per-piece fabric overrides, layer gap, body size, body pose, custom measurements, pose blend, piece layers, tacks, pleats, live seam pair lengths/mismatches, and the Export modal for all six formats. The 3D toolbar has six Octicon icon buttons (reset, fit, ortho, wireframe, avatar, floor). The whole editor uses GitHub Primer light/dark tokens; **Settings → Theme** offers System / Light / Dark (System follows the OS and is the default; a pick is saved to `~/.muslin/ui-theme`). `--theme system|light|dark` overrides the theme for one window or screenshot run without saving. In the 2D canvas, seam labels show both lengths and mismatch (hidden below 700 px canvas width), pin markers and a measurements readout draw on the canvas, and tack/pleat handles can be dragged; drags go through the normal undo/redo edit path.
-- **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, or `2d`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--camera-preset front|back|side|three-quarter` sets a framing preset; `--ortho`/`--perspective` toggles projection; `--fit` fits the camera to the garment bounds. `--lighting studio|dusk|neutral`, `--background studio|neutral|clean`, and `--floor-style grid|plain|none` set the studio look. `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N` set inspection overlays. `--turntable N --turntable-dir DIR --turntable-prefix PREFIX` writes N turntable frames. `--pattern` loads a specific pattern file.
+- **Headless screenshot mode:** `--screenshot <out.png>` runs the real app UI through an offscreen `egui_wgpu` target and writes a PNG without a display server. `--mode` selects `studio` (default), `3d`, `2d`, or `ai`. `--frame` selects the timeline frame (`last` default, `mid`, `first`). `--yaw`, `--pitch`, and `--distance` set the 3D orbit camera. `--camera-preset front|back|side|three-quarter` sets a framing preset; `--ortho`/`--perspective` toggles projection; `--fit` fits the camera to the garment bounds. `--lighting studio|dusk|neutral`, `--background studio|neutral|clean`, and `--floor-style grid|plain|none` set the studio look. `--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none` and `--selected-piece N` set inspection overlays. `--turntable N --turntable-dir DIR --turntable-prefix PREFIX` writes N turntable frames. `--pattern` loads a specific pattern file.
 - **v1.0.0 editor additions:** dirty-state prompt on New/Open/close (Save / Discard changes / Cancel); validation banner with clickable issues and red piece/segment highlighting (ring and alert icon for zero-length segments); millimetre rulers on the top and left of the 2D canvas; magnet snap toggle (5 mm grid, `N` key); pattern library modal and Save As with "Save to library" (`MUSLIN_LIBRARY` overrides the library folder, default `~/.muslin/patterns`); piece rename, delete (button and Delete key), and layer −/+ controls; segment Line/Cubic toggle and cubic c1/c2 handle dragging; internal line list with delete; remove sewing button; fit readout (fit score, fit ok, body penetration, silhouette coverage); FBX in the export modal; version pill from the crate version. New `--ui-demo` states: `validation`, `library`, `save-as`, `dirty`.
 - **v1.1.0 editor additions:** sewing stages (Stage field in the Add sewing modal, `stage N` on every sewing row, Stage −/+ buttons for the selected relation); **Auto-fit pattern** button in the inspector (baseline plus up to 2 resized candidates, keeps the best fit score, applies the best pattern through undo, updates the result and fit readout); new `--ui-demo` state `auto-fit` (runs the real worker path headlessly with `max_iterations = 1` and `steps = min(config.steps, 80)`).
 - **v1.2.0 editor additions:** GitHub Primer UI port (`crates/muslin-app/src/primer.rs`) with real `@primer/primitives` light and dark tokens, Primer visuals, and custom widgets (icon/action/primary/danger buttons, checkbox with octicon check, slider, segmented control, status pill, section label, mark); every panel, menu, input, list, table, tab, toggle, slider, dialog, and modal restyled. Icons are 38 unmodified `@primer/octicons` 19.44.0 SVGs in `crates/muslin-app/assets/octicons/` rendered from their real paths and tinted with the active theme (no typed glyphs or emoji as UI icons). Settings → Theme segmented control (`System` / `Light` / `Dark`) applies immediately and saves `~/.muslin/ui-theme`; `--theme system|light|dark` overrides for one run. New `--ui-demo` states `settings` (scrolls the inspector to the Theme section) and `physics` (scrolls to the lower inspector controls). Seam hint labels measure their real width and stay inside the canvas. See [BRAND.md](BRAND.md) section "Theme model" and [SPEC.md](SPEC.md) section 19.
 - **Headless physics overrides:** `--fabric` accepts the same fabric names as `simulate`; `--wind-speed`, `--wind-gust`, `--pressure`, `--layer-gap` take numbers; `--wind-direction` is an azimuth in degrees (0 blows toward +Z, 90 toward +X); `--pressure-pieces` is a comma-separated piece list; `--pressure-mode` is `direct` or `implicit`; `--solver` is `pbd` or `xpbd`; `--body-size` is `s`, `m`, or `l`; `--body-pose` is `a-pose`, `t-pose`, `arms-down`, or `sitting`; `--height-cm`, `--chest-cm`, `--waist-cm`, and `--hip-cm` set custom measurements (partial values fill from the size preset); `--pose-blend FROM:TO:T` interpolates two poses; `--piece-fabric PIECE=FABRIC` is repeatable; `--no-self-collision` turns self-collision off; `--steps N` overrides the simulation step count (default comes from the app config: 240 with an avatar, 180 otherwise).
 - **Headless export and UI demo flags:** `--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH` simulates and writes the result in that format from the editor. `--ui-demo sewing|sewing-timing|mismatch|measurements|export-dialog|export-retopo|dart|tack-drag|pleat-drag|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics` sets real UI state for a headless screenshot: selects a seam, applies a real outline edit so the live seam report shows a mismatch, scrolls to the custom-measurement/pose-blend panel, opens the Export modal (`export-retopo` selects retopo OBJ and fills the quad budget field), creates a full dart on the first piece and selects the Dart tool state (`dart`), sets explicit start/release timing on the first sewing relation (`sewing-timing`), sets an active tack/pleat drag handle, scrolls to the Studio section (`studio`), enables all overlays with the front camera (`studio-overlays`), opens the validation/library/Save As/dirty states, runs the real auto-fit worker, scrolls to the Settings theme control (`settings`), or scrolls to the lower physics controls (`physics`). `--theme system|light|dark` selects the screenshot theme (default follows the OS, matching the window).
+- **v2.0.0 editor additions (AI Studio and retopo overlay):** `--mode ai` (also accepted as `generate`) opens the AI Studio workspace. The inspector controls prompt, optional sketch path, retopo target edge (mm), fit retries, UV method (seam-aware LSCM or shelf), texture pattern (plain/stripes/checks/denim_twill), texture size (512 or 1024 in the UI), base/accent colours, **Generate garment**, an offline badge, pipeline rows with real metrics, and a target folder + **Export** action that writes 11 real files (`pattern.muslin`, `retopo.obj/.mtl/_texture.png`, `garment.obj/.mtl/_texture.png`, `garment.fbx`, `garment.gltf`, `garment.glb`, `muslin_fabric_texture.png`). Live windows run generation on a background worker and poll it; headless screenshots run synchronously. On success the generated pattern and simulation replace the current editor state. The central workspace shows the eight-step rail (input, pattern, sew, simulate, retopo, uv, texture, export) with a real preview per step: source/understanding, vector pattern with seams, sewing relations, 3D simulated drape, real retopologised quad edges drawn as a cyan wgpu line overlay, actual UV atlas with overlap-free badge, actual baked texture image, and the export package listing. The normal Studio 3D viewport also adds a retopo overlay toggle. Demo states: `--ui-demo generate` (texture step), `generate-input`, `generate-pattern`, `generate-sew`, `generate-sim`, `generate-retopo`, `generate-uv`, `generate-texture`, `generate-export`; live `--ui-demo generate` starts the generation worker. Screenshots `assets/showcase/v20-ai-{light,dark}.png` and `v20-retopo-{light,dark}.png` are 1440 x 900. Primer tokens light/dark and existing Octicon SVGs only, no typed glyphs or emoji.
 - **Design assistant panel:** the right inspector starts with a Design assistant section: prompt field, optional sketch path, **Generate draft**, and for a draft the understanding fields, piece/seam/pleat summary, proposed seam pairs and mismatches, **Accept and simulate**, **Edit first**, and **Discard**. A draft shows a `DESIGN DRAFT` badge and is not simulated until accepted. Accepting with a prompt applies the parsed fabric preset. The draft preview can be driven headlessly with `--design-prompt TEXT` or `--design-sketch FILE`: it generates the draft, skips simulation, and renders the review state (use `--mode 2d` or `studio`).
 - The screenshot path runs the simulation synchronously before rendering the UI unless a design draft flag is used. On software Vulkan (llvmpipe) this takes about 2 s for the T-shirt and about 1.7 s for the layered scene at 90 steps; a design draft screenshot takes about 70 ms. See [PERFORMANCE.md](PERFORMANCE.md).
 - **Not in the UI:** wind has no vertical component or numeric vector; gust frequency is fixed at the default; pressure piece selection supports all pieces or the selected piece only (not an arbitrary list); frame export uses the frames captured by the app's simulation. Design drafts are reviewed in the panel and edited with the existing canvas tools after **Edit first**; there are no separate form editors for the parsed spec fields. Seam mismatch labels are hidden below 700 px canvas width. Live window pointer dragging is not covered by headless tests.
@@ -227,6 +230,79 @@ muslin design-to-mesh "pleated midi skirt in denim" --out-dir skirt-flow --accep
 muslin design-to-mesh --sketch examples/sketch-dress.png --out-dir dress-flow --accept
 muslin design-to-mesh --spec examples/pleated-skirt.spec.json --out-dir spec-flow --accept
 ```
+
+## `muslin generate`
+
+```text
+muslin generate [PROMPT] [OPTIONS]
+muslin generate --spec <SPEC.json> [OPTIONS]
+```
+
+Runs the complete offline v2.0.0 workflow in one command: parse the prompt (or read a structured spec) with the deterministic rule-based procedural generator, build validated pattern pieces, propose and apply sewing, simulate on the avatar with the fit/retry loop, retopologise to a target quad edge length, unwrap seam-aware UVs and check for overlapping islands, bake a fabric-paint texture atlas, and write textured mesh exports plus a report. No network, API key, or runtime model is used; it is a procedural garment generator and contour tracer, not a neural model (see [AI.md](AI.md)). Provide a prompt or `--spec`, not both. The command runs the whole flow without an `--accept` gate and refuses to overwrite existing output files unless `--force` is given.
+
+Outputs (14 files) in `--out-dir` (default `muslin-generate`):
+
+| File | Content |
+| --- | --- |
+| `pattern.muslin` | Fitted, validated pattern with sewing relations |
+| `preview.svg` | Software orthographic preview of the simulated cloth |
+| `texture.png` | Standalone baked fabric-paint PNG |
+| `model.obj`, `model.mtl`, `model_texture.png` | Textured simulated cloth triangle mesh; OBJ uses per-vertex UVs and `usemtl`, MTL has `map_Kd model_texture.png` |
+| `retopo.obj`, `retopo.mtl`, `retopo_texture.png` | Textured retopologised quad mesh with UVs, normals, per-piece groups, and the baked map |
+| `model.glb`, `model.gltf` | glTF 2.0/GLB with the baked PNG embedded as an image bufferView and material `baseColorTexture` |
+| `model.fbx` | ASCII FBX 7.4 with a texture block referencing `muslin_fabric_texture.png` |
+| `muslin_fabric_texture.png` | Texture PNG referenced by the FBX file |
+| `report.json` | Machine-readable report: source/input, spec/understanding, pieces, pattern summary, sewing plan, simulation summary, fit report, eight workflow steps with metrics, sketch trace when applicable, retopo stats, UV stats and overlap check, texture metadata, timings, and output file list |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `PROMPT` | required unless `--spec` | Garment prompt, for example `"long sleeve wrap dress, relaxed fit, knee length, denim"`. |
+| `--spec FILE` | none | Structured garment spec JSON instead of a prompt (conflicts with prompt). |
+| `--out-dir DIR` | `muslin-generate` | Output directory. |
+| `--force` | off | Overwrite existing output files in the directory. |
+| `--json` | off | Print the generation report as JSON instead of the text summary. |
+| `--steps N` | 110 | Solver steps per fit iteration. |
+| `--spacing MM` | 30 | Mesh target spacing in millimetres. |
+| `--substeps N` | 2 | Solver substeps per step. |
+| `--solver-iterations N` | 8 | Constraint iterations per substep. |
+| `--fit-iterations N` | 2 | Maximum automatic fit re-runs (0..=4). |
+| `--frames N` | 0 | Capture animation frames every N steps (0 disables). |
+| `--retopo-edge MM` | 25 | Target output quad edge length in millimetres (2..=500). The target is a goal; mean edge can land below it. |
+| `--uv-mode MODE` | `seam-aware` | `seam-aware` (LSCM seam-aware) or `shelf`. |
+| `--texture-pattern PATTERN` | `plain` | `plain`, `stripes`, `checks`, or `denim_twill`. |
+| `--texture-color RRGGBB` | `566e94` | Base colour as six hex digits. |
+| `--texture-accent RRGGBB` | `e8e2d4` | Accent colour for stripes, checks, and twill. |
+| `--texture-size N` | 1024 | Square texture size in pixels (64..=4096). |
+
+```sh
+muslin generate "long sleeve wrap dress, relaxed fit, knee length, denim" \
+  --texture-pattern denim_twill --out-dir dress-generate
+muslin generate --spec examples/pleated-skirt.spec.json --out-dir skirt-generate --json
+```
+
+The report's `steps` array always uses ids `input`, `pattern`, `sew`, `simulate`, `retopo`, `uv`, `texture`, `export`; the first seven have status `done`, and `export` has status `ready` because the caller writes the files. Measured example on `k11fifbu5e` (release CLI): default prompt workflow 5,399.2 ms wall median (3 runs), lean flags (`--steps 40 --spacing 40 --fit-iterations 0 --retopo-edge 25 --texture-pattern denim_twill --texture-size 512`) 787.5 ms wall median (10 runs). See [PERFORMANCE.md](PERFORMANCE.md).
+
+## `muslin generate-sketch`
+
+```text
+muslin generate-sketch <INPUT.svg|INPUT.png> [OPTIONS]
+```
+
+Runs the same full v2.0.0 workflow starting from a clean line drawing. A sheet with two closed contours is read left-to-right as front and back pieces with proposed side seams; a single closed contour is traced as the front and mirrored to a back piece when back proposal is on. All `generate` options for out-dir, force, JSON, simulation, fit, retopo, UV, and texture apply, plus:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `INPUT` | required | SVG or PNG sketch file. |
+| `--target-mm MM` | 560 | Longest traced sketch side in millimetres (100..=1500). |
+| `--no-back` | off | Do not mirror a back piece for a single-contour sketch. |
+
+```sh
+muslin generate-sketch examples/sketch-front-back.svg \
+  --texture-pattern checks --out-dir sheet-generate
+muslin generate-sketch examples/sketch-dress.png --target-mm 620 --no-back --json
+```
+
+The same 14 files are written. `report.json` includes `trace` with format, source size, contour counts, `front_back_sheet`, `piece_count`, `back_proposed`, area, and width/height in millimetres. Measured on `k11fifbu5e` (release CLI, `examples/sketch-front-back.svg`): lean flags with checks 512 take 110.8 ms wall median (10 runs, 2 pieces, 1,290 quads, 2 UV islands, overlap-free); default flags with stripes 1024 take 688.2 ms wall median (3 runs). See [PERFORMANCE.md](PERFORMANCE.md).
 
 ## `muslin simulate`
 
@@ -755,3 +831,10 @@ status
 - Samples: `examples/motion/walk.bvh` (13 joints, 31 frames, 30 fps) and `examples/motion/wave.fbx` (ASCII FBX animation, 13 models, 31 frames, 30 fps).
 - MCP has 58 tools (eight new: `grade_table`, `grade_rules`, `grade_pattern`, `export_pattern`, `import_motion`, `retime_motion`, `blend_motion`, `apply_motion_to_rig`).
 - Editor `--ui-demo grading`, `dart-pleat`, and `motion-import` open the new panels; screenshots `assets/showcase/v19-*.png`.
+
+## v2.0.0 commands and options
+
+- `muslin generate [PROMPT]` / `muslin generate --spec FILE` and `muslin generate-sketch <INPUT>` run the full offline workflow and write 14 files; flags and outputs are documented above.
+- MCP has 64 tools (six new: `generate_garment`, `generate_from_sketch`, `retopologize_mesh`, `unwrap_uv`, `bake_fabric_texture`, `export_textured_mesh`).
+- Editor `--mode ai` opens AI Studio; demos `--ui-demo generate`, `generate-input`, `generate-pattern`, `generate-sew`, `generate-sim`, `generate-retopo`, `generate-uv`, `generate-texture`, `generate-export`; screenshots `assets/showcase/v20-{ai,retopo}-{light,dark}.png`.
+- Main CI stays on `macos-15-intel`; the v1.9.0 tag was not moved.

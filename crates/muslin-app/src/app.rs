@@ -8,13 +8,24 @@ use eframe::egui::{
 };
 use muslin_core::body::ImportedAvatar;
 use muslin_core::export::{
-    write_animation_cache, write_fbx_with_options, write_obj, write_obj_frames,
+    export_fbx_with_texture, write_animation_cache, write_fbx_with_options, write_obj,
+    write_obj_frames, write_obj_with_texture,
 };
 use muslin_core::fit::{critique, FitMetrics};
+use muslin_core::generate::{
+    generate_from_prompt, generate_from_sketch, GenerateOptions, GeneratedDesign,
+};
 use muslin_core::geom2d::{distance_point_to_segment, point_in_polygon, polygon_centroid};
-use muslin_core::gltf::{write_glb, write_gltf, GltfOptions};
+use muslin_core::gltf::{
+    write_glb, write_glb_with_texture, write_gltf, write_gltf_with_texture, GltfOptions,
+};
+use muslin_core::pipeline::DesignFlowOptions;
 use muslin_core::retopo::write_retopo_obj_with_options;
 use muslin_core::templates::{add_rectangular_panel, create_pattern};
+use muslin_core::texture::{
+    write_texture_png, write_textured_retopo_obj, FabricPaint, FabricPattern,
+};
+use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
@@ -38,7 +49,7 @@ use muslin_core::{
 };
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
-    ViewportRenderer,
+    RetopoOverlay, ViewportRenderer,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -105,11 +116,12 @@ impl Tool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ViewMode {
     Studio,
     View3d,
     View2d,
+    Ai,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -682,6 +694,28 @@ pub struct MuslinApp {
     motion_blend_name: String,
     motion_time_s: f64,
     motion_status: String,
+    ai_prompt: String,
+    ai_sketch: String,
+    ai_target_edge: f64,
+    ai_uv_method: UvMethod,
+    ai_texture_pattern: FabricPattern,
+    ai_base_color: [u8; 3],
+    ai_accent_color: [u8; 3],
+    ai_texture_size: u32,
+    ai_fit_iterations: usize,
+    ai_generated: Option<GeneratedDesign>,
+    ai_step: String,
+    ai_running: bool,
+    ai_error: Option<String>,
+    ai_rx: Option<Receiver<Result<Box<GeneratedDesign>, String>>>,
+    ai_texture_handle: Option<TextureHandle>,
+    ai_preview_texture: Option<TextureHandle>,
+    ai_preview_size: [u32; 2],
+    ai_preview_dirty: bool,
+    ai_export_dir: String,
+    ai_export_status: String,
+    ai_steps_override: Option<usize>,
+    show_retopo_overlay: bool,
 }
 
 impl MuslinApp {
@@ -842,6 +876,28 @@ impl MuslinApp {
             motion_blend_name: "blend".to_owned(),
             motion_time_s: 0.0,
             motion_status: String::new(),
+            ai_prompt: "long sleeve a-line knee dress in denim".to_owned(),
+            ai_sketch: String::new(),
+            ai_target_edge: 30.0,
+            ai_uv_method: UvMethod::SeamAware,
+            ai_texture_pattern: FabricPattern::DenimTwill,
+            ai_base_color: [62, 90, 128],
+            ai_accent_color: [226, 218, 198],
+            ai_texture_size: 512,
+            ai_fit_iterations: 0,
+            ai_generated: None,
+            ai_step: "pattern".to_owned(),
+            ai_running: false,
+            ai_error: None,
+            ai_rx: None,
+            ai_texture_handle: None,
+            ai_preview_texture: None,
+            ai_preview_size: [0, 0],
+            ai_preview_dirty: true,
+            ai_export_dir: "muslin-generate".to_owned(),
+            ai_export_status: String::new(),
+            ai_steps_override: None,
+            show_retopo_overlay: false,
         };
         if auto_start {
             app.start_simulation();
@@ -868,8 +924,28 @@ impl MuslinApp {
                 | "grading"
                 | "dart-pleat"
                 | "motion-import"
+                | "generate"
+                | "generate-input"
+                | "generate-pattern"
+                | "generate-sew"
+                | "generate-sim"
+                | "generate-retopo"
+                | "generate-uv"
+                | "generate-texture"
+                | "generate-export"
         ) {
             self.start_simulation();
+            return;
+        }
+        if demo.starts_with("generate") {
+            self.mode = ViewMode::Ai;
+            self.headless_ui = Some(demo.to_owned());
+            self.headless_scroll_offset = 0.0;
+            self.ai_step = ai_step_for_demo(demo).to_owned();
+            self.ai_target_edge = 30.0;
+            self.ai_texture_size = 512;
+            self.ai_texture_pattern = FabricPattern::DenimTwill;
+            self.start_ai_generate();
             return;
         }
         self.pattern = match demo {
@@ -982,6 +1058,868 @@ impl MuslinApp {
         self.theme_mode = mode;
     }
 
+    fn ai_paint(&self) -> FabricPaint {
+        FabricPaint {
+            pattern: self.ai_texture_pattern,
+            base_color: self.ai_base_color,
+            accent_color: self.ai_accent_color,
+            stripe_width: 0.30,
+            stripe_spacing: 0.60,
+            size: self.ai_texture_size.clamp(64, 4096),
+        }
+    }
+
+    fn ai_generate_options(&self) -> Result<GenerateOptions, String> {
+        if !self.ai_target_edge.is_finite() || self.ai_target_edge <= 0.0 {
+            return Err("Retopo target edge must be a positive number of millimetres.".to_owned());
+        }
+        let steps = self
+            .ai_steps_override
+            .unwrap_or(if self.headless { 40 } else { 80 })
+            .max(1);
+        let sim = SimConfig {
+            avatar: true,
+            steps,
+            spacing_mm: if self.headless { 45.0 } else { 35.0 },
+            substeps: if self.headless { 1 } else { 2 },
+            iterations: if self.headless { 5 } else { 8 },
+            ..SimConfig::default()
+        };
+        Ok(GenerateOptions {
+            flow: DesignFlowOptions {
+                max_iterations: if self.headless {
+                    0
+                } else {
+                    self.ai_fit_iterations.min(2)
+                },
+                sim,
+                frame_stride: 0,
+            },
+            target_edge_mm: Some(self.ai_target_edge),
+            uv_method: self.ai_uv_method,
+            texture: self.ai_paint(),
+        })
+    }
+
+    fn start_ai_generate(&mut self) {
+        if self.ai_running {
+            return;
+        }
+        let options = match self.ai_generate_options() {
+            Ok(options) => options,
+            Err(err) => {
+                self.ai_error = Some(err);
+                return;
+            }
+        };
+        let prompt = self.ai_prompt.trim().to_owned();
+        let sketch = self.ai_sketch.trim().to_owned();
+        if prompt.is_empty() && sketch.is_empty() {
+            self.ai_error = Some("Enter a prompt or a sketch path first.".to_owned());
+            return;
+        }
+        self.ai_running = true;
+        self.ai_error = None;
+        self.ai_export_status.clear();
+        self.status_message =
+            "AI Studio: generating pattern, sewing, simulation, retopo, UV, and texture offline..."
+                .to_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let result = if !sketch.is_empty() {
+                generate_from_sketch(
+                    Path::new(&sketch),
+                    &SketchOptions {
+                        target_mm: 560.0,
+                        propose_back: true,
+                        ..SketchOptions::default()
+                    },
+                    &options,
+                )
+            } else {
+                generate_from_prompt(&prompt, &options)
+            };
+            let _ = tx.send(result.map(Box::new).map_err(|err| err.to_string()));
+        });
+        self.ai_rx = Some(rx);
+    }
+
+    fn poll_ai(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.ai_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(Ok(generated)) => {
+                self.ai_rx = None;
+                self.apply_generated(*generated);
+                ctx.request_repaint();
+            }
+            Ok(Err(err)) => {
+                self.ai_rx = None;
+                self.ai_running = false;
+                self.ai_error = Some(err.clone());
+                self.status_message = format!("AI Studio generation failed: {err}");
+                ctx.request_repaint();
+            }
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
+            Err(TryRecvError::Disconnected) => {
+                self.ai_rx = None;
+                self.ai_running = false;
+                self.ai_error = Some("AI generation worker stopped unexpectedly.".to_owned());
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    fn generate_ai_sync(&mut self) -> Result<(), String> {
+        self.ai_error = None;
+        self.ai_export_status.clear();
+        let options = self.ai_generate_options()?;
+        let prompt = self.ai_prompt.trim().to_owned();
+        let sketch = self.ai_sketch.trim().to_owned();
+        let generated = if !sketch.is_empty() {
+            generate_from_sketch(
+                Path::new(&sketch),
+                &SketchOptions {
+                    target_mm: 560.0,
+                    propose_back: true,
+                    ..SketchOptions::default()
+                },
+                &options,
+            )
+        } else if prompt.is_empty() {
+            return Err("Enter a prompt or a sketch path first.".to_owned());
+        } else {
+            generate_from_prompt(&prompt, &options)
+        }
+        .map_err(|err| err.to_string())?;
+        self.apply_generated(generated);
+        Ok(())
+    }
+
+    fn apply_generated(&mut self, generated: GeneratedDesign) {
+        self.ai_generated = Some(generated);
+        let Some(data) = self.ai_generated.as_ref() else {
+            return;
+        };
+        let pattern = data.flow.pattern.clone();
+        let result = data.flow.result.clone();
+        let fabric = data.spec.as_ref().map(|spec| spec.fabric);
+        let summary = format!(
+            "AI Studio generated '{}' offline: {} quads, {} UV island(s), {} {} px.",
+            pattern.name,
+            data.retopo.quads.len(),
+            data.retopo.uv_layout.island_count,
+            data.texture.pattern.label(),
+            data.texture.width
+        );
+        let body_positions_m = result
+            .avatar_mesh
+            .as_ref()
+            .and_then(|mesh| mesh.posed_vertices_at(result.summary.simulated_time_s).ok());
+        let frame = SimulationFrame {
+            step: result.summary.step_count,
+            simulated_time_s: result.summary.simulated_time_s,
+            positions_m: result.positions_m.clone(),
+            body_positions_m,
+        };
+        self.pattern = pattern;
+        self.pattern_path = None;
+        self.design_draft = None;
+        self.design_previous = None;
+        self.design_prompt = self.ai_prompt.clone();
+        self.design_sketch = self.ai_sketch.clone();
+        if let Some(fabric) = fabric {
+            self.settings.fabric = fabric;
+        }
+        self.fit_metrics = Some(critique(&self.pattern, &result, &result.config));
+        self.result = Some(result);
+        self.frames = vec![frame];
+        self.current_frame = 0;
+        self.sim_status = SimStatus::Done;
+        self.sim_stale = false;
+        self.sim_error = None;
+        self.selected_piece = Some(0);
+        self.selected_sewing = None;
+        self.selected_vertex = None;
+        self.view.initialized = false;
+        self.viewport_dirty = true;
+        self.ai_preview_dirty = true;
+        self.ai_texture_handle = None;
+        self.ai_preview_texture = None;
+        self.ai_preview_size = [0, 0];
+        self.ai_running = false;
+        self.ai_error = None;
+        self.ai_export_status.clear();
+        if !AI_STEP_IDS.contains(&self.ai_step.as_str()) {
+            self.ai_step = "pattern".to_owned();
+        }
+        self.history.push(self.pattern.clone());
+        self.history_index = self.history.len() - 1;
+        self.refresh_validation();
+        self.status_message = summary;
+    }
+
+    fn ensure_ai_textures(&mut self, ctx: &egui::Context) {
+        if self.ai_texture_handle.is_none() {
+            if let Some(data) = self.ai_generated.as_ref() {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [data.texture.width as usize, data.texture.height as usize],
+                    &data.texture.pixels,
+                );
+                self.ai_texture_handle =
+                    Some(ctx.load_texture("muslin-ai-texture", image, TextureOptions::LINEAR));
+            }
+        }
+        if self.ai_step == "simulate" || self.ai_step == "retopo" || self.show_retopo_overlay {
+            self.ensure_ai_preview_texture(ctx);
+        }
+    }
+
+    fn ensure_ai_preview_texture(&mut self, ctx: &egui::Context) {
+        if self.ai_generated.is_none() {
+            return;
+        }
+        if self.headless && self.ai_preview_texture.is_some() {
+            return;
+        }
+        let size = AI_PREVIEW_SIZE;
+        if !self.ai_preview_dirty
+            && self.ai_preview_texture.is_some()
+            && self.ai_preview_size == size
+        {
+            return;
+        }
+        if self.viewport_renderer.is_none() {
+            match ViewportRenderer::new() {
+                Ok(renderer) => {
+                    self.viewport_adapter = renderer.adapter_description();
+                    self.viewport_renderer = Some(Ok(renderer));
+                }
+                Err(err) => {
+                    self.viewport_renderer = Some(Err(err.clone()));
+                    self.ai_error = Some(format!("3D preview unavailable: {err}"));
+                    return;
+                }
+            }
+        }
+        let renderer = match self.viewport_renderer.as_ref() {
+            Some(Ok(renderer)) => renderer,
+            Some(Err(err)) => {
+                self.ai_error = Some(format!("3D preview unavailable: {err}"));
+                return;
+            }
+            None => return,
+        };
+        match self.render_ai_preview_rgba(renderer, size) {
+            Ok(rgba) => {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [size[0] as usize, size[1] as usize],
+                    &rgba,
+                );
+                match &mut self.ai_preview_texture {
+                    Some(handle) => handle.set(image, TextureOptions::LINEAR),
+                    None => {
+                        self.ai_preview_texture = Some(ctx.load_texture(
+                            "muslin-ai-preview",
+                            image,
+                            TextureOptions::LINEAR,
+                        ));
+                    }
+                }
+                self.ai_preview_size = size;
+                self.ai_preview_dirty = false;
+            }
+            Err(err) => {
+                self.ai_error = Some(format!("AI preview render failed: {err}"));
+            }
+        }
+    }
+
+    fn render_ai_preview_rgba(
+        &self,
+        renderer: &ViewportRenderer,
+        px: [u32; 2],
+    ) -> Result<Vec<u8>, String> {
+        let Some(data) = self.ai_generated.as_ref() else {
+            return Err("No generated garment to preview.".to_owned());
+        };
+        let result = &data.flow.result;
+        let body_positions = result
+            .avatar_mesh
+            .as_ref()
+            .and_then(|mesh| mesh.posed_vertices_at(result.summary.simulated_time_s).ok());
+        let retopo_active = self.ai_step == "retopo" || self.show_retopo_overlay;
+        let frame = ClothFrame {
+            positions: &result.positions_m,
+            body_positions: body_positions.as_deref(),
+            triangles: &result.triangles,
+            pieces: &result.pieces,
+            pattern_positions_mm: if result.pattern_positions_mm.len() == result.positions_m.len() {
+                Some(&result.pattern_positions_mm)
+            } else {
+                None
+            },
+            seam_lines: &result.seam_lines,
+            pinned_particles: &result.pinned_particles,
+            tacks: &result.tacks,
+            trims: &result.trims,
+            buttonholes: &result.buttonholes,
+            retopo: if retopo_active {
+                Some(RetopoOverlay {
+                    positions_m: &data.retopo.positions_m,
+                    quads: &data.retopo.quads,
+                })
+            } else {
+                None
+            },
+        };
+        let mut settings = RenderSettings {
+            width: px[0],
+            height: px[1],
+            camera: Camera {
+                yaw_deg: 22.0,
+                pitch_deg: 6.0,
+                fov_deg: 30.0,
+                ..Camera::default()
+            },
+            show_avatar: true,
+            show_floor: true,
+            lighting: LightingPreset::StudioSoftbox,
+            background: BackgroundStyle::Studio,
+            floor_style: FloorStyle::Grid,
+            fit_to_garment: true,
+            show_selection: false,
+            show_seams: false,
+            show_pins: false,
+            show_tacks: false,
+            show_collision: false,
+            show_wireframe: false,
+            show_measurements: false,
+            ground_y_m: result.config.ground_y_m as f32,
+            ..RenderSettings::default()
+        };
+        settings.body_size = result.config.body_size;
+        settings.body_pose = result.config.body_pose;
+        settings.avatar_measurements = result.config.avatar_measurements;
+        settings.pose_blend = result.config.pose_blend;
+        settings.fabric = Some(result.config.fabric);
+        renderer.render_rgba(Some(&frame), &settings)
+    }
+
+    /// Render the large AI Studio 3D preview into an egui texture (headless screenshot path).
+    pub fn prerender_ai_preview(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        if self.ai_generated.is_none() {
+            return Ok(());
+        }
+        let renderer = match &self.viewport_renderer {
+            Some(Ok(renderer)) => renderer,
+            _ => {
+                let created = ViewportRenderer::new()
+                    .map_err(|err| format!("creating wgpu renderer: {err}"))?;
+                self.viewport_adapter = created.adapter_description();
+                self.viewport_renderer = Some(Ok(created));
+                match self.viewport_renderer.as_ref() {
+                    Some(Ok(renderer)) => renderer,
+                    _ => return Err("wgpu renderer missing".to_owned()),
+                }
+            }
+        };
+        let size = AI_PREVIEW_SIZE;
+        let rgba = self.render_ai_preview_rgba(renderer, size)?;
+        let image =
+            egui::ColorImage::from_rgba_unmultiplied([size[0] as usize, size[1] as usize], &rgba);
+        self.ai_preview_texture =
+            Some(ctx.load_texture("muslin-ai-preview", image, TextureOptions::LINEAR));
+        self.ai_preview_size = size;
+        self.ai_preview_dirty = false;
+        Ok(())
+    }
+
+    fn export_ai_outputs(&mut self) -> Result<String, String> {
+        let dir = self.ai_export_dir.trim().to_owned();
+        let dir = if dir.is_empty() {
+            "muslin-generate".to_owned()
+        } else {
+            dir
+        };
+        let paint = self.ai_paint();
+        let uv_method = self.ai_uv_method;
+        let outcome = match self.ai_generated.as_ref() {
+            Some(data) => export_generated_files(data, Path::new(&dir), &paint, uv_method),
+            None => Err("Generate a garment before exporting.".to_owned()),
+        };
+        match outcome {
+            Ok(message) => {
+                self.ai_export_status = message.clone();
+                self.status_message = message.clone();
+                Ok(message)
+            }
+            Err(err) => {
+                self.ai_export_status = format!("Export failed: {err}");
+                self.ai_error = Some(err.clone());
+                Err(err)
+            }
+        }
+    }
+
+    fn draw_ai_inspector(&mut self, ui: &mut Ui) {
+        let mut start_generate = false;
+        let mut export_clicked = false;
+        let mut action_step: Option<String> = None;
+        section_label(ui, "AI Studio");
+        ui.label(
+            RichText::new("Offline and deterministic: a prompt or a clean front/back line sketch becomes a sewn, simulated, retopologised, UV-unwrapped, textured garment. No cloud, API key, or model download.")
+                .size(11.0)
+                .color(muted()),
+        );
+        ui.add_space(6.0);
+        ui.label(RichText::new("Prompt").size(12.0).color(muted()));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.ai_prompt)
+                .hint_text("long sleeve dress in denim")
+                .desired_width(INSPECTOR_WIDTH - 36.0),
+        );
+        ui.label(
+            RichText::new("Sketch path (.svg / .png), optional")
+                .size(12.0)
+                .color(muted()),
+        );
+        ui.add(
+            egui::TextEdit::singleline(&mut self.ai_sketch)
+                .hint_text("examples/sketch-dress.svg")
+                .desired_width(INSPECTOR_WIDTH - 36.0),
+        );
+        ui.add_space(6.0);
+        egui::Grid::new("ai-studio-controls")
+            .num_columns(2)
+            .spacing([8.0, 5.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Retopo edge").size(12.0).color(muted()));
+                ui.add(
+                    egui::DragValue::new(&mut self.ai_target_edge)
+                        .speed(1.0)
+                        .range(10.0..=80.0)
+                        .suffix(" mm"),
+                );
+                ui.end_row();
+                ui.label(RichText::new("Fit retries").size(12.0).color(muted()));
+                ui.add(
+                    egui::DragValue::new(&mut self.ai_fit_iterations)
+                        .speed(1.0)
+                        .range(0..=2),
+                );
+                ui.end_row();
+                ui.label(RichText::new("UV method").size(12.0).color(muted()));
+                egui::ComboBox::from_id_salt("ai-uv-method")
+                    .selected_text(match self.ai_uv_method {
+                        UvMethod::SeamAware => "Seam-aware LSCM",
+                        UvMethod::Shelf => "Shelf",
+                    })
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut self.ai_uv_method,
+                            UvMethod::SeamAware,
+                            "Seam-aware LSCM",
+                        );
+                        ui.selectable_value(&mut self.ai_uv_method, UvMethod::Shelf, "Shelf");
+                    });
+                ui.end_row();
+                ui.label(RichText::new("Texture").size(12.0).color(muted()));
+                egui::ComboBox::from_id_salt("ai-texture-pattern")
+                    .selected_text(self.ai_texture_pattern.label())
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for pattern in [
+                            FabricPattern::Plain,
+                            FabricPattern::Stripes,
+                            FabricPattern::Checks,
+                            FabricPattern::DenimTwill,
+                        ] {
+                            ui.selectable_value(
+                                &mut self.ai_texture_pattern,
+                                pattern,
+                                pattern.label(),
+                            );
+                        }
+                    });
+                ui.end_row();
+                ui.label(RichText::new("Texture size").size(12.0).color(muted()));
+                egui::ComboBox::from_id_salt("ai-texture-size")
+                    .selected_text(format!("{} px", self.ai_texture_size))
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for size in [256u32, 512, 1024] {
+                            ui.selectable_value(
+                                &mut self.ai_texture_size,
+                                size,
+                                format!("{size} px"),
+                            );
+                        }
+                    });
+                ui.end_row();
+                ui.label(RichText::new("Base / accent").size(12.0).color(muted()));
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut self.ai_base_color);
+                    ui.color_edit_button_srgb(&mut self.ai_accent_color);
+                    ui.label(
+                        RichText::new(format!(
+                            "#{:02x}{:02x}{:02x}",
+                            self.ai_base_color[0], self.ai_base_color[1], self.ai_base_color[2]
+                        ))
+                        .size(11.0)
+                        .color(faint()),
+                    );
+                });
+                ui.end_row();
+            });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if action_button(
+                ui,
+                if self.ai_running {
+                    "rotate-3d"
+                } else {
+                    "sparkles"
+                },
+                if self.ai_running {
+                    "Generating"
+                } else {
+                    "Generate garment"
+                },
+                true,
+                !self.ai_running,
+            )
+            .clicked()
+            {
+                start_generate = true;
+            }
+            if self.ai_running {
+                pill(ui, "RUNNING", warning());
+            } else if self.ai_generated.is_some() {
+                pill(ui, "OFFLINE", success());
+            }
+        });
+        if let Some(err) = &self.ai_error {
+            ui.label(RichText::new(err).size(11.5).color(danger()));
+        }
+        let ai_info = self.ai_generated.as_ref().map(|data| AiInspectorInfo {
+            pattern_name: data.flow.pattern.name.clone(),
+            summary: data.draft.understanding.summary.clone(),
+            fields: data
+                .draft
+                .understanding
+                .fields
+                .iter()
+                .map(|field| (field.field.clone(), field.value.clone()))
+                .collect(),
+            steps: data.steps.clone(),
+        });
+        if let Some(info) = ai_info {
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(&info.pattern_name)
+                    .size(13.0)
+                    .strong()
+                    .color(text()),
+            );
+            ui.label(RichText::new(&info.summary).size(11.0).color(muted()));
+            ui.add_space(3.0);
+            ui.horizontal_wrapped(|ui| {
+                for (key, value) in info.fields.iter().take(8) {
+                    let label = format!("{key}: {value}");
+                    if label.len() <= 30 {
+                        pill(ui, &label, crate::primer::info());
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            section_label(ui, "Pipeline steps");
+            for (index, step) in info.steps.iter().enumerate() {
+                let selected = self.ai_step == step.id;
+                let (rect, response) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+                let painter = ui.painter();
+                let fill = if selected {
+                    alpha(brand(), 26)
+                } else if response.hovered() {
+                    surface_3()
+                } else {
+                    surface_2()
+                };
+                painter.rect_filled(rect, CornerRadius::same(6), fill);
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0_f32, if selected { brand() } else { line() }),
+                    StrokeKind::Inside,
+                );
+                draw_icon(
+                    painter,
+                    Rect::from_center_size(
+                        Pos2::new(rect.left() + 16.0, rect.center().y),
+                        Vec2::splat(13.0),
+                    ),
+                    ai_step_icon(&step.id),
+                    if step.status == "ready" {
+                        crate::primer::info()
+                    } else {
+                        success()
+                    },
+                    1.5,
+                );
+                painter.text(
+                    Pos2::new(rect.left() + 30.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    format!("{}. {}", index + 1, step.label),
+                    FontId::new(12.0, FontFamily::Proportional),
+                    if selected { text() } else { muted() },
+                );
+                painter.text(
+                    Pos2::new(rect.right() - 8.0, rect.center().y),
+                    Align2::RIGHT_CENTER,
+                    if step.status == "ready" { "ready" } else { "" },
+                    FontId::new(10.5, FontFamily::Monospace),
+                    if step.status == "ready" {
+                        crate::primer::info()
+                    } else {
+                        faint()
+                    },
+                );
+                let response = response.on_hover_text(&step.summary);
+                if response.clicked() {
+                    action_step = Some(step.id.clone());
+                }
+                ui.add_space(3.0);
+            }
+            ui.add_space(4.0);
+            section_label(ui, "Export files");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.ai_export_dir).desired_width(172.0));
+                if action_button(ui, "download", "Export", true, !self.ai_running).clicked() {
+                    export_clicked = true;
+                }
+            });
+            ui.label(
+                RichText::new("Writes pattern, textured retopo OBJ+MTL+PNG, garment OBJ, FBX, glTF, GLB, and texture PNG.")
+                    .size(10.5)
+                    .color(faint()),
+            );
+            if !self.ai_export_status.is_empty() {
+                let failed = self.ai_export_status.starts_with("Export failed");
+                ui.label(
+                    RichText::new(&self.ai_export_status)
+                        .size(11.0)
+                        .color(if failed { danger() } else { success() }),
+                );
+            }
+        }
+        if let Some(step) = action_step {
+            self.ai_step = step;
+            self.ai_preview_dirty = true;
+        }
+        if start_generate {
+            self.start_ai_generate();
+        }
+        if export_clicked {
+            let _ = self.export_ai_outputs();
+        }
+    }
+
+    fn draw_ai_studio(&mut self, ui: &mut Ui, _avail: Vec2) {
+        self.ensure_ai_textures(ui.ctx());
+        let mut action_step: Option<String> = None;
+        let mut start_generate = false;
+        egui::Frame::new()
+            .fill(bg())
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if self.ai_generated.is_none() {
+                    let (rect, _) = ui.allocate_exact_size(
+                        Vec2::new(ui.available_width(), ui.available_height().max(240.0)),
+                        Sense::hover(),
+                    );
+                    let button_rect = Rect::from_center_size(
+                        Pos2::new(rect.center().x, rect.center().y + 92.0),
+                        Vec2::new(210.0, 36.0),
+                    );
+                    let button_clicked = ui
+                        .put(button_rect, ai_primary_button("Generate garment", !self.ai_running))
+                        .clicked();
+                    let painter = ui.painter();
+                    painter.rect_filled(rect, CornerRadius::same(8), surface_2());
+                    painter.rect_stroke(
+                        rect,
+                        CornerRadius::same(8),
+                        Stroke::new(1.0_f32, line()),
+                        StrokeKind::Inside,
+                    );
+                    draw_icon(
+                        painter,
+                        Rect::from_center_size(
+                            Pos2::new(rect.center().x, rect.center().y - 54.0),
+                            Vec2::splat(30.0),
+                        ),
+                        "sparkles",
+                        brand(),
+                        1.5,
+                    );
+                    painter.text(
+                        Pos2::new(rect.center().x, rect.center().y - 18.0),
+                        Align2::CENTER_CENTER,
+                        "AI Studio - offline garment pipeline",
+                        FontId::new(22.0, FontFamily::Proportional),
+                        text(),
+                    );
+                    painter.text(
+                        Pos2::new(rect.center().x, rect.center().y + 16.0),
+                        Align2::CENTER_CENTER,
+                        "Enter a prompt or a front/back sketch path in the inspector, then Generate.",
+                        FontId::new(13.0, FontFamily::Proportional),
+                        muted(),
+                    );
+                    painter.text(
+                        Pos2::new(rect.center().x, rect.center().y + 40.0),
+                        Align2::CENTER_CENTER,
+                        "Runs locally: pattern -> sew -> simulate -> retopo -> UV -> texture -> export.",
+                        FontId::new(12.0, FontFamily::Proportional),
+                        faint(),
+                    );
+                    if button_clicked {
+                        start_generate = true;
+                    }
+                    if self.ai_running {
+                        painter.text(
+                            Pos2::new(rect.center().x, rect.center().y + 128.0),
+                            Align2::CENTER_CENTER,
+                            "Generating offline...",
+                            FontId::new(12.0, FontFamily::Proportional),
+                            warning(),
+                        );
+                    }
+                    return;
+                }
+                let Some(data) = self.ai_generated.as_ref() else {
+                    return;
+                };
+                let selected_step = data
+                    .steps
+                    .iter()
+                    .find(|step| step.id == self.ai_step)
+                    .or_else(|| data.steps.first());
+                let step_id = selected_step.map(|step| step.id.clone()).unwrap_or_default();
+                let step_label = selected_step
+                    .map(|step| step.label.clone())
+                    .unwrap_or_default();
+                let step_summary = selected_step
+                    .map(|step| step.summary.clone())
+                    .unwrap_or_default();
+                let step_status = selected_step
+                    .map(|step| step.status.clone())
+                    .unwrap_or_default();
+                let step_metrics = selected_step
+                    .map(|step| step.metrics.clone())
+                    .unwrap_or_default();
+                let step_icon = ai_step_icon(&step_id);
+                egui::Frame::new()
+                    .fill(surface_2())
+                    .stroke(Stroke::new(1.0_f32, line()))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(egui::Margin::same(12))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_min_size(ui.cursor().min, Vec2::splat(18.0)),
+                                step_icon,
+                                brand(),
+                                1.5,
+                            );
+                            ui.add_space(22.0);
+                            ui.label(
+                                RichText::new(format!("AI Studio / {step_label}"))
+                                    .size(16.0)
+                                    .strong()
+                                    .color(text()),
+                            );
+                            ui.add_space(6.0);
+                            if step_status == "ready" {
+                                pill(ui, "EXPORT READY", info());
+                            } else {
+                                pill(ui, "DONE", success());
+                            }
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} ms total | {} quad(s) at {:.1} mm | UV {} island(s)",
+                                    data.total_ms.round(),
+                                    data.retopo.quads.len(),
+                                    data.retopo.mean_edge_mm,
+                                    data.retopo.uv_layout.island_count
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                        });
+                        ui.add_space(2.0);
+                        ui.label(RichText::new(&step_summary).size(12.0).color(muted()));
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for step in &data.steps {
+                                let selected = step.id == self.ai_step;
+                                let title = format!("{}. {}", AI_STEP_IDS.iter().position(|id| *id == step.id).map(|i| i + 1).unwrap_or(0), step.label);
+                                if ui.selectable_label(selected, RichText::new(title).size(11.0)).clicked() {
+                                    action_step = Some(step.id.clone());
+                                }
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for metric in &step_metrics {
+                                let text = format!("{}: {}", metric.label, metric.value);
+                                pill(ui, &text, info());
+                            }
+                        });
+                    });
+                ui.add_space(10.0);
+                let strip_h = 112.0;
+                let preview_h = (ui.available_height() - strip_h - 10.0).max(220.0);
+                let preview_size = Vec2::new(ui.available_width(), preview_h);
+                let (rect, _) = ui.allocate_exact_size(preview_size, Sense::hover());
+                ai_preview_content(
+                    ui,
+                    rect,
+                    data,
+                    &step_id,
+                    self.ai_texture_handle.as_ref(),
+                    self.ai_preview_texture.as_ref(),
+                    &self.ai_export_dir,
+                );
+                ui.add_space(10.0);
+                if let Some(clicked) = ai_thumb_strip(
+                    ui,
+                    data,
+                    self.ai_texture_handle.as_ref(),
+                    &step_id,
+                    strip_h,
+                ) {
+                    action_step = Some(clicked);
+                }
+            });
+        if let Some(step) = action_step {
+            self.ai_step = step;
+            self.ai_preview_dirty = true;
+        }
+        if start_generate {
+            self.start_ai_generate();
+        }
+    }
+
     /// Pixel size of the 3D viewport for a window of `width` x `height` logical points.
     pub fn viewport_pixel_size(&self, width: u32, height: u32) -> Option<[u32; 2]> {
         let w = width as f32;
@@ -995,7 +1933,7 @@ impl MuslinApp {
                 Some([w3d.max(1.0) as u32, view_h.max(1.0) as u32])
             }
             ViewMode::View3d => Some([central_w.max(1.0) as u32, view_h.max(1.0) as u32]),
-            ViewMode::View2d => None,
+            ViewMode::View2d | ViewMode::Ai => None,
         }
     }
 
@@ -1122,6 +2060,33 @@ impl MuslinApp {
             self.turntable_dir = dir.display().to_string();
         }
         self.headless_ui = headless.ui_demo.clone();
+        if let Some(demo) = headless
+            .ui_demo
+            .as_deref()
+            .filter(|demo| demo.starts_with("generate"))
+        {
+            self.mode = ViewMode::Ai;
+            self.ai_steps_override = headless.steps;
+            if let Some(prompt) = &headless.design_prompt {
+                self.ai_prompt = prompt.clone();
+            }
+            if let Some(sketch) = &headless.design_sketch {
+                self.ai_sketch = sketch.clone();
+            }
+            self.ai_target_edge = 30.0;
+            self.ai_texture_size = 512;
+            self.ai_texture_pattern = FabricPattern::DenimTwill;
+            self.ai_fit_iterations = 0;
+            self.ai_step = ai_step_for_demo(demo).to_owned();
+            let demo_step = self.ai_step.clone();
+            self.generate_ai_sync()
+                .map_err(|err| format!("headless AI generation failed: {err}"))?;
+            self.ai_step = demo_step;
+            self.ai_preview_dirty = true;
+            self.sync_layer_settings();
+            self.headless_scroll_offset = 0.0;
+            return Ok(());
+        }
         if matches!(
             headless.ui_demo.as_deref(),
             Some("layers") | Some("multilayer") | Some("multi-layer")
@@ -1765,6 +2730,14 @@ impl MuslinApp {
                     tacks: &result.tacks,
                     trims: &result.trims,
                     buttonholes: &result.buttonholes,
+                    retopo: if self.show_retopo_overlay {
+                        self.ai_generated.as_ref().map(|generated| RetopoOverlay {
+                            positions_m: &generated.retopo.positions_m,
+                            quads: &generated.retopo.quads,
+                        })
+                    } else {
+                        None
+                    },
                 };
                 renderer.render_rgba(Some(&frame), &settings)
             }
@@ -4465,6 +5438,23 @@ impl MuslinApp {
                             if icon_button(ui, "file-plus", "New pattern", false, true).clicked() {
                                 self.modal = Some(ModalKind::New);
                             }
+                            if icon_button(
+                                ui,
+                                "sparkles",
+                                "AI Studio offline workflow",
+                                self.mode == ViewMode::Ai,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                self.mode = if self.mode == ViewMode::Ai {
+                                    ViewMode::Studio
+                                } else {
+                                    ViewMode::Ai
+                                };
+                                self.ai_preview_dirty = true;
+                                self.viewport_dirty = true;
+                            }
                         });
                     },
                 );
@@ -4604,7 +5594,11 @@ impl MuslinApp {
                 area.show(ui, |ui| {
                     ui.set_width(INSPECTOR_WIDTH - 36.0);
                     ui.set_max_width(INSPECTOR_WIDTH - 36.0);
-                    self.inspector_contents(ui);
+                    if self.mode == ViewMode::Ai {
+                        self.draw_ai_inspector(ui);
+                    } else {
+                        self.inspector_contents(ui);
+                    }
                 });
                 let panel = ui.max_rect();
                 ui.painter().vline(
@@ -8686,6 +9680,11 @@ impl MuslinApp {
                             self.draw_2d(ui, avail)
                         });
                     }
+                    ViewMode::Ai => {
+                        ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Min), |ui| {
+                            self.draw_ai_studio(ui, avail)
+                        });
+                    }
                 }
             });
     }
@@ -8723,9 +9722,21 @@ impl MuslinApp {
         }
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, line()), StrokeKind::Inside);
         // Top-left chip with viewport label.
+        let chip_label = if self.show_retopo_overlay {
+            "3D viewport · Retopo quads"
+        } else {
+            "3D viewport"
+        };
         let chip_rect = Rect::from_min_size(
             Pos2::new(rect.left() + 12.0, rect.top() + 12.0),
-            Vec2::new(150.0, 26.0),
+            Vec2::new(
+                if self.show_retopo_overlay {
+                    196.0
+                } else {
+                    150.0
+                },
+                26.0,
+            ),
         );
         painter.rect_filled(chip_rect, CornerRadius::same(6), alpha(bg(), 200));
         painter.rect_stroke(
@@ -8747,7 +9758,7 @@ impl MuslinApp {
         painter.text(
             Pos2::new(chip_rect.left() + 28.0, chip_rect.center().y),
             Align2::LEFT_CENTER,
-            "3D viewport",
+            chip_label,
             FontId::new(12.0, FontFamily::Proportional),
             muted(),
         );
@@ -8762,6 +9773,7 @@ impl MuslinApp {
                 "Toggle avatar",
             ),
             ("layers", "Toggle floor and grid"),
+            ("graph", "Retopo quad overlay"),
         ];
         let mut bx = rect.right() - 12.0 - 28.0;
         let mut toggle_actions: Vec<usize> = Vec::new();
@@ -8787,6 +9799,7 @@ impl MuslinApp {
                 3 => self.show_wireframe,
                 4 => self.show_avatar,
                 5 => self.show_floor,
+                6 => self.show_retopo_overlay,
                 _ => false,
             };
             let color = if index == 0 || active {
@@ -8890,6 +9903,14 @@ impl MuslinApp {
                 }
                 4 => {
                     self.show_avatar = !self.show_avatar;
+                    self.viewport_dirty = true;
+                }
+                5 => {
+                    self.show_floor = !self.show_floor;
+                    self.viewport_dirty = true;
+                }
+                6 => {
+                    self.show_retopo_overlay = !self.show_retopo_overlay;
                     self.viewport_dirty = true;
                 }
                 _ => {
@@ -10834,6 +11855,7 @@ impl MuslinApp {
     pub fn ui(&mut self, ctx: &egui::Context) {
         crate::primer::apply(ctx, self.theme_mode);
         self.poll_simulation(ctx);
+        self.poll_ai(ctx);
         self.tick_playback(ctx);
         self.handle_shortcuts(ctx);
         let close_requested = ctx.input(|i| i.viewport().close_requested());
@@ -10859,6 +11881,818 @@ impl eframe::App for MuslinApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.ui(ctx);
     }
+}
+
+const AI_PREVIEW_SIZE: [u32; 2] = [1120, 600];
+const AI_STEP_IDS: [&str; 8] = [
+    "input", "pattern", "sew", "simulate", "retopo", "uv", "texture", "export",
+];
+
+struct AiInspectorInfo {
+    pattern_name: String,
+    summary: String,
+    fields: Vec<(String, String)>,
+    steps: Vec<muslin_core::WorkflowStep>,
+}
+
+fn ai_step_for_demo(demo: &str) -> &'static str {
+    match demo {
+        "generate-input" => "input",
+        "generate-pattern" => "pattern",
+        "generate-sew" => "sew",
+        "generate-sim" | "generate-simulate" => "simulate",
+        "generate-retopo" | "generate-retopo-overlay" => "retopo",
+        "generate-uv" => "uv",
+        "generate-export" => "export",
+        _ => "texture",
+    }
+}
+
+fn ai_step_icon(id: &str) -> &'static str {
+    match id {
+        "input" => "file-plus",
+        "pattern" => "pen-line",
+        "sew" => "scissors",
+        "simulate" => "play",
+        "retopo" => "graph",
+        "uv" => "box",
+        "texture" => "media",
+        "export" => "download",
+        _ => "sparkles",
+    }
+}
+
+fn ai_primary_button(label: &str, enabled: bool) -> egui::Button<'static> {
+    egui::Button::new(
+        RichText::new(format!(" {label} "))
+            .size(13.0)
+            .strong()
+            .color(if enabled { on_brand() } else { muted() }),
+    )
+    .fill(if enabled { brand() } else { surface_3() })
+    .stroke(Stroke::new(1.0_f32, if enabled { brand() } else { line() }))
+    .corner_radius(CornerRadius::same(6))
+    .min_size(Vec2::new(190.0, 36.0))
+}
+
+fn fit_rect_in(rect: Rect, aspect: f32) -> Rect {
+    let aspect = aspect.max(0.01);
+    let size = rect.size();
+    let fitted = if size.x / size.y.max(1.0) > aspect {
+        Vec2::new(size.y * aspect, size.y)
+    } else {
+        Vec2::new(size.x, size.x / aspect)
+    };
+    Rect::from_center_size(rect.center(), fitted)
+}
+
+fn paint_wrapped(
+    painter: &egui::Painter,
+    pos: Pos2,
+    width: f32,
+    text: &str,
+    size: f32,
+    color: Color32,
+) -> f32 {
+    let galley = painter.layout(
+        text.to_owned(),
+        FontId::new(size, FontFamily::Proportional),
+        color,
+        width.max(40.0),
+    );
+    let height = galley.size().y;
+    painter.galley(pos, galley, color);
+    height
+}
+
+fn export_generated_files(
+    data: &GeneratedDesign,
+    dir: &Path,
+    paint: &FabricPaint,
+    uv_method: UvMethod,
+) -> Result<String, String> {
+    std::fs::create_dir_all(dir).map_err(|err| format!("creating {}: {err}", dir.display()))?;
+    data.flow
+        .pattern
+        .save(&dir.join("pattern.muslin"))
+        .map_err(|err| err.to_string())?;
+    write_textured_retopo_obj(&data.retopo, &data.texture, &dir.join("retopo.obj"))
+        .map_err(|err| err.to_string())?;
+    let obj_options = ObjOptions {
+        uv_method,
+        ..ObjOptions::default()
+    };
+    write_obj_with_texture(
+        &data.flow.result,
+        &dir.join("garment.obj"),
+        &obj_options,
+        paint,
+    )
+    .map_err(|err| err.to_string())?;
+    let gltf_options = GltfOptions::default();
+    write_gltf_with_texture(
+        &data.flow.result,
+        &dir.join("garment.gltf"),
+        &gltf_options,
+        paint,
+    )
+    .map_err(|err| err.to_string())?;
+    write_glb_with_texture(
+        &data.flow.result,
+        &dir.join("garment.glb"),
+        &gltf_options,
+        paint,
+    )
+    .map_err(|err| err.to_string())?;
+    let fbx = export_fbx_with_texture(&data.flow.result, &obj_options, paint)
+        .map_err(|err| err.to_string())?;
+    std::fs::write(dir.join("garment.fbx"), fbx).map_err(|err| err.to_string())?;
+    write_texture_png(&data.texture, &dir.join("muslin_fabric_texture.png"))
+        .map_err(|err| err.to_string())?;
+    let expected = [
+        "pattern.muslin",
+        "retopo.obj",
+        "retopo.mtl",
+        "retopo_texture.png",
+        "garment.obj",
+        "garment.mtl",
+        "garment_texture.png",
+        "garment.fbx",
+        "garment.gltf",
+        "garment.glb",
+        "muslin_fabric_texture.png",
+    ];
+    let written = expected
+        .iter()
+        .filter(|name| dir.join(name).is_file())
+        .count();
+    Ok(format!(
+        "Exported {written} files to {}: pattern.muslin, retopo.obj/.mtl/_texture.png, garment.obj/.mtl/_texture.png, garment.fbx, garment.gltf, garment.glb, muslin_fabric_texture.png",
+        dir.display()
+    ))
+}
+
+fn draw_ai_pattern(
+    painter: &egui::Painter,
+    rect: Rect,
+    pattern: &Pattern,
+    show_sewing: bool,
+    compact: bool,
+) {
+    let p = painter.with_clip_rect(rect);
+    p.rect_filled(rect, CornerRadius::same(6), surface_2());
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for piece in &pattern.pieces {
+        for point in sample_path(&piece.outline, 10) {
+            min_x = min_x.min(point.x);
+            max_x = max_x.max(point.x);
+            min_y = min_y.min(point.y);
+            max_y = max_y.max(point.y);
+        }
+    }
+    if !(min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite()) {
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "No pattern geometry",
+            FontId::new(12.0, FontFamily::Proportional),
+            muted(),
+        );
+        return;
+    }
+    let pad = (rect.width().min(rect.height()) * 0.07).clamp(6.0, 26.0);
+    let inner = rect.shrink(pad);
+    let span_x = (max_x - min_x).max(1.0) as f32;
+    let span_y = (max_y - min_y).max(1.0) as f32;
+    let scale = (inner.width() / span_x).min(inner.height() / span_y);
+    let cx = ((min_x + max_x) * 0.5) as f32;
+    let cy = ((min_y + max_y) * 0.5) as f32;
+    let map = |point: PVec2| {
+        Pos2::new(
+            inner.center().x + (point.x as f32 - cx) * scale,
+            inner.center().y - (point.y as f32 - cy) * scale,
+        )
+    };
+    for (piece_index, piece) in pattern.pieces.iter().enumerate() {
+        let color = piece_color(piece_index);
+        let points: Vec<Pos2> = sample_path(&piece.outline, 10)
+            .into_iter()
+            .map(map)
+            .collect();
+        if points.len() < 3 {
+            continue;
+        }
+        // Fill as a translucent fan from the outline centroid so curved and angled pieces stay
+        // readable without depending on a specific triangulator.
+        let mut center = Vec2::ZERO;
+        for point in &points {
+            center += point.to_vec2();
+        }
+        let center = Pos2::new(
+            center.x / points.len() as f32,
+            center.y / points.len() as f32,
+        );
+        for window in points.windows(2) {
+            p.add(Shape::convex_polygon(
+                vec![center, window[0], window[1]],
+                alpha(color, 46),
+                Stroke::NONE,
+            ));
+        }
+        let mut loop_points = points.clone();
+        loop_points.push(points[0]);
+        p.add(Shape::line(
+            loop_points,
+            Stroke::new(if compact { 1.1_f32 } else { 1.8_f32 }, alpha(color, 235)),
+        ));
+        // Seam lines.
+        for seam in &piece.seam_lines {
+            for segment_id in &seam.segment_ids {
+                let Some(segment_index) = piece.outline.segment_index(segment_id) else {
+                    continue;
+                };
+                let start = piece
+                    .outline
+                    .segment_start(segment_index)
+                    .unwrap_or(piece.outline.start);
+                let sampled = sample_segment(&piece.outline.segments[segment_index], start, 18);
+                for window in sampled.windows(2) {
+                    p.line_segment(
+                        [map(window[0]), map(window[1])],
+                        Stroke::new(
+                            if compact { 0.7_f32 } else { 1.1_f32 },
+                            alpha(line_strong(), 190),
+                        ),
+                    );
+                }
+            }
+        }
+        if !compact {
+            p.text(
+                center,
+                Align2::CENTER_CENTER,
+                piece.id.to_uppercase(),
+                FontId::new(11.0, FontFamily::Monospace),
+                text(),
+            );
+        }
+    }
+    if show_sewing {
+        let relation_colors = [brand(), success(), warning(), danger(), info()];
+        for (relation_index, relation) in pattern.sewing.iter().enumerate() {
+            let color = relation_colors[relation_index % relation_colors.len()];
+            let piece_a = pattern
+                .pieces
+                .iter()
+                .position(|piece| piece.id == relation.a.piece);
+            let piece_b = pattern
+                .pieces
+                .iter()
+                .position(|piece| piece.id == relation.b.piece);
+            for (piece_index, seam_id) in [
+                (piece_a, relation.a.seam.as_str()),
+                (piece_b, relation.b.seam.as_str()),
+            ] {
+                let Some(piece_index) = piece_index else {
+                    continue;
+                };
+                let seam_pts = seam_points(pattern, piece_index, seam_id);
+                for window in seam_pts.windows(2) {
+                    p.line_segment(
+                        [map(window[0]), map(window[1])],
+                        Stroke::new(if compact { 1.6_f32 } else { 3.2_f32 }, alpha(color, 240)),
+                    );
+                }
+            }
+        }
+    }
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, line()),
+        StrokeKind::Inside,
+    );
+}
+
+fn draw_ai_uv(painter: &egui::Painter, rect: Rect, data: &GeneratedDesign, compact: bool) {
+    let p = painter.with_clip_rect(rect);
+    p.rect_filled(rect, CornerRadius::same(6), surface_2());
+    let pad = if compact { 5.0 } else { 18.0 };
+    let square = fit_rect_in(rect.shrink(pad), 1.0);
+    p.rect_filled(square, 0.0, Color32::from_rgb(22, 26, 34));
+    for step in 1..4 {
+        let t = step as f32 / 4.0;
+        let color = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
+        let x = square.left() + square.width() * t;
+        let y = square.top() + square.height() * t;
+        p.line_segment(
+            [Pos2::new(x, square.top()), Pos2::new(x, square.bottom())],
+            Stroke::new(0.6_f32, color),
+        );
+        p.line_segment(
+            [Pos2::new(square.left(), y), Pos2::new(square.right(), y)],
+            Stroke::new(0.6_f32, color),
+        );
+    }
+    let result = &data.flow.result;
+    let uvs = &data.retopo.uv_layout.uvs;
+    let map_uv = |uv: [f64; 2]| {
+        Pos2::new(
+            square.left() + uv[0].clamp(0.0, 1.0) as f32 * square.width(),
+            square.top() + (1.0 - uv[1].clamp(0.0, 1.0) as f32) * square.height(),
+        )
+    };
+    for (triangle_index, triangle) in result.triangles.iter().enumerate() {
+        let a = triangle[0] as usize;
+        let b = triangle[1] as usize;
+        let c = triangle[2] as usize;
+        if a >= uvs.len() || b >= uvs.len() || c >= uvs.len() {
+            continue;
+        }
+        let piece_index = result
+            .pieces
+            .iter()
+            .position(|piece| {
+                triangle_index >= piece.triangle_range[0]
+                    && triangle_index < piece.triangle_range[1]
+            })
+            .unwrap_or(0);
+        let color = piece_color(piece_index);
+        p.add(Shape::convex_polygon(
+            vec![map_uv(uvs[a]), map_uv(uvs[b]), map_uv(uvs[c])],
+            alpha(color, if compact { 96 } else { 78 }),
+            Stroke::new(if compact { 0.35_f32 } else { 0.65_f32 }, alpha(color, 190)),
+        ));
+    }
+    p.rect_stroke(
+        square,
+        0.0,
+        Stroke::new(1.0_f32, line_strong()),
+        StrokeKind::Inside,
+    );
+    if !compact {
+        let overlap = &data.uv_overlap;
+        let (badge, badge_color, icon) = if overlap.overlap_free {
+            ("Overlap-free", success(), "check")
+        } else {
+            ("Overlap detected", danger(), "triangle-alert")
+        };
+        let badge_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.top() + 10.0),
+            Vec2::new(146.0, 28.0),
+        );
+        p.rect_filled(badge_rect, CornerRadius::same(14), alpha(bg(), 235));
+        p.rect_stroke(
+            badge_rect,
+            CornerRadius::same(14),
+            Stroke::new(1.0_f32, alpha(badge_color, 120)),
+            StrokeKind::Inside,
+        );
+        draw_icon(
+            &p,
+            Rect::from_center_size(
+                Pos2::new(badge_rect.left() + 16.0, badge_rect.center().y),
+                Vec2::splat(13.0),
+            ),
+            icon,
+            badge_color,
+            1.5,
+        );
+        p.text(
+            Pos2::new(badge_rect.left() + 28.0, badge_rect.center().y),
+            Align2::LEFT_CENTER,
+            badge,
+            FontId::new(11.5, FontFamily::Proportional),
+            badge_color,
+        );
+        let info_text = format!(
+            "{} island(s) | seam cuts {} | {:.1}% atlas coverage | {} overlapping pair(s)",
+            data.retopo.uv_layout.island_count,
+            data.retopo.uv_layout.seam_cut_edges,
+            data.retopo.uv_layout.atlas_coverage * 100.0,
+            overlap.overlapping_pairs
+        );
+        let info_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.bottom() - 40.0),
+            Vec2::new(rect.width() - 20.0, 28.0),
+        );
+        p.rect_filled(info_rect, CornerRadius::same(6), alpha(bg(), 225));
+        p.text(
+            Pos2::new(info_rect.left() + 10.0, info_rect.center().y),
+            Align2::LEFT_CENTER,
+            info_text,
+            FontId::new(11.0, FontFamily::Monospace),
+            text(),
+        );
+    }
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, line()),
+        StrokeKind::Inside,
+    );
+}
+
+fn draw_ai_texture(
+    painter: &egui::Painter,
+    rect: Rect,
+    data: &GeneratedDesign,
+    handle: Option<&TextureHandle>,
+    compact: bool,
+) {
+    let p = painter.with_clip_rect(rect);
+    p.rect_filled(rect, CornerRadius::same(6), surface_2());
+    let pad = if compact { 4.0 } else { 16.0 };
+    let square = fit_rect_in(rect.shrink(pad), 1.0);
+    p.rect_filled(square, 0.0, Color32::from_rgb(20, 24, 30));
+    if let Some(handle) = handle {
+        p.image(
+            handle.id(),
+            square,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        p.text(
+            square.center(),
+            Align2::CENTER_CENTER,
+            "Baking texture...",
+            FontId::new(13.0, FontFamily::Proportional),
+            muted(),
+        );
+    }
+    p.rect_stroke(
+        square,
+        0.0,
+        Stroke::new(1.0_f32, line_strong()),
+        StrokeKind::Inside,
+    );
+    if !compact {
+        let swatch_size = Vec2::splat(18.0);
+        let base_rect = Rect::from_min_size(
+            Pos2::new(square.left() + 10.0, square.top() + 10.0),
+            swatch_size,
+        );
+        let accent_rect = Rect::from_min_size(
+            Pos2::new(square.left() + 34.0, square.top() + 10.0),
+            swatch_size,
+        );
+        for (swatch, color) in [
+            (base_rect, data.texture.base_color),
+            (accent_rect, data.texture.accent_color),
+        ] {
+            p.rect_filled(
+                swatch,
+                CornerRadius::same(4),
+                Color32::from_rgb(color[0], color[1], color[2]),
+            );
+            p.rect_stroke(
+                swatch,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, alpha(Color32::WHITE, 180)),
+                StrokeKind::Inside,
+            );
+        }
+        let badge_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + 10.0, rect.bottom() - 40.0),
+            Vec2::new((rect.width() - 20.0).min(590.0), 28.0),
+        );
+        p.rect_filled(badge_rect, CornerRadius::same(6), alpha(bg(), 230));
+        p.rect_stroke(
+            badge_rect,
+            CornerRadius::same(6),
+            Stroke::new(1.0_f32, line()),
+            StrokeKind::Inside,
+        );
+        p.text(
+            Pos2::new(badge_rect.left() + 10.0, badge_rect.center().y),
+            Align2::LEFT_CENTER,
+            format!(
+                "Baked {} | {} x {} | {:.1}% UV coverage | {} KB PNG",
+                data.texture.pattern.label(),
+                data.texture.width,
+                data.texture.height,
+                data.texture.covered_fraction * 100.0,
+                data.texture.png_rgb.len() / 1024
+            ),
+            FontId::new(11.0, FontFamily::Monospace),
+            text(),
+        );
+    }
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, line()),
+        StrokeKind::Inside,
+    );
+}
+
+fn ai_preview_content(
+    ui: &mut Ui,
+    rect: Rect,
+    data: &GeneratedDesign,
+    step_id: &str,
+    texture_handle: Option<&TextureHandle>,
+    preview_handle: Option<&TextureHandle>,
+    export_dir: &str,
+) {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, CornerRadius::same(8), bg());
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0_f32, line()),
+        StrokeKind::Inside,
+    );
+    match step_id {
+        "pattern" => draw_ai_pattern(&painter, rect, &data.flow.pattern, false, false),
+        "sew" => draw_ai_pattern(&painter, rect, &data.flow.pattern, true, false),
+        "simulate" | "retopo" => {
+            let inner = rect.shrink(6.0);
+            painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgb(14, 15, 18));
+            if let Some(handle) = preview_handle {
+                let image_rect =
+                    fit_rect_in(inner, AI_PREVIEW_SIZE[0] as f32 / AI_PREVIEW_SIZE[1] as f32);
+                painter.image(
+                    handle.id(),
+                    image_rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                if step_id == "retopo" {
+                    let badge_rect = Rect::from_min_size(
+                        Pos2::new(inner.left() + 12.0, inner.bottom() - 44.0),
+                        Vec2::new((inner.width() - 24.0).min(640.0), 30.0),
+                    );
+                    painter.rect_filled(badge_rect, CornerRadius::same(6), alpha(bg(), 232));
+                    painter.rect_stroke(
+                        badge_rect,
+                        CornerRadius::same(6),
+                        Stroke::new(1.0_f32, alpha(Color32::from_rgb(51, 242, 255), 150)),
+                        StrokeKind::Inside,
+                    );
+                    draw_icon(
+                        &painter,
+                        Rect::from_center_size(
+                            Pos2::new(badge_rect.left() + 16.0, badge_rect.center().y),
+                            Vec2::splat(14.0),
+                        ),
+                        "graph",
+                        Color32::from_rgb(51, 242, 255),
+                        1.5,
+                    );
+                    painter.text(
+                        Pos2::new(badge_rect.left() + 30.0, badge_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        format!(
+                            "Retopo quad overlay | target {:.0} mm | mean {:.1} mm | {} quads | {:.0}% quads",
+                            data.retopo.target_edge_mm.unwrap_or(0.0),
+                            data.retopo.mean_edge_mm,
+                            data.retopo.quads.len(),
+                            data.retopo.quad_coverage() * 100.0
+                        ),
+                        FontId::new(11.0, FontFamily::Monospace),
+                        text(),
+                    );
+                }
+            } else {
+                painter.text(
+                    inner.center(),
+                    Align2::CENTER_CENTER,
+                    "Rendering real 3D preview...",
+                    FontId::new(14.0, FontFamily::Proportional),
+                    muted(),
+                );
+            }
+        }
+        "uv" => draw_ai_uv(&painter, rect, data, false),
+        "texture" => draw_ai_texture(&painter, rect, data, texture_handle, false),
+        "input" => {
+            let mut y = rect.top() + 22.0;
+            let x = rect.left() + 24.0;
+            let width = rect.width() - 48.0;
+            y += paint_wrapped(
+                &painter,
+                Pos2::new(x, y),
+                width,
+                "Parsed intent and source",
+                17.0,
+                text(),
+            ) + 8.0;
+            y += paint_wrapped(
+                &painter,
+                Pos2::new(x, y),
+                width,
+                &data.draft.understanding.summary,
+                13.0,
+                muted(),
+            ) + 14.0;
+            let fields: Vec<String> = data
+                .draft
+                .understanding
+                .fields
+                .iter()
+                .map(|field| format!("{}: {}", field.field, field.value))
+                .collect();
+            y += paint_wrapped(
+                &painter,
+                Pos2::new(x, y),
+                width,
+                &fields.join("   |   "),
+                13.0,
+                text(),
+            ) + 14.0;
+            if let Some(trace) = &data.trace {
+                y += paint_wrapped(
+                    &painter,
+                    Pos2::new(x, y),
+                    width,
+                    &format!(
+                        "Sketch trace: {} | {} piece(s) | front+back sheet: {} | {} contour points -> {} simplified | {} x {} mm",
+                        trace.format,
+                        trace.piece_count,
+                        if trace.front_back_sheet { "yes" } else { "no (mirrored back)" },
+                        trace.contour_points,
+                        trace.simplified_points,
+                        trace.width_mm,
+                        trace.height_mm
+                    ),
+                    12.5,
+                    muted(),
+                ) + 14.0;
+            }
+            let input_step = data.steps.iter().find(|step| step.id == "input");
+            if let Some(step) = input_step {
+                let metrics: Vec<String> = step
+                    .metrics
+                    .iter()
+                    .map(|metric| format!("{}: {}", metric.label, metric.value))
+                    .collect();
+                let _ = paint_wrapped(
+                    &painter,
+                    Pos2::new(x, y),
+                    width,
+                    &metrics.join("   |   "),
+                    12.0,
+                    faint(),
+                );
+            }
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, line()),
+                StrokeKind::Inside,
+            );
+        }
+        "export" => {
+            let mut y = rect.top() + 22.0;
+            let x = rect.left() + 24.0;
+            let width = rect.width() - 48.0;
+            y += paint_wrapped(
+                &painter,
+                Pos2::new(x, y),
+                width,
+                "Export package (textured mesh + quad retopo + pattern)",
+                17.0,
+                text(),
+            ) + 10.0;
+            let lines = [
+                format!(
+                    "retopo.obj + retopo.mtl + retopo_texture.png - {} quads, target {:.0} mm, mean {:.1} mm, UV {} island(s), overlap-free: {}.",
+                    data.retopo.quads.len(),
+                    data.retopo.target_edge_mm.unwrap_or(0.0),
+                    data.retopo.mean_edge_mm,
+                    data.retopo.uv_layout.island_count,
+                    if data.uv_overlap.overlap_free { "yes" } else { "no" }
+                ),
+                format!(
+                    "garment.obj + garment.mtl + garment_texture.png - {} simulated triangle(s), UVs and map_Kd fabric paint.",
+                    data.flow.result.triangles.len()
+                ),
+                format!(
+                    "garment.fbx - ASCII FBX 7.4 with UVs and RelativeFilename muslin_fabric_texture.png ({} bytes baked).",
+                    data.texture.png_rgb.len()
+                ),
+                "garment.gltf / garment.glb - glTF 2.0 with embedded PNG baseColorTexture and sampler.".to_owned(),
+                "pattern.muslin - validated pattern, sewing relations, and fit metadata.".to_owned(),
+                format!(
+                    "muslin_fabric_texture.png - {}x{} {} paint baked from the UV layout.",
+                    data.texture.width,
+                    data.texture.height,
+                    data.texture.pattern.label()
+                ),
+            ];
+            for line in lines {
+                let line_height =
+                    paint_wrapped(&painter, Pos2::new(x, y), width, &line, 12.5, muted());
+                y += line_height + 8.0;
+            }
+            y += 4.0;
+            let _ = paint_wrapped(
+                &painter,
+                Pos2::new(x, y),
+                width,
+                &format!(
+                    "Target folder: {export_dir} (set in the inspector, then press Export to write these real files)."
+                ),
+                12.0,
+                faint(),
+            );
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, line()),
+                StrokeKind::Inside,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn ai_thumb_strip(
+    ui: &mut Ui,
+    data: &GeneratedDesign,
+    texture_handle: Option<&TextureHandle>,
+    selected: &str,
+    height: f32,
+) -> Option<String> {
+    let gap = 8.0;
+    let width = ((ui.available_width() - gap * 2.0) / 3.0).max(80.0);
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (id, label, icon) in [
+            ("pattern", "Pattern", "pen-line"),
+            ("uv", "UV atlas", "box"),
+            ("texture", "Texture", "media"),
+        ] {
+            let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, CornerRadius::same(6), surface_2());
+            if response.hovered() {
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(6),
+                    Stroke::new(1.0_f32, line_strong()),
+                    StrokeKind::Inside,
+                );
+            }
+            let active = selected == id;
+            if active {
+                painter.rect_stroke(
+                    rect,
+                    CornerRadius::same(6),
+                    Stroke::new(2.0_f32, brand()),
+                    StrokeKind::Inside,
+                );
+            }
+            let inner = rect.shrink(3.0);
+            match id {
+                "pattern" => draw_ai_pattern(&painter, inner, &data.flow.pattern, false, true),
+                "uv" => draw_ai_uv(&painter, inner, data, true),
+                _ => draw_ai_texture(&painter, inner, data, texture_handle, true),
+            }
+            let label_width = label.len() as f32 * 6.6 + 34.0;
+            let chip = Rect::from_min_size(
+                Pos2::new(rect.left() + 6.0, rect.top() + 6.0),
+                Vec2::new(label_width, 22.0),
+            );
+            painter.rect_filled(chip, CornerRadius::same(6), alpha(bg(), 230));
+            painter.rect_stroke(
+                chip,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, if active { brand() } else { line() }),
+                StrokeKind::Inside,
+            );
+            draw_icon(
+                &painter,
+                Rect::from_center_size(
+                    Pos2::new(chip.left() + 13.0, chip.center().y),
+                    Vec2::splat(12.0),
+                ),
+                icon,
+                if active { brand() } else { muted() },
+                1.5,
+            );
+            painter.text(
+                Pos2::new(chip.left() + 24.0, chip.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::new(11.0, FontFamily::Proportional),
+                if active { text() } else { muted() },
+            );
+            if response
+                .on_hover_text(format!("Show {label} preview"))
+                .clicked()
+            {
+                clicked = Some(id.to_owned());
+            }
+        }
+    });
+    clicked
 }
 
 fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -11185,6 +13019,60 @@ mod tests {
 
     fn test_app() -> MuslinApp {
         MuslinApp::new(None, false)
+    }
+
+    #[test]
+    fn ai_demo_mapping_and_offline_generation_export_work() {
+        assert_eq!(ai_step_for_demo("generate"), "texture");
+        assert_eq!(ai_step_for_demo("generate-retopo"), "retopo");
+        assert_eq!(ai_step_for_demo("generate-pattern"), "pattern");
+        let mut app = test_app();
+        app.headless = true;
+        let headless = HeadlessSettings {
+            ui_demo: Some("generate-retopo".to_owned()),
+            steps: Some(4),
+            ..HeadlessSettings::default()
+        };
+        app.prepare_headless(1440, 900, ViewMode::Studio, FrameSelect::Last, &headless)
+            .unwrap();
+        assert_eq!(app.mode, ViewMode::Ai);
+        assert_eq!(app.ai_step, "retopo");
+        let generated = app.ai_generated.as_ref().expect("generated data");
+        assert!(!generated.retopo.quads.is_empty());
+        assert!(generated.uv_overlap.overlap_free);
+        assert!(generated.texture.png_rgb.len() > 200);
+        assert!(app.pattern.validate().is_ok());
+        assert!(app.result.is_some());
+        let dir = std::env::temp_dir().join(format!("muslin-v20-ai-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        app.ai_export_dir = dir.display().to_string();
+        let message = app.export_ai_outputs().unwrap();
+        assert!(message.contains("Exported 11 files"), "{message}");
+        for name in [
+            "pattern.muslin",
+            "retopo.obj",
+            "retopo.mtl",
+            "retopo_texture.png",
+            "garment.obj",
+            "garment.mtl",
+            "garment_texture.png",
+            "garment.fbx",
+            "garment.gltf",
+            "garment.glb",
+            "muslin_fabric_texture.png",
+        ] {
+            assert!(
+                dir.join(name).is_file(),
+                "missing {}",
+                dir.join(name).display()
+            );
+        }
+        let retopo_obj = std::fs::read_to_string(dir.join("retopo.obj")).unwrap();
+        assert!(retopo_obj.contains("vt "));
+        assert!(retopo_obj.contains("mtllib retopo.mtl"));
+        let mtl = std::fs::read_to_string(dir.join("retopo.mtl")).unwrap();
+        assert!(mtl.contains("map_Kd retopo_texture.png"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

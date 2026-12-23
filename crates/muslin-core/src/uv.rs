@@ -1169,6 +1169,149 @@ pub fn seam_aware_uv_layout(result: &SimulationResult) -> Result<UvLayout> {
     })
 }
 
+/// Result of checking a UV layout for overlapping islands.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UvOverlapReport {
+    /// True when no two islands overlap in UV space.
+    pub overlap_free: bool,
+    /// Number of overlapping island pairs.
+    pub overlapping_pairs: usize,
+    /// Number of distinct islands that take part in at least one overlap.
+    pub overlapping_islands: usize,
+    /// Number of islands checked.
+    pub checked_islands: usize,
+}
+
+fn uv_triangle_overlap(a: [Vec2; 3], b: [Vec2; 3]) -> bool {
+    let edges = [
+        (a[0], a[1]),
+        (a[1], a[2]),
+        (a[2], a[0]),
+        (b[0], b[1]),
+        (b[1], b[2]),
+        (b[2], b[0]),
+    ];
+    for (p, q) in edges {
+        let ex = q.x - p.x;
+        let ey = q.y - p.y;
+        if ex * ex + ey * ey <= 1e-24 {
+            continue;
+        }
+        let nx = -ey;
+        let ny = ex;
+        let project = |tri: [Vec2; 3]| {
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for v in tri {
+                let d = v.x * nx + v.y * ny;
+                lo = lo.min(d);
+                hi = hi.max(d);
+            }
+            (lo, hi)
+        };
+        let (a_lo, a_hi) = project(a);
+        let (b_lo, b_hi) = project(b);
+        // Strictly separated or touching only along an edge/vertex is not an overlap.
+        if a_hi <= b_lo + 1e-9 || b_hi <= a_lo + 1e-9 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Detect real 2D island overlap in a UV layout: islands are connected triangle components
+/// after seam/boundary cuts, and each island pair is tested triangle-by-triangle with a
+/// separating-axis test. Touching at an edge or vertex is not counted as overlap.
+pub fn uv_overlap_report(result: &SimulationResult, layout: &UvLayout) -> Result<UvOverlapReport> {
+    result.validate()?;
+    if layout.uvs.len() != result.positions_m.len() {
+        return Err(MuslinError::Export(
+            "cannot check UV overlap: layout UV count does not match vertex count".to_owned(),
+        ));
+    }
+    let (islands, _, _) = build_islands(result);
+    struct IslandData {
+        bbox: (f64, f64, f64, f64),
+        triangles: Vec<[Vec2; 3]>,
+    }
+    let mut data = Vec::with_capacity(islands.len());
+    for island in &islands {
+        let mut min_x = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut triangles = Vec::with_capacity(island.triangles.len());
+        for tri in &island.triangles {
+            let mut points = [Vec2::zero(); 3];
+            let mut valid = true;
+            for (k, &local) in tri.iter().enumerate() {
+                let global = island.vertices[local] as usize;
+                let uv = layout.uvs[global];
+                if !uv[0].is_finite() || !uv[1].is_finite() {
+                    valid = false;
+                    break;
+                }
+                min_x = min_x.min(uv[0]);
+                max_x = max_x.max(uv[0]);
+                min_y = min_y.min(uv[1]);
+                max_y = max_y.max(uv[1]);
+                points[k] = Vec2::new(uv[0], uv[1]);
+            }
+            if valid {
+                let area2 = (points[1].x - points[0].x) * (points[2].y - points[0].y)
+                    - (points[1].y - points[0].y) * (points[2].x - points[0].x);
+                if area2.abs() > 1e-16 {
+                    triangles.push(points);
+                }
+            }
+        }
+        if triangles.is_empty() {
+            continue;
+        }
+        data.push(IslandData {
+            bbox: (min_x, min_y, max_x, max_y),
+            triangles,
+        });
+    }
+    let mut overlapping_pairs = 0usize;
+    let mut involved = vec![false; data.len()];
+    for i in 0..data.len() {
+        for j in (i + 1)..data.len() {
+            let a = &data[i];
+            let b = &data[j];
+            if a.bbox.2 <= b.bbox.0 + 1e-9
+                || b.bbox.2 <= a.bbox.0 + 1e-9
+                || a.bbox.3 <= b.bbox.1 + 1e-9
+                || b.bbox.3 <= a.bbox.1 + 1e-9
+            {
+                continue;
+            }
+            let mut overlaps = false;
+            'pair: for ta in &a.triangles {
+                for tb in &b.triangles {
+                    if uv_triangle_overlap(*ta, *tb) {
+                        overlaps = true;
+                        break 'pair;
+                    }
+                }
+            }
+            if overlaps {
+                overlapping_pairs += 1;
+                involved[i] = true;
+                involved[j] = true;
+            }
+        }
+    }
+    let overlapping_islands = involved.iter().filter(|&&v| v).count();
+    Ok(UvOverlapReport {
+        overlap_free: overlapping_pairs == 0,
+        overlapping_pairs,
+        overlapping_islands,
+        checked_islands: data.len(),
+    })
+}
+
 /// Build a UV layout with the requested method.
 pub fn compute_uv_layout(result: &SimulationResult, method: UvMethod) -> Result<UvLayout> {
     match method {

@@ -1,18 +1,23 @@
 //! Shared operations used by the CLI and the batch runner.
 
+use crate::cli::GeneratePipelineArgs;
 use anyhow::{bail, Context, Result};
 use muslin_core::export::{
     write_animation_cache, write_obj_frames, write_preview_svg, PreviewOptions,
 };
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    export_fbx_string, export_obj_document, import_mesh_file, mesh_document_summary, run_pipeline,
-    simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options, write_glb, write_gltf,
-    write_mesh_document_json, write_obj, write_obj_with_options, write_retopo_obj,
-    write_retopo_obj_with_options, DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource,
-    DesignUnderstanding, FitReport, GarmentSpec, GltfOptions, MeshDocument, ObjOptions, Pattern,
-    PatternSummary, RetopoOptions, SewingMeshReport, SewingPlan, SimConfig, SimulationResult,
-    SimulationSummary, SketchOptions, TemplateKind, VERSION,
+    export_fbx_string, export_fbx_with_texture, export_obj_document, generate_from_prompt,
+    generate_from_sketch, generate_from_spec, import_mesh_file, mesh_document_summary,
+    run_pipeline, simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options,
+    write_glb, write_glb_with_texture, write_gltf, write_gltf_with_texture,
+    write_mesh_document_json, write_obj, write_obj_with_options, write_obj_with_texture,
+    write_retopo_obj, write_retopo_obj_with_options, write_texture_png, write_textured_retopo_obj,
+    DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource, DesignUnderstanding,
+    FabricPaint, FabricPattern, FitReport, GarmentSpec, GenerateOptions, GeneratedDesign,
+    GltfOptions, MeshDocument, ObjOptions, Pattern, PatternSummary, RetopoOptions,
+    SewingMeshReport, SewingPlan, SimConfig, SimulationResult, SimulationSummary, SketchOptions,
+    SketchTrace, TemplateKind, UvMethod, VERSION,
 };
 use serde::Serialize;
 use std::fs;
@@ -918,6 +923,508 @@ pub fn run_design_to_mesh(
     Ok((flow, report, report_path))
 }
 
+/// Input for the full `generate` / `generate-sketch` pipeline.
+#[derive(Clone, Debug)]
+pub enum GenerateInput {
+    /// Text prompt parsed by the offline procedural garment generator.
+    Prompt(String),
+    /// Structured garment spec JSON file.
+    Spec(PathBuf),
+    /// Clean SVG/PNG sketch file with sketch trace options.
+    Sketch {
+        /// Sketch path.
+        path: PathBuf,
+        /// Trace options (target size, mirrored back, etc.).
+        options: SketchOptions,
+    },
+}
+
+/// One label/value metric in a generation report step.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateMetric {
+    /// Metric label.
+    pub label: String,
+    /// Formatted measured or derived value.
+    pub value: String,
+}
+
+/// One pipeline step in the generation report.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateStep {
+    /// Step id: input, pattern, sew, simulate, retopo, uv, texture, or export.
+    pub id: String,
+    /// Human-readable step name.
+    pub label: String,
+    /// `done` for completed steps, `ready` for export.
+    pub status: String,
+    /// One-line summary.
+    pub summary: String,
+    /// Measured metrics.
+    pub metrics: Vec<GenerateMetric>,
+}
+
+/// Retopology metrics in the generation report.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateRetopoReport {
+    /// Target quad edge length in millimetres.
+    pub target_edge_mm: Option<f64>,
+    /// Measured mean quad edge length in millimetres.
+    pub mean_edge_mm: f64,
+    /// Number of quad faces.
+    pub quads: usize,
+    /// Number of leftover triangle faces.
+    pub triangles: usize,
+    /// Fraction of faces that are quads.
+    pub quad_coverage: f64,
+    /// True when the retopo mesh contains only quads.
+    pub quad_only: bool,
+    /// Source triangle count before retopology.
+    pub source_triangles: usize,
+    /// Output vertex count.
+    pub vertices: usize,
+    /// Approximate UV atlas side in millimetres.
+    pub uv_atlas_size_mm: f64,
+}
+
+/// UV metrics in the generation report.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateUvReport {
+    /// UV unwrap method (`seam_aware` or `shelf`).
+    pub method: String,
+    /// Number of UV islands.
+    pub island_count: usize,
+    /// Seam edges cut.
+    pub seam_cut_edges: usize,
+    /// Boundary edges cut.
+    pub boundary_cut_edges: usize,
+    /// Atlas padding in UV units.
+    pub atlas_padding: f64,
+    /// Fraction of atlas covered by island rectangles.
+    pub atlas_coverage: f64,
+    /// Islands that used the fallback projection.
+    pub fallback_count: usize,
+    /// Mean UV stretch error.
+    pub stretch_error_mean: f64,
+    /// True when the overlap check found no overlapping islands.
+    pub overlap_free: bool,
+    /// Number of overlapping island pairs.
+    pub overlapping_pairs: usize,
+    /// Number of islands checked.
+    pub checked_islands: usize,
+}
+
+/// Texture metrics in the generation report.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateTextureReport {
+    /// Pattern name (`plain`, `stripes`, `checks`, `denim_twill`).
+    pub pattern: String,
+    /// Square texture size in pixels.
+    pub width: u32,
+    /// Square texture height in pixels.
+    pub height: u32,
+    /// Base colour as lowercase RRGGBB.
+    pub base_color: String,
+    /// Accent colour as lowercase RRGGBB.
+    pub accent_color: String,
+    /// Encoded PNG size in bytes.
+    pub png_bytes: usize,
+    /// Fraction of texels covered by UV islands.
+    pub covered_fraction: f64,
+}
+
+/// JSON report written to `report.json` and printed by `--json`.
+#[derive(Clone, Debug, Serialize)]
+pub struct GenerateReport {
+    /// Muslin version.
+    pub muslin_version: String,
+    /// Input mode: `prompt`, `spec`, or `sketch`.
+    pub mode: String,
+    /// Human-readable input label.
+    pub input: String,
+    /// Design source details.
+    pub source: DesignSource,
+    /// Prompt/design understanding.
+    pub understanding: DesignUnderstanding,
+    /// Structured garment spec when input was prompt or spec.
+    pub spec: Option<GarmentSpec>,
+    /// Sketch trace statistics when input was a sketch.
+    pub trace: Option<SketchTrace>,
+    /// Piece ids in pattern order.
+    pub pieces: Vec<String>,
+    /// Pattern summary of the selected iteration.
+    pub pattern: PatternSummary,
+    /// Sewing plan of the selected pattern.
+    pub sewing_plan: SewingPlan,
+    /// Fit iteration report.
+    pub fit_report: FitReport,
+    /// Final simulation summary of the selected iteration.
+    pub simulation: SimulationSummary,
+    /// Pipeline steps with measured metrics.
+    pub steps: Vec<GenerateStep>,
+    /// Retopology metrics.
+    pub retopo: GenerateRetopoReport,
+    /// UV layout and overlap metrics.
+    pub uv: GenerateUvReport,
+    /// Baked fabric-paint texture metrics.
+    pub texture: GenerateTextureReport,
+    /// Files written into the output directory.
+    pub outputs: Vec<DesignOutputFile>,
+    /// Generation wall time in milliseconds.
+    pub generation_ms: f64,
+    /// Export and file-writing time in milliseconds.
+    pub export_ms: f64,
+    /// Total command wall time in milliseconds.
+    pub total_ms: f64,
+}
+
+/// Output file names checked and written by the full generate pipeline.
+pub const GENERATE_OUTPUT_FILES: &[&str] = &[
+    "pattern.muslin",
+    "preview.svg",
+    "model.obj",
+    "model.mtl",
+    "model_texture.png",
+    "model.glb",
+    "model.gltf",
+    "model.fbx",
+    "muslin_fabric_texture.png",
+    "retopo.obj",
+    "retopo.mtl",
+    "retopo_texture.png",
+    "texture.png",
+    "report.json",
+];
+
+fn parse_hex_color(value: &str, flag: &str) -> Result<[u8; 3]> {
+    let trimmed = value.trim().trim_start_matches('#');
+    if trimmed.len() != 6 || !trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("invalid {flag} '{value}' (expected six hex digits, for example 566e94)");
+    }
+    let parse = |range: std::ops::Range<usize>| -> Result<u8> {
+        u8::from_str_radix(&trimmed[range], 16).with_context(|| format!("invalid {flag} '{value}'"))
+    };
+    Ok([parse(0..2)?, parse(2..4)?, parse(4..6)?])
+}
+
+fn hex_color(color: [u8; 3]) -> String {
+    format!("{:02x}{:02x}{:02x}", color[0], color[1], color[2])
+}
+
+fn push_generate_output(
+    outputs: &mut Vec<DesignOutputFile>,
+    label: &str,
+    path: &Path,
+) -> Result<()> {
+    if !path.exists() {
+        bail!("expected output file was not written: {}", path.display());
+    }
+    let bytes = fs::metadata(path)
+        .map(|m| m.len() as usize)
+        .with_context(|| format!("reading metadata for {}", path.display()))?;
+    outputs.push(DesignOutputFile {
+        label: label.to_owned(),
+        path: path.display().to_string(),
+        bytes,
+    });
+    Ok(())
+}
+
+/// Run the full offline v2.0.0 generate workflow and write pattern, simulation preview,
+/// textured OBJ/FBX/glTF/GLB, retopo OBJ+UV+texture, baked texture PNGs, and report.
+pub fn run_generate(
+    input: GenerateInput,
+    options: &GenerateOptions,
+    out_dir: &Path,
+    force: bool,
+) -> Result<(GenerateReport, PathBuf)> {
+    let started = Instant::now();
+    if !force {
+        for name in GENERATE_OUTPUT_FILES {
+            let path = out_dir.join(name);
+            if path.exists() {
+                bail!(
+                    "refusing to overwrite existing file {} (use --force to overwrite)",
+                    path.display()
+                );
+            }
+        }
+    }
+    fs::create_dir_all(out_dir)
+        .with_context(|| format!("creating output directory {}", out_dir.display()))?;
+
+    let (mode, input_label, generated): (String, String, GeneratedDesign) = match &input {
+        GenerateInput::Prompt(prompt) => (
+            "prompt".to_owned(),
+            prompt.clone(),
+            generate_from_prompt(prompt, options).context("generating garment from prompt")?,
+        ),
+        GenerateInput::Spec(path) => {
+            let text = fs::read_to_string(path)
+                .with_context(|| format!("reading garment spec {}", path.display()))?;
+            let spec: GarmentSpec = serde_json::from_str(&text)
+                .with_context(|| format!("parsing garment spec {}", path.display()))?;
+            let label = path.display().to_string();
+            (
+                "spec".to_owned(),
+                label,
+                generate_from_spec(&spec, options).context("generating garment from spec")?,
+            )
+        }
+        GenerateInput::Sketch {
+            path,
+            options: sketch_options,
+        } => {
+            let label = path.display().to_string();
+            (
+                "sketch".to_owned(),
+                label,
+                generate_from_sketch(path, sketch_options, options).with_context(|| {
+                    format!("generating garment from sketch {}", path.display())
+                })?,
+            )
+        }
+    };
+    let generation_ms = generated.total_ms;
+    let export_start = Instant::now();
+    let result = &generated.flow.result;
+    let paint = &options.texture;
+    let obj_options = ObjOptions {
+        uv_method: options.uv_method,
+        ..ObjOptions::default()
+    };
+    let gltf_options = GltfOptions {
+        include_uvs: true,
+        include_materials: true,
+        uv_method: options.uv_method,
+        ..GltfOptions::default()
+    };
+    let mut outputs: Vec<DesignOutputFile> = Vec::new();
+
+    let pattern_path = out_dir.join("pattern.muslin");
+    generated
+        .flow
+        .pattern
+        .save(&pattern_path)
+        .with_context(|| format!("writing pattern to {}", pattern_path.display()))?;
+    push_generate_output(&mut outputs, "pattern", &pattern_path)?;
+
+    let preview_path = out_dir.join("preview.svg");
+    write_preview_svg(result, &preview_path, &PreviewOptions::default())
+        .with_context(|| format!("writing preview to {}", preview_path.display()))?;
+    push_generate_output(&mut outputs, "software preview", &preview_path)?;
+
+    let texture_path = out_dir.join("texture.png");
+    write_texture_png(&generated.texture, &texture_path)
+        .with_context(|| format!("writing texture to {}", texture_path.display()))?;
+    push_generate_output(&mut outputs, "baked texture PNG", &texture_path)?;
+
+    let obj_path = out_dir.join("model.obj");
+    write_obj_with_texture(result, &obj_path, &obj_options, paint)
+        .with_context(|| format!("writing textured OBJ to {}", obj_path.display()))?;
+    push_generate_output(&mut outputs, "textured OBJ", &obj_path)?;
+    push_generate_output(
+        &mut outputs,
+        "textured OBJ material",
+        &out_dir.join("model.mtl"),
+    )?;
+    push_generate_output(
+        &mut outputs,
+        "textured OBJ texture",
+        &out_dir.join("model_texture.png"),
+    )?;
+
+    let retopo_path = out_dir.join("retopo.obj");
+    write_textured_retopo_obj(&generated.retopo, &generated.texture, &retopo_path)
+        .with_context(|| format!("writing retopo OBJ to {}", retopo_path.display()))?;
+    push_generate_output(
+        &mut outputs,
+        "textured retopo quad OBJ with UVs",
+        &retopo_path,
+    )?;
+    push_generate_output(&mut outputs, "retopo material", &out_dir.join("retopo.mtl"))?;
+    push_generate_output(
+        &mut outputs,
+        "retopo texture",
+        &out_dir.join("retopo_texture.png"),
+    )?;
+
+    let gltf_path = out_dir.join("model.gltf");
+    write_gltf_with_texture(result, &gltf_path, &gltf_options, paint)
+        .with_context(|| format!("writing textured glTF to {}", gltf_path.display()))?;
+    push_generate_output(&mut outputs, "textured glTF", &gltf_path)?;
+
+    let glb_path = out_dir.join("model.glb");
+    write_glb_with_texture(result, &glb_path, &gltf_options, paint)
+        .with_context(|| format!("writing textured GLB to {}", glb_path.display()))?;
+    push_generate_output(&mut outputs, "textured GLB", &glb_path)?;
+
+    let fbx_text =
+        export_fbx_with_texture(result, &obj_options, paint).context("building textured FBX")?;
+    let fbx_path = out_dir.join("model.fbx");
+    fs::write(&fbx_path, fbx_text.as_bytes())
+        .with_context(|| format!("writing FBX to {}", fbx_path.display()))?;
+    let fbx_texture_path = out_dir.join("muslin_fabric_texture.png");
+    fs::write(&fbx_texture_path, &generated.texture.png_rgb)
+        .with_context(|| format!("writing FBX texture to {}", fbx_texture_path.display()))?;
+    push_generate_output(&mut outputs, "textured FBX", &fbx_path)?;
+    push_generate_output(&mut outputs, "FBX texture", &fbx_texture_path)?;
+
+    let export_ms = elapsed_ms(export_start.elapsed());
+    let flow = &generated.flow;
+    let pattern_summary = flow.pattern.summary()?;
+    let steps: Vec<GenerateStep> = generated
+        .steps
+        .iter()
+        .map(|step| GenerateStep {
+            id: step.id.clone(),
+            label: step.label.clone(),
+            status: step.status.clone(),
+            summary: step.summary.clone(),
+            metrics: step
+                .metrics
+                .iter()
+                .map(|metric| GenerateMetric {
+                    label: metric.label.clone(),
+                    value: metric.value.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    let layout = &generated.retopo.uv_layout;
+    let uv_method = match options.uv_method {
+        UvMethod::SeamAware => "seam_aware",
+        UvMethod::Shelf => "shelf",
+    };
+    let report = GenerateReport {
+        muslin_version: VERSION.to_owned(),
+        mode,
+        input: input_label,
+        source: flow.draft.source.clone(),
+        understanding: flow.draft.understanding.clone(),
+        spec: generated.spec.clone(),
+        trace: generated.trace.clone(),
+        pieces: flow
+            .pattern
+            .pieces
+            .iter()
+            .map(|piece| piece.id.clone())
+            .collect(),
+        pattern: pattern_summary,
+        sewing_plan: flow.sewing_plan.clone(),
+        fit_report: flow.fit_report.clone(),
+        simulation: flow.result.summary.clone(),
+        steps,
+        retopo: GenerateRetopoReport {
+            target_edge_mm: generated.retopo.target_edge_mm,
+            mean_edge_mm: generated.retopo.mean_edge_mm,
+            quads: generated.retopo.quads.len(),
+            triangles: generated.retopo.triangles.len(),
+            quad_coverage: generated.retopo.quad_coverage(),
+            quad_only: generated.retopo.quad_only,
+            source_triangles: generated.retopo.source_triangle_count,
+            vertices: generated.retopo.positions_m.len(),
+            uv_atlas_size_mm: generated.retopo.uv_atlas_size_mm,
+        },
+        uv: GenerateUvReport {
+            method: uv_method.to_owned(),
+            island_count: layout.island_count,
+            seam_cut_edges: layout.seam_cut_edges,
+            boundary_cut_edges: layout.boundary_cut_edges,
+            atlas_padding: layout.atlas_padding,
+            atlas_coverage: layout.atlas_coverage,
+            fallback_count: layout.fallback_count,
+            stretch_error_mean: layout.stats.stretch_error_mean,
+            overlap_free: generated.uv_overlap.overlap_free,
+            overlapping_pairs: generated.uv_overlap.overlapping_pairs,
+            checked_islands: generated.uv_overlap.checked_islands,
+        },
+        texture: GenerateTextureReport {
+            pattern: generated.texture.pattern.to_string(),
+            width: generated.texture.width,
+            height: generated.texture.height,
+            base_color: hex_color(generated.texture.base_color),
+            accent_color: hex_color(generated.texture.accent_color),
+            png_bytes: generated.texture.png_rgb.len(),
+            covered_fraction: generated.texture.covered_fraction,
+        },
+        outputs,
+        generation_ms,
+        export_ms,
+        total_ms: elapsed_ms(started.elapsed()),
+    };
+    let report_path = out_dir.join("report.json");
+    write_pretty_json(&report_path, &report)
+        .with_context(|| format!("writing report to {}", report_path.display()))?;
+    Ok((report, report_path))
+}
+
+/// Human-readable lines describing a generate run.
+pub fn generate_report_lines(report: &GenerateReport) -> Vec<String> {
+    let mut lines = vec![format!(
+        "Muslin {} offline generation ({}) | input: {}",
+        report.muslin_version, report.mode, report.input
+    )];
+    for piece in &report.pieces {
+        lines.push(format!("  piece: {piece}"));
+    }
+    for step in &report.steps {
+        lines.push(format!(
+            "[{}] {}: {}",
+            step.status, step.label, step.summary
+        ));
+        if !step.metrics.is_empty() {
+            let metrics: Vec<String> = step
+                .metrics
+                .iter()
+                .map(|metric| format!("{} {}", metric.label, metric.value))
+                .collect();
+            lines.push(format!("    {}", metrics.join(" | ")));
+        }
+    }
+    lines.push(format!(
+        "Fit: {} iteration(s), selected {}, score {:.1}/100 | simulation {} particles, {} triangles",
+        report.fit_report.iterations.len(),
+        report.fit_report.best_iteration,
+        report.fit_report.best_fit_score,
+        report.simulation.particle_count,
+        report.simulation.triangle_count
+    ));
+    lines.push(format!(
+        "Retopo: {} quads, {} leftover triangles, quad coverage {:.1}%, target edge {} mm, mean edge {:.2} mm",
+        report.retopo.quads,
+        report.retopo.triangles,
+        report.retopo.quad_coverage * 100.0,
+        report
+            .retopo
+            .target_edge_mm
+            .map(|edge| format!("{edge:.1}"))
+            .unwrap_or_else(|| "natural".to_owned()),
+        report.retopo.mean_edge_mm
+    ));
+    lines.push(format!(
+        "UV: {} islands, seam cuts {}, overlap_free {} | Texture: {} {}x{} ({} bytes, {:.1}% atlas-covered)",
+        report.uv.island_count,
+        report.uv.seam_cut_edges,
+        report.uv.overlap_free,
+        report.texture.pattern,
+        report.texture.width,
+        report.texture.height,
+        report.texture.png_bytes,
+        report.texture.covered_fraction * 100.0
+    ));
+    for output in &report.outputs {
+        lines.push(format!(
+            "  {}: {} ({} bytes)",
+            output.label, output.path, output.bytes
+        ));
+    }
+    lines.push(format!(
+        "Timings: generation {:.1} ms, export {:.1} ms, total {:.1} ms (local VM, not a benchmark)",
+        report.generation_ms, report.export_ms, report.total_ms
+    ));
+    lines
+}
+
 /// Human-readable lines for a pattern summary.
 pub fn pattern_lines(summary: &PatternSummary) -> Vec<String> {
     vec![
@@ -1063,4 +1570,47 @@ pub fn write_pretty_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 
 fn elapsed_ms(duration: std::time::Duration) -> f64 {
     (duration.as_secs_f64() * 1000.0 * 1000.0).round() / 1000.0
+}
+
+/// Build validated full-pipeline options from shared `generate` CLI flags.
+pub fn build_generate_options(args: &GeneratePipelineArgs) -> Result<GenerateOptions> {
+    let pattern = FabricPattern::parse(&args.texture_pattern)
+        .map_err(|err| anyhow::anyhow!(err.to_string()))
+        .context("parsing --texture-pattern")?;
+    let texture = FabricPaint {
+        pattern,
+        base_color: parse_hex_color(&args.texture_color, "--texture-color")?,
+        accent_color: parse_hex_color(&args.texture_accent, "--texture-accent")?,
+        size: args.texture_size,
+        ..FabricPaint::default()
+    };
+    texture
+        .validate()
+        .map_err(|err| anyhow::anyhow!(err.to_string()))?;
+    if !args.retopo_edge.is_finite() || args.retopo_edge <= 0.0 {
+        bail!("--retopo-edge must be a positive number of millimetres");
+    }
+    let mut flow = DesignFlowOptions {
+        max_iterations: args.fit_iterations,
+        ..DesignFlowOptions::default()
+    };
+    if let Some(value) = args.steps {
+        flow.sim.steps = value;
+    }
+    if let Some(value) = args.spacing {
+        flow.sim.spacing_mm = value;
+    }
+    if let Some(value) = args.substeps {
+        flow.sim.substeps = value;
+    }
+    if let Some(value) = args.solver_iterations {
+        flow.sim.iterations = value;
+    }
+    flow.frame_stride = args.frames;
+    Ok(GenerateOptions {
+        flow,
+        target_edge_mm: Some(args.retopo_edge),
+        uv_method: args.uv_mode.into(),
+        texture,
+    })
 }

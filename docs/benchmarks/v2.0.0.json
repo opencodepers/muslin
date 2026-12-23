@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "muslin_version": "2.0.0",
+  "machine": {
+    "hostname": "k11fifbu5e",
+    "cpu_count": 2,
+    "cpu_model": "AMD Ryzen 7 3800X 8-Core Processor",
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "runs_per_scene": 5,
+  "peak_rss_mb": 10.6015625,
+  "memory_metric": "Linux /proc/self/status VmHWM (process peak resident set size); 0 when unavailable",
+  "cpu_time_metric": "Linux /proc/self/stat utime+stime clock ticks (100 Hz); wall time when unavailable",
+  "scenes": [
+    {
+      "name": "tshirt_avatar_60",
+      "description": "T-shirt template on the avatar mannequin, 60 steps, spacing 25 mm",
+      "template": "tshirt",
+      "steps": 60,
+      "particle_count": 1410,
+      "triangle_count": 2518,
+      "runs": 5,
+      "run_wall_ms": [
+        206.977728,
+        178.092299,
+        177.96656099999998,
+        178.365363,
+        178.057833
+      ],
+      "run_cpu_ms": [
+        200.0,
+        180.0,
+        180.00000000000006,
+        169.99999999999994,
+        180.00000000000006
+      ],
+      "wall_ms_median": 178.092299,
+      "cpu_ms_median": 180.00000000000006,
+      "peak_rss_mb": 9.25390625,
+      "hash": "3ab2837072a18f9a"
+    },
+    {
+      "name": "layered_outfit_avatar_40",
+      "description": "Four-layer layered outfit template on the avatar, 40 steps, spacing 35 mm",
+      "template": "layered",
+      "steps": 40,
+      "particle_count": 1644,
+      "triangle_count": 2830,
+      "runs": 5,
+      "run_wall_ms": [
+        140.94365200000001,
+        140.99758400000002,
+        140.877477,
+        141.044853,
+        141.388822
+      ],
+      "run_cpu_ms": [
+        140.0,
+        149.99999999999991,
+        140.0000000000001,
+        139.99999999999991,
+        140.0000000000001
+      ],
+      "wall_ms_median": 140.99758400000002,
+      "cpu_ms_median": 140.0000000000001,
+      "peak_rss_mb": 9.40234375,
+      "hash": "70f381628236a3d7"
+    },
+    {
+      "name": "ensemble_trims_avatar_60",
+      "description": "Ensemble template with blocks, pleats, trims, buttonholes and zipper on the avatar, 60 steps, spacing 32 mm",
+      "template": "ensemble",
+      "steps": 60,
+      "particle_count": 1282,
+      "triangle_count": 2242,
+      "runs": 5,
+      "run_wall_ms": [
+        601.0319509999999,
+        599.899386,
+        600.095515,
+        599.2424669999999,
+        600.475191
+      ],
+      "run_cpu_ms": [
+        600.0000000000001,
+        599.9999999999997,
+        600.0000000000001,
+        599.9999999999997,
+        600.0000000000006
+      ],
+      "wall_ms_median": 600.095515,
+      "cpu_ms_median": 600.0000000000001,
+      "peak_rss_mb": 9.40234375,
+      "hash": "2ece042284727d65"
+    },
+    {
+      "name": "stack_three_layer_flat_60",
+      "description": "Three stacked cloth panels falling flat, 60 steps, spacing 30 mm",
+      "template": "stack",
+      "steps": 60,
+      "particle_count": 810,
+      "triangle_count": 1428,
+      "runs": 5,
+      "run_wall_ms": [
+        61.493767,
+        61.356439,
+        61.302807,
+        61.2562,
+        61.254265000000004
+      ],
+      "run_cpu_ms": [
+        59.99999999999961,
+        60.0000000000005,
+        59.99999999999961,
+        70.00000000000028,
+        59.99999999999961
+      ],
+      "wall_ms_median": 61.302807,
+      "cpu_ms_median": 59.99999999999961,
+      "peak_rss_mb": 9.40234375,
+      "hash": "e97757c3dc0e5c79"
+    },
+    {
+      "name": "pressure_layers_1",
+      "description": "One T-shirt layer on the avatar with 12 Pa pressure and 1x pressure scale, 45 steps, spacing 35 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 772,
+      "triangle_count": 1323,
+      "runs": 5,
+      "run_wall_ms": [
+        72.884469,
+        72.768711,
+        72.866465,
+        72.828403,
+        72.809327
+      ],
+      "run_cpu_ms": [
+        70.00000000000028,
+        70.00000000000028,
+        80.00000000000007,
+        69.9999999999994,
+        70.00000000000028
+      ],
+      "wall_ms_median": 72.828403,
+      "cpu_ms_median": 70.00000000000028,
+      "peak_rss_mb": 9.40234375,
+      "hash": "ad5eda61cbe10995"
+    },
+    {
+      "name": "pressure_layers_2",
+      "description": "Two layered T-shirts on the avatar (cotton 1x, wool 1.5x; 12 Pa), 45 steps, spacing 35 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 1544,
+      "triangle_count": 2646,
+      "runs": 5,
+      "run_wall_ms": [
+        147.35622,
+        147.217849,
+        147.437534,
+        147.201409,
+        147.171202
+      ],
+      "run_cpu_ms": [
+        150.00000000000034,
+        149.99999999999946,
+        140.00000000000057,
+        149.99999999999946,
+        150.00000000000034
+      ],
+      "wall_ms_median": 147.217849,
+      "cpu_ms_median": 149.99999999999946,
+      "peak_rss_mb": 9.81640625,
+      "hash": "0e1c2eec43811ae8"
+    },
+    {
+      "name": "pressure_layers_3",
+      "description": "Three layered T-shirts on the avatar (cotton 1x, wool 1.5x, denim 2x; 12 Pa), 45 steps, spacing 35 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 2316,
+      "triangle_count": 3969,
+      "runs": 5,
+      "run_wall_ms": [
+        220.441147,
+        218.88165700000002,
+        218.998167,
+        221.501746,
+        220.23063100000002
+      ],
+      "run_cpu_ms": [
+        219.99999999999974,
+        219.99999999999974,
+        220.00000000000063,
+        219.99999999999974,
+        219.99999999999974
+      ],
+      "wall_ms_median": 220.23063100000002,
+      "cpu_ms_median": 219.99999999999974,
+      "peak_rss_mb": 10.6015625,
+      "hash": "4ab8d56afa42cc52"
+    },
+    {
+      "name": "motion_still_45",
+      "description": "T-shirt on the avatar with no body motion, 45 steps, spacing 40 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 585,
+      "triangle_count": 982,
+      "runs": 5,
+      "run_wall_ms": [
+        53.126615,
+        53.099684,
+        52.826288999999996,
+        53.19612600000001,
+        53.173082
+      ],
+      "run_cpu_ms": [
+        49.99999999999982,
+        60.0000000000005,
+        49.99999999999982,
+        49.99999999999982,
+        49.99999999999982
+      ],
+      "wall_ms_median": 53.126615,
+      "cpu_ms_median": 49.99999999999982,
+      "peak_rss_mb": 10.6015625,
+      "hash": "98500d2bf2baa2da"
+    },
+    {
+      "name": "motion_walk_45",
+      "description": "T-shirt on the avatar with one walk body motion cycle, 45 steps, spacing 40 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 585,
+      "triangle_count": 982,
+      "runs": 5,
+      "run_wall_ms": [
+        53.486754,
+        52.759913999999995,
+        52.674733,
+        52.559476000000004,
+        52.575997
+      ],
+      "run_cpu_ms": [
+        60.0000000000005,
+        49.99999999999982,
+        49.99999999999982,
+        60.0000000000005,
+        49.99999999999982
+      ],
+      "wall_ms_median": 52.674733,
+      "cpu_ms_median": 49.99999999999982,
+      "peak_rss_mb": 10.6015625,
+      "hash": "02a6da260fbe6f90"
+    },
+    {
+      "name": "motion_turn_45",
+      "description": "T-shirt on the avatar with one turn body motion cycle, 45 steps, spacing 40 mm",
+      "template": "tshirt",
+      "steps": 45,
+      "particle_count": 585,
+      "triangle_count": 982,
+      "runs": 5,
+      "run_wall_ms": [
+        55.529936,
+        54.413751000000005,
+        53.810894999999995,
+        53.682553,
+        53.217356
+      ],
+      "run_cpu_ms": [
+        49.99999999999982,
+        59.99999999999961,
+        50.00000000000071,
+        59.99999999999961,
+        49.99999999999982
+      ],
+      "wall_ms_median": 53.810894999999995,
+      "cpu_ms_median": 50.00000000000071,
+      "peak_rss_mb": 10.6015625,
+      "hash": "6dacec5577b5db51"
+    }
+  ]
+}

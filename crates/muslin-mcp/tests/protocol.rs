@@ -78,7 +78,7 @@ fn initialize_negotiates_protocol_and_reports_server_info() {
     let result = &response["result"];
     assert_eq!(result["protocolVersion"], "2025-06-18");
     assert_eq!(result["serverInfo"]["name"], SERVER_NAME);
-    assert_eq!(result["serverInfo"]["version"], "1.9.0");
+    assert_eq!(result["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(result["capabilities"]["tools"]["listChanged"], false);
 
     let old = request(
@@ -1063,9 +1063,12 @@ fn v05_custom_avatar_fabric_pressure_solver_and_regression_tool_work() {
         regression["report"]["scenes"][0]["run_hashes"][1]
     );
 
-    assert_eq!(regression["report"]["muslin_version"], "1.9.0");
+    assert_eq!(
+        regression["report"]["muslin_version"],
+        env!("CARGO_PKG_VERSION")
+    );
     let tools = ok_tool(&mut server, 7, "get_state", json!({}));
-    assert_eq!(tools["server"]["version"], "1.9.0");
+    assert_eq!(tools["server"]["version"], env!("CARGO_PKG_VERSION"));
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -1754,7 +1757,7 @@ fn v14_fabric_search_and_avatar_animation_tools_work() {
 #[test]
 fn v15_trim_and_block_tools_work() {
     let mut server = McpServer::new();
-    assert_eq!(TOOL_NAMES.len(), 58);
+    assert_eq!(TOOL_NAMES.len(), 64);
     let ensemble = ok_tool(
         &mut server,
         1,
@@ -2257,4 +2260,447 @@ fn v19_grading_edit_motion_tools_work() {
     let rig = loaded.rig.unwrap();
     assert!(rig.clips.iter().any(|clip| clip.name == "mocap_walk"));
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v20_generate_garment_exports_textured_meshes_end_to_end() {
+    let dir = temp_dir("v20-generate");
+    let mut server = McpServer::new();
+
+    let no_prompt = tool_error(&mut server, 1, "generate_garment", json!({}));
+    assert!(
+        no_prompt.contains("requires 'prompt' or 'spec'"),
+        "{no_prompt}"
+    );
+    let both = tool_error(
+        &mut server,
+        2,
+        "generate_garment",
+        json!({
+            "prompt": "a-line midi dress in silk",
+            "spec": { "garment": "skirt" }
+        }),
+    );
+    assert!(both.contains("exactly one of 'prompt' or 'spec'"), "{both}");
+
+    let generated = ok_tool(
+        &mut server,
+        3,
+        "generate_garment",
+        json!({
+            "prompt": "a-line midi dress in silk",
+            "steps": 6,
+            "spacing_mm": 50.0,
+            "substeps": 1,
+            "iterations": 4,
+            "fit_iterations": 0,
+            "target_edge_mm": 50.0,
+            "texture_pattern": "checks",
+            "texture_size": 128
+        }),
+    );
+    assert_eq!(generated["source_kind"], "prompt");
+    let ids: Vec<&str> = generated["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| step["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["input", "pattern", "sew", "simulate", "retopo", "uv", "texture", "export"]
+    );
+    for step in generated["steps"].as_array().unwrap() {
+        assert!(!step["summary"].as_str().unwrap().is_empty());
+        assert!(!step["metrics"].as_array().unwrap().is_empty());
+        if step["id"] == "export" {
+            assert_eq!(step["status"], "ready");
+        } else {
+            assert_eq!(step["status"], "done");
+        }
+    }
+    assert_eq!(generated["spec"]["garment"], "dress");
+    assert_eq!(generated["spec"]["fabric"], "silk");
+    assert!(generated["pattern"]["piece_count"].as_u64().unwrap() >= 1);
+    assert!(generated["pattern"]["sewing_count"].as_u64().unwrap() >= 1);
+    assert_eq!(generated["retopo"]["target_edge_mm"], 50.0);
+    assert!(generated["retopo"]["quads"].as_u64().unwrap() > 0);
+    assert_eq!(generated["retopo"]["triangles"], 0);
+    assert_eq!(generated["retopo"]["quad_only"], true);
+    assert_eq!(generated["uv"]["overlap_free"], true);
+    assert_eq!(generated["uv"]["overlapping_pairs"], 0);
+    assert_eq!(generated["texture"]["pattern"], "checks");
+    assert_eq!(generated["texture"]["width"], 128);
+    assert_eq!(generated["texture"]["height"], 128);
+    assert!(generated["texture"]["png_bytes"].as_u64().unwrap() > 100);
+    assert!(generated["texture"]["covered_fraction"].as_f64().unwrap() > 0.0);
+    assert!(generated["total_ms"].as_f64().unwrap() > 0.0);
+
+    let state = ok_tool(&mut server, 4, "get_state", json!({}));
+    assert_eq!(state["pattern_loaded"], true);
+    assert_eq!(state["simulation"]["available"], true);
+    assert_eq!(state["generated"]["available"], true);
+    assert_eq!(state["generated"]["step_count"], 8);
+    assert_eq!(state["retopo"]["available"], true);
+    assert_eq!(state["uv_layout"]["available"], true);
+    assert_eq!(state["baked_texture"]["available"], true);
+
+    // GLB: embedded PNG image, texture, baseColorTexture, TEXCOORD_0.
+    let glb_path = dir.join("generated.glb");
+    let glb = ok_tool(
+        &mut server,
+        5,
+        "export_textured_mesh",
+        json!({ "path": glb_path.to_string_lossy(), "format": "glb" }),
+    );
+    assert_eq!(glb["files"][0], glb_path.to_string_lossy().as_ref());
+    let bytes = fs::read(&glb_path).unwrap();
+    assert!(bytes.starts_with(b"glTF"));
+    let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let document: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+    assert_eq!(document["images"].as_array().unwrap().len(), 1);
+    assert_eq!(document["images"][0]["mimeType"], "image/png");
+    assert_eq!(document["textures"].as_array().unwrap().len(), 1);
+    assert!(document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].is_object());
+    let mut has_texcoord = false;
+    for mesh in document["meshes"].as_array().unwrap() {
+        for primitive in mesh["primitives"].as_array().unwrap() {
+            if primitive["attributes"]["TEXCOORD_0"].is_number() {
+                has_texcoord = true;
+            }
+        }
+    }
+    assert!(has_texcoord, "textured GLB needs TEXCOORD_0");
+
+    // glTF: embedded PNG data URI and baseColorTexture.
+    let gltf_path = dir.join("generated.gltf");
+    ok_tool(
+        &mut server,
+        6,
+        "export_textured_mesh",
+        json!({ "path": gltf_path.to_string_lossy(), "format": "gltf" }),
+    );
+    let gltf: Value = serde_json::from_str(&fs::read_to_string(&gltf_path).unwrap()).unwrap();
+    assert_eq!(gltf["images"][0]["mimeType"], "image/png");
+    assert!(gltf["images"][0]["bufferView"].is_number());
+    assert!(gltf["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].is_object());
+
+    // OBJ + MTL + PNG.
+    let obj_path = dir.join("generated.obj");
+    let obj = ok_tool(
+        &mut server,
+        7,
+        "export_textured_mesh",
+        json!({ "path": obj_path.to_string_lossy(), "format": "obj" }),
+    );
+    assert_eq!(obj["files"].as_array().unwrap().len(), 3);
+    let obj_text = fs::read_to_string(&obj_path).unwrap();
+    assert!(obj_text.contains("mtllib "));
+    assert!(obj_text.contains("usemtl muslin_fabric_paint"));
+    assert!(obj_text.contains("\nvt "));
+    let mtl_text = fs::read_to_string(dir.join("generated.mtl")).unwrap();
+    assert!(mtl_text.contains("map_Kd generated_texture.png"));
+    let png_path = dir.join("generated_texture.png");
+    assert!(fs::read(&png_path)
+        .unwrap()
+        .starts_with(&[0x89, b'P', b'N', b'G']));
+
+    // Textured retopo OBJ with target edge.
+    let retopo_path = dir.join("generated_retopo.obj");
+    let retopo = ok_tool(
+        &mut server,
+        8,
+        "export_textured_mesh",
+        json!({
+            "path": retopo_path.to_string_lossy(),
+            "format": "retopo",
+            "target_edge_mm": 40.0
+        }),
+    );
+    assert_eq!(retopo["retopo"]["target_edge_mm"], 40.0);
+    assert_eq!(retopo["retopo"]["triangles"], 0);
+    assert_eq!(retopo["uv"]["overlap_free"], true);
+    let retopo_text = fs::read_to_string(&retopo_path).unwrap();
+    assert!(retopo_text.contains("mtllib generated_retopo.mtl"));
+    assert!(retopo_text.contains("usemtl muslin_fabric_paint"));
+    assert!(fs::read_to_string(dir.join("generated_retopo.mtl"))
+        .unwrap()
+        .contains("map_Kd generated_retopo_texture.png"));
+    assert!(fs::read(dir.join("generated_retopo_texture.png"))
+        .unwrap()
+        .starts_with(&[0x89, b'P', b'N', b'G']));
+
+    // Textured ASCII FBX + sidecar PNG.
+    let fbx_path = dir.join("generated.fbx");
+    let fbx = ok_tool(
+        &mut server,
+        9,
+        "export_textured_mesh",
+        json!({ "path": fbx_path.to_string_lossy(), "format": "fbx" }),
+    );
+    let fbx_text = fs::read_to_string(&fbx_path).unwrap();
+    assert!(fbx_text.contains("RelativeFilename: \"muslin_fabric_texture.png\""));
+    assert!(fbx["texture_file"]
+        .as_str()
+        .unwrap()
+        .ends_with("muslin_fabric_texture.png"));
+    assert!(fs::read(dir.join("muslin_fabric_texture.png"))
+        .unwrap()
+        .starts_with(&[0x89, b'P', b'N', b'G']));
+
+    let unknown = tool_error(
+        &mut server,
+        10,
+        "export_textured_mesh",
+        json!({ "path": dir.join("bad.stl").to_string_lossy(), "format": "stl" }),
+    );
+    assert!(unknown.contains("unknown format 'stl'"), "{unknown}");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v20_generate_from_sketch_two_contour_sheet_and_structured_spec() {
+    let dir = temp_dir("v20-sketch");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" width="600" height="500">
+      <path d="M 100 40 L 220 40 L 260 460 L 60 460 Z"/>
+      <path d="M 400 40 L 520 40 L 560 460 L 360 460 Z"/>
+    </svg>"#;
+    let sketch_path = dir.join("front-back.svg");
+    fs::write(&sketch_path, svg).unwrap();
+    let mut server = McpServer::new();
+    let generated = ok_tool(
+        &mut server,
+        1,
+        "generate_from_sketch",
+        json!({
+            "path": sketch_path.to_string_lossy(),
+            "target_mm": 400.0,
+            "steps": 6,
+            "spacing_mm": 50.0,
+            "substeps": 1,
+            "iterations": 4,
+            "fit_iterations": 0,
+            "target_edge_mm": 50.0,
+            "texture_pattern": "stripes",
+            "texture_size": 128
+        }),
+    );
+    assert_eq!(generated["source_kind"], "sketch");
+    assert_eq!(generated["trace"]["front_back_sheet"], true);
+    assert_eq!(generated["trace"]["piece_count"], 2);
+    assert_eq!(generated["trace"]["back_proposed"], false);
+    assert_eq!(generated["pattern"]["piece_count"], 2);
+    let ids: Vec<&str> = generated["pattern"]["pieces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|piece| piece["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["front", "back"]);
+    assert!(generated["pattern"]["sewing_count"].as_u64().unwrap() >= 1);
+    assert!(generated["retopo"]["quads"].as_u64().unwrap() > 0);
+    assert_eq!(generated["uv"]["overlap_free"], true);
+    assert_eq!(generated["texture"]["pattern"], "stripes");
+    let input = generated["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["id"] == "input")
+        .unwrap();
+    assert!(input["metrics"].as_array().unwrap().iter().any(|metric| {
+        metric["label"] == "Sheet" && metric["value"].as_str().unwrap().contains("front + back")
+    }));
+
+    // Structured spec input takes the same pipeline path.
+    let mut spec_server = McpServer::new();
+    let spec_generated = ok_tool(
+        &mut spec_server,
+        2,
+        "generate_garment",
+        json!({
+            "spec": {
+                "garment": "skirt",
+                "fit": "pleated",
+                "pleats": 6,
+                "fabric": "denim"
+            },
+            "steps": 6,
+            "spacing_mm": 50.0,
+            "substeps": 1,
+            "iterations": 4,
+            "fit_iterations": 0,
+            "target_edge_mm": 50.0,
+            "texture_pattern": "denim_twill",
+            "texture_size": 128
+        }),
+    );
+    assert_eq!(spec_generated["source_kind"], "spec");
+    assert_eq!(spec_generated["spec"]["garment"], "skirt");
+    assert_eq!(spec_generated["texture"]["pattern"], "denim_twill");
+    assert!(spec_generated["pattern"]["sewing_count"].as_u64().unwrap() >= 1);
+    assert_eq!(spec_generated["uv"]["overlap_free"], true);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn v20_retopo_uv_and_texture_tools_work_on_a_simulation() {
+    let mut empty = McpServer::new();
+    for (id, tool, args) in [
+        (1, "retopologize_mesh", json!({})),
+        (2, "unwrap_uv", json!({})),
+        (3, "bake_fabric_texture", json!({ "pattern": "plain" })),
+        (
+            4,
+            "export_textured_mesh",
+            json!({ "path": "/tmp/x.obj", "format": "obj" }),
+        ),
+    ] {
+        let err = tool_error(&mut empty, id, tool, args);
+        assert!(err.contains("No simulation result"), "{tool}: {err}");
+    }
+
+    let mut server = McpServer::new();
+    ok_tool(
+        &mut server,
+        1,
+        "create_pattern",
+        json!({ "template": "tshirt", "name": "MCP v20 tee" }),
+    );
+    ok_tool(
+        &mut server,
+        2,
+        "run_simulation",
+        json!({
+            "avatar": true,
+            "steps": 6,
+            "spacing_mm": 50.0,
+            "substeps": 1,
+            "iterations": 4
+        }),
+    );
+
+    let coarse = ok_tool(
+        &mut server,
+        3,
+        "retopologize_mesh",
+        json!({ "target_edge_mm": 40.0 }),
+    );
+    let fine = ok_tool(
+        &mut server,
+        4,
+        "retopologize_mesh",
+        json!({ "target_edge_mm": 25.0 }),
+    );
+    assert_eq!(coarse["retopo"]["target_edge_mm"], 40.0);
+    assert_eq!(fine["retopo"]["target_edge_mm"], 25.0);
+    assert_eq!(coarse["retopo"]["triangles"], 0);
+    assert_eq!(coarse["retopo"]["quad_only"], true);
+    assert!(coarse["retopo"]["quads"].as_u64().unwrap() > 0);
+    let coarse_edge = coarse["retopo"]["mean_edge_mm"].as_f64().unwrap();
+    let fine_edge = fine["retopo"]["mean_edge_mm"].as_f64().unwrap();
+    assert!(
+        fine_edge < coarse_edge,
+        "25 mm mean {fine_edge} should be below 40 mm mean {coarse_edge}"
+    );
+    assert!(coarse_edge > 20.0 && coarse_edge < 70.0, "{coarse_edge}");
+    assert_eq!(coarse["uv"]["overlap_free"], true);
+    assert_eq!(coarse["uv"]["overlapping_pairs"], 0);
+    let budget = ok_tool(
+        &mut server,
+        5,
+        "retopologize_mesh",
+        json!({ "target_quads": 120, "uv_method": "seam_aware" }),
+    );
+    assert_eq!(budget["retopo"]["quad_only"], true);
+    assert!(budget["retopo"]["quads"].as_u64().unwrap() > 0);
+    assert!(budget["uv"]["island_count"].as_u64().unwrap() > 0);
+
+    let unwrapped = ok_tool(
+        &mut server,
+        6,
+        "unwrap_uv",
+        json!({ "uv_method": "seam_aware" }),
+    );
+    assert_eq!(unwrapped["uv"]["method"], "seam_aware");
+    assert_eq!(unwrapped["uv"]["overlap_free"], true);
+    assert_eq!(unwrapped["overlap"]["overlapping_pairs"], 0);
+    assert!(unwrapped["uv"]["island_count"].as_u64().unwrap() > 0);
+    assert!(
+        unwrapped["uv"]["seam_cut_edges"].as_u64().unwrap() > 0
+            || unwrapped["uv"]["island_count"].as_u64().unwrap() >= 1
+    );
+    let shelf = ok_tool(&mut server, 7, "unwrap_uv", json!({ "uv_method": "shelf" }));
+    assert_eq!(shelf["uv"]["method"], "shelf");
+
+    let plain = ok_tool(
+        &mut server,
+        8,
+        "bake_fabric_texture",
+        json!({ "pattern": "plain", "size": 64, "uv_method": "seam_aware" }),
+    );
+    let stripes = ok_tool(
+        &mut server,
+        9,
+        "bake_fabric_texture",
+        json!({
+            "pattern": "stripes",
+            "size": 64,
+            "base_color": "#223344",
+            "accent_color": "eecc88",
+            "uv_method": "seam_aware"
+        }),
+    );
+    let checks = ok_tool(
+        &mut server,
+        10,
+        "bake_fabric_texture",
+        json!({ "pattern": "checks", "size": 64 }),
+    );
+    let twill = ok_tool(
+        &mut server,
+        11,
+        "bake_fabric_texture",
+        json!({ "pattern": "denim_twill", "size": 64 }),
+    );
+    assert_eq!(plain["width"], 64);
+    assert_eq!(plain["height"], 64);
+    assert!(plain["png_bytes"].as_u64().unwrap() > 100);
+    assert!(plain["covered_fraction"].as_f64().unwrap() > 0.0);
+    assert_eq!(plain["pattern"], "plain");
+    assert_eq!(stripes["pattern"], "stripes");
+    assert_eq!(stripes["base_color"], json!([34, 51, 68]));
+    assert_eq!(stripes["accent_color"], json!([238, 204, 136]));
+    assert_eq!(checks["pattern"], "checks");
+    assert_eq!(twill["pattern"], "denim_twill");
+    assert!(stripes["png_bytes"].as_u64().unwrap() > 100);
+    assert_ne!(stripes["png_checksum"], checks["png_checksum"]);
+    assert_ne!(checks["png_checksum"], twill["png_checksum"]);
+    assert_ne!(plain["png_checksum"], stripes["png_checksum"]);
+
+    let bad_color = tool_error(
+        &mut server,
+        12,
+        "bake_fabric_texture",
+        json!({ "pattern": "stripes", "base_color": "blue" }),
+    );
+    assert!(bad_color.contains("Invalid color"), "{bad_color}");
+    let bad_edge = tool_error(
+        &mut server,
+        13,
+        "retopologize_mesh",
+        json!({ "target_edge_mm": 0.5 }),
+    );
+    assert!(bad_edge.contains("target_edge_mm"), "{bad_edge}");
+    let bad_pattern = tool_error(
+        &mut server,
+        14,
+        "bake_fabric_texture",
+        json!({ "pattern": "tartan" }),
+    );
+    assert!(
+        bad_pattern.contains("unknown fabric pattern"),
+        "{bad_pattern}"
+    );
 }

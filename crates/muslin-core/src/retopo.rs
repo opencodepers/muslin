@@ -19,7 +19,7 @@
 //! existing UV islands are preserved. No smoothing pass is applied and the algorithm is not
 //! field-aligned; it is a linear QEM + Catmull-Clark quad remesher.
 
-use crate::decimate::{process_mesh, MeshProcessOptions};
+use crate::decimate::{process_mesh, MeshProcessOptions, RemeshMode};
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
 use crate::sim::SimulationResult;
@@ -68,6 +68,10 @@ pub struct RetopoMesh {
     pub paired_triangle_count: usize,
     /// Requested quad budget, when any.
     pub target_quads: Option<usize>,
+    /// Requested output quad edge length in millimetres, when any.
+    pub target_edge_mm: Option<f64>,
+    /// Mean edge length of the output quads in millimetres.
+    pub mean_edge_mm: f64,
     /// True when the output contains only quads (no residual triangles).
     pub quad_only: bool,
     /// Approximate side length of the square UV atlas in millimetres, derived from surface area
@@ -334,6 +338,7 @@ pub fn retopologize_with_options(
     } = data;
     let normals = smooth_quad_normals(&positions_m, &quads);
     let quad_only = true;
+    let mean_edge_mm = mean_quad_edge_mm(&positions_m, &quads);
     Ok(RetopoMesh {
         positions_m,
         normals,
@@ -348,9 +353,174 @@ pub fn retopologize_with_options(
         source_triangle_count,
         paired_triangle_count: source_triangle_count,
         target_quads: options.target_quads,
+        target_edge_mm: None,
+        mean_edge_mm,
         quad_only,
         uv_atlas_size_mm,
     })
+}
+
+fn mean_quad_edge_mm(positions: &[Vec3], quads: &[[u32; 4]]) -> f64 {
+    let mut sum = 0.0;
+    let mut count = 0usize;
+    for quad in quads {
+        for k in 0..4 {
+            let a = quad[k] as usize;
+            let b = quad[(k + 1) % 4] as usize;
+            if a < positions.len() && b < positions.len() {
+                sum += (positions[b] - positions[a]).length();
+                count += 1;
+            }
+        }
+    }
+    if count == 0 {
+        0.0
+    } else {
+        sum / count as f64 * 1000.0
+    }
+}
+
+/// Retopologise a simulation result with a target output quad edge length in millimetres.
+///
+/// The source mesh is first uniformly remeshed (edge splits and collapses, seam and boundary
+/// vertices pinned), then converted to quads with one linear Catmull-Clark step. The remesh
+/// target is set so the final quad edges land close to `target_edge_mm`; the actual mean edge
+/// length is reported in [`RetopoMesh::mean_edge_mm`].
+pub fn retopologize_with_edge_length(
+    result: &SimulationResult,
+    target_edge_mm: f64,
+    uv_method: UvMethod,
+) -> Result<RetopoMesh> {
+    result.validate()?;
+    if !target_edge_mm.is_finite() || !(2.0..=500.0).contains(&target_edge_mm) {
+        return Err(MuslinError::Export(
+            "retopo target edge must be finite and in [2, 500] millimetres".to_owned(),
+        ));
+    }
+    let uv_layout = compute_uv_layout(result, uv_method)?;
+    let source_uvs = uv_layout.uvs.clone();
+    let uv_stats = uv_layout.stats.clone();
+    let mut surface_area = 0.0;
+    for triangle in &result.triangles {
+        let a = result.positions_m[triangle[0] as usize];
+        let b = result.positions_m[triangle[1] as usize];
+        let c = result.positions_m[triangle[2] as usize];
+        surface_area += 0.5 * (b - a).cross(c - a).length();
+    }
+    let uv_atlas_size_mm = (surface_area / uv_layout.atlas_coverage.max(1e-6)).sqrt() * 1000.0;
+    let source_triangle_count = result.triangles.len();
+    // One Catmull-Clark step halves triangle edges into quad edges, so remesh the source to
+    // roughly twice the requested output edge length.
+    let remesh = process_mesh(
+        result,
+        &source_uvs,
+        &MeshProcessOptions {
+            decimate_triangles: None,
+            remesh: RemeshMode::Uniform,
+            target_edge_mm: Some(target_edge_mm * 2.0),
+        },
+    )?;
+    let data = catmull_clark_quads(
+        &remesh.positions_m,
+        &remesh.uvs,
+        &remesh.triangles,
+        &remesh.triangle_pieces,
+    );
+    let QuadMeshData {
+        positions: positions_m,
+        uvs,
+        quads,
+        quad_pieces,
+    } = data;
+    let normals = smooth_quad_normals(&positions_m, &quads);
+    let mean_edge_mm = mean_quad_edge_mm(&positions_m, &quads);
+    Ok(RetopoMesh {
+        positions_m,
+        normals,
+        uvs,
+        uv_method,
+        uv_layout,
+        uv_stats,
+        quads,
+        quad_pieces,
+        triangles: Vec::new(),
+        triangle_pieces: Vec::new(),
+        source_triangle_count,
+        paired_triangle_count: source_triangle_count,
+        target_quads: None,
+        target_edge_mm: Some(target_edge_mm),
+        mean_edge_mm,
+        quad_only: true,
+        uv_atlas_size_mm,
+    })
+}
+
+/// Build a retopologised quad OBJ string with a target edge length.
+pub fn retopo_obj_string_with_edge_length(
+    result: &SimulationResult,
+    target_edge_mm: f64,
+    uv_method: UvMethod,
+) -> Result<String> {
+    let mesh = retopologize_with_edge_length(result, target_edge_mm, uv_method)?;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "# Muslin {} retopologised cloth mesh",
+        result.muslin_version
+    );
+    let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    let _ = writeln!(out, "# units: metres, Y up, UV atlas: 0..1");
+    let _ = writeln!(out, "# uv method: {}", mesh.uv_method);
+    let _ = writeln!(
+        out,
+        "# target edge (mm): {:.3}, mean quad edge (mm): {:.3}",
+        target_edge_mm, mesh.mean_edge_mm
+    );
+    let _ = writeln!(out, "# vertices: {}", mesh.positions_m.len());
+    let _ = writeln!(out, "# quads: {}", mesh.quads.len());
+    let _ = writeln!(out, "# leftover triangles: {}", mesh.triangles.len());
+    let _ = writeln!(out, "# quad only: {}", mesh.quad_only);
+    let _ = writeln!(out, "o muslin_cloth_retopo");
+    for p in &mesh.positions_m {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z);
+    }
+    for uv in &mesh.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], uv[1]);
+    }
+    for normal in &mesh.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", normal.x, normal.y, normal.z);
+    }
+    for (piece_index, piece) in result.pieces.iter().enumerate() {
+        let _ = writeln!(out, "g {}", sanitize_name(&piece.id));
+        for (quad, &owner) in mesh.quads.iter().zip(&mesh.quad_pieces) {
+            if owner != piece_index {
+                continue;
+            }
+            let a = quad[0] as usize + 1;
+            let b = quad[1] as usize + 1;
+            let c = quad[2] as usize + 1;
+            let d = quad[3] as usize + 1;
+            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c} {d}/{d}/{d}");
+        }
+    }
+    Ok(out)
+}
+
+/// Write a retopologised quad OBJ with a target edge length and return bytes written.
+pub fn write_retopo_obj_with_edge_length(
+    result: &SimulationResult,
+    path: &Path,
+    target_edge_mm: f64,
+    uv_method: UvMethod,
+) -> Result<usize> {
+    let text = retopo_obj_string_with_edge_length(result, target_edge_mm, uv_method)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, &text)?;
+    Ok(text.len())
 }
 
 /// Build a Wavefront OBJ string from the all-quad retopologised mesh: quad faces, UV

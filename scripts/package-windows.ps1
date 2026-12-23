@@ -20,6 +20,7 @@ Copy-Item "examples/tshirt.muslin" (Join-Path $stage "examples")
 Copy-Item "examples/layered.muslin" (Join-Path $stage "examples")
 Copy-Item "examples/sketch-dress.svg" (Join-Path $stage "examples")
 Copy-Item "examples/sketch-dress.png" (Join-Path $stage "examples")
+Copy-Item "examples/sketch-front-back.svg" (Join-Path $stage "examples")
 Copy-Item "examples/pleated-skirt.spec.json" (Join-Path $stage "examples")
 Copy-Item "examples/pleated-skirt.muslin" (Join-Path $stage "examples")
 New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples/patterns") | Out-Null

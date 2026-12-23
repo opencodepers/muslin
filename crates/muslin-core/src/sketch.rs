@@ -77,6 +77,12 @@ pub struct SketchTrace {
     pub height_mm: f64,
     /// True when a mirrored back piece was proposed.
     pub back_proposed: bool,
+    /// True when two separate front and back contours were traced from one sheet.
+    #[serde(default)]
+    pub front_back_sheet: bool,
+    /// Number of pattern pieces produced from the sketch.
+    #[serde(default)]
+    pub piece_count: usize,
 }
 
 /// What a sketch file contained, before scaling.
@@ -104,12 +110,12 @@ pub fn sketch_to_draft(path: &Path, options: &SketchOptions) -> Result<(DesignDr
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let contour = match extension.as_str() {
+    let contours = match extension.as_str() {
         "svg" => {
             let text = String::from_utf8_lossy(&bytes);
-            trace_svg_contour(&text)?
+            trace_svg_contours(&text)?
         }
-        "png" => trace_png_contour(&bytes)?,
+        "png" => trace_png_contours(&bytes)?,
         other => {
             return Err(MuslinError::InvalidPattern(format!(
                 "unsupported sketch format '.{other}' for {} (expected .svg or .png)",
@@ -118,7 +124,7 @@ pub fn sketch_to_draft(path: &Path, options: &SketchOptions) -> Result<(DesignDr
         }
     };
     let source_label = path.display().to_string();
-    build_sketch_draft(contour, Some(source_label), options)
+    build_sketch_draft(contours, Some(source_label), options)
 }
 
 /// Trace an SVG string into a draft pattern.
@@ -127,8 +133,8 @@ pub fn sketch_from_svg(
     label: Option<String>,
     options: &SketchOptions,
 ) -> Result<(DesignDraft, SketchTrace)> {
-    let contour = trace_svg_contour(svg)?;
-    build_sketch_draft(contour, label, options)
+    let contours = trace_svg_contours(svg)?;
+    build_sketch_draft(contours, label, options)
 }
 
 /// Trace PNG bytes into a draft pattern.
@@ -137,20 +143,27 @@ pub fn sketch_from_png(
     label: Option<String>,
     options: &SketchOptions,
 ) -> Result<(DesignDraft, SketchTrace)> {
-    let contour = trace_png_contour(bytes)?;
-    build_sketch_draft(contour, label, options)
+    let contours = trace_png_contours(bytes)?;
+    build_sketch_draft(contours, label, options)
 }
 
-fn build_sketch_draft(
-    contour: TracedContour,
-    source_label: Option<String>,
+struct BuiltOutline {
+    outline: BezierPath,
+    width_mm: f64,
+    height_mm: f64,
+    simplified_points: usize,
+    cubic_segments: usize,
+    line_segments: usize,
+    contour_points: usize,
+}
+
+/// Scale, simplify, and fit one traced contour. The front slot spans `[-width, 0]`; the back
+/// slot spans `[0, width]` so front and back sit side by side without overlapping.
+fn build_outline_from_contour(
+    contour: &TracedContour,
     options: &SketchOptions,
-) -> Result<(DesignDraft, SketchTrace)> {
-    if !options.target_mm.is_finite() || options.target_mm < 100.0 || options.target_mm > 1500.0 {
-        return Err(MuslinError::InvalidPattern(
-            "sketch target_mm must be finite and in [100, 1500]".to_owned(),
-        ));
-    }
+    front_slot: bool,
+) -> Result<BuiltOutline> {
     if contour.points.len() < 3 {
         return Err(MuslinError::InvalidPattern(
             "sketch contour has fewer than 3 points".to_owned(),
@@ -169,11 +182,10 @@ fn build_sketch_draft(
     let scale = options.target_mm / longest;
     let width = source_w * scale;
     let height = source_h * scale;
-    // Keep the traced aspect ratio and centre the piece on its own width so the front spans
-    // [-width, 0] and the mirrored back spans [0, width].
+    let x_start = if front_slot { -width } else { 0.0 };
     let mut points: Vec<Vec2> = raw_points
         .iter()
-        .map(|p| Vec2::new(-width + (p.x - min_x) * scale, (p.y - min_y) * scale))
+        .map(|p| Vec2::new(x_start + (p.x - min_x) * scale, (p.y - min_y) * scale))
         .collect();
     points = clean_ring(&points);
     if points.len() < 3 {
@@ -205,21 +217,72 @@ fn build_sketch_draft(
         options.curve_tension.clamp(0.0, 1.2),
         tolerance_mm,
     );
-    let outline = if simple_outline(&outline) {
+    let mut outline = if simple_outline(&outline) {
         outline
     } else {
         line_outline(&simplified)
     };
-    let mut front = piece_from_outline("front", "Front piece", outline);
+    // Keep CCW orientation for validation.
+    if signed_area(&outline.flatten(0.5)) < 0.0 {
+        outline = reverse_outline(&outline);
+    }
+    let cubic_segments = count_segments(&outline, true);
+    let line_segments = count_segments(&outline, false);
+    Ok(BuiltOutline {
+        outline,
+        width_mm: width,
+        height_mm: height,
+        simplified_points: simplified.len(),
+        cubic_segments,
+        line_segments,
+        contour_points: contour.contour_points,
+    })
+}
+
+fn build_sketch_draft(
+    contours: Vec<TracedContour>,
+    source_label: Option<String>,
+    options: &SketchOptions,
+) -> Result<(DesignDraft, SketchTrace)> {
+    if !options.target_mm.is_finite() || options.target_mm < 100.0 || options.target_mm > 1500.0 {
+        return Err(MuslinError::InvalidPattern(
+            "sketch target_mm must be finite and in [100, 1500]".to_owned(),
+        ));
+    }
+    let contour = contours
+        .first()
+        .ok_or_else(|| MuslinError::InvalidPattern("sketch contains no contours".to_owned()))?
+        .clone();
+    let first = build_outline_from_contour(&contour, options, true)?;
+    let two_contours = contours.len() >= 2;
+    let mut front = piece_from_outline("front", "Front piece", first.outline.clone());
+    if two_contours {
+        front = assign_spatial_seams(front);
+    }
     let mut pieces = vec![front.clone()];
     let mut back_proposed = false;
-    if options.propose_back {
+    let mut front_back_sheet = false;
+    if let Some(back_contour) = contours.get(1) {
+        // Two closed contours on one sheet: left is the front, right is the traced back.
+        let second = build_outline_from_contour(back_contour, options, false)?;
+        let back = assign_spatial_seams(piece_from_outline(
+            "back",
+            "Back piece (traced)",
+            second.outline,
+        ));
+        pieces.push(back);
+        front_back_sheet = true;
+    } else if options.propose_back {
         let mirror = mirror_outline(&front.outline);
         let back_outline = if simple_outline(&mirror) {
             mirror
         } else {
-            let mut mirrored_points: Vec<Vec2> =
-                simplified.iter().map(|p| Vec2::new(-p.x, p.y)).collect();
+            let mut mirrored_points: Vec<Vec2> = front
+                .outline
+                .flatten(0.25)
+                .iter()
+                .map(|p| Vec2::new(-p.x, p.y))
+                .collect();
             mirrored_points.reverse();
             if signed_area(&mirrored_points) < 0.0 {
                 mirrored_points.reverse();
@@ -237,8 +300,6 @@ fn build_sketch_draft(
         let back = piece_from_outline("back", "Back piece (mirrored)", back_outline);
         pieces.push(back);
         back_proposed = true;
-        front = pieces[0].clone();
-        let _ = front;
     }
     let mut pattern = Pattern {
         schema_version: SCHEMA_VERSION,
@@ -252,31 +313,37 @@ fn build_sketch_draft(
         trims: Vec::new(),
         buttonholes: Vec::new(),
     };
-    let mut repairs = repair_and_validate(&mut pattern)?;
+    let repairs = repair_and_validate(&mut pattern)?;
     let sewing_plan = propose_sewing(&pattern);
     apply_sewing_plan(&mut pattern, &sewing_plan)?;
     pattern.validate()?;
-    let _ = &mut repairs;
     let flattened = pattern.pieces[0].outline.flatten(0.5);
     let area_mm2 = polygon_area(&flattened);
     let path_label = source_label
         .clone()
         .unwrap_or_else(|| format!("<{}>", contour.format));
-    let cubic_segments = count_segments(&pattern.pieces[0].outline, true);
-    let line_segments = count_segments(&pattern.pieces[0].outline, false);
     let trace = SketchTrace {
         format: contour.format.clone(),
         source_width: contour.source_width,
         source_height: contour.source_height,
-        contour_points: contour.contour_points,
-        simplified_points: simplified.len(),
-        cubic_segments,
-        line_segments,
+        contour_points: first.contour_points,
+        simplified_points: first.simplified_points,
+        cubic_segments: first.cubic_segments,
+        line_segments: first.line_segments,
         closed: true,
         area_mm2,
-        width_mm: width,
-        height_mm: height,
+        width_mm: first.width_mm,
+        height_mm: first.height_mm,
         back_proposed,
+        front_back_sheet,
+        piece_count: pattern.pieces.len(),
+    };
+    let piece_label = if front_back_sheet {
+        "front + back (traced sheet)".to_owned()
+    } else if back_proposed {
+        "front + mirrored back".to_owned()
+    } else {
+        "front only".to_owned()
     };
     let mut fields = vec![
         UnderstandingField {
@@ -302,12 +369,13 @@ fn build_sketch_draft(
         },
         UnderstandingField {
             field: "pieces".to_owned(),
-            value: if back_proposed {
-                "front + mirrored back".to_owned()
+            value: piece_label,
+            source: if front_back_sheet {
+                "sketch"
             } else {
-                "front only".to_owned()
-            },
-            source: "inferred".to_owned(),
+                "inferred"
+            }
+            .to_owned(),
         },
     ];
     if let Some(label) = &source_label {
@@ -320,20 +388,28 @@ fn build_sketch_draft(
             },
         );
     }
+    let mut assumptions = vec![format!(
+        "sketch scaled so its longest side is {:.0} mm",
+        options.target_mm
+    )];
+    if front_back_sheet {
+        assumptions.push(
+            "two largest closed contours read left-to-right as front and back; each is scaled so its own longest side is target_mm"
+                .to_owned(),
+        );
+    }
     let understanding = DesignUnderstanding {
         prompt: String::new(),
         fields,
-        assumptions: vec![format!(
-            "sketch scaled so its longest side is {:.0} mm",
-            options.target_mm
-        )],
+        assumptions,
         unrecognized: Vec::new(),
         summary: format!(
-            "{} sketch -> {} Bezier segments ({:.0} x {:.0} mm)",
+            "{} sketch -> {} Bezier segments ({:.0} x {:.0} mm, {} piece(s))",
             contour.format.to_uppercase(),
             trace.cubic_segments + trace.line_segments,
             trace.width_mm,
-            trace.height_mm
+            trace.height_mm,
+            trace.piece_count
         ),
     };
     let validation = ValidationReport {
@@ -735,11 +811,114 @@ fn piece_from_outline(id: &str, name: &str, outline: BezierPath) -> PatternPiece
     }
 }
 
+/// Re-label seam chains by spatial side (left/right/top/bottom of the piece bounds) instead
+/// of arc-length quarters. Two traced contours can differ in segment count and aspect ratio, so
+/// spatial labels make the front's right side pair with the back's left side at the side seam.
+fn assign_spatial_seams(mut piece: PatternPiece) -> PatternPiece {
+    let poly = piece.outline.flatten(0.5);
+    let n = piece.outline.segments.len();
+    if poly.len() < 3 || n == 0 {
+        return piece;
+    }
+    let (min_x, max_x, min_y, max_y) = bounds(&poly);
+    // Label each segment by the nearest edge of the piece bounding box:
+    // 0 bottom, 1 side_right, 2 top, 3 side_left.
+    let mut labels: Vec<usize> = Vec::with_capacity(n);
+    let mut ids: Vec<String> = Vec::with_capacity(n);
+    for (index, segment) in piece.outline.segments.iter().enumerate() {
+        let from = piece
+            .outline
+            .segment_start(index)
+            .unwrap_or(piece.outline.start);
+        let samples = BezierPath::flatten_segment(from, &segment.geometry, 0.5);
+        let mid = samples.get(samples.len() / 2).copied().unwrap_or(from);
+        let d_left = (mid.x - min_x).abs();
+        let d_right = (max_x - mid.x).abs();
+        let d_bottom = (mid.y - min_y).abs();
+        let d_top = (max_y - mid.y).abs();
+        let (lr_chain, lr_best) = if d_right <= d_left {
+            (1usize, d_right)
+        } else {
+            (3usize, d_left)
+        };
+        let (tb_chain, tb_best) = if d_top <= d_bottom {
+            (2usize, d_top)
+        } else {
+            (0usize, d_bottom)
+        };
+        labels.push(if tb_best + 1e-9 < lr_best {
+            tb_chain
+        } else {
+            lr_chain
+        });
+        ids.push(segment.id.clone());
+    }
+    // Rotate so no run wraps across the start/end of the outline.
+    let start = (0..n)
+        .find(|&i| labels[i] != labels[(i + n - 1) % n])
+        .unwrap_or(0);
+    labels.rotate_left(start);
+    ids.rotate_left(start);
+    // Merge consecutive segments with the same label into contiguous runs.
+    let mut runs: Vec<(usize, Vec<String>)> = Vec::new();
+    for (label, id) in labels.into_iter().zip(ids) {
+        match runs.last_mut() {
+            Some((last_label, segment_ids)) if *last_label == label => segment_ids.push(id),
+            _ => runs.push((label, vec![id])),
+        }
+    }
+    // If a side appears in more than one run (noisy pixel stair-steps), keep the first run
+    // for that side and give later duplicates the nearest unused side label.
+    let mut used = [false; 4];
+    for (label, _) in &mut runs {
+        if !used[*label] {
+            used[*label] = true;
+            continue;
+        }
+        let side_distances = [0usize, 1, 2, 3];
+        let replacement = side_distances
+            .into_iter()
+            .filter(|candidate| !used[*candidate])
+            .min_by_key(|candidate| match candidate {
+                0 => 0,
+                1 => 1,
+                2 => 2,
+                _ => 3,
+            });
+        if let Some(candidate) = replacement {
+            *label = candidate;
+            used[candidate] = true;
+        }
+    }
+    // Merge runs that became equal after relabelling and stayed adjacent.
+    let mut merged: Vec<(usize, Vec<String>)> = Vec::new();
+    for (label, segment_ids) in runs {
+        match merged.last_mut() {
+            Some((last_label, existing)) if *last_label == label => {
+                existing.extend(segment_ids);
+            }
+            _ => merged.push((label, segment_ids)),
+        }
+    }
+    let names = ["bottom", "side_right", "top", "side_left"];
+    let labels_text = ["Bottom edge", "Right edge", "Top edge", "Left edge"];
+    merged.sort_by_key(|(label, _)| *label);
+    piece.seam_lines = merged
+        .into_iter()
+        .map(|(label, segment_ids)| SeamLine {
+            id: names[label].to_owned(),
+            name: labels_text[label].to_owned(),
+            segment_ids,
+        })
+        .collect();
+    piece
+}
+
 // ---------------------------------------------------------------------------
 // SVG path parsing
 // ---------------------------------------------------------------------------
 
-fn trace_svg_contour(svg: &str) -> Result<TracedContour> {
+fn trace_svg_contours(svg: &str) -> Result<Vec<TracedContour>> {
     let tags = svg_tags(svg);
     let mut subpaths: Vec<Vec<Vec2>> = Vec::new();
     let mut source_width = 0.0f64;
@@ -869,38 +1048,67 @@ fn trace_svg_contour(svg: &str) -> Result<TracedContour> {
                 .to_owned(),
         ));
     }
-    // Pick the subpath with the largest enclosed area.
-    let mut best_index = 0usize;
-    let mut best_area = -1.0f64;
-    for (index, points) in subpaths.iter().enumerate() {
-        let area = polygon_area(points);
-        if area > best_area {
-            best_area = area;
-            best_index = index;
-        }
-    }
-    let mut points = subpaths[best_index].clone();
-    let (min_x, max_x, min_y, max_y) = bounds(&points);
-    if source_width <= 0.0 {
-        source_width = (max_x - min_x).max(1.0);
-    }
-    if source_height <= 0.0 {
-        source_height = (max_y - min_y).max(1.0);
-    }
-    let contour_points = points.len();
-    points = clean_ring(&points);
-    if points.len() < 3 || polygon_area(&points) < 1e-6 {
+    // Keep up to two closed contours: front and back pieces on one sheet. When there are
+    // more subpaths, the two largest by enclosed area win; if exactly two remain, order them
+    // left-to-right so the left piece is the front and the right piece is the back.
+    let mut ranked: Vec<(usize, f64)> = subpaths
+        .iter()
+        .enumerate()
+        .map(|(index, points)| (index, polygon_area(points)))
+        .filter(|(_, area)| *area > 1e-6)
+        .collect();
+    ranked.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    if ranked.is_empty() {
         return Err(MuslinError::InvalidPattern(
             "SVG sketch outline has zero area".to_owned(),
         ));
     }
-    Ok(TracedContour {
-        points,
-        source_width,
-        source_height,
-        format: "svg".to_owned(),
-        contour_points,
-    })
+    ranked.truncate(2);
+    if ranked.len() == 2 {
+        let center = |points: &[Vec2]| {
+            let (min_x, max_x, _, _) = bounds(points);
+            (min_x + max_x) * 0.5
+        };
+        let a = center(&subpaths[ranked[0].0]);
+        let b = center(&subpaths[ranked[1].0]);
+        if a > b {
+            ranked.swap(0, 1);
+        }
+    }
+    let mut contours = Vec::with_capacity(ranked.len());
+    for (index, _) in ranked {
+        let mut points = subpaths[index].clone();
+        let (min_x, max_x, min_y, max_y) = bounds(&points);
+        let piece_source_width = if source_width > 0.0 {
+            source_width
+        } else {
+            (max_x - min_x).max(1.0)
+        };
+        let piece_source_height = if source_height > 0.0 {
+            source_height
+        } else {
+            (max_y - min_y).max(1.0)
+        };
+        let contour_points = points.len();
+        points = clean_ring(&points);
+        if points.len() < 3 || polygon_area(&points) < 1e-6 {
+            return Err(MuslinError::InvalidPattern(
+                "SVG sketch outline has zero area".to_owned(),
+            ));
+        }
+        contours.push(TracedContour {
+            points,
+            source_width: piece_source_width,
+            source_height: piece_source_height,
+            format: "svg".to_owned(),
+            contour_points,
+        });
+    }
+    Ok(contours)
 }
 
 fn parse_length(value: Option<&String>) -> Option<f64> {
@@ -1800,7 +2008,7 @@ fn zlib_decompress(data: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn trace_png_contour(bytes: &[u8]) -> Result<TracedContour> {
+fn trace_png_contours(bytes: &[u8]) -> Result<Vec<TracedContour>> {
     let image = decode_png(bytes)?;
     let w = image.width;
     let h = image.height;
@@ -1837,23 +2045,100 @@ fn trace_png_contour(bytes: &[u8]) -> Result<TracedContour> {
                 .to_owned(),
         ));
     }
-    // Close one-pixel gaps so contour following stays on one connected boundary.
+    // Close one-pixel gaps so contour following stays on a connected boundary.
     let dilated = dilate(&mask, w, h);
-    // Largest connected component (8-connectivity).
-    let component = largest_component(&dilated, w, h);
-    let loop_points = trace_boundary_loop(&component, w, h)?;
-    let contour_points = loop_points.len();
-    let contour = loop_points
+    // Trace the two largest connected components (8-connectivity): front and back outlines on
+    // one sheet. Each component is traced on its own so a stroked outline's inner hole cannot
+    // be mistaken for the second piece.
+    let components = trace_components(&dilated, w, h, 2);
+    let mut traced: Vec<(f64, TracedContour)> = Vec::with_capacity(components.len());
+    for component in components {
+        let Ok(loop_points) = trace_boundary_loop(&component, w, h) else {
+            continue;
+        };
+        let contour_points = loop_points.len();
+        let points = loop_points
+            .into_iter()
+            .map(|p| Vec2::new(p.0 as f64, p.1 as f64))
+            .collect::<Vec<_>>();
+        let (min_x, max_x, _, _) = bounds(&points);
+        traced.push((
+            (min_x + max_x) * 0.5,
+            TracedContour {
+                points,
+                source_width: w as f64,
+                source_height: h as f64,
+                format: "png".to_owned(),
+                contour_points,
+            },
+        ));
+    }
+    if traced.is_empty() {
+        return Err(MuslinError::InvalidPattern(
+            "could not trace a closed contour from the PNG sketch".to_owned(),
+        ));
+    }
+    traced.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    Ok(traced.into_iter().map(|(_, contour)| contour).collect())
+}
+
+/// Return up to `limit` connected components of `mask` (8-connectivity), largest first.
+fn trace_components(mask: &[bool], w: usize, h: usize, limit: usize) -> Vec<Vec<bool>> {
+    let mut label = vec![0u32; w * h];
+    let mut sizes: Vec<usize> = vec![0];
+    let mut next_label = 1u32;
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let idx = y * w + x;
+            if !mask[idx] || label[idx] != 0 {
+                continue;
+            }
+            let current = next_label;
+            next_label += 1;
+            let mut size = 0usize;
+            label[idx] = current;
+            stack.push((x, y));
+            while let Some((cx, cy)) = stack.pop() {
+                size += 1;
+                for dy in -1isize..=1 {
+                    for dx in -1isize..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let nx = cx as isize + dx;
+                        let ny = cy as isize + dy;
+                        if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
+                            continue;
+                        }
+                        let ni = ny as usize * w + nx as usize;
+                        if mask[ni] && label[ni] == 0 {
+                            label[ni] = current;
+                            stack.push((nx as usize, ny as usize));
+                        }
+                    }
+                }
+            }
+            sizes.push(size);
+        }
+    }
+    let mut ranked: Vec<(u32, usize)> = sizes
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(label, size)| (label as u32, *size))
+        .collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    ranked.truncate(limit.max(1));
+    ranked
         .into_iter()
-        .map(|p| Vec2::new(p.0 as f64, p.1 as f64))
-        .collect::<Vec<_>>();
-    Ok(TracedContour {
-        points: contour,
-        source_width: w as f64,
-        source_height: h as f64,
-        format: "png".to_owned(),
-        contour_points,
-    })
+        .map(|(component_label, _)| {
+            label
+                .iter()
+                .map(|l| *l == component_label && component_label != 0)
+                .collect()
+        })
+        .collect()
 }
 
 fn border_luma(image: &PngImage) -> u8 {
@@ -1918,55 +2203,6 @@ fn dilate(mask: &[bool], w: usize, h: usize) -> Vec<bool> {
         }
     }
     out
-}
-
-fn largest_component(mask: &[bool], w: usize, h: usize) -> Vec<bool> {
-    let mut label = vec![0u32; w * h];
-    let mut sizes: Vec<usize> = vec![0];
-    let mut next_label = 1u32;
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    for y in 0..h {
-        for x in 0..w {
-            let idx = y * w + x;
-            if !mask[idx] || label[idx] != 0 {
-                continue;
-            }
-            let current = next_label;
-            next_label += 1;
-            let mut size = 0usize;
-            label[idx] = current;
-            stack.push((x, y));
-            while let Some((cx, cy)) = stack.pop() {
-                size += 1;
-                for dy in -1isize..=1 {
-                    for dx in -1isize..=1 {
-                        if dx == 0 && dy == 0 {
-                            continue;
-                        }
-                        let nx = cx as isize + dx;
-                        let ny = cy as isize + dy;
-                        if nx < 0 || ny < 0 || nx >= w as isize || ny >= h as isize {
-                            continue;
-                        }
-                        let ni = ny as usize * w + nx as usize;
-                        if mask[ni] && label[ni] == 0 {
-                            label[ni] = current;
-                            stack.push((nx as usize, ny as usize));
-                        }
-                    }
-                }
-            }
-            sizes.push(size);
-        }
-    }
-    let best = sizes
-        .iter()
-        .enumerate()
-        .skip(1)
-        .max_by_key(|(_, size)| **size)
-        .map(|(label, _)| label as u32)
-        .unwrap_or(0);
-    label.iter().map(|l| *l == best && best != 0).collect()
 }
 
 fn trace_boundary_loop(mask: &[bool], w: usize, h: usize) -> Result<Vec<(i32, i32)>> {

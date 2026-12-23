@@ -629,6 +629,142 @@ pub fn write_obj_with_options(
     write_text(path, &text)
 }
 
+/// Baked texture and text payloads for a textured OBJ export.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TexturedObj {
+    /// OBJ text including `mtllib` and `usemtl`.
+    pub obj: String,
+    /// MTL text with a `map_Kd` entry.
+    pub mtl: String,
+    /// Baked fabric-paint texture.
+    pub texture: crate::texture::BakedTexture,
+}
+
+fn build_textured_obj_text(
+    result: &SimulationResult,
+    options: &ObjOptions,
+    paint: &crate::texture::FabricPaint,
+    mtl_name: &str,
+    png_name: &str,
+) -> Result<TexturedObj> {
+    result.validate()?;
+    options.process.validate()?;
+    let layout = compute_uv_layout(result, options.uv_method)?;
+    let texture = crate::texture::bake_fabric_texture(result, &layout, paint)?;
+    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "# Muslin {} textured cloth mesh",
+        result.muslin_version
+    );
+    let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    let _ = writeln!(out, "# units: metres, Y up, UV atlas: 0..1");
+    let _ = writeln!(out, "# uv method: {}", options.uv_method);
+    let _ = writeln!(
+        out,
+        "# texture: {} ({}x{})",
+        texture.pattern, texture.width, texture.height
+    );
+    let _ = writeln!(out, "mtllib {mtl_name}");
+    let _ = writeln!(out, "o muslin_cloth");
+    let _ = writeln!(out, "usemtl muslin_fabric_paint");
+    for p in &processed.positions_m {
+        let _ = writeln!(out, "v {:.6} {:.6} {:.6}", p.x, p.y, p.z);
+    }
+    for uv in &processed.uvs {
+        let _ = writeln!(out, "vt {:.6} {:.6}", uv[0], uv[1]);
+    }
+    for n in &processed.normals {
+        let _ = writeln!(out, "vn {:.6} {:.6} {:.6}", n.x, n.y, n.z);
+    }
+    let max_piece = processed.triangle_pieces.iter().copied().max().unwrap_or(0);
+    for piece in 0..=max_piece {
+        let _ = writeln!(out, "g piece_{piece}");
+        for (ti, tri) in processed.triangles.iter().enumerate() {
+            if processed.triangle_pieces.get(ti).copied().unwrap_or(0) != piece {
+                continue;
+            }
+            let a = tri[0] as usize + 1;
+            let b = tri[1] as usize + 1;
+            let c = tri[2] as usize + 1;
+            let _ = writeln!(out, "f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}");
+        }
+    }
+    let mtl = crate::texture::fabric_paint_mtl(&texture, "muslin_fabric_paint", png_name);
+    Ok(TexturedObj {
+        obj: out,
+        mtl,
+        texture,
+    })
+}
+
+/// Build an OBJ + MTL pair with a baked fabric-paint diffuse map. The OBJ UVs come from the
+/// selected UV layout; the MTL references `muslin_fabric_texture.png`.
+pub fn export_obj_with_texture(
+    result: &SimulationResult,
+    options: &ObjOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<TexturedObj> {
+    build_textured_obj_text(
+        result,
+        options,
+        paint,
+        "muslin.mtl",
+        "muslin_fabric_texture.png",
+    )
+}
+
+/// Write a textured OBJ, its sidecar `.mtl`, and `<stem>_texture.png` beside it. Returns the
+/// text payloads (with file names resolving beside `obj_path`).
+pub fn write_obj_with_texture(
+    result: &SimulationResult,
+    obj_path: &Path,
+    options: &ObjOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<TexturedObj> {
+    let mtl_path = obj_path.with_extension("mtl");
+    let stem = obj_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("muslin");
+    let mtl_name = mtl_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("muslin.mtl")
+        .to_owned();
+    let png_name = format!("{stem}_texture.png");
+    let payload = build_textured_obj_text(result, options, paint, &mtl_name, &png_name)?;
+    let dir = obj_path.parent().unwrap_or_else(|| Path::new("."));
+    if !dir.as_os_str().is_empty() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::write(&mtl_path, &payload.mtl)?;
+    crate::texture::write_texture_png(&payload.texture, &dir.join(&png_name))?;
+    fs::write(obj_path, &payload.obj)?;
+    Ok(payload)
+}
+
+/// Build an ASCII FBX string whose material block references a baked fabric-paint texture file.
+pub fn export_fbx_with_texture(
+    result: &SimulationResult,
+    options: &ObjOptions,
+    paint: &crate::texture::FabricPaint,
+) -> Result<String> {
+    paint.validate()?;
+    let mut text = export_fbx_with_options(result, options)?;
+    let texture_block = "    Texture: 4000000, \"Texture::muslin_fabric_paint\", \"\" {\n        Type: \"TextureVideoClip\"\n        Version: 202\n        TextureName: \"Texture::muslin_fabric_paint\"\n        FileName: \"muslin_fabric_texture.png\"\n        RelativeFilename: \"muslin_fabric_texture.png\"\n        Embedded: 0\n    }\n";
+    if let Some(pos) = text.rfind("\n}\nConnections:") {
+        text.insert_str(pos + 1, texture_block);
+    }
+    let marker = "    C: \"OO\",0,0\n";
+    if text.contains(marker) {
+        let insert = format!("{marker}    C: \"OO\",4000000,3000000\n");
+        text = text.replacen(marker, &insert, 1);
+    }
+    Ok(text)
+}
+
 fn sanitize_obj_name(name: &str) -> String {
     let cleaned: String = name
         .chars()

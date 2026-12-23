@@ -31,6 +31,13 @@ use muslin_core::{
     TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use muslin_core::{
+    bake_fabric_texture, export_fbx_with_texture, generate_from_prompt, generate_from_sketch,
+    generate_from_spec, retopologize_with_edge_length, uv_overlap_report, write_glb_with_texture,
+    write_gltf_with_texture, write_obj_with_texture, write_texture_png, write_textured_retopo_obj,
+    BakedTexture, FabricPaint, FabricPattern, GenerateOptions, GeneratedDesign, RetopoMesh,
+    UvLayout, UvOverlapReport,
+};
+use muslin_core::{
     blend_motion_clips, grade_nest, grade_pattern, grading_rule, grading_rules, import_motion_file,
     load_motion_clip, measurement_table, move_dart, move_pleat, remove_dart, resize_dart,
     resize_pleat, retarget_motion_to_rig, retime_motion_clip, set_pleat_fold, set_pleat_spacing,
@@ -147,6 +154,12 @@ pub const TOOL_NAMES: &[&str] = &[
     "retime_motion",
     "blend_motion",
     "apply_motion_to_rig",
+    "generate_garment",
+    "generate_from_sketch",
+    "retopologize_mesh",
+    "unwrap_uv",
+    "bake_fabric_texture",
+    "export_textured_mesh",
 ];
 
 /// Stateful MCP server session. One instance serves one stdio connection.
@@ -156,6 +169,11 @@ pub struct McpServer {
     last_result: Option<SimulationResult>,
     simulation_stale: bool,
     draft: Option<DesignDraft>,
+    generated: Option<GeneratedDesign>,
+    retopo: Option<RetopoMesh>,
+    uv_layout: Option<UvLayout>,
+    baked_texture: Option<BakedTexture>,
+    baked_paint: Option<FabricPaint>,
 }
 
 impl McpServer {
@@ -182,6 +200,7 @@ impl McpServer {
         self.last_result = None;
         self.simulation_stale = false;
         self.draft = None;
+        self.clear_derived();
         Ok(summary)
     }
 
@@ -244,7 +263,7 @@ impl McpServer {
                         "protocolVersion": version,
                         "capabilities": { "tools": { "listChanged": false } },
                         "serverInfo": { "name": SERVER_NAME, "version": VERSION },
-                        "instructions": "Muslin v1.6.0 MCP server. Design offline from a prompt, structured garment spec, or SVG/PNG sketch with design_from_prompt, design_from_spec, and design_from_sketch; review and accept drafts; propose sewing; run the try-on critique loop with simulate_design; simulate with custom avatar measurements, pose blends, per-piece fabric overrides, implicit pressure, and the optional XPBD solver in run_simulation; check determinism and stability with run_regression; render the 3D studio with fabric material previews, camera presets, orthographic/fit controls, lighting/background/floor presets, inspection overlays, and turntable frames in render_viewport; export OBJ, retopo OBJ, glTF, GLB, OBJ frames, or animation cache with export_obj or export_mesh."
+                        "instructions": "Muslin v2.0.0 offline MCP server. Generate a complete garment locally from one text prompt or structured spec with generate_garment, or from a clean SVG/PNG front-and-back line sketch with generate_from_sketch: parsed intents or traced contours become pattern pieces, sewing, an avatar try-on simulation, target-edge quad retopology, a seam-aware UV unwrap checked for overlaps, and a baked fabric-paint texture atlas (plain, stripes, checks, denim twill). No network, API key, or runtime model download is used; the generator is deterministic and procedural, not a neural image-to-pattern model. Refine the mesh with retopologize_mesh, unwrap_uv, and bake_fabric_texture, then write textured OBJ/MTL, retopo OBJ, ASCII FBX, glTF, or GLB with export_textured_mesh. Existing design_from_prompt/design_from_spec/design_from_sketch, simulate_design, run_simulation, export_mesh, render_preview, render_viewport, and regression tools remain available."
                     }),
                 ))
             }
@@ -1050,6 +1069,7 @@ impl McpServer {
                 self.pattern = Some(pattern);
                 self.last_result = None;
                 self.simulation_stale = false;
+                self.clear_derived();
                 Ok(json!({ "report": report, "pattern": summary, "output": args.output }))
             }
             "sew_seams" => {
@@ -1873,6 +1893,7 @@ impl McpServer {
                 self.draft = Some(flow.draft.clone());
                 self.last_result = Some(flow.result);
                 self.simulation_stale = false;
+                self.clear_derived();
                 Ok(response)
             }
             "auto_fit_pattern" => {
@@ -1930,6 +1951,7 @@ impl McpServer {
                 self.pattern = Some(outcome.pattern);
                 self.last_result = Some(outcome.result);
                 self.simulation_stale = false;
+                self.clear_derived();
                 Ok(response)
             }
             "run_simulation" => {
@@ -2096,6 +2118,7 @@ impl McpServer {
                 });
                 self.last_result = Some(result);
                 self.simulation_stale = false;
+                self.clear_derived();
                 Ok(response)
             }
             "run_regression" => {
@@ -2465,6 +2488,401 @@ impl McpServer {
                     "stale": self.simulation_stale
                 }))
             }
+            "generate_garment" => {
+                let args: GenerateArgs = parse_tool_args(name, arguments)?;
+                if args.prompt.is_some() && args.spec.is_some() {
+                    return Err(ToolFailure::Tool(
+                        "Invalid arguments for tool 'generate_garment': provide exactly one of 'prompt' or 'spec', not both"
+                            .to_owned(),
+                    ));
+                }
+                let options = build_generate_options(
+                    args.fit_iterations,
+                    args.steps,
+                    args.spacing_mm,
+                    args.substeps,
+                    args.iterations,
+                    args.body_size.as_deref(),
+                    args.body_pose.as_deref(),
+                    args.frame_stride,
+                    args.target_edge_mm,
+                    args.uv_method.as_deref(),
+                    args.texture_pattern.as_deref(),
+                    args.texture_size,
+                    args.base_color.as_deref(),
+                    args.accent_color.as_deref(),
+                    args.stripe_width,
+                    args.stripe_spacing,
+                )?;
+                let generated = match (args.prompt.as_deref(), args.spec.as_ref()) {
+                    (Some(prompt), None) => {
+                        require_non_empty(name, "prompt", prompt)?;
+                        generate_from_prompt(prompt, &options)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    (None, Some(spec)) => generate_from_spec(spec, &options)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    (Some(_), Some(_)) => unreachable!(),
+                    (None, None) => {
+                        return Err(ToolFailure::Tool(
+                            "Invalid arguments for tool 'generate_garment': requires 'prompt' or 'spec'"
+                                .to_owned(),
+                        ))
+                    }
+                };
+                let paint = options.texture.clone();
+                self.store_generated(generated, paint)
+            }
+            "generate_from_sketch" => {
+                let args: GenerateSketchArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let options = build_generate_options(
+                    args.fit_iterations,
+                    args.steps,
+                    args.spacing_mm,
+                    args.substeps,
+                    args.iterations,
+                    args.body_size.as_deref(),
+                    args.body_pose.as_deref(),
+                    args.frame_stride,
+                    args.target_edge_mm,
+                    args.uv_method.as_deref(),
+                    args.texture_pattern.as_deref(),
+                    args.texture_size,
+                    args.base_color.as_deref(),
+                    args.accent_color.as_deref(),
+                    args.stripe_width,
+                    args.stripe_spacing,
+                )?;
+                let sketch_options = SketchOptions {
+                    target_mm: args
+                        .target_mm
+                        .unwrap_or(muslin_core::sketch::DEFAULT_TARGET_MM),
+                    propose_back: args.propose_back.unwrap_or(true),
+                    ..SketchOptions::default()
+                };
+                let generated =
+                    generate_from_sketch(Path::new(&args.path), &sketch_options, &options)
+                        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let paint = options.texture.clone();
+                self.store_generated(generated, paint)
+            }
+            "retopologize_mesh" => {
+                let args: RetopologizeMeshArgs = parse_tool_args(name, arguments)?;
+                if args.target_edge_mm.is_some() && args.target_quads.is_some() {
+                    return Err(ToolFailure::Tool(
+                        "Invalid arguments for tool 'retopologize_mesh': provide only one of 'target_edge_mm' or 'target_quads'"
+                            .to_owned(),
+                    ));
+                }
+                let result = self.require_result()?.clone();
+                let uv_method = parse_uv_method(args.uv_method.as_deref())?;
+                let mesh = match args.target_quads {
+                    Some(target_quads) => muslin_core::retopologize_with_options(
+                        &result,
+                        &RetopoOptions {
+                            uv_method,
+                            target_quads: Some(target_quads),
+                        },
+                    )
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    None => {
+                        let edge = args.target_edge_mm.unwrap_or(25.0);
+                        if !(2.0..=500.0).contains(&edge) {
+                            return Err(ToolFailure::Tool(
+                                "Invalid arguments for tool 'retopologize_mesh': 'target_edge_mm' must be in [2, 500] millimetres"
+                                    .to_owned(),
+                            ));
+                        }
+                        retopologize_with_edge_length(&result, edge, uv_method)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                };
+                let overlap = uv_overlap_report(&result, &mesh.uv_layout)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.retopo = Some(mesh.clone());
+                self.uv_layout = Some(mesh.uv_layout.clone());
+                self.baked_texture = None;
+                self.baked_paint = None;
+                self.generated = None;
+                Ok(json!({
+                    "retopo": retopo_json(&mesh),
+                    "uv": uv_json(&mesh.uv_layout, &overlap),
+                    "overlap": overlap_json(&overlap),
+                    "stale": self.simulation_stale,
+                }))
+            }
+            "unwrap_uv" => {
+                let args: UnwrapUvArgs = parse_tool_args(name, arguments)?;
+                let result = self.require_result()?.clone();
+                let uv_method = parse_uv_method(args.uv_method.as_deref())?;
+                let layout = muslin_core::compute_uv_layout(&result, uv_method)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let overlap = uv_overlap_report(&result, &layout)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.uv_layout = Some(layout.clone());
+                self.baked_texture = None;
+                self.baked_paint = None;
+                Ok(json!({
+                    "uv": uv_json(&layout, &overlap),
+                    "overlap": overlap_json(&overlap),
+                    "stale": self.simulation_stale,
+                }))
+            }
+            "bake_fabric_texture" => {
+                let args: BakeTextureArgs = parse_tool_args(name, arguments)?;
+                let result = self.require_result()?.clone();
+                let paint = paint_from_parts(
+                    args.pattern.as_deref(),
+                    args.size,
+                    args.base_color.as_deref(),
+                    args.accent_color.as_deref(),
+                    args.stripe_width,
+                    args.stripe_spacing,
+                    DEFAULT_MCP_TEXTURE_SIZE,
+                )?;
+                let layout = match args.uv_method.as_deref() {
+                    Some(value) => {
+                        let method = UvMethod::parse(value)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        muslin_core::compute_uv_layout(&result, method)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    None => match &self.uv_layout {
+                        Some(layout) => layout.clone(),
+                        None => muslin_core::compute_uv_layout(&result, UvMethod::SeamAware)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?,
+                    },
+                };
+                let overlap = uv_overlap_report(&result, &layout)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let texture = bake_fabric_texture(&result, &layout, &paint)
+                    .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                self.uv_layout = Some(layout.clone());
+                self.baked_texture = Some(texture.clone());
+                self.baked_paint = Some(paint);
+                Ok(json!({
+                    "pattern": texture.pattern.to_string(),
+                    "width": texture.width,
+                    "height": texture.height,
+                    "png_bytes": texture.png_rgb.len(),
+                    "png_checksum": texture_png_checksum(&texture),
+                    "covered_fraction": texture.covered_fraction,
+                    "base_color": texture.base_color,
+                    "accent_color": texture.accent_color,
+                    "texture": texture_json(&texture),
+                    "uv": uv_json(&layout, &overlap),
+                    "stale": self.simulation_stale,
+                }))
+            }
+            "export_textured_mesh" => {
+                let args: ExportTexturedMeshArgs = parse_tool_args(name, arguments)?;
+                require_non_empty(name, "path", &args.path)?;
+                let format = args.format.to_ascii_lowercase();
+                let result = self.require_result()?.clone();
+                let path = Path::new(&args.path);
+                let uv_method = match args.uv_method.as_deref() {
+                    Some(value) => {
+                        UvMethod::parse(value).map_err(|err| ToolFailure::Tool(err.to_string()))?
+                    }
+                    None => UvMethod::SeamAware,
+                };
+                let explicit_paint = args.texture_pattern.is_some()
+                    || args.texture_size.is_some()
+                    || args.base_color.is_some()
+                    || args.accent_color.is_some()
+                    || args.stripe_width.is_some()
+                    || args.stripe_spacing.is_some();
+                let paint = if explicit_paint {
+                    paint_from_parts(
+                        args.texture_pattern.as_deref(),
+                        args.texture_size,
+                        args.base_color.as_deref(),
+                        args.accent_color.as_deref(),
+                        args.stripe_width,
+                        args.stripe_spacing,
+                        DEFAULT_MCP_TEXTURE_SIZE,
+                    )?
+                } else if let Some(paint) = &self.baked_paint {
+                    paint.clone()
+                } else if let Some(texture) = &self.baked_texture {
+                    FabricPaint {
+                        pattern: texture.pattern,
+                        base_color: texture.base_color,
+                        accent_color: texture.accent_color,
+                        size: texture.width,
+                        ..FabricPaint::default()
+                    }
+                } else {
+                    paint_from_parts(None, None, None, None, None, None, DEFAULT_MCP_TEXTURE_SIZE)?
+                };
+                let obj_options = ObjOptions {
+                    uv_method,
+                    process: MeshProcessOptions::default(),
+                };
+                match format.as_str() {
+                    "obj" => {
+                        let payload = write_obj_with_texture(&result, path, &obj_options, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let stem = path
+                            .file_stem()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or("muslin");
+                        let mtl_path = path.with_extension("mtl");
+                        let png_path = path
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join(format!("{stem}_texture.png"));
+                        let bytes =
+                            payload.obj.len() + payload.mtl.len() + payload.texture.png_rgb.len();
+                        Ok(json!({
+                            "path": args.path,
+                            "format": "obj",
+                            "files": [
+                                args.path,
+                                mtl_path.display().to_string(),
+                                png_path.display().to_string(),
+                            ],
+                            "bytes": bytes,
+                            "texture": texture_json(&payload.texture),
+                            "stale": self.simulation_stale,
+                        }))
+                    }
+                    "retopo" | "obj_retopo" => {
+                        let mesh = if args.target_edge_mm.is_some() && args.target_quads.is_some() {
+                            return Err(ToolFailure::Tool(
+                                "Invalid arguments for tool 'export_textured_mesh': provide only one of 'target_edge_mm' or 'target_quads'"
+                                    .to_owned(),
+                            ));
+                        } else if let Some(target_quads) = args.target_quads {
+                            muslin_core::retopologize_with_options(
+                                &result,
+                                &RetopoOptions {
+                                    uv_method,
+                                    target_quads: Some(target_quads),
+                                },
+                            )
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                        } else if let Some(edge) = args.target_edge_mm {
+                            if !(2.0..=500.0).contains(&edge) {
+                                return Err(ToolFailure::Tool(
+                                    "Invalid arguments for tool 'export_textured_mesh': 'target_edge_mm' must be in [2, 500] millimetres"
+                                        .to_owned(),
+                                ));
+                            }
+                            retopologize_with_edge_length(&result, edge, uv_method)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                        } else if let Some(stored) = &self.retopo {
+                            stored.clone()
+                        } else {
+                            retopologize_with_edge_length(&result, 25.0, uv_method)
+                                .map_err(|err| ToolFailure::Tool(err.to_string()))?
+                        };
+                        let texture = bake_fabric_texture(&result, &mesh.uv_layout, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let overlap = uv_overlap_report(&result, &mesh.uv_layout)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let obj_bytes = write_textured_retopo_obj(&mesh, &texture, path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let stem = path
+                            .file_stem()
+                            .and_then(|value| value.to_str())
+                            .unwrap_or("muslin_retopo");
+                        let mtl_path = path.with_extension("mtl");
+                        let png_path = path
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join(format!("{stem}_texture.png"));
+                        let bytes = obj_bytes + texture.png_rgb.len();
+                        Ok(json!({
+                            "path": args.path,
+                            "format": "retopo",
+                            "files": [
+                                args.path,
+                                mtl_path.display().to_string(),
+                                png_path.display().to_string(),
+                            ],
+                            "bytes": bytes,
+                            "retopo": retopo_json(&mesh),
+                            "uv": uv_json(&mesh.uv_layout, &overlap),
+                            "overlap": overlap_json(&overlap),
+                            "texture": texture_json(&texture),
+                            "stale": self.simulation_stale,
+                        }))
+                    }
+                    "fbx" => {
+                        let layout = muslin_core::compute_uv_layout(&result, uv_method)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let texture = bake_fabric_texture(&result, &layout, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let text = export_fbx_with_texture(&result, &obj_options, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let fbx_bytes = write_text_file(path, &text)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let png_path = path
+                            .parent()
+                            .unwrap_or_else(|| Path::new("."))
+                            .join("muslin_fabric_texture.png");
+                        write_texture_png(&texture, &png_path)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({
+                            "path": args.path,
+                            "format": "fbx",
+                            "files": [
+                                args.path,
+                                png_path.display().to_string(),
+                            ],
+                            "bytes": fbx_bytes + texture.png_rgb.len(),
+                            "texture": texture_json(&texture),
+                            "texture_file": png_path.display().to_string(),
+                            "stale": self.simulation_stale,
+                        }))
+                    }
+                    "gltf" => {
+                        let options = GltfOptions {
+                            uv_method,
+                            ..GltfOptions::default()
+                        };
+                        let layout = muslin_core::compute_uv_layout(&result, uv_method)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let texture = bake_fabric_texture(&result, &layout, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let bytes = write_gltf_with_texture(&result, path, &options, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({
+                            "path": args.path,
+                            "format": "gltf",
+                            "files": [args.path],
+                            "bytes": bytes,
+                            "texture": texture_json(&texture),
+                            "stale": self.simulation_stale,
+                        }))
+                    }
+                    "glb" => {
+                        let options = GltfOptions {
+                            uv_method,
+                            ..GltfOptions::default()
+                        };
+                        let layout = muslin_core::compute_uv_layout(&result, uv_method)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let texture = bake_fabric_texture(&result, &layout, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        let bytes = write_glb_with_texture(&result, path, &options, &paint)
+                            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                        Ok(json!({
+                            "path": args.path,
+                            "format": "glb",
+                            "files": [args.path],
+                            "bytes": bytes,
+                            "texture": texture_json(&texture),
+                            "stale": self.simulation_stale,
+                        }))
+                    }
+                    other => Err(ToolFailure::Tool(format!(
+                        "Invalid arguments for tool 'export_textured_mesh': unknown format '{other}' (expected obj, retopo, fbx, gltf, or glb)"
+                    ))),
+                }
+            }
             _ => Err(ToolFailure::UnknownTool),
         }
     }
@@ -2486,6 +2904,45 @@ impl McpServer {
             }),
             None => json!({ "available": false, "stale": false }),
         };
+        let generated = match &self.generated {
+            Some(generated) => json!({
+                "available": true,
+                "step_count": generated.steps.len(),
+                "steps": generated.steps.iter().map(|step| step.id.clone()).collect::<Vec<_>>(),
+                "total_ms": generated.total_ms,
+            }),
+            None => json!({ "available": false }),
+        };
+        let retopo = match &self.retopo {
+            Some(mesh) => json!({
+                "available": true,
+                "target_edge_mm": mesh.target_edge_mm,
+                "mean_edge_mm": mesh.mean_edge_mm,
+                "quads": mesh.quads.len(),
+                "triangles": mesh.triangles.len(),
+                "quad_only": mesh.quad_only,
+            }),
+            None => json!({ "available": false }),
+        };
+        let uv_layout = match &self.uv_layout {
+            Some(layout) => json!({
+                "available": true,
+                "method": layout.method.to_string(),
+                "islands": layout.island_count,
+                "atlas_coverage": layout.atlas_coverage,
+            }),
+            None => json!({ "available": false }),
+        };
+        let baked_texture = match &self.baked_texture {
+            Some(texture) => json!({
+                "available": true,
+                "pattern": texture.pattern.to_string(),
+                "width": texture.width,
+                "height": texture.height,
+                "png_bytes": texture.png_rgb.len(),
+            }),
+            None => json!({ "available": false }),
+        };
         Ok(json!({
             "server": { "name": SERVER_NAME, "version": VERSION },
             "protocol": {
@@ -2494,7 +2951,11 @@ impl McpServer {
             },
             "pattern_loaded": self.pattern.is_some(),
             "pattern": pattern_summary,
-            "simulation": simulation
+            "simulation": simulation,
+            "generated": generated,
+            "retopo": retopo,
+            "uv_layout": uv_layout,
+            "baked_texture": baked_texture,
         }))
     }
 
@@ -2513,6 +2974,33 @@ impl McpServer {
     fn clear_simulation(&mut self) {
         self.last_result = None;
         self.simulation_stale = false;
+        self.clear_derived();
+    }
+
+    fn clear_derived(&mut self) {
+        self.generated = None;
+        self.retopo = None;
+        self.uv_layout = None;
+        self.baked_texture = None;
+        self.baked_paint = None;
+    }
+
+    fn store_generated(
+        &mut self,
+        generated: GeneratedDesign,
+        paint: FabricPaint,
+    ) -> std::result::Result<Value, ToolFailure> {
+        let report = generated_report(&generated)?;
+        self.pattern = Some(generated.flow.pattern.clone());
+        self.draft = Some(generated.flow.draft.clone());
+        self.last_result = Some(generated.flow.result.clone());
+        self.simulation_stale = false;
+        self.retopo = Some(generated.retopo.clone());
+        self.uv_layout = Some(generated.retopo.uv_layout.clone());
+        self.baked_texture = Some(generated.texture.clone());
+        self.baked_paint = Some(paint);
+        self.generated = Some(generated);
+        Ok(report)
     }
 
     fn mark_simulation_stale(&mut self) {
@@ -3707,6 +4195,151 @@ struct RunRegressionArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct GenerateArgs {
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    spec: Option<GarmentSpec>,
+    #[serde(default)]
+    steps: Option<usize>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    substeps: Option<usize>,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    body_size: Option<String>,
+    #[serde(default)]
+    body_pose: Option<String>,
+    #[serde(default)]
+    fit_iterations: Option<usize>,
+    #[serde(default)]
+    frame_stride: Option<usize>,
+    #[serde(default)]
+    target_edge_mm: Option<f64>,
+    #[serde(default)]
+    uv_method: Option<String>,
+    #[serde(default)]
+    texture_pattern: Option<String>,
+    #[serde(default)]
+    texture_size: Option<u32>,
+    #[serde(default)]
+    base_color: Option<String>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    stripe_width: Option<f64>,
+    #[serde(default)]
+    stripe_spacing: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateSketchArgs {
+    path: String,
+    #[serde(default)]
+    target_mm: Option<f64>,
+    #[serde(default)]
+    propose_back: Option<bool>,
+    #[serde(default)]
+    steps: Option<usize>,
+    #[serde(default)]
+    spacing_mm: Option<f64>,
+    #[serde(default)]
+    substeps: Option<usize>,
+    #[serde(default)]
+    iterations: Option<usize>,
+    #[serde(default)]
+    body_size: Option<String>,
+    #[serde(default)]
+    body_pose: Option<String>,
+    #[serde(default)]
+    fit_iterations: Option<usize>,
+    #[serde(default)]
+    frame_stride: Option<usize>,
+    #[serde(default)]
+    target_edge_mm: Option<f64>,
+    #[serde(default)]
+    uv_method: Option<String>,
+    #[serde(default)]
+    texture_pattern: Option<String>,
+    #[serde(default)]
+    texture_size: Option<u32>,
+    #[serde(default)]
+    base_color: Option<String>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    stripe_width: Option<f64>,
+    #[serde(default)]
+    stripe_spacing: Option<f64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetopologizeMeshArgs {
+    #[serde(default)]
+    target_edge_mm: Option<f64>,
+    #[serde(default)]
+    target_quads: Option<usize>,
+    #[serde(default)]
+    uv_method: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnwrapUvArgs {
+    #[serde(default)]
+    uv_method: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BakeTextureArgs {
+    #[serde(default)]
+    pattern: Option<String>,
+    #[serde(default)]
+    size: Option<u32>,
+    #[serde(default)]
+    base_color: Option<String>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    stripe_width: Option<f64>,
+    #[serde(default)]
+    stripe_spacing: Option<f64>,
+    #[serde(default)]
+    uv_method: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExportTexturedMeshArgs {
+    path: String,
+    format: String,
+    #[serde(default)]
+    texture_pattern: Option<String>,
+    #[serde(default)]
+    texture_size: Option<u32>,
+    #[serde(default)]
+    base_color: Option<String>,
+    #[serde(default)]
+    accent_color: Option<String>,
+    #[serde(default)]
+    stripe_width: Option<f64>,
+    #[serde(default)]
+    stripe_spacing: Option<f64>,
+    #[serde(default)]
+    uv_method: Option<String>,
+    #[serde(default)]
+    target_edge_mm: Option<f64>,
+    #[serde(default)]
+    target_quads: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ExportMeshArgs {
     path: String,
     format: String,
@@ -3860,6 +4493,294 @@ fn draft_from_pattern(pattern: &Pattern) -> std::result::Result<DesignDraft, Too
         },
         repairs: Vec::new(),
     })
+}
+
+const DEFAULT_MCP_TEXTURE_SIZE: u32 = 512;
+
+fn parse_hex_color(field: &str, value: &str) -> std::result::Result<[u8; 3], ToolFailure> {
+    let text = value.trim();
+    let hex = text.strip_prefix('#').unwrap_or(text);
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ToolFailure::Tool(format!(
+            "Invalid color '{value}' for '{field}': expected 6 hex digits such as #566e94"
+        )));
+    }
+    let parse = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(&hex[range], 16)
+            .map_err(|_| ToolFailure::Tool(format!("Invalid color '{value}' for '{field}'")))
+    };
+    Ok([parse(0..2)?, parse(2..4)?, parse(4..6)?])
+}
+
+fn paint_from_parts(
+    pattern: Option<&str>,
+    size: Option<u32>,
+    base_color: Option<&str>,
+    accent_color: Option<&str>,
+    stripe_width: Option<f64>,
+    stripe_spacing: Option<f64>,
+    default_size: u32,
+) -> std::result::Result<FabricPaint, ToolFailure> {
+    let mut paint = FabricPaint {
+        size: size.unwrap_or(default_size),
+        ..FabricPaint::default()
+    };
+    if let Some(value) = pattern {
+        paint.pattern =
+            FabricPattern::parse(value).map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    }
+    if let Some(value) = base_color {
+        paint.base_color = parse_hex_color("base_color", value)?;
+    }
+    if let Some(value) = accent_color {
+        paint.accent_color = parse_hex_color("accent_color", value)?;
+    }
+    if let Some(value) = stripe_width {
+        paint.stripe_width = value;
+    }
+    if let Some(value) = stripe_spacing {
+        paint.stripe_spacing = value;
+    }
+    paint
+        .validate()
+        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    Ok(paint)
+}
+
+fn parse_uv_method(value: Option<&str>) -> std::result::Result<UvMethod, ToolFailure> {
+    match value {
+        Some(value) => UvMethod::parse(value).map_err(|err| ToolFailure::Tool(err.to_string())),
+        None => Ok(UvMethod::SeamAware),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_generate_options(
+    fit_iterations: Option<usize>,
+    steps: Option<usize>,
+    spacing_mm: Option<f64>,
+    substeps: Option<usize>,
+    iterations: Option<usize>,
+    body_size: Option<&str>,
+    body_pose: Option<&str>,
+    frame_stride: Option<usize>,
+    target_edge_mm: Option<f64>,
+    uv_method: Option<&str>,
+    texture_pattern: Option<&str>,
+    texture_size: Option<u32>,
+    base_color: Option<&str>,
+    accent_color: Option<&str>,
+    stripe_width: Option<f64>,
+    stripe_spacing: Option<f64>,
+) -> std::result::Result<GenerateOptions, ToolFailure> {
+    let mut options = GenerateOptions::default();
+    let fit_iterations = fit_iterations.unwrap_or(2);
+    if fit_iterations > 4 {
+        return Err(ToolFailure::Tool(
+            "fit_iterations must be in [0, 4]".to_owned(),
+        ));
+    }
+    options.flow.max_iterations = fit_iterations;
+    if let Some(value) = steps {
+        if value == 0 {
+            return Err(ToolFailure::Tool("steps must be at least 1".to_owned()));
+        }
+        options.flow.sim.steps = value;
+    }
+    if let Some(value) = spacing_mm {
+        if !(2.0..=200.0).contains(&value) {
+            return Err(ToolFailure::Tool(
+                "spacing_mm must be in [2, 200] millimetres".to_owned(),
+            ));
+        }
+        options.flow.sim.spacing_mm = value;
+    }
+    if let Some(value) = substeps {
+        if value == 0 {
+            return Err(ToolFailure::Tool("substeps must be at least 1".to_owned()));
+        }
+        options.flow.sim.substeps = value;
+    }
+    if let Some(value) = iterations {
+        if value == 0 {
+            return Err(ToolFailure::Tool(
+                "iterations must be at least 1".to_owned(),
+            ));
+        }
+        options.flow.sim.iterations = value;
+    }
+    if let Some(value) = body_size {
+        options.flow.sim.body_size = value
+            .parse::<BodySize>()
+            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    }
+    if let Some(value) = body_pose {
+        options.flow.sim.body_pose = value
+            .parse::<BodyPose>()
+            .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    }
+    options.flow.frame_stride = frame_stride.unwrap_or(0);
+    let edge = target_edge_mm.unwrap_or(25.0);
+    if !(2.0..=500.0).contains(&edge) {
+        return Err(ToolFailure::Tool(
+            "target_edge_mm must be in [2, 500] millimetres".to_owned(),
+        ));
+    }
+    options.target_edge_mm = Some(edge);
+    options.uv_method = parse_uv_method(uv_method)?;
+    options.texture = paint_from_parts(
+        texture_pattern,
+        texture_size,
+        base_color,
+        accent_color,
+        stripe_width,
+        stripe_spacing,
+        DEFAULT_MCP_TEXTURE_SIZE,
+    )?;
+    Ok(options)
+}
+
+fn overlap_json(report: &UvOverlapReport) -> Value {
+    json!({
+        "overlap_free": report.overlap_free,
+        "overlapping_pairs": report.overlapping_pairs,
+        "overlapping_islands": report.overlapping_islands,
+        "checked_islands": report.checked_islands,
+    })
+}
+
+fn uv_json(layout: &UvLayout, overlap: &UvOverlapReport) -> Value {
+    json!({
+        "method": layout.method.to_string(),
+        "island_count": layout.island_count,
+        "seam_cut_edges": layout.seam_cut_edges,
+        "boundary_cut_edges": layout.boundary_cut_edges,
+        "atlas_padding": layout.atlas_padding,
+        "atlas_coverage": layout.atlas_coverage,
+        "fallback_count": layout.fallback_count,
+        "stats": layout.stats,
+        "overlap_free": overlap.overlap_free,
+        "overlapping_pairs": overlap.overlapping_pairs,
+        "overlapping_islands": overlap.overlapping_islands,
+        "checked_islands": overlap.checked_islands,
+    })
+}
+
+fn retopo_json(mesh: &RetopoMesh) -> Value {
+    json!({
+        "target_edge_mm": mesh.target_edge_mm,
+        "mean_edge_mm": mesh.mean_edge_mm,
+        "target_quads": mesh.target_quads,
+        "quads": mesh.quads.len(),
+        "triangles": mesh.triangles.len(),
+        "vertices": mesh.positions_m.len(),
+        "quad_coverage": mesh.quad_coverage(),
+        "quad_only": mesh.quad_only,
+        "source_triangles": mesh.source_triangle_count,
+        "uv_method": mesh.uv_method.to_string(),
+        "uv_atlas_size_mm": mesh.uv_atlas_size_mm,
+    })
+}
+
+fn texture_png_checksum(texture: &BakedTexture) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in &texture.png_rgb {
+        hash ^= byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn texture_json(texture: &BakedTexture) -> Value {
+    json!({
+        "pattern": texture.pattern.to_string(),
+        "pattern_label": texture.pattern.label(),
+        "width": texture.width,
+        "height": texture.height,
+        "base_color": texture.base_color,
+        "accent_color": texture.accent_color,
+        "png_bytes": texture.png_rgb.len(),
+        "png_checksum": texture_png_checksum(texture),
+        "covered_fraction": texture.covered_fraction,
+    })
+}
+
+fn steps_json(generated: &GeneratedDesign) -> Value {
+    Value::Array(
+        generated
+            .steps
+            .iter()
+            .map(|step| {
+                json!({
+                    "id": step.id,
+                    "label": step.label,
+                    "status": step.status,
+                    "summary": step.summary,
+                    "metrics": step.metrics.iter().map(|metric| json!({
+                        "label": metric.label,
+                        "value": metric.value,
+                    })).collect::<Vec<_>>(),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn generated_report(generated: &GeneratedDesign) -> std::result::Result<Value, ToolFailure> {
+    let summary = generated
+        .flow
+        .pattern
+        .summary()
+        .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+    let source_kind = match &generated.draft.source {
+        DesignSource::Prompt { .. } => "prompt",
+        DesignSource::Spec => "spec",
+        DesignSource::Sketch { .. } => "sketch",
+    };
+    let pieces: Vec<Value> = generated
+        .flow
+        .pattern
+        .pieces
+        .iter()
+        .map(|piece| {
+            json!({
+                "id": piece.id,
+                "name": piece.name,
+                "layer": piece.layer,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "source_kind": source_kind,
+        "source": generated.draft.source,
+        "spec": generated.spec,
+        "understanding": generated.draft.understanding,
+        "trace": generated.trace,
+        "pattern": {
+            "name": summary.name,
+            "piece_count": summary.piece_count,
+            "sewing_count": summary.sewing_count,
+            "pieces": pieces,
+            "summary": summary,
+        },
+        "steps": steps_json(generated),
+        "fit": {
+            "score": generated.flow.fit_report.best_fit_score,
+            "ok": generated.flow.fit_report.best_fit_ok,
+            "best_iteration": generated.flow.fit_report.best_iteration,
+            "iterations": generated.flow.fit_report.iterations.len(),
+            "fitting_time_ms": generated.flow.fit_report.fitting_time_ms,
+            "simulation_time_ms": generated.flow.fit_report.simulation_time_ms,
+            "decision": generated.flow.fit_report.decision,
+            "simulation": generated.flow.fit_report.simulation,
+        },
+        "simulation": generated.flow.result.summary,
+        "retopo": retopo_json(&generated.retopo),
+        "uv": uv_json(&generated.retopo.uv_layout, &generated.uv_overlap),
+        "texture": texture_json(&generated.texture),
+        "total_ms": generated.total_ms,
+        "stale": false,
+    }))
 }
 
 fn parse_tool_args<T: DeserializeOwned>(
@@ -4623,6 +5544,118 @@ pub fn tool_definitions() -> Vec<Value> {
                 "duration_s": { "type": "number", "minimum": 0.001 },
                 "sample_fps": { "type": "number", "minimum": 1, "maximum": 240 }
             }), &["motion_path", "result_path"])
+        }),
+        json!({
+            "name": "generate_garment",
+            "description": "Offline end-to-end generation: parse a text prompt or structured garment spec with the deterministic procedural generator, build pattern pieces, sew them, simulate on the avatar with fit iteration, retopologize to a target quad edge length, unwrap seam-aware UVs and check for overlaps, then bake a fabric-paint texture atlas (plain, stripes, checks, or denim twill). No network, API key, or runtime model download is used; this is a procedural generator, not a neural image-to-pattern model. Stores the pattern, simulation result, retopo mesh, UV layout, and baked texture so export_textured_mesh, export_mesh, and viewport tools can use them. Returns eight workflow steps with real measured metrics.",
+            "inputSchema": object_schema(json!({
+                "prompt": { "type": "string", "description": "Garment prompt, for example 'pleated midi skirt in denim' or 'long sleeve wrap dress, relaxed fit, knee length'. Provide prompt or spec, not both." },
+                "spec": {
+                    "type": "object",
+                    "description": "Structured garment spec. Unknown fields are rejected.",
+                    "properties": {
+                        "garment": { "type": "string", "enum": ["tshirt", "shirt", "dress", "skirt", "trousers", "hoodie", "jacket", "coat"] },
+                        "length": { "type": "string", "enum": ["cropped", "waist", "hip", "short", "knee", "midi", "long", "ankle", "maxi"] },
+                        "fit": { "type": "string", "enum": ["fitted", "regular", "straight", "relaxed", "oversized", "aline", "pleated"] },
+                        "sleeves": { "type": "string", "enum": ["sleeveless", "short", "elbow", "three_quarter", "long"] },
+                        "neckline": { "type": "string", "enum": ["not_applicable", "crew", "v_neck", "scoop", "boat", "square", "mock", "halter"] },
+                        "collar": { "type": "string", "enum": ["none", "shirt", "stand", "lapel", "hood"] },
+                        "pleats": { "type": "integer", "minimum": 0, "maximum": 24 },
+                        "fabric": { "type": "string", "enum": ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"] },
+                        "colour": { "type": "string" },
+                        "ease_mm": { "type": "number", "minimum": 0, "maximum": 420 },
+                        "length_scale": { "type": "number", "minimum": 0.75, "maximum": 1.35 }
+                    },
+                    "additionalProperties": false
+                },
+                "steps": { "type": "integer", "minimum": 1, "description": "Solver steps per fit run (default 110)." },
+                "spacing_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "Mesh target spacing in millimetres (default 30)." },
+                "substeps": { "type": "integer", "minimum": 1, "description": "Solver substeps per step (default 2)." },
+                "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
+                "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
+                "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
+                "fit_iterations": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2, "description": "Automatic fit re-runs after the baseline." },
+                "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture animation frames every N steps (0 disables)." },
+                "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target quad edge length for retopology in millimetres." },
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV unwrap method." },
+                "texture_pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "default": "plain", "description": "Fabric-paint pattern baked from the UV layout." },
+                "texture_size": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 512, "description": "Square texture size in pixels." },
+                "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Base fabric colour as 6 hex digits, for example #566e94." },
+                "accent_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Accent colour for stripes, checks, and twill as 6 hex digits." },
+                "stripe_width": { "type": "number", "minimum": 0, "description": "Accent band width in UV units (default 0.30)." },
+                "stripe_spacing": { "type": "number", "exclusiveMinimum": 0, "description": "Pattern period in UV units (default 0.60)." }
+            }), &[])
+        }),
+        json!({
+            "name": "generate_from_sketch",
+            "description": "Offline end-to-end generation from a clean SVG or PNG line drawing. A sheet with two closed contours is read left-to-right as front and back pattern pieces; a single contour is traced as the front and mirrored to a back piece when propose_back is true. The traced pieces are sewn, simulated on the avatar, retopologized at the target quad edge length, UV-unwrapped, checked for overlapping islands, and baked with a fabric-paint texture. Stores the generated pattern, result, retopo mesh, UV layout, and texture for export tools.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Path to a .svg or .png sketch file." },
+                "target_mm": { "type": "number", "minimum": 100, "maximum": 1500, "description": "Longest traced side in millimetres (default 560)." },
+                "propose_back": { "type": "boolean", "default": true, "description": "Mirror a back piece when the sheet has only one contour." },
+                "steps": { "type": "integer", "minimum": 1, "description": "Solver steps per fit run (default 110)." },
+                "spacing_mm": { "type": "number", "minimum": 2, "maximum": 200, "description": "Mesh target spacing in millimetres (default 30)." },
+                "substeps": { "type": "integer", "minimum": 1, "description": "Solver substeps per step (default 2)." },
+                "iterations": { "type": "integer", "minimum": 1, "description": "Constraint iterations per substep (default 8)." },
+                "body_size": { "type": "string", "enum": ["s", "m", "l"], "default": "m" },
+                "body_pose": { "type": "string", "enum": ["a_pose", "t_pose", "arms_down", "sitting"], "default": "a_pose" },
+                "fit_iterations": { "type": "integer", "minimum": 0, "maximum": 4, "default": 2, "description": "Automatic fit re-runs after the baseline." },
+                "frame_stride": { "type": "integer", "minimum": 0, "default": 0, "description": "Capture animation frames every N steps (0 disables)." },
+                "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target quad edge length for retopology in millimetres." },
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV unwrap method." },
+                "texture_pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "default": "plain", "description": "Fabric-paint pattern baked from the UV layout." },
+                "texture_size": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 512, "description": "Square texture size in pixels." },
+                "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Base fabric colour as 6 hex digits, for example #566e94." },
+                "accent_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Accent colour for stripes, checks, and twill as 6 hex digits." },
+                "stripe_width": { "type": "number", "minimum": 0, "description": "Accent band width in UV units (default 0.30)." },
+                "stripe_spacing": { "type": "number", "exclusiveMinimum": 0, "description": "Pattern period in UV units (default 0.60)." }
+            }), &["path"])
+        }),
+        json!({
+            "name": "retopologize_mesh",
+            "description": "Retopologise the most recent simulation result into a quad-dominant mesh with a target output edge length (default 25 mm) or an optional target quad budget using the existing QEM plus Catmull-Clark remesher. Recomputes the selected UV layout and reports real UV island overlap. Stores the retopo mesh and UV layout for export_textured_mesh. Fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "default": 25, "description": "Target mean quad edge length in millimetres; provide this or target_quads, not both." },
+                "target_quads": { "type": "integer", "minimum": 4, "description": "Optional upper quad budget (QEM decimation then Catmull-Clark); seam constraints may keep the actual count above the budget." },
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV layout method." }
+            }), &[])
+        }),
+        json!({
+            "name": "unwrap_uv",
+            "description": "Unwrap the most recent simulation result with the seam-aware LSCM UV layout (or the legacy shelf layout) and run a real island-by-island overlap check. Returns UV counts, seam and boundary cuts, padding, atlas coverage, distortion stats, and overlap_free. Stores the UV layout for bake_fabric_texture and export_textured_mesh. Fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV layout method." }
+            }), &[])
+        }),
+        json!({
+            "name": "bake_fabric_texture",
+            "description": "Bake a deterministic fabric-paint texture atlas from a UV layout: plain color, stripes, checks, or denim twill. The rasteriser fills covered UV texels and encodes a real PNG; the image is stored for later textured exports. Uses the stored UV layout unless uv_method is given, and fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "default": "plain", "description": "Fabric paint pattern." },
+                "size": { "type": "integer", "minimum": 64, "maximum": 4096, "default": 512, "description": "Square texture size in pixels." },
+                "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Base colour as 6 hex digits (default #566e94)." },
+                "accent_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Accent colour as 6 hex digits (default #e8e2d4)." },
+                "stripe_width": { "type": "number", "minimum": 0, "description": "Accent band width in UV units (default 0.30)." },
+                "stripe_spacing": { "type": "number", "exclusiveMinimum": 0, "description": "Pattern period in UV units (default 0.60)." },
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "description": "Recompute the UV layout with this method before baking; omit to use the stored layout." }
+            }), &[])
+        }),
+        json!({
+            "name": "export_textured_mesh",
+            "description": "Write a textured mesh from the most recent simulation result and a baked fabric-paint texture. Formats: obj writes <stem>.obj plus <stem>.mtl and <stem>_texture.png with UVs and map_Kd; retopo writes a textured all-quad retopo OBJ, MTL, and PNG using the stored retopo mesh or a new target-edge/target-quads retopo; fbx writes ASCII FBX 7.4 referencing muslin_fabric_texture.png and writes that PNG; gltf and glb embed the baked PNG as the material baseColorTexture with TEXCOORD_0. Without texture arguments the last baked texture is reused; otherwise the paint is baked from the arguments and UV layout. Fails if no simulation is available.",
+            "inputSchema": object_schema(json!({
+                "path": { "type": "string", "description": "Destination mesh path." },
+                "format": { "type": "string", "enum": ["obj", "retopo", "fbx", "gltf", "glb"], "description": "Output format." },
+                "texture_pattern": { "type": "string", "enum": ["plain", "stripes", "checks", "denim_twill"], "description": "Optional fabric paint pattern override; omit to reuse the stored texture." },
+                "texture_size": { "type": "integer", "minimum": 64, "maximum": 4096, "description": "Square texture size when baking from arguments (default 512)." },
+                "base_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Optional base colour override." },
+                "accent_color": { "type": "string", "pattern": "^#?[0-9a-fA-F]{6}$", "description": "Optional accent colour override." },
+                "stripe_width": { "type": "number", "minimum": 0, "description": "Optional accent band width in UV units." },
+                "stripe_spacing": { "type": "number", "exclusiveMinimum": 0, "description": "Optional pattern period in UV units." },
+                "uv_method": { "type": "string", "enum": ["seam_aware", "shelf"], "default": "seam_aware", "description": "UV layout method." },
+                "target_edge_mm": { "type": "number", "minimum": 2, "maximum": 500, "description": "Target quad edge length for retopo format when recomputing the mesh." },
+                "target_quads": { "type": "integer", "minimum": 4, "description": "Optional quad budget for retopo format." }
+            }), &["path", "format"])
         }),
     ]
 }

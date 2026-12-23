@@ -1,18 +1,23 @@
 # Export and import
 
-This page documents what Muslin v0.7.0 writes and reads, how the seam-aware UV layout and mesh
-processing work, what was checked in a third-party tool, and the limits. All formats are offline,
-deterministic, and written by dependency-free Rust code in `muslin-core`.
+This page documents what Muslin v2.0.0 writes and reads, how the seam-aware UV layout, target-edge
+retopology, UV overlap check, and baked fabric-paint textures work, what was checked in a
+third-party tool, and the limits. All formats are offline, deterministic, and written by
+dependency-free Rust code in `muslin-core`. Older non-textured export APIs remain unchanged;
+the v2.0.0 textured variants and `muslin generate` outputs are described in
+[v2.0.0 textured exports, target-edge retopo, UV overlap, and fabric paint](#v200-textured-exports-target-edge-retopo-uv-overlap-and-fabric-paint).
 
 ## Format matrix
 
 | Format | Export | Import | Units / axes | UVs | Normals | Groups / pieces | Materials | Animation |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Wavefront OBJ (triangle) | yes (`--obj`, `export_mesh format=obj`) | yes (`import-mesh`, `import_mesh`) | metres, Y up | seam-aware or shelf (`--uv-mode`) | smooth area-weighted | `g` per piece | `usemtl` fabric names + sidecar `<stem>.mtl` (`mtllib`) with `map_Kd`/`map_Pr` PNG maps | no |
-| Retopology OBJ (all quads, 0 leftover triangles) | yes (`--obj-retopo`, `--retopo-quads N`) | yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth area-weighted | `g` per piece | no `usemtl` | no |
-| ASCII FBX 7.4 | yes (`--fbx`, `export_mesh format=fbx`) | yes (Muslin ASCII subset) | metres, Y up; `UnitScaleFactor = 100` | per-polygon-vertex, `IndexToDirect` | per-polygon-vertex, `Direct` | one `Geometry` + `Model` per piece | Lambert `DiffuseColor` factors | no |
-| glTF 2.0 `.gltf` | yes (`--gltf`) | no | metres, Y up (glTF convention) | seam-aware or shelf | smooth | one primitive per piece | PBR factors + `KHR_materials_sheen` | morph targets + STEP weights when frames exist and mesh is not decimated/remeshed |
-| Binary glTF `.glb` | yes (`--glb`) | no | same as glTF | same as glTF | smooth | same as glTF | same as glTF | same as glTF |
+| Retopology OBJ (all quads, 0 leftover triangles) | yes (`--obj-retopo`, `--retopo-quads N`); v2 target edge via `--retopo-edge`/`retopologize_with_edge_length` | yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth area-weighted | `g` per piece | legacy no `usemtl`; textured retopo variant has `usemtl` + `.mtl` + baked PNG | no |
+| Textured OBJ/MTL/PNG (v2.0.0) | yes (`generate`, `export_obj_with_texture`, `write_obj_with_texture`, MCP `export_textured_mesh format=obj`) | OBJ geometry yes; `.mtl` not parsed | metres, Y up | seam-aware or shelf | smooth area-weighted | `g` per piece | `.mtl` with `Kd` and `map_Kd <stem>_texture.png`; baked fabric-paint PNG | no |
+| Textured retopo OBJ/MTL/PNG (v2.0.0) | yes (`generate`, `write_textured_retopo_obj`, `export_textured_mesh format=retopo`) | OBJ geometry yes (triangulated on import) | metres, Y up | seam-aware or shelf | smooth quad normals | `g` per piece | `.mtl` with `map_Kd <stem>_texture.png`; baked PNG | no |
+| ASCII FBX 7.4 | yes (`--fbx`, `export_mesh format=fbx`); v2 textured via `export_fbx_with_texture`/`export_textured_mesh format=fbx` | yes (Muslin ASCII subset) | metres, Y up; `UnitScaleFactor = 100` | per-polygon-vertex, `IndexToDirect` | per-polygon-vertex, `Direct` | one `Geometry` + `Model` per piece | Lambert `DiffuseColor` factors; textured variant adds a `Texture` block referencing `muslin_fabric_texture.png` | no |
+| glTF 2.0 `.gltf` | yes (`--gltf`); v2 textured via `export_gltf_string_with_texture`/`write_gltf_with_texture` | no | metres, Y up (glTF convention) | seam-aware or shelf | smooth | one primitive per piece | PBR factors + `KHR_materials_sheen`; textured variant embeds PNG image bufferView + material `baseColorTexture` + sampler | morph targets + STEP weights when frames exist and mesh is not decimated/remeshed |
+| Binary glTF `.glb` | yes (`--glb`); v2 textured via `export_glb_bytes_with_texture`/`write_glb_with_texture` | no | same as glTF | same as glTF | smooth | same as glTF | same as glTF; textured variant embeds the baked PNG | same as glTF |
 | OBJ per frame | yes (`--obj-frames`, `--obj-frames-dir`) | yes | metres, Y up | seam-aware | smooth | `g` per piece | `usemtl` names | one file per frame |
 | JSON animation cache | yes (`--animation-cache`) | no | metres, Y up | no | no | piece ranges | no | positions per frame |
 | Mesh JSON (`muslin-mesh` v1) | yes (`import-mesh --output x.json`) | yes (`import-mesh x.json`) | metres, Y up | yes | yes | groups + per-triangle group | PBR factors | no |
@@ -230,10 +235,41 @@ MCP `export_mesh` adds `format: "fbx"`, `include_materials`, `uv_mode`, `decimat
 and `remesh_edge_mm`; its `detail` includes `uv_shelf`, `uv`, and `mesh` diagnostics. MCP adds
 `import_mesh` (22 tools total).
 
+## v2.0.0 textured exports, target-edge retopo, UV overlap, and fabric paint
+
+### Target-edge quad retopology
+
+`retopologize_with_edge_length(result, target_edge_mm, uv_method)` adds a target output quad edge length (validated 2..=500 mm; `muslin generate --retopo-edge`, MCP `retopologize_mesh` / `generate_garment` target edge, default 25 mm). It runs seam-preserving uniform remesh (`RemeshMode::Uniform` with the remesh length tuned to the requested quad edge) and then the existing linear Catmull-Clark quad conversion; pieces, seams, boundaries, UVs, and normals stay intact. `RetopoMesh` gains `target_edge_mm: Option<f64>` and `mean_edge_mm: f64`, and `retopo_obj_string_with_edge_length` / `write_retopo_obj_with_edge_length` write `# target edge (mm):` and `# mean quad edge (mm):` headers. Existing `retopologize_with_options` behavior with no target edge is unchanged.
+
+The target edge is a goal, not a hard guarantee. Seam and boundary vertices cannot collapse freely, so the output mean edge can land below the target:
+
+- T-shirt test (`v20_mesh`): target 25 mm -> 21.268 mm mean, 2,001 quads; target 40 mm -> 28.112 mm mean, 1,044 quads; both deterministic, zero leftover triangles.
+- Measured prompt workflow on `k11fifbu5e` (target 25 mm): mean 18.66 mm in the lean run (4,575 quads) and 19.54 mm in the default run (3,942 quads), quad coverage 1.0 with zero leftover triangles.
+- UV overlap check: `uv_overlap_report(result, layout)` returns `UvOverlapReport { overlap_free, overlapping_pairs, overlapping_islands, checked_islands }` and tests island pairs triangle-by-triangle with a separating-axis test. Seam-aware and shelf layouts are overlap-free on panel and T-shirt tests; a deliberately shifted island is reported as overlapping. Islands that touch only at a shared boundary are not counted as overlapping. There is no manual UV seam editor.
+
+### Baked fabric-paint textures
+
+`muslin-core::texture` bakes a real square PNG from the UV layout and a deterministic paint recipe:
+
+- `FabricPattern { Plain, Stripes, Checks, DenimTwill }` (`plain`, `stripes`, `checks`, `denim_twill`; aliases such as `stripe`, `check`, `gingham`, `denim`, `twill` are accepted by `FabricPattern::parse`).
+- `FabricPaint { pattern, base_color: [u8; 3], accent_color: [u8; 3], stripe_width, stripe_spacing, size }`; defaults are `Plain`, base `[86, 112, 148]` (`#566e94`), accent `[232, 226, 212]` (`#e8e2d4`), stripe width 0.30 UV units, spacing 0.60 UV units, size 1024 px. Size must be 64..=4096 px.
+- `bake_fabric_texture(result, layout, paint)` and `bake_fabric_texture_with_layout(result, paint, uv_method)` return `BakedTexture { width, height, pattern, base_color, accent_color, pixels (RGBA), png_rgb, covered_fraction }`. The rasteriser fills only texels covered by UV triangles (plain weave, stripes along U, gingham checks, diagonal denim twill) and leaves uncovered atlas texels neutral. `write_texture_png` writes the encoded bytes.
+- `fabric_paint_mtl`, `textured_retopo_obj_string`, and `write_textured_retopo_obj` write a textured quad retopo OBJ, same-stem `.mtl`, and `<stem>_texture.png` (or the shared baked texture) with `vt` UVs, `vn` normals, per-piece groups, `usemtl muslin_fabric_paint`, and `map_Kd`.
+- `export_obj_with_texture` / `write_obj_with_texture` write the simulated cloth OBJ with UVs plus `.mtl` (`map_Kd`) and `<stem>_texture.png`; `export_fbx_with_texture` adds a `Texture` block (`RelativeFilename: "muslin_fabric_texture.png"`) to ASCII FBX; `export_gltf_string_with_texture`, `export_glb_bytes_with_texture`, `write_gltf_with_texture`, and `write_glb_with_texture` embed the PNG as an `image` bufferView (`mimeType: image/png`), a `texture` + `sampler`, and the cloth material `baseColorTexture`, with `TEXCOORD_0` already present. Non-textured export functions and `ObjOptions`/`GltfOptions` fields are unchanged.
+
+| Export path | Texture payload | Measured PNG bytes (sample workflows) |
+| --- | --- | ---: |
+| `model.obj` + `model.mtl` + `model_texture.png` | `map_Kd model_texture.png` | 787,072 (512 px) / 3,147,060 (1024 px) |
+| `retopo.obj` + `retopo.mtl` + `retopo_texture.png` | `map_Kd retopo_texture.png` | same baked PNG |
+| `model.glb` / `model.gltf` | embedded image bufferView + `baseColorTexture` | same baked PNG |
+| `model.fbx` + `muslin_fabric_texture.png` | ASCII FBX texture block references external PNG | same baked PNG |
+
+CLI defaults for `muslin generate` / `generate-sketch` are plain, 1024 px; MCP defaults for `generate_garment`/`generate_from_sketch`/`bake_fabric_texture` are plain, 512 px, with `texture_pattern`, `texture_size`, colour, stripe, `uv_method`, and target-edge overrides. `generate` writes 14 files including the standalone `texture.png` and all textured mesh variants. Limits: textures are procedural atlas paint, not scans or neural images; only UV-covered texels are filled; ASCII FBX remains unsupported by Blender (use OBJ or GLB there); legacy object/`simulate` exports keep the older 64 x 64 procedural diffuse/roughness maps and factor-only glTF/FBX materials.
+
 ## Known limits
 
-- No texture baking or scan image export; OBJ writes generated procedural diffuse/roughness PNG maps, while glTF/GLB and FBX materials are factors only.
-- No binary FBX, FBX animation, or FBX textures; Blender cannot read the ASCII FBX.
+- Legacy non-textured exports: OBJ writes generated 64 x 64 procedural diffuse/roughness PNG maps, while glTF/GLB and FBX materials are factors only. v2.0.0 adds baked fabric-paint PNG maps (see the v2.0.0 section above) for `generate`, textured export functions, and MCP `export_textured_mesh`; there is still no scan or photographic texture baking.
+- No binary FBX or FBX animation; textured v2 FBX references an external PNG in an ASCII texture block, but Blender cannot read the ASCII FBX.
 - OBJ import does not read `.mtl`; imported material factors are neutral defaults.
 - Decimation is not guaranteed to reach the requested triangle count when seams and boundaries
   constrain collapses; check the report's `output_triangles`.

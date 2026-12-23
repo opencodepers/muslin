@@ -630,6 +630,14 @@ impl Default for RenderSettings {
     }
 }
 
+/// Retopologised quad mesh drawn as an edge overlay in the 3D viewport.
+pub struct RetopoOverlay<'a> {
+    /// Retopo vertex positions in metres.
+    pub positions_m: &'a [Vec3],
+    /// Quad faces indexing `positions_m`.
+    pub quads: &'a [[u32; 4]],
+}
+
 /// Cloth geometry to draw. Positions are in metres; triangles index into positions.
 pub struct ClothFrame<'a> {
     /// Current particle positions in metres.
@@ -652,6 +660,8 @@ pub struct ClothFrame<'a> {
     pub trims: &'a [ResultTrim],
     /// Resolved buttonholes bound to the cloth.
     pub buttonholes: &'a [muslin_core::ResultButtonhole],
+    /// Optional retopologised quad wireframe overlay.
+    pub retopo: Option<RetopoOverlay<'a>>,
 }
 
 /// A wgpu device, queue, and pipelines for rendering cloth plus the avatar mannequin.
@@ -1267,6 +1277,7 @@ impl ViewportRenderer {
             tacks: &result.tacks,
             trims: &result.trims,
             buttonholes: &result.buttonholes,
+            retopo: None,
         };
         let mut effective = settings.clone();
         if result.config.imported_avatar.is_some() {
@@ -1874,6 +1885,22 @@ fn build_overlay_lines(
         }
     };
     let valid = |index: usize| index < positions.len();
+    if let Some(ref retopo) = cloth.retopo {
+        // Quad-dominant retopology overlay: each quad edge is drawn in bright cyan so the
+        // retopo mesh and its target edge length are readable over the simulated cloth.
+        let color = [0.20, 0.95, 1.0, 1.0];
+        let rp = retopo.positions_m;
+        let rvalid = |index: usize| index < rp.len();
+        for quad in retopo.quads {
+            for k in 0..4 {
+                let a = quad[k] as usize;
+                let b = quad[(k + 1) % 4] as usize;
+                if rvalid(a) && rvalid(b) {
+                    push_segment(&mut lines, rp[a], rp[b], color);
+                }
+            }
+        }
+    }
     if settings.show_wireframe {
         let color = [0.72, 0.78, 0.86, 0.55];
         for triangle in cloth.triangles {

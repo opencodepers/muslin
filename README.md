@@ -10,12 +10,51 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v1.9.0"><img src="https://img.shields.io/badge/version-v1.9.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v1.9.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/version-v2.0.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.0.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v1.9.0 adds six-size grading with a real measurement table and graded nests, full dart and pleat editing, BVH and ASCII FBX motion import with retime and clip blend, and SVG/DXF pattern export that round-trips darts and pleats.** Grading covers XS, S, M, L, XL, and XXL from one base pattern, with per-size rules, a nest for every size, and per-size export. Darts can be placed, moved, rotated, resized, and deleted; pleats can be added, spaced with an explicit pitch, folded to either side, moved, resized, and deleted, with live 2D and 3D updates. Real BVH and ASCII FBX motion clips load, retime onto the generated rig, blend two clips by weight, and scrub on the existing timeline transport. The editor adds **Grading**, **Dart and pleat**, and **Motion capture** Primer panels in light and dark with Octicons only, with six new screenshots. MCP has **58 tools**; schemas stay `1`, older files still load. The loop stays offline and deterministic with no network, API key, or cost per run.
+> **v2.0.0 turns a prompt, spec, or clean front/back sketch into a real garment offline: pattern pieces, seams, avatar drape, target-edge quad retopology, seam-aware UV unwrapping with an overlap check, baked fabric textures, and textured OBJ/FBX/glTF/GLB exports.** The AI workflow is an offline deterministic procedural generator and contour tracer, not a neural model: no cloud API, no API key, no runtime model download. The editor adds an **AI Studio** workspace with eight real step previews and a cyan quad-edge retopo overlay in the 3D viewport, in Primer light and dark with Octicons only. MCP has **64 tools**; schemas stay `1`, older files still load. Measured on `k11fifbu5e` (release CLI): default prompt workflow 5,399 ms wall median, lean prompt workflow 787.5 ms, lean sketch front+back workflow 110.8 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
+## Quick start (v2.0.0)
+
+```sh
+# Prompt or structured spec in, full garment out (14 files: pattern, preview,
+# textured OBJ/MTL/PNG, retopo quad OBJ/MTL/PNG with UVs, FBX, glTF, GLB, report).
+muslin generate "long sleeve wrap dress, relaxed fit, knee length, denim" \
+  --texture-pattern denim_twill --out-dir dress-generate
+
+muslin generate --spec examples/pleated-skirt.spec.json --out-dir skirt-generate
+
+# Clean two-contour front/back SVG or PNG sheet (or single contour with mirrored back).
+muslin generate-sketch examples/sketch-front-back.svg \
+  --texture-pattern checks --out-dir sheet-generate
+
+# Open the editor AI Studio (or capture the headless UI state).
+muslin-editor --mode ai
+muslin-editor --screenshot ai.png --ui-demo generate --mode ai
+```
+
+The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for exactly what it can and cannot do. Existing commands (`design`, `sketch`, `design-to-mesh`, `simulate`, `export`, `render-3d`) are unchanged.
+
 ## Showcase
+
+### v2.0.0 AI workflow, target-edge retopo, and fabric textures
+
+![AI Studio texture step in Primer light mode](assets/showcase/v20-ai-light.png)
+
+*AI Studio in Primer light mode (`--ui-demo generate --theme light`, 1440 x 900): prompt and sketch inputs, retopo edge, fit retries, UV method, texture pattern/size/colours, Generate garment and offline badge; the eight-step rail shows real previews and the selected Fabric texture step displays the actual baked denim-twill atlas with metrics (3447 quads, 21.5 mm mean edge, 4 UV islands, 25.0% texel coverage).*
+
+![AI Studio texture step in Primer dark mode](assets/showcase/v20-ai-dark.png)
+
+*AI Studio in Primer dark mode (`--ui-demo generate --theme dark`, 1440 x 900).*
+
+![AI Studio retopology step with real quad overlay in Primer light mode](assets/showcase/v20-retopo-light.png)
+
+*AI Studio Retopology step in Primer light mode (`--ui-demo generate-retopo --theme light`, 1440 x 900): the simulated dress on the avatar with the real retopologised quad edges drawn as a cyan wgpu line overlay, plus target edge 30 mm, mean quad edge 21.5 mm, 3447 quads, 0 leftover triangles, and 100% quad coverage.*
+
+![AI Studio retopology step in Primer dark mode](assets/showcase/v20-retopo-dark.png)
+
+*AI Studio Retopology step in Primer dark mode (`--ui-demo generate-retopo --theme dark`, 1440 x 900).*
 
 ### v1.9.0 Grading, dart and pleat editing, motion import, and pattern export
 
@@ -370,7 +409,9 @@ Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid
 
 *Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
 
-## What works in v1.9.0
+## What works
+
+- **Offline AI workflow, target-edge retopo, UV overlap check, and baked fabric textures (v2.0.0):** `generate.rs` runs prompt/spec/sketch -> pattern -> sew -> avatar fit loop -> target-edge quad retopo -> seam-aware UV with a real island-overlap report -> fabric-paint texture -> textured OBJ/FBX/glTF/GLB, fully local and deterministic. `muslin generate` and `muslin generate-sketch` write 14 files; MCP adds `generate_garment`, `generate_from_sketch`, `retopologize_mesh`, `unwrap_uv`, `bake_fabric_texture`, and `export_textured_mesh` (64 tools). The AI Studio editor workspace (`--mode ai`) shows eight real step previews and a 3D retopo quad overlay in Primer light/dark. Measured on `k11fifbu5e` (release CLI): default prompt workflow **5,399.2 ms** wall median (3 runs), lean prompt workflow **787.5 ms** (10 runs), lean sketch front+back workflow **110.8 ms** (10 runs); full tables in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). See [docs/AI.md](docs/AI.md) for the honest procedural limits.
 
 - **Six-size grading with a real measurement table and graded nests (v1.9.0):** `crates/muslin-core/src/grading.rs` adds `GradeSize { Xs, S, M, L, Xl, Xxl }`, `GradeMeasurements`, `SizeMeasurementRow`, `measurement_table()`, `measurements_for(size)`, `GradingRule`, `grading_rules(base)`, `grading_rule(base, target)`, `grade_in_place`, `grade_pattern(pattern, base, target)`, and `grade_nest(pattern, base, sizes, spacing_mm)`. Table in cm: XS 82/64/88/38/39, S 88/70/94/39.5/40, M 94/76/100/41/41, L 102/84/108/43/42, XL 110/92/116/45/43, XXL 118/100/124/47/44 (bust, waist, hip, shoulder, back length). A rule scales X by the bust ratio and Y by the back-length ratio about each piece's bounding-box centre, and scales outlines, internal lines, darts, pins, tacks, pleats, trims, and buttonholes with their piece. `grade_nest` lays one copy per size side by side with `@{size}` ids and `[SIZE]` names and remaps every reference. Editor Grading panel shows the table, base size, nest gap, Show graded nest, Grade to size, and Export all sizes (12 SVG/DXF files, one pair per size); CLI `grade table|rules|apply|nest`; MCP `grade_table`, `grade_rules`, `grade_pattern`. Measured on `k11fifbu5e` (release CLI, median of 10 runs): grade M -> XXL **4.440 ms** (4.102-5.491 ms), six-size nest **5.544 ms** (5.456-7.642 ms).
 - **Full dart and pleat editing (v1.9.0):** new core edits `move_dart` (dx/dy), `resize_dart` (intake and/or length), `remove_dart`, `move_pleat`, `resize_pleat` (width/depth), `set_pleat_spacing`, and `set_pleat_fold`. `Pleat` gains `spacing_mm` (pitch for repeated pleats; 0 uses width) and `fold_direction` (+1/-1 knife fold side; box folds both sides), validated and scaled by auto-fit; the mesher builds repeated pleats at the pitch and mirrors knife pleats for -1, with default output unchanged. Editor adds Place dart, Intake/Length DragValues, Move X/Y, Rotate, Delete, and per-pleat Width/Depth/Spacing/Move X/fold kind/side controls; Add pleat modal has spacing and fold side. Edits call the live worker simulation, update the 2D canvas and 3D viewport, are undoable, persist in `.muslin` (schema `1`, serde defaults), and export to SVG/DXF. CLI `move-dart`, `resize-dart`, `remove-dart`, `move-pleat`, `resize-pleat`, `set-pleat-spacing`, `set-pleat-fold`, plus `--spacing`/`--fold-direction` on `add-pleat`; MCP `edit_piece` actions `move_dart`, `resize_dart`, `remove_dart`, `move_pleat`, `resize_pleat`, `set_pleat_spacing`, `set_pleat_fold`.
@@ -744,9 +785,9 @@ No FPS value is derived from these numbers. Windowed frame rate and hardware GPU
 ```text
 crates/muslin-core   pattern model, SVG/DXF pattern import, layered pressure settings, trims, buttonholes, trim colliders, blocks/sew_block, pleats, rig, bench, validation, templates, design assistant (prompt/sketch/sewing/fit/pipeline), avatar sizes/custom measurements/pose blend, fabrics, meshing, solver (PBD/XPBD, direct/implicit pressure), regression runner, OBJ/SVG/glTF/GLB/retopo/animation-cache export
 crates/muslin-render wgpu 3D studio renderer (avatar, cloth, procedural fabric materials, lighting/background/floor presets, camera presets/ortho/fit, overlays, turntable, PNG readback)
-crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/trim/blocks/export + design assistant inspector
-crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 50 tools, protocol tests
-crates/muslin-cli    muslin binary: new, open, design, sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, bench, export-rig, pattern edits (including trims, buttonholes, blocks, sew-block, set-sewing-stage), batch, mcp
+crates/muslin-app    muslin-editor binary: egui UI, 2D pattern canvas with seam hints, pin markers, drag handles and readout, 3D studio viewport with Studio inspector/toolbar, worker simulation, timeline, physics/avatar/trim/blocks/export + design assistant + AI Studio (eight real step previews, retopo overlay)
+crates/muslin-mcp    stdio MCP server (JSON-RPC 2.0), state, 64 tools, protocol tests
+crates/muslin-cli    muslin binary: new, open, design, sketch, generate, generate-sketch, sewing-proposal, design-to-mesh, simulate, auto-fit, export, render, render-3d, regression, bench, export-rig, pattern edits (including trims, buttonholes, blocks, sew-block, set-sewing-stage), batch, mcp
 docs/                SPEC, AI, CLI, MCP, FABRIC, ROADMAP, CHANGELOG, DECISIONS, BRAND, PERFORMANCE
 examples/            ready-to-run pattern files (tshirt, layered, pleated-skirt, drape, panel), patterns/ SVG and DXF samples, regression scene pack (8 scenes + README), sample sketches, pleated-skirt.spec.json, batch script, MCP config, quickstart
 assets/showcase/     real app screenshots and wgpu studio renders, including v1.3.0 dart/timing/retopo UI states, v1.2.0 Primer light/dark window captures and UI states, v0.6 material previews, clean render, overlays, turntable frames, Studio panel, and v0.5 editor depth images
