@@ -14,20 +14,16 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Sync tree, commit, tag
+      - name: Sync tree and commit
         env:
           SYNC_URL: ${{ inputs.url }}
         run: |
           set -euo pipefail
           curl -fsSL "$SYNC_URL" -o /tmp/sync.tar.gz
           tar -xzf /tmp/sync.tar.gz -C .
-          rm -f .github/workflows/tmp-sync-v20.yml
           git config user.name "cudic"
           git config user.email "opencodepers@proton.me"
           git add -A
           git commit -m "release: Muslin v2.0.0 - offline AI workflow, target-edge retopo, UV overlap check, and fabric textures"
           git push origin HEAD:main
-          git tag -a v2.0.0 -m "Muslin v2.0.0 - Offline AI workflow, target-edge retopology, seam-aware UV overlap check, and baked fabric textures"
-          git push origin v2.0.0
           git log -1 --oneline
-          git show -s --format='%H %P' v2.0.0
