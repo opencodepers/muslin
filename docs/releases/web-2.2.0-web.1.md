@@ -77,4 +77,4 @@ and the UV seam/packing editor** at <https://opencodepers.github.io/muslin/>
 Release date: 2026-12-26. Tag: `web-v2.2.0-web.1`.
 Live: <https://opencodepers.github.io/muslin/>
 
-Before deploy the live Pages build was the previous release; the live wasm size for this build is recorded in `web/README.md` after deploy.
+Local release wasm is 1,681,224 bytes; the live Pages build is 1,680,712 bytes, SHA-256 `851d26a7fc1cb5ffe2c998e56babc8e7102b304b91bde73950cef200e6042c9e` (the two builds use different wasm-opt/path settings, so the bytes differ slightly).
