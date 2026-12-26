@@ -1105,8 +1105,77 @@ try {
       && attTrims2d.some((it) => it.subkind === "zipper") && attTrims2d.some((it) => it.subkind === "button") && attHoles2d.length >= 1,
     `${draw2d ? draw2d.trims : 0} trim(s), ${draw2d ? draw2d.buttonholes : 0} buttonhole(s): ${attItems.map((it) => it.id + ":" + it.triangles + " tri, probe rgba(" + (it.probe ? it.probe.rgba.join(",") : "none") + ")").join("; ")}`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-attachments-2d-1440.png") });
+
+  // Drag trim and buttonhole handles in the 2D view: one pointer drag = one core edit = one undo step.
+  const stDrag0 = await page.evaluate(() => window.__muslin.status());
+  const handles0 = await page.evaluate(() => window.__muslin.handlePositions());
+  const holeHandle0 = handles0.find((h) => h.kind === "buttonhole" && h.id === newHole.id);
+  const trimHandle0 = handles0.find((h) => h.kind === "trim" && h.id === buttonTrim.id);
+  const holeBefore = stDrag0.pattern.buttonholes.find((bh) => bh.id === newHole.id);
+  const trimBefore = stDrag0.pattern.trims.find((tr) => tr.id === buttonTrim.id);
+  ok("2D view places one ring handle per trim and per buttonhole inside the canvas", handles0.length === stDrag0.pattern.trims.length + stDrag0.pattern.buttonholes.length && holeHandle0 && trimHandle0 && holeHandle0.cssX > 0 && holeHandle0.cssX < 1440 && holeHandle0.cssY > 0 && holeHandle0.cssY < 900,
+    `${handles0.length} handles (${stDrag0.pattern.trims.length} trims, ${stDrag0.pattern.buttonholes.length} buttonholes); buttonhole handle at ${holeHandle0 ? holeHandle0.cssX.toFixed(0) + "," + holeHandle0.cssY.toFixed(0) : "?"} css px, trim handle at ${trimHandle0 ? trimHandle0.cssX.toFixed(0) + "," + trimHandle0.cssY.toFixed(0) : "?"} css px`);
+  // Buttonhole: drag +36, +24 CSS px; the centre must move by that distance in mm.
+  const hdx = 36, hdy = 24;
+  await page.mouse.move(holeHandle0.cssX, holeHandle0.cssY);
+  await page.mouse.down();
+  await page.mouse.move(holeHandle0.cssX + hdx / 2, holeHandle0.cssY + hdy / 2, { steps: 4 });
+  const dragPreview = await page.evaluate(() => ({ handles: window.__muslin.handleDraw() }));
+  await page.mouse.move(holeHandle0.cssX + hdx, holeHandle0.cssY + hdy, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(({ id, x }) => { const s = window.__muslin.status(); const h = s.pattern.buttonholes.find((bh) => bh.id === id); return h && h.at[0] !== x; }, { id: newHole.id, x: Number(holeBefore.at[0]) }, { timeout: 8000 });
+  const stDragHole = await page.evaluate(() => window.__muslin.status());
+  const holeAfter = stDragHole.pattern.buttonholes.find((bh) => bh.id === newHole.id);
+  const mmDx = hdx * holeHandle0.dpr / holeHandle0.scale, mmDy = -hdy * holeHandle0.dpr / holeHandle0.scale;
+  const holeErrX = Math.abs((holeAfter.at[0] - Number(holeBefore.at[0])) - mmDx);
+  const holeErrY = Math.abs((holeAfter.at[1] - Number(holeBefore.at[1])) - mmDy);
+  ok("dragging a buttonhole ring handle moves its centre by the pointer distance in millimetres with one edit", holeErrX < 0.2 && holeErrY < 0.2 && stDragHole.editCount === stDrag0.editCount + 1 && holeAfter.angle_deg === holeBefore.angle_deg && Math.abs(Number(holeAfter.length_mm) - Number(holeBefore.length_mm)) < 1e-9 && /Dragged buttonhole/.test(stDragHole.message),
+    `at (${holeBefore.at.map(Number).join(", ")}) -> (${holeAfter.at.join(", ")}) mm for pointer ${hdx},${hdy} px = ${mmDx.toFixed(2)},${mmDy.toFixed(2)} mm; error ${holeErrX.toFixed(2)},${holeErrY.toFixed(2)} mm; angle ${holeAfter.angle_deg} and length ${holeAfter.length_mm} mm kept; edits ${stDrag0.editCount} -> ${stDragHole.editCount}; message "${stDragHole.message.slice(0, 80)}"`);
+  await page.click("#btn-undo-edit");
+  await page.waitForFunction(({ id, x }) => { const b = window.__muslin.status().pattern.buttonholes.find((bh) => bh.id === id); return b && b.at[0] === x; }, { id: newHole.id, x: Number(holeBefore.at[0]) }, { timeout: 8000 });
+  await page.click("#btn-redo-edit");
+  await page.waitForFunction(({ id, x }) => { const b = window.__muslin.status().pattern.buttonholes.find((bh) => bh.id === id); return b && b.at[0] === x; }, { id: newHole.id, x: Number(holeAfter.at[0]) }, { timeout: 8000 });
+  const stHoleRedo = await page.evaluate(() => window.__muslin.status());
+  const holeRedo = stHoleRedo.pattern.buttonholes.find((bh) => bh.id === newHole.id);
+  ok("undo and redo restore the buttonhole centre after a handle drag as single steps", stHoleRedo.editCount === stDragHole.editCount && holeRedo.at[0] === holeAfter.at[0] && holeRedo.at[1] === holeAfter.at[1],
+    `undo restored (${holeBefore.at.join(", ")}) mm, redo restored (${holeRedo.at.join(", ")}) mm, edits ${stHoleRedo.editCount}, undo ${stHoleRedo.undoDepth}, redo ${stHoleRedo.redoDepth}`);
+  // Trim: drag +32, +14 CSS px; the core sets a new start along the edge and offset from it.
+  const tdx = 32, tdy = 14;
+  await page.mouse.move(trimHandle0.cssX, trimHandle0.cssY);
+  await page.mouse.down();
+  await page.mouse.move(trimHandle0.cssX + tdx, trimHandle0.cssY + tdy, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(({ id, start, offset }) => { const t = window.__muslin.status().pattern.trims.find((tr) => tr.id === id); return t && (t.start_mm !== start || t.offset_mm !== offset); }, { id: buttonTrim.id, start: Number(trimBefore.start_mm), offset: Number(trimBefore.offset_mm) }, { timeout: 8000 });
+  const stDragTrim = await page.evaluate(() => window.__muslin.status());
+  const trimAfter = stDragTrim.pattern.trims.find((tr) => tr.id === buttonTrim.id);
+  const handles1 = await page.evaluate(() => { window.__muslin.renderNow(); return window.__muslin.handlePositions(); });
+  const trimHandle1 = handles1.find((h) => h.kind === "trim" && h.id === buttonTrim.id);
+  const trimMovedPx = trimHandle1 ? Math.hypot(trimHandle1.cssX - trimHandle0.cssX, trimHandle1.cssY - trimHandle0.cssY) : 0;
+  const trimMsg = stDragTrim.message;
+  const trimMsgOk = /Dragged trim/.test(trimMsg) && trimMsg.includes(`start ${Number(trimAfter.start_mm).toFixed(1)} mm`) && trimMsg.includes(`offset ${Number(trimAfter.offset_mm).toFixed(1)} mm`);
+  ok("dragging a trim ring handle sets a new start along its edge and offset from it through set_trim with one edit", (Number(trimAfter.start_mm) !== Number(trimBefore.start_mm) || Number(trimAfter.offset_mm) !== Number(trimBefore.offset_mm)) && Number(trimAfter.start_mm) >= 0 && Number(trimAfter.spacing_mm) === Number(trimBefore.spacing_mm) && Number(trimAfter.size_mm) === Number(trimBefore.size_mm) && trimAfter.seam === trimBefore.seam && trimAfter.piece === trimBefore.piece && trimAfter.material === trimBefore.material && stDragTrim.editCount === stHoleRedo.editCount + 1 && trimMsgOk && trimMovedPx > 4,
+    `start ${Number(trimBefore.start_mm).toFixed(1)} -> ${Number(trimAfter.start_mm).toFixed(1)} mm, offset ${Number(trimBefore.offset_mm).toFixed(1)} -> ${Number(trimAfter.offset_mm).toFixed(1)} mm on ${trimAfter.piece}/${trimAfter.seam}; spacing ${trimAfter.spacing_mm} mm and size ${trimAfter.size_mm} mm kept; handle moved ${trimMovedPx.toFixed(1)} css px; edits ${stHoleRedo.editCount} -> ${stDragTrim.editCount}; message "${trimMsg.slice(0, 100)}"`);
+  await page.click("#btn-undo-edit");
+  await page.waitForFunction(({ id, start, offset }) => { const t = window.__muslin.status().pattern.trims.find((tr) => tr.id === id); return t && t.start_mm === start && t.offset_mm === offset; }, { id: buttonTrim.id, start: Number(trimBefore.start_mm), offset: Number(trimBefore.offset_mm) }, { timeout: 8000 });
+  await page.click("#btn-redo-edit");
+  await page.waitForFunction(({ id, start, offset }) => { const t = window.__muslin.status().pattern.trims.find((tr) => tr.id === id); return t && t.start_mm === start && t.offset_mm === offset; }, { id: buttonTrim.id, start: Number(trimAfter.start_mm), offset: Number(trimAfter.offset_mm) }, { timeout: 8000 });
+  const stTrimRedo = await page.evaluate(() => window.__muslin.status());
+  const trimRedo = stTrimRedo.pattern.trims.find((tr) => tr.id === buttonTrim.id);
+  ok("undo and redo restore the trim start and offset after a handle drag as single steps", stTrimRedo.editCount === stDragTrim.editCount && trimRedo.start_mm === trimAfter.start_mm && trimRedo.offset_mm === trimAfter.offset_mm,
+    `undo restored (${Number(trimBefore.start_mm).toFixed(1)}, ${Number(trimBefore.offset_mm).toFixed(1)}) mm, redo restored (${Number(trimRedo.start_mm).toFixed(1)}, ${Number(trimRedo.offset_mm).toFixed(1)}) mm, edits ${stTrimRedo.editCount}, undo ${stTrimRedo.undoDepth}, redo ${stTrimRedo.redoDepth}`);
+  numbers.drag = {
+    handles: handles0.length,
+    previewHandleCount: dragPreview.handles ? dragPreview.handles.count : 0,
+    dpr: holeHandle0.dpr, scalePxPerMm: Number(holeHandle0.scale.toFixed(4)),
+    buttonhole: { id: newHole.id, from: holeBefore.at.map(Number), to: holeAfter.at.map(Number), pointerPx: [hdx, hdy], expectedMm: [Number(mmDx.toFixed(2)), Number(mmDy.toFixed(2))], errorMm: [Number(holeErrX.toFixed(3)), Number(holeErrY.toFixed(3))], angleKept: holeAfter.angle_deg, lengthKept: holeAfter.length_mm, editCountDelta: stDragHole.editCount - stDrag0.editCount },
+    trim: { id: buttonTrim.id, startFrom: Number(trimBefore.start_mm), startTo: Number(trimAfter.start_mm), offsetFrom: Number(trimBefore.offset_mm), offsetTo: Number(trimAfter.offset_mm), pointerPx: [tdx, tdy], handleMovedPx: Number(trimMovedPx.toFixed(2)), spacingKept: trimAfter.spacing_mm, sizeKept: trimAfter.size_mm, editCountDelta: stDragTrim.editCount - stHoleRedo.editCount },
+  };
+  await page.screenshot({ path: path.join(CHECKS, "desktop-editor-handles-2d-1440.png") });
   await page.click('.tm-view-tab[data-view="3d"]');
   await page.waitForTimeout(200);
+  // The drag edits invalidated the last result, so run the drape again for the UV editor checks that follow.
+  await page.click("#btn-run-panel");
+  await waitStatus(page, () => { const s = window.__muslin.status(); return s.hasResult && s.simPath === "worker" && s.result && s.result.particles > 0 && document.getElementById("busy-msg").hidden; }, 60000);
 
   // UV editor on the simulated mesh: build, mark a seam by clicking the canvas, transform, undo/redo, save and restore.
   await page.click("#btn-uv-new");
@@ -1190,10 +1259,27 @@ try {
   }
   expectedUvPairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const sortUvPairs = (list) => list.map((uv) => [Math.round(uv[0] * 1e5), Math.round(uv[1] * 1e5)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  // Compare UV multisets with a 1e-5 tolerance. A plain sorted-list compare can pair the wrong
+  // entries when a rounding step of 1 unit reorders tied coordinates.
   const sameUvPairs = (got, want) => {
     if (got.length !== want.length) return false;
-    for (let i = 0; i < got.length; i++) {
-      if (Math.abs(got[i][0] - want[i][0]) > 1 || Math.abs(got[i][1] - want[i][1]) > 1) return false;
+    const buckets = new Map();
+    want.forEach((uv, i) => {
+      if (!buckets.has(uv[0])) buckets.set(uv[0], []);
+      buckets.get(uv[0]).push(i);
+    });
+    const used = new Uint8Array(want.length);
+    for (const g of got) {
+      let found = -1;
+      for (let dx = -1; dx <= 1 && found < 0; dx++) {
+        const list = buckets.get(g[0] + dx);
+        if (!list) continue;
+        for (const idx of list) {
+          if (!used[idx] && Math.abs(want[idx][1] - g[1]) <= 1) { found = idx; break; }
+        }
+      }
+      if (found < 0) return false;
+      used[found] = 1;
     }
     return true;
   };
@@ -1254,8 +1340,10 @@ try {
   const uvObjPairs = sortUvPairs(objCornerUvs(uvObjText));
   const uvGltfPairs = sortUvPairs(readGltfUvs(uvGltfDoc, uvGltfBin));
   const uvGlbPairs = sortUvPairs(readGltfUvs(glbDoc, glbBin));
-  ok("OBJ export carries the manual UV edit (per-corner seams and island transforms)", uvObjText.includes("# uv source: manual UV edit (Pattern::uv_edit)") && sameUvPairs(uvObjPairs, expectedUvPairs),
-    `${dlUvObj.name}: ${uvObjPairs.length} face-corner UVs match the UV document; earlier no-edit OBJ export had no manual marker`);
+  const uvObjMarker = uvObjText.includes("# uv source: manual UV edit (Pattern::uv_edit)");
+  const uvObjSame = sameUvPairs(uvObjPairs, expectedUvPairs);
+  ok("OBJ export carries the manual UV edit (per-corner seams and island transforms)", uvObjMarker && uvObjSame,
+    `${dlUvObj.name}: marker ${uvObjMarker}, ${uvObjPairs.length}/${expectedUvPairs.length} face-corner UVs, ${uvObjSame ? "all within 1e-5 of the UV document" : "do not match the UV document"}`);
   ok("glTF export carries the manual UV edit in TEXCOORD_0", sameUvPairs(uvGltfPairs, expectedUvPairs),
     `${dlUvGltf.name}, ${dlUvGltf.buf.length} bytes: ${uvGltfPairs.length} triangle-corner UVs match the UV document`);
   ok("GLB export carries the manual UV edit in TEXCOORD_0", sameUvPairs(uvGlbPairs, expectedUvPairs) && glbDoc.asset.version === "2.0",

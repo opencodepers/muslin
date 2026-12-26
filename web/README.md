@@ -16,11 +16,10 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.3 is 1,744,053 bytes (1,704 KB), SHA-256
+  2.7.0-web.4 is 1,744,053 bytes (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
-  (2.7.0-web.2 was 1,743,710 bytes; +343 bytes for the `add_trim` open fraction
-  and trim `material` in the simulate output). The live Pages build is
-  1,743,477 bytes, SHA-256
+  (same as 2.7.0-web.3: web JS/CSS only; 2.7.0-web.2 was 1,743,710 bytes). The
+  live Pages build is 1,743,477 bytes, SHA-256
   `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
   Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
@@ -171,10 +170,12 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Still desktop-only in editing:** separately draggable trim/buttonhole
-  handles, trim material shading in the 2D/3D views (colours stay by kind),
-  editing a line-target tack as a line (an edit stores a point target on the
-  same piece), multi-item operations and library management.
+- **Still desktop-only in editing:** trim material shading in the 2D/3D views
+  (colours stay by kind), dragging trim/buttonhole handles in the 3D view,
+  changing trim spacing/size/angle or buttonhole angle/length by dragging (they
+  stay numeric fields), rotation handles and multi-select drag, editing a
+  line-target tack as a line (an edit stores a point target on the same piece),
+  multi-item operations and library management.
 - The wgpu studio renderer, textures and fabric paint, fabric swatches on the
   3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
   animation clips, rigs, body motion and timeline playback.
@@ -188,8 +189,11 @@ Canvas 2D.
   5 mm spacing. Pattern and UV undo history and the last result are not saved
   in `.muslin`.
 - **What the browser build does not do:** no trim material shading in the
-  2D/3D views (colours stay by kind); no separately draggable trim/buttonhole
-  handles; editing a line-target tack stores a point target on the same piece;
+  2D/3D views (colours stay by kind); trim and buttonhole handles drag only in
+  the 2D view and only move a trim's start/offset or a buttonhole's centre
+  (spacing, size, angle and length stay numeric; no rotation handles, no
+  multi-select drag; on curved edges the released handle can sit slightly away
+  from the rigid preview); editing a line-target tack stores a point target on the same piece;
   no combining a manual UV edit with decimation/remesh (the core refuses it
   with a clear error, and the page has no decimation controls); no share link
   for a pattern opened from a `.muslin` file, and no share link carrying the
@@ -243,8 +247,8 @@ malformed/out-of-range/unsupported-version errors, over-cap refusal before
 copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
-views, every export, layout and a zero console-error count: **147/147 checks
-pass** (142/142 before 2.7.0-web.3). Screenshots and `report.json` are in
+views, every export, layout and a zero console-error count: **152/152 checks
+pass** (147/147 before 2.7.0-web.4). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
@@ -253,14 +257,27 @@ software GL):
 - Core `muslin-core` 2.4.0 in WebAssembly, local release 1,744,053 bytes
   (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
-  (2.7.0-web.2 was 1,743,710 bytes; +343 bytes). WebGL 2 (WebGL 1 fallback
+  (unchanged from 2.7.0-web.3: no Rust change). WebGL 2 (WebGL 1 fallback
   passes too).
+- 2D drag handles (2.7.0-web.4): 11 handles (5 trims, 6 buttonholes).
+  Buttonhole drag of 36, 24 px = 75.12, -50.08 mm at 0.4793 px/mm moved
+  `buttonhole-1` from (31, 12) to (106.1, -38.1) mm (error 0.017, 0.022 mm),
+  angle 25° and length 22 mm kept, one edit. Trim drag of 32, 14 px moved
+  `trim-1` start 4.0 → 70.8 mm and offset 1.5 → -27.7 mm, spacing 42 mm and
+  size 16 mm kept, handle moved 18.66 px, one edit. Undo and redo restore each
+  as a single step.
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   50 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.
 - T-shirt on avatar (4 pieces, 482 particles, 785 triangles), 40 steps at
   45 mm spacing and 4 iterations: 41 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
+- 2D drag handles (2.7.0-web.4): adding, editing and saving trims and
+  buttonholes is unchanged; in the 2D view the page now also draws one ring
+  handle per trim (mesh centre) and per buttonhole (`at`) and drags them with
+  real pointer events in the check. Trim handle drag maps onto the attachment
+  edge (start along the edge, offset from it, clamped start); buttonhole drag
+  moves the centre. One edit and one undo step per drag; undo/redo restore.
 - Trim material and kind-specific controls (2.7.0-web.3): the Add trim form
   shows the zipper open field only for Kind = zipper and the Material picker
   (20 presets) for every kind. A button added with material `silk` is edited to
