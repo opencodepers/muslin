@@ -58,8 +58,10 @@ size is recorded in `web/README.md` after deploy.
 
 ## Measured in the check run (headless Chromium, SwiftShader)
 
-- Local release wasm 1,711,815 bytes (1,672 KB); live Pages size recorded in
-  `web/README.md` after deploy.
+- Local release wasm 1,711,815 bytes (1,672 KB), SHA-256
+  `dee65ae4149977e23ccab21ff965b385563d3ab9fe3f2dd84802d9193d8d3854`; live
+  Pages build 1,711,303 bytes, SHA-256
+  `5ec11ce9a2b8be7ff8996675ebe24a609e8ddb3cb55772a91a54f1460c731b63`.
 - Editor: buttonhole `buttonhole-1` on shirt_front at (-255, 189) mm, 18 mm;
   button trim `trim-1` on shirt_front/hem, 18 mm, fastened through
   `buttonhole-1`, then unfastened keeping the link; zipper trim `trim-2`,

@@ -32,7 +32,8 @@ and pin/tack editing** at <https://opencodepers.github.io/muslin/> (tag
   `desktop-editor-attachments-1440.png`.
 - Local release wasm: 1,711,815 bytes, SHA-256
   `dee65ae4149977e23ccab21ff965b385563d3ab9fe3f2dd84802d9193d8d3854`.
-  Live Pages build size: recorded after deploy.
+  Live Pages build: 1,711,303 bytes, SHA-256
+  `5ec11ce9a2b8be7ff8996675ebe24a609e8ddb3cb55772a91a54f1460c731b63`.
 - Docs: [web/README.md](../web/README.md),
   `docs/releases/web-2.3.0-web.1.md`, roadmap updated.
 
