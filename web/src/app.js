@@ -31,6 +31,8 @@ const state = {
   pattern: null,
   edit: { piece: null, point: "start" },
   editSel: {},
+  uv: null,
+  uvIsland: 0,
   simPath: "main",
   undoDepth: 0,
   redoDepth: 0,
@@ -387,6 +389,15 @@ function flattenOutline(piece) {
   return pts;
 }
 
+function allowanceLabel(pattern, piece) {
+  const rules = (pattern && pattern.seam_allowances) || [];
+  const base = rules.find((r) => r.piece === piece.id && r.segment == null);
+  const baseMm = base ? Number(base.allow_mm) : 0;
+  const overrides = rules.filter((r) => r.piece === piece.id && r.segment != null).length;
+  if (!baseMm && !overrides) return "SA 0 mm";
+  return overrides ? `SA ${baseMm.toFixed(1)} mm + ${overrides} edge` : `SA ${baseMm.toFixed(1)} mm`;
+}
+
 function drawPattern() {
   const ctx = state.ctx2d;
   if (!ctx) return;
@@ -454,7 +465,7 @@ function drawPattern() {
     ctx.fillText(label, tx, ty - 7 * dpr);
     ctx.save();
     ctx.globalAlpha = 0.75;
-    ctx.fillText(`${pts.length} pts · layer ${piece.layer ?? 0}`, tx, ty + 8 * dpr);
+    ctx.fillText(`${pts.length} pts · layer ${piece.layer ?? 0} · ${allowanceLabel(pattern, piece)}`, tx, ty + 8 * dpr);
     ctx.restore();
   });
   // Highlight the point selected for editing.
@@ -630,6 +641,8 @@ function ensureEditSelection() {
 function applyPattern(pattern, message) {
   state.pattern = pattern;
   state.result = null;
+  state.uv = null;
+  state.uvIsland = 0;
   state.positions = null;
   state.triangles = null;
   state.wallMs = 0;
@@ -834,6 +847,8 @@ function openMuslinFile(file) {
       const pattern = state.engine.loadPattern(text);
       state.edit = { piece: null, point: "start" };
       state.editSel = {};
+      state.uv = null;
+      state.uvIsland = 0;
       state.undoDepth = 0;
       state.redoDepth = 0;
       applyPattern(pattern, `Opened ${file.name} (${pattern.pieces.length} pieces) through muslin-core Pattern::from_json in ${(performance.now() - t0).toFixed(1)} ms. Press Run simulation to drape the loaded pattern.`);
@@ -863,6 +878,237 @@ function saveMuslinFile() {
     setMessage(String(err.message || err), true);
   }
 }
+
+function currentPieceAllowance() {
+  const piece = currentPiece();
+  const pattern = state.pattern;
+  if (!piece || !pattern) return 0;
+  const rule = (pattern.seam_allowances || []).find((r) => r.piece === piece.id && r.segment == null);
+  return rule ? Number(rule.allow_mm) : 0;
+}
+function currentEdgeAllowance(pieceId, segmentId) {
+  const rules = (state.pattern && state.pattern.seam_allowances) || [];
+  const rule = rules.find((r) => r.piece === pieceId && r.segment === segmentId);
+  return rule ? Number(rule.allow_mm) : 0;
+}
+function applySeamAllowance(edge) {
+  const piece = currentPiece();
+  if (!piece) { setMessage("Select a piece first.", true); return; }
+  if (edge) {
+    const segment = $("sa-segment").value;
+    if (!segment) { setMessage("Select an outline segment first.", true); return; }
+    const mm = Number($("sa-edge-mm").value);
+    editAction({ op: "set_seam_allowance", piece: piece.id, segment, mm }, `Set ${segment} seam allowance to ${mm} mm`);
+  } else {
+    const mm = Number($("sa-piece-mm").value);
+    editAction({ op: "set_seam_allowance", piece: piece.id, mm }, `Set ${piece.id} seam allowance to ${mm} mm`);
+  }
+}
+function sewSeamsAction() {
+  const pieceA = currentPiece();
+  const seamA = $("sew-seam-a").value;
+  const other = $("sew-seam-b").value;
+  if (!pieceA || !seamA || !other) { setMessage("Add seam lines on both pieces before sewing.", true); return; }
+  const [pieceB, seamB] = other.split("|");
+  const reverseB = $("sew-reverse").checked;
+  editAction({ op: "sew_seams", pieceA: pieceA.id, seamA, pieceB, seamB, reverseB }, `Sewn ${pieceA.id}/${seamA} to ${pieceB}/${seamB}${reverseB ? " (reversed)" : ""}`);
+}
+function removeSelectedSewing() {
+  const id = $("edit-sewing").value;
+  if (!id) { setMessage("This pattern has no sewing relation to remove.", true); return; }
+  editAction({ op: "remove_sewing", sewing: id }, `Removed sewing relation ${id}`);
+}
+function addPleatAtCentre() {
+  const piece = currentPiece();
+  if (!piece) { setMessage("Select a piece first.", true); return; }
+  const b = pieceBounds(piece);
+  const cx = (b.minX + b.maxX) / 2;
+  const h = Math.max(20, b.maxY - b.minY);
+  const width = Number($("pleat-width").value) || 20;
+  const depth = Number($("pleat-depth").value) || 10;
+  const kind = ($("pleat-kind") && $("pleat-kind").value) || "knife";
+  editAction({
+    op: "add_pleat", piece: piece.id,
+    start: [cx, b.minY + h * 0.2], end: [cx, b.maxY - h * 0.2],
+    widthMm: width, depthMm: depth, kind,
+  }, `Added ${kind} pleat on ${piece.id}`);
+}
+function removeSelectedPleat() {
+  const id = $("edit-pleat").value;
+  if (!id) { setMessage("This pattern has no pleat to remove.", true); return; }
+  editAction({ op: "remove_pleat", pleat: id }, `Removed pleat ${id}`);
+}
+function selectedDart() {
+  const piece = currentPiece();
+  if (!piece) return null;
+  const darts = pieceDarts(piece);
+  if (!darts.length) return null;
+  const id = pickOption(darts, state.editSel.dart, "id");
+  const line = darts.find((l) => l.id === id) || darts[0];
+  return { piece, line };
+}
+function rotateSelectedDart() {
+  const sel = selectedDart();
+  if (!sel) { setMessage("Select a dart first.", true); return; }
+  const degrees = Number($("dart-rotate-deg").value);
+  editAction({ op: "rotate_dart", piece: sel.piece.id, line: sel.line.id, degrees }, `Rotated dart ${sel.line.id} by ${degrees} degrees`);
+}
+function moveSelectedDart() {
+  const sel = selectedDart();
+  if (!sel) { setMessage("Select a dart first.", true); return; }
+  const dxMm = Number($("dart-move-dx").value), dyMm = Number($("dart-move-dy").value);
+  editAction({ op: "move_dart", piece: sel.piece.id, line: sel.line.id, dxMm, dyMm }, `Moved dart ${sel.line.id} by (${dxMm}, ${dyMm}) mm`);
+}
+function transferSelectedDart() {
+  const sel = selectedDart();
+  if (!sel) { setMessage("Select a dart first.", true); return; }
+  const apex = xy(sel.line.dart.apex);
+  const la = xy(sel.line.dart.leg_a), lb = xy(sel.line.dart.leg_b);
+  const mx = (la[0] + lb[0]) / 2, my = (la[1] + lb[1]) / 2;
+  const dx = Number($("dart-transfer-dx").value), dy = Number($("dart-transfer-dy").value);
+  editAction({
+    op: "transfer_dart", piece: sel.piece.id, line: sel.line.id,
+    apex: [apex[0] + dx, apex[1] + dy], mouthCenter: [mx + dx, my + dy],
+  }, `Transferred dart ${sel.line.id} to a new apex and mouth (${dx}, ${dy}) mm`);
+}
+function addBlankPiece() {
+  const id = ($("blank-id").value || "").trim();
+  const name = ($("blank-name").value || "").trim();
+  if (!id) { setMessage("Enter an id for the new piece.", true); return; }
+  const w = Math.max(5, Number($("blank-w").value) || 120);
+  const h = Math.max(5, Number($("blank-h").value) || 160);
+  let maxX = 0, minY = 0;
+  for (const pc of (state.pattern ? state.pattern.pieces : [])) {
+    const b = pieceBounds(pc);
+    maxX = Math.max(maxX, b.maxX);
+    minY = Math.min(minY, b.minY);
+  }
+  const x0 = maxX + 20, y0 = minY;
+  editAction({
+    op: "add_blank_piece", id, name: name || id, layer: 0,
+    points: [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]],
+  }, `Drew blank piece ${id} (${w} × ${h} mm rectangle)`);
+}
+
+// ---------------------------------------------------------------------------
+// UV seam and packing editor (muslin_core::uv_edit on the simulated mesh).
+// ---------------------------------------------------------------------------
+function uvAction(payload, label) {
+  try {
+    const res = state.engine.uv(payload);
+    if (res.edge !== undefined && res.ok && res.uvs === undefined) return res;
+    state.uv = res;
+    if (res.pattern) state.pattern = res.pattern;
+    if (state.uv) {
+      const n = res.islands ? res.islands.length : 0;
+      state.uvIsland = Math.min(Math.max(0, state.uvIsland), Math.max(0, n - 1));
+    }
+    updateStatus();
+    if (state.panel === "pattern") { renderPanel(); drawUvCanvas(); }
+    setMessage(`${label || "UV edit"}: ${res.message || "done"}`);
+    return res;
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    return null;
+  }
+}
+function uvNew() {
+  return uvAction({ op: "new" }, "UV layout");
+}
+function uvRestore() {
+  return uvAction({ op: "restore" }, "UV restore");
+}
+function uvIslandOp(op, extra, label) {
+  if (!state.uv) { setMessage("Open the UV editor first (run a simulation and build the UV layout).", true); return null; }
+  const island = Number($("uv-island").value);
+  state.uvIsland = Number.isFinite(island) ? island : 0;
+  return uvAction({ op, island: state.uvIsland, ...extra }, label);
+}
+function drawUvCanvas() {
+  const cv = $("uv-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  if (!ctx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const cssW = cv.clientWidth || 320;
+  const size = Math.max(120, Math.round(cssW * dpr));
+  if (cv.width !== size || cv.height !== size) { cv.width = size; cv.height = size; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+  const cs = getComputedStyle(document.body);
+  const fg = cs.color || "#c9d1d9";
+  ctx.fillStyle = cs.getPropertyValue("--color-canvas-subtle") || "#161b22";
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = "rgba(128,128,128,0.18)";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath(); ctx.moveTo((size * i) / 4, 0); ctx.lineTo((size * i) / 4, size); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, (size * i) / 4); ctx.lineTo(size, (size * i) / 4); ctx.stroke();
+  }
+  const uv = state.uv;
+  if (!uv) {
+    ctx.fillStyle = fg;
+    ctx.font = `${Math.max(11, 12 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("Run a simulation, then press Build UV layout", size / 2, size / 2);
+    return;
+  }
+  const P = (u, v) => [u * size, (1 - v) * size];
+  const uvs = uv.uvs || [];
+  const corner = uv.cornerUvs || null;
+  const tris = uv.triangles || [];
+  ctx.strokeStyle = "rgba(160,170,185,0.42)";
+  ctx.lineWidth = Math.max(1, 0.7 * dpr);
+  tris.forEach((tri, ti) => {
+    const c = corner && corner[ti] ? corner[ti] : tri;
+    ctx.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const p = uvs[c[k]];
+      if (!p) return;
+      const [x, y] = P(p[0], p[1]);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  });
+  (uv.islandBoxes || []).forEach((box, idx) => {
+    const col = PIECE_COLORS[idx % PIECE_COLORS.length];
+    const [x0, y0] = P(box.minU, box.maxV);
+    const [x1, y1] = P(box.maxU, box.minV);
+    ctx.strokeStyle = `rgba(${Math.round(col[0] * 255)}, ${Math.round(col[1] * 255)}, ${Math.round(col[2] * 255)}, 0.95)`;
+    ctx.lineWidth = Math.max(1.4, 1.4 * dpr);
+    ctx.strokeRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    ctx.fillStyle = fg;
+    ctx.font = `${Math.max(10, 11 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+    ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(`island ${idx}`, Math.min(size - 60 * dpr, x0 + 3 * dpr), Math.min(size - 14 * dpr, y0 + 3 * dpr));
+  });
+  ctx.strokeStyle = "#e6b34a";
+  ctx.lineWidth = Math.max(2, 2 * dpr);
+  for (const e of uv.seamUvEdges || []) {
+    const [x0, y0] = P(e[0], e[1]);
+    const [x1, y1] = P(e[2], e[3]);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+}
+document.addEventListener("pointerdown", (ev) => {
+  const cv = $("uv-canvas");
+  if (!cv || ev.target !== cv || !state.uv) return;
+  const rect = cv.getBoundingClientRect();
+  if (!rect.width || !rect.height) return;
+  const u = (ev.clientX - rect.left) / rect.width;
+  const v = 1 - (ev.clientY - rect.top) / rect.height;
+  try {
+    const picked = state.engine.uv({ op: "pick", u, v, maxDistance: 0.04 });
+    if (picked && picked.edge) {
+      uvAction({ op: "toggle_edge", a: picked.edge[0], b: picked.edge[1] }, "UV seam");
+    } else {
+      setMessage("No mesh edge near that UV point; click closer to a triangle edge.", true);
+    }
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+  }
+});
 
 let simWorker = null;
 let simWorkerId = 1;
@@ -978,6 +1224,7 @@ async function runSimulation(overrides) {
     updateStatus();
     updateReadout();
     if (state.panel === "results" || state.panel === "export" || state.panel === "views") renderPanel();
+    if (state.panel === "pattern") { renderPanel(); drawUvCanvas(); }
     setMessage(`Simulation finished: ${data.steps} steps, ${data.particles.toLocaleString("en-US")} particles, ${data.triangles.toLocaleString("en-US")} triangles in ${wall.toFixed(0)} ms (${(wall / Math.max(1, data.steps)).toFixed(1)} ms per step, muslin-core ${data.coreVersion}, ${state.simPath === "worker" ? "Web Worker" : "main thread"})`);
     return data;
   } catch (err) {
@@ -1012,7 +1259,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces, darts, pleats, notches, seam lines) and .muslin open/save · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no UV editor, avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing) · UV seam/packing editor on the simulated mesh · .muslin open/save · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1165,7 +1412,105 @@ function renderPanel() {
         </div>
         <div class="tm-btn-row">
           <button class="btn btn-sm" id="btn-resize-pleat" type="button">Resize pleat</button>
+          <button class="btn btn-sm" id="btn-add-pleat" type="button">Add pleat</button>
+          <button class="btn btn-sm" id="btn-remove-pleat" type="button">Remove pleat</button>
         </div>
+        <div class="tm-edit-xy">
+          <label class="tm-edit-field"><span>New pleat kind</span><select class="form-select form-select-sm" id="pleat-kind"><option value="knife">knife</option><option value="box">box</option></select></label>
+          <span class="tm-section-note">Add places a fold line at the piece centre with the width and depth above.</span>
+        </div>
+        <div class="tm-subhead">Dart rotate, move and transfer</div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="form-control input-sm" type="number" id="dart-rotate-deg" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Move dx (mm)</span><input class="form-control input-sm" type="number" id="dart-move-dx" step="5" value="10"></label>
+          <label class="tm-edit-field"><span>Move dy (mm)</span><input class="form-control input-sm" type="number" id="dart-move-dy" step="5" value="0"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-rotate-dart" type="button">Rotate dart</button>
+          <button class="btn btn-sm" id="btn-move-dart" type="button">Move dart</button>
+        </div>
+        <div class="tm-edit-xy">
+          <label class="tm-edit-field"><span>Transfer dx (mm)</span><input class="form-control input-sm" type="number" id="dart-transfer-dx" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Transfer dy (mm)</span><input class="form-control input-sm" type="number" id="dart-transfer-dy" step="5" value="-10"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-transfer-dart" type="button">Transfer dart</button>
+        </div>
+        <div class="tm-subhead">Seam allowance</div>
+        <p class="tm-section-note">Piece default and per-edge allowance in millimetres through <code>muslin_core::markings::set_piece_seam_allowance</code> and <code>set_edge_seam_allowance</code>; 0 removes the rule.</p>
+        <div class="tm-edit-xy">
+          <label class="tm-edit-field"><span>${piece ? esc(piece.name) : "Piece"} default (mm)</span><input class="form-control input-sm" type="number" id="sa-piece-mm" min="0" step="0.5" value="${currentPieceAllowance().toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Edge override (mm)</span><input class="form-control input-sm" type="number" id="sa-edge-mm" min="0" step="0.5" value="${piece ? currentEdgeAllowance(piece.id, pickOption(pieceSegments(piece), state.editSel.segment, "id")).toFixed(1) : "0"}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-set-piece-allowance" type="button">Set piece allowance</button>
+          ${rowSelect("sa-segment", "Outline edge", pickOption(pieceSegments(piece), state.editSel.segment, "id"), pieceSegments(piece).map((sg) => [sg.id, sg.id]))}
+          <button class="btn btn-sm" id="btn-set-edge-allowance" type="button">Set edge allowance</button>
+        </div>
+        <p class="tm-section-note" id="sa-note">${
+          (() => {
+            const rules = (state.pattern && state.pattern.seam_allowances) || [];
+            if (!rules.length) return "No seam allowance rules yet (outline offset 0 mm).";
+            return `Rules: ${rules.map((r) => `${r.piece}${r.segment ? "/" + r.segment : ""} ${Number(r.allow_mm).toFixed(1)} mm`).join(", ")}`;
+          })()
+        }</p>
+        <div class="tm-subhead">Sewing relations</div>
+        <p class="tm-section-note">Sew one seam line to another through <code>muslin_core::edit::sew_seams</code>; each relation can be removed again.</p>
+        ${rowSelect("edit-sewing", "Sewing relation", pickOption(state.pattern ? (state.pattern.sewing || []) : [], state.editSel.sewing, "id"), (state.pattern ? (state.pattern.sewing || []) : []).map((sw) => [sw.id, `${sw.name || sw.id} (${sw.id}) · ${sw.a.piece}/${sw.a.seam} ↔ ${sw.b.piece}/${sw.b.seam}${sw.reverse_b ? " reversed" : ""}`]))}
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-remove-sewing" type="button">Remove sewing relation</button>
+        </div>
+        <label class="tm-edit-field"><span>Seam A (current piece)</span><select class="form-select form-select-sm" id="sew-seam-a">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
+        <div class="tm-edit-xy">
+          <label class="tm-edit-field"><span>Seam B (any piece)</span><select class="form-select form-select-sm" id="sew-seam-b">${(state.pattern ? state.pattern.pieces : []).flatMap((pc) => (pc.seam_lines || []).map((sm) => `<option value="${esc(pc.id)}|${esc(sm.id)}">${esc(pc.name)} / ${esc(sm.name)} (${esc(sm.id)})</option>`)).join("")}</select></label>
+          <div class="tm-row-toggle"><label for="sew-reverse">Reverse seam B</label><input type="checkbox" id="sew-reverse"></div>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-sew-seams" type="button">Sew seams</button>
+        </div>
+        <div class="tm-subhead">Blank piece</div>
+        <p class="tm-section-note">Draw a plain rectangular piece from scratch through <code>muslin_core::edit::add_blank_piece</code>. It becomes a normal four-segment piece you can edit, name and save.</p>
+        <div class="tm-blank-grid">
+          <label class="tm-edit-field"><span>Piece id</span><input class="form-control input-sm" type="text" id="blank-id" value="pocket"></label>
+          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="blank-name" value="Pocket"></label>
+          <label class="tm-edit-field"><span>Width (mm)</span><input class="form-control input-sm" type="number" id="blank-w" min="5" step="5" value="120"></label>
+          <label class="tm-edit-field"><span>Height (mm)</span><input class="form-control input-sm" type="number" id="blank-h" min="5" step="5" value="160"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-add-blank-piece" type="button">Add blank piece</button>
+        </div>
+      </div>
+      <div class="tm-section">
+        <div class="tm-section-title"><span data-icon="image"></span> UV seam and packing editor</div>
+        <p class="tm-section-note">Build a seam-aware UV layout from the last simulation through <code>muslin_core::uv_edit::UvEditDocument</code>, click near a triangle edge to mark or unmark a seam, transform an island, repack, undo and redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>. Exports keep their own core UV layout and do not use this edit yet.</p>
+        <div class="tm-uv-note" id="uv-note">${
+          state.uv
+            ? `${state.uv.islandCount} island(s) · ${(state.uv.manualSeams || []).length} manual seam(s) · stretch max ${Number(state.uv.stats.stretch_error_max || 0).toFixed(3)} · ${state.uv.overlap ? (state.uv.overlap.overlap_free ? "overlap-free" : `${state.uv.overlap.overlapping_pairs} overlapping pair(s)`) : "overlap n/a"} · UV undo ${state.uv.undoDepth} / redo ${state.uv.redoDepth}`
+            : "No UV layout yet. Run a simulation first."
+        }</div>
+        <canvas class="tm-uv-canvas" id="uv-canvas" width="320" height="320" aria-label="UV atlas"></canvas>
+        <div class="tm-btn-row">
+          <button class="btn btn-primary btn-sm" id="btn-uv-new" type="button"${state.result ? "" : " disabled"}>Build UV layout</button>
+          <button class="btn btn-sm" id="btn-uv-restore" type="button"${state.result && state.pattern && state.pattern.uv_edit ? "" : " disabled"}>Restore saved UV edit</button>
+        </div>
+        ${state.uv ? `
+        ${rowSelect("uv-island", "Island", String(state.uvIsland), (state.uv.islands || []).map((isl, idx) => [String(idx), `island ${idx} · piece ${isl.piece} · ${isl.triangle_count} tri · ${isl.flatten}`]))}
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Move dU</span><input class="form-control input-sm" type="number" id="uv-du" step="0.02" value="0.04"></label>
+          <label class="tm-edit-field"><span>Move dV</span><input class="form-control input-sm" type="number" id="uv-dv" step="0.02" value="0"></label>
+          <button class="btn btn-sm" id="btn-uv-move" type="button">Move island</button>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="form-control input-sm" type="number" id="uv-rot" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Scale factor</span><input class="form-control input-sm" type="number" id="uv-scale" step="0.1" value="0.9"></label>
+          <button class="btn btn-sm" id="btn-uv-rotate" type="button">Rotate</button>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-uv-scale" type="button">Scale island</button>
+          <button class="btn btn-sm" id="btn-uv-repack" type="button">Repack</button>
+          <button class="btn btn-sm" id="btn-uv-undo" type="button">UV undo</button>
+          <button class="btn btn-sm" id="btn-uv-redo" type="button">UV redo</button>
+        </div>` : ""}
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="gear"></span> Solver settings</div>
@@ -1227,6 +1572,8 @@ function renderPanel() {
     bindSel("edit-notch", "notch");
     bindSel("edit-pleat", "pleat");
     bindSel("edit-notch-segment", "segment");
+    bindSel("edit-sewing", "sewing");
+    bindSel("sa-segment", "segment");
     $("btn-rename-piece").addEventListener("click", () => renameSelectedPiece());
     $("btn-duplicate-piece").addEventListener("click", () => duplicateSelectedPiece());
     $("btn-remove-piece").addEventListener("click", () => removeSelectedPiece());
@@ -1240,11 +1587,33 @@ function renderPanel() {
     $("btn-add-notch").addEventListener("click", () => addNotchOnSegment());
     $("btn-remove-notch").addEventListener("click", () => removeSelectedNotch());
     $("btn-resize-pleat").addEventListener("click", () => applyPleatResize());
+    $("btn-add-pleat").addEventListener("click", () => addPleatAtCentre());
+    $("btn-remove-pleat").addEventListener("click", () => removeSelectedPleat());
+    $("btn-rotate-dart").addEventListener("click", () => rotateSelectedDart());
+    $("btn-move-dart").addEventListener("click", () => moveSelectedDart());
+    $("btn-transfer-dart").addEventListener("click", () => transferSelectedDart());
+    $("btn-set-piece-allowance").addEventListener("click", () => applySeamAllowance(false));
+    $("btn-set-edge-allowance").addEventListener("click", () => applySeamAllowance(true));
+    $("btn-sew-seams").addEventListener("click", () => sewSeamsAction());
+    $("btn-remove-sewing").addEventListener("click", () => removeSelectedSewing());
+    $("btn-add-blank-piece").addEventListener("click", () => addBlankPiece());
+    $("btn-uv-new").addEventListener("click", () => uvNew());
+    $("btn-uv-restore").addEventListener("click", () => uvRestore());
+    const bindUv = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    bindUv("btn-uv-move", () => uvIslandOp("move", { du: Number($("uv-du").value), dv: Number($("uv-dv").value) }, "UV move"));
+    bindUv("btn-uv-rotate", () => uvIslandOp("rotate", { degrees: Number($("uv-rot").value) }, "UV rotate"));
+    bindUv("btn-uv-scale", () => uvIslandOp("scale", { factor: Number($("uv-scale").value) }, "UV scale"));
+    bindUv("btn-uv-repack", () => uvAction({ op: "repack" }, "UV repack"));
+    bindUv("btn-uv-undo", () => uvAction({ op: "undo" }, "UV undo"));
+    bindUv("btn-uv-redo", () => uvAction({ op: "redo" }, "UV redo"));
+    const uvIslandSel = $("uv-island");
+    if (uvIslandSel) uvIslandSel.addEventListener("change", (ev) => { state.uvIsland = Number(ev.target.value) || 0; drawUvCanvas(); });
     $("btn-save-muslin").addEventListener("click", () => saveMuslinFile());
     $("file-muslin").addEventListener("change", (ev) => {
       const file = ev.target.files && ev.target.files[0];
       if (file) openMuslinFile(file);
     });
+    drawUvCanvas();
     return;
   }
 
@@ -1350,8 +1719,8 @@ function renderPanel() {
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="alert"></span> Not in the browser build</div>
-        <p class="tm-section-note">FBX, textured OBJ with fabric paint maps, animated morph targets, rig export, avatar OBJ/glTF import, seam allowance and sewing editing, the UV seam/packing editor, validation reports, library management (saving a single pattern file works), and the desktop wgpu studio renderer.</p>
-        <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove), full darts (add, set intake, remove), pleats (resize width and depth), and notch and seam line add/remove. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
+        <p class="tm-section-note">FBX, textured OBJ with fabric paint maps, animated morph targets, rig export, avatar OBJ/glTF import, trim/buttonhole and pin/tack editing, validation reports, library management (saving a single pattern file works), and the desktop wgpu studio renderer. The UV edit is saved in the pattern and shown in the UV atlas; OBJ/glTF/GLB exports still use the core's own automatic UV layout.</p>
+        <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove, blank polygon piece), full darts (add, set intake, remove, rotate, move, transfer), pleats (resize, add, remove), notches, seam lines, seam allowance rules and sewing relations. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
       </div>`;
     $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
     $("btn-export-gltf").addEventListener("click", () => exportFormat("gltf"));
@@ -1475,8 +1844,9 @@ function buildStatusBody() {
     <h3>What works</h3>
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
-      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate or remove pieces, add and remove full darts and set their intake, resize pleats (width and depth), add and remove notches and seam lines — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
-      <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern survives a page reload by saving and opening the file.</li>
+      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, and sew or unsew seam lines — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
+      <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ/glTF/GLB exports keep the core's automatic UV layout.</li>
+      <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
       <li><strong>Simulation:</strong> the real particle cloth solver (<code>sim::simulate</code>, PBD constraints, stitch constraints, ground plane, optional avatar mannequin collision, wind, self-collision) compiled to wasm. You choose template, fabric preset, steps, mesh spacing, substeps, iterations, wind and self-collision. The step count, simulated time, particle and triangle counts, stretch error, stitch gap and wall time are real numbers measured around the call.</li>
       <li><strong>Views:</strong> 3D drape of the final cloth positions in WebGL 2 (with a WebGL 1 fallback via <code>?gl=1</code>) with orbit and zoom; 2D pattern view drawn from the core's pattern JSON (outlines, internal lines, labels, bounds).</li>
@@ -1484,7 +1854,7 @@ function buildStatusBody() {
     </ul>
     <h3>Missing against the desktop app</h3>
     <ul>
-      <li>Seam allowance and sewing relation editing, pleat add/remove (resize works), dart rotate/transfer/move, and the UV seam and packing editor. Pieces can be renamed, duplicated and removed, but a new blank piece cannot be drawn from scratch.</li>
+      <li>Trim/buttonhole and pin/tack editing, seam allowance and pleat add/remove on multiple selected items at once, and UV edits applied to OBJ/glTF/GLB exports (the core's automatic UV layout is used there).</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
       <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
@@ -1608,7 +1978,7 @@ window.__muslin = {
           if (line.kind === "dart" && line.dart) {
             const a = xy(line.dart.leg_a);
             const b = xy(line.dart.leg_b);
-            darts.push({ piece: pc.id, line: line.id, intakeMm: Math.hypot(a[0] - b[0], a[1] - b[1]), apex: xy(line.dart.apex) });
+            darts.push({ piece: pc.id, line: line.id, intakeMm: Math.hypot(a[0] - b[0], a[1] - b[1]), apex: xy(line.dart.apex), mouth: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] });
           }
         }
         for (const sm of pc.seam_lines || []) seamLines.push({ piece: pc.id, id: sm.id, segments: sm.segment_ids });
@@ -1619,13 +1989,29 @@ window.__muslin = {
         pieceIds: p.pieces.map((pc) => pc.id),
         pieceNames: p.pieces.map((pc) => pc.name),
         sewing: p.sewing ? p.sewing.length : 0,
-        pleats: (p.pleats || []).map((pl) => ({ id: pl.id, width_mm: pl.width_mm, depth_mm: pl.depth_mm })),
+        sewings: (p.sewing || []).map((sw) => ({ id: sw.id, name: sw.name, a: sw.a, b: sw.b, reverse_b: sw.reverse_b })),
+        seamAllowances: (p.seam_allowances || []).map((r) => ({ piece: r.piece, segment: r.segment ?? null, allow_mm: r.allow_mm })),
+        hasUvEdit: Boolean(p.uv_edit),
+        uvSeams: p.uv_edit && p.uv_edit.manual_seams ? p.uv_edit.manual_seams.length : 0,
+        pleats: (p.pleats || []).map((pl) => ({ id: pl.id, piece: pl.piece, name: pl.name, width_mm: pl.width_mm, depth_mm: pl.depth_mm, kind: pl.kind })),
         darts,
         notches: (p.notches || []).map((n) => ({ id: n.id, piece: n.piece, segment: n.segment, t: n.t, kind: n.kind, depth_mm: n.depth_mm })),
         seamLines,
         segmentCounts: (p.pieces || []).map((pc) => (pc.outline && pc.outline.segments ? pc.outline.segments.length : 0)),
       };
     })() : null,
+    uv: state.uv ? {
+      islands: state.uv.islandCount,
+      manualSeams: (state.uv.manualSeams || []).length,
+      transforms: (state.uv.transforms || []).length,
+      undoDepth: state.uv.undoDepth,
+      redoDepth: state.uv.redoDepth,
+      stretchMax: state.uv.stats ? state.uv.stats.stretch_error_max : null,
+      overlapFree: state.uv.overlap ? state.uv.overlap.overlap_free : null,
+      seamCutEdges: state.uv.seamCutEdges,
+      islandTransforms: state.uv.islandTransforms,
+    } : null,
+    uvIsland: state.uvIsland,
     edit: { ...state.edit },
     undoDepth: state.undoDepth,
     redoDepth: state.redoDepth,
@@ -1636,6 +2022,7 @@ window.__muslin = {
     wireframe: state.wireframe,
   }),
   renderNow: () => (state.view === "3d" ? readGLPixels() : read2DPixels()),
+  uvDetail: () => state.uv,
   simulateDirect: (params) => {
     const t0 = performance.now();
     const data = state.engine.simulate(params);

@@ -844,6 +844,61 @@ pub fn unsew_seams(pattern: &mut Pattern, relation_id: &str) -> Result<()> {
     remove_sewing(pattern, relation_id)
 }
 
+/// Add a plain piece drawn from scratch as a closed polygon of straight outline segments.
+///
+/// `outline` holds at least three points in pattern millimetres, in outline order; the closing
+/// segment back to the first point is added automatically. Segment ids are `edge_1`..`edge_n`.
+/// The candidate pattern is validated before it replaces the original, so duplicate ids,
+/// repeated points, zero area and self-intersections are rejected.
+pub fn add_blank_piece(
+    pattern: &mut Pattern,
+    id: &str,
+    name: &str,
+    outline: &[Vec2],
+    layer: i32,
+) -> Result<()> {
+    if id.trim().is_empty() {
+        return Err(edit_error("piece id must not be empty"));
+    }
+    if outline.len() < 3 {
+        return Err(edit_error("a blank piece needs at least 3 outline points"));
+    }
+    if outline.iter().any(|point| !point.is_finite()) {
+        return Err(edit_error("blank piece points must be finite"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate.pieces.iter().any(|piece| piece.id == id) {
+            return Err(edit_error(format!("piece '{id}' already exists")));
+        }
+        let mut segments = Vec::with_capacity(outline.len());
+        for (index, _to) in outline.iter().enumerate() {
+            let next = outline[(index + 1) % outline.len()];
+            segments.push(PathSegment {
+                id: format!("edge_{}", index + 1),
+                geometry: SegmentGeometry::Line { to: next },
+            });
+        }
+        let piece = PatternPiece {
+            id: id.to_owned(),
+            name: if name.trim().is_empty() {
+                id.to_owned()
+            } else {
+                name.to_owned()
+            },
+            layer,
+            outline: BezierPath {
+                start: outline[0],
+                segments,
+                closed: true,
+            },
+            seam_lines: Vec::new(),
+            internal_lines: Vec::new(),
+        };
+        candidate.pieces.push(piece);
+        Ok(())
+    })
+}
+
 /// Replace one piece with a new piece definition, keeping the same id, or append when new.
 ///
 /// This is used by the editor for rectangle/polygon tools and rollback-safe whole-piece edits.
@@ -1681,5 +1736,38 @@ mod tests {
         let mut invalid_tack = layered.clone();
         invalid_tack.tacks[0].release_step = Some(0);
         assert!(invalid_tack.validate().is_err());
+    }
+
+    #[test]
+    fn blank_piece_is_added_from_a_polygon_and_validated() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let outline = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(120.0, 0.0),
+            Vec2::new(120.0, 160.0),
+            Vec2::new(0.0, 160.0),
+        ];
+        add_blank_piece(&mut pattern, "pocket", "Pocket", &outline, 1).unwrap();
+        let piece = pattern.piece("pocket").expect("blank piece exists");
+        assert_eq!(piece.name, "Pocket");
+        assert_eq!(piece.layer, 1);
+        assert_eq!(piece.outline.segments.len(), 4);
+        assert!(piece.outline.closed);
+        assert_eq!(piece.outline.segments[0].id, "edge_1");
+        assert_eq!(piece.outline.segments[3].geometry.to(), outline[0]);
+        let json = pattern.to_json().unwrap();
+        let back = Pattern::from_json(&json).unwrap();
+        assert_eq!(back.piece("pocket").unwrap().outline.segments.len(), 4);
+        // Duplicate ids, too few points and self-intersecting outlines are rejected.
+        assert!(add_blank_piece(&mut pattern, "pocket", "Again", &outline, 0).is_err());
+        assert!(add_blank_piece(&mut pattern, "tiny", "Tiny", &outline[..2], 0).is_err());
+        let bowtie = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(100.0, 100.0),
+            Vec2::new(100.0, 0.0),
+            Vec2::new(0.0, 100.0),
+        ];
+        assert!(add_blank_piece(&mut pattern, "bowtie", "Bowtie", &bowtie, 0).is_err());
+        assert!(pattern.piece("bowtie").is_none());
     }
 }

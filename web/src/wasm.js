@@ -75,6 +75,12 @@ export async function loadEngine(url) {
       call(ex.tm_redo());
       return JSON.parse(outputText());
     },
+    /** Manual UV seam and island edit on the simulated mesh (muslin_core::uv_edit). */
+    uv(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_uv());
+      return JSON.parse(outputText());
+    },
     patternJson() {
       writeInput("");
       call(ex.tm_pattern_json());

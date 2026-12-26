@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-26T03:11:01.393Z",
+  "generatedAt": "2026-12-26T04:13:50.834Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 59,
+  "passed": 79,
   "failed": 0,
-  "total": 59,
+  "total": 79,
   "numbers": {
     "boot": {
-      "core": "2.1.0",
-      "wasmBytes": 1547454,
+      "core": "2.2.0",
+      "wasmBytes": 1681224,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 35,
+      "wallMs": 53,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 22,
+      "wallMs": 30,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 17.3,
+      "mainThreadMs": 32.5,
       "mainThreadFrames": 0,
-      "workerMs": 22.9,
-      "workerFrames": 7,
+      "workerMs": 20,
+      "workerFrames": 6,
       "particles": 529,
       "triangles": 873
     },
@@ -134,23 +134,48 @@
       "segmentsBefore": 8,
       "segmentsAfterSplit": 9,
       "pieceName": "Front edited",
+      "seamAllowancePieceMm": 12,
+      "seamAllowanceEdge": "hem",
+      "seamAllowanceEdgeMm": 8,
+      "dartRotateMouthMm": 78.77,
+      "dartMoveDxMm": 10,
+      "dartTransferDxMm": 15,
+      "pleatAdded": {
+        "id": "pleat-7",
+        "kind": "knife",
+        "width": 20,
+        "depth": 10
+      },
+      "sewingAdded": "seam_1",
+      "blankPiece": "pocket",
       "undoDepth": 8
+    },
+    "uv": {
+      "file": "shirt-and-pleated-skirt.muslin",
+      "bytes": 32472,
+      "islands": 6,
+      "manualSeams": 1,
+      "transforms": 1,
+      "seamCutEdges": 221,
+      "stretchMax": 3.095432000511194,
+      "overlapFree": true,
+      "restoreSteps": 20
     },
     "muslinRoundTrip": {
       "file": "shirt-and-pleated-skirt.muslin",
-      "bytes": 29684,
+      "bytes": 30989,
       "restoredPleatWidth": 144,
       "restoredDartIntake": 18.5,
       "restoredNotch": "double",
       "workerSteps": 20
     },
-    "wasmBytes": 1547454
+    "wasmBytes": 1681224
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.1.0, wasm 1511 KB, WebGL 2"
+      "detail": "core 2.2.0, wasm 1642 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -160,7 +185,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 35 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 53 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -170,7 +195,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 35 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
+      "detail": "Muslin core 2.2.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 53 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -190,7 +215,7 @@
     {
       "name": "2D pattern view draws pieces from the core's pattern JSON",
       "ok": true,
-      "detail": "349356 drawn pixels, mean 133.1"
+      "detail": "349356 drawn pixels, mean 133.2"
     },
     {
       "name": "results panel lists the core summary fields",
@@ -230,7 +255,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 22 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 30 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -250,7 +275,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 8 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 13 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -275,7 +300,7 @@
     {
       "name": "simulation JSON is the core's SimulationResult with the real steps",
       "ok": true,
-      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.1.0"
+      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.2.0"
     },
     {
       "name": "pattern JSON is the core's Pattern with pieces and sewing",
@@ -320,7 +345,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 17 ms with 0 animation frames (blocked); worker 23 ms with 7 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 33 ms with 0 animation frames (blocked); worker 20 ms with 6 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -393,19 +418,119 @@
       "detail": "pieces shirt_front, shirt_back, skirt_front, skirt_back, sleeve, undo 8"
     },
     {
+      "name": "set_piece_seam_allowance sets a piece seam allowance from the UI",
+      "ok": true,
+      "detail": "piece shirt_front allowance 12 mm, undo 8"
+    },
+    {
+      "name": "set_edge_seam_allowance sets an edge override from the UI",
+      "ok": true,
+      "detail": "piece shirt_front/hem allowance 8 mm, undo 8"
+    },
+    {
+      "name": "rotate_dart rotates the dart around a fixed apex from the UI",
+      "ok": true,
+      "detail": "apex moved 0.000 mm, mouth moved 78.77 mm, intake 18.50 → 18.50 mm, undo 8"
+    },
+    {
+      "name": "move_dart translates the dart by the entered offset",
+      "ok": true,
+      "detail": "apex shifted (10.0, -5.0) mm, intake 18.50 mm, undo 8"
+    },
+    {
+      "name": "transfer_dart moves the dart to a new apex and mouth",
+      "ok": true,
+      "detail": "apex shifted (15.0, -10.0) mm, mouth shift error 0.0000 mm, length 226.8 → 226.8 mm, undo 8"
+    },
+    {
+      "name": "add_pleat adds a pleat on the selected piece from the UI",
+      "ok": true,
+      "detail": "pleat pleat-7 knife 20 × 10 mm on shirt_front, 7 pleats, undo 8"
+    },
+    {
+      "name": "remove_pleat removes the selected pleat",
+      "ok": true,
+      "detail": "6 pleat(s), undo 8"
+    },
+    {
+      "name": "a seam line can be added for sewing",
+      "ok": true,
+      "detail": "seam seam-1 on shirt_front, undo 8"
+    },
+    {
+      "name": "sew_seams adds a sewing relation between two seam lines from the UI",
+      "ok": true,
+      "detail": "relation seam_1: shirt_front/seam-1 ↔ shirt_back/hem, 10 relations, undo 8"
+    },
+    {
+      "name": "remove_sewing removes the selected sewing relation",
+      "ok": true,
+      "detail": "9 relation(s), undo 8"
+    },
+    {
+      "name": "add_blank_piece draws a new rectangle piece from scratch",
+      "ok": true,
+      "detail": "piece pocket: 4 segments, name \"Pocket\", pieces 5 → 6, undo 8"
+    },
+    {
       "name": "Save .muslin writes the edited pattern document from the core",
       "ok": true,
-      "detail": "shirt-and-pleated-skirt.muslin, 29684 bytes, 5 pieces (page has 5), names Front edited, Shirt back, Skirt front, Skirt back, Shirt sleeve"
+      "detail": "shirt-and-pleated-skirt.muslin, 30989 bytes, 6 pieces (page has 6), names Front edited, Shirt back, Skirt front, Skirt back, Shirt sleeve, Pocket, 2 seam allowance rule(s), blank pocket 4 segments"
     },
     {
-      "name": ".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name)",
+      "name": ".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name, seam allowance, blank piece)",
       "ok": true,
-      "detail": "pleat 144 mm, dart intake 18.5 mm, notch notch-1 double, piece \"Front edited\", undo 0"
+      "detail": "pleat 144 mm, dart intake 18.5 mm, notch notch-1 double, piece \"Front edited\", allowance piece 12 mm / edge hem 8 mm, blank pocket true, undo 0"
     },
     {
-      "name": "the loaded .muslin pattern drapes in the worker solver",
+      "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 686 particles, 5 pieces, 47 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 45 ms"
+    },
+    {
+      "name": "the loaded pattern kept its seam allowance rules through reload and open",
+      "ok": true,
+      "detail": "rules: shirt_front 12 mm, shirt_front/hem 8 mm"
+    },
+    {
+      "name": "UV editor builds a seam-aware layout from the last simulation",
+      "ok": true,
+      "detail": "6 island(s), seam-cut edges 221, stretch max 3.095, overlap-free true"
+    },
+    {
+      "name": "UV layout carries real UVs and triangles from muslin-core",
+      "ok": true,
+      "detail": "719 UVs, 1191 triangles, 6 island boxes, 0 manual seams"
+    },
+    {
+      "name": "clicking a triangle edge in the UV canvas marks a manual UV seam",
+      "ok": true,
+      "detail": "manual seams 1, islands 6, undo 1"
+    },
+    {
+      "name": "UV island move, rotate and scale keep one transform and stack undo steps",
+      "ok": true,
+      "detail": "transforms 1, undo 4, seam-cut edges 221"
+    },
+    {
+      "name": "UV repack clears island transforms",
+      "ok": true,
+      "detail": "transforms 0, undo 5"
+    },
+    {
+      "name": "UV undo and redo restore the transform state",
+      "ok": true,
+      "detail": "after undo 4 (transforms 1), redo 5 (transforms 0), undo 4 (transforms 1)"
+    },
+    {
+      "name": "Save .muslin stores the UV edit document in Pattern::uv_edit",
+      "ok": true,
+      "detail": "shirt-and-pleated-skirt.muslin, 32472 bytes, manual seams 1, transforms 1, undo 4"
+    },
+    {
+      "name": "the saved UV edit restores from the opened .muslin after reload and a new simulation",
+      "ok": true,
+      "detail": "manual seams 1, transforms 1, islands 6, stretch max 3.095, overlap-free true, UV undo 4"
     },
     {
       "name": "desktop page has no console errors",
@@ -425,7 +550,7 @@
     {
       "name": "phone: 2D pattern view draws and light theme keeps the layout",
       "ok": true,
-      "detail": "2D drawn 270810, scrollWidth 390"
+      "detail": "2D drawn 270921, scrollWidth 390"
     },
     {
       "name": "phone page has no console errors",

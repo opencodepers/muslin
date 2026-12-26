@@ -14,10 +14,11 @@ use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
 use muslin_core::grading::{self, GradeSize};
 use muslin_core::markings;
 use muslin_core::math::Vec2;
-use muslin_core::pattern::NotchKind;
+use muslin_core::pattern::{NotchKind, Pleat, PleatKind};
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
-use muslin_core::uv::UvMethod;
+use muslin_core::uv::{triangle_uvs, uv_island_uv_slots, UvLayout, UvMethod};
+use muslin_core::uv_edit::{pick_uv_edge, UvEditDocument};
 use muslin_core::Pattern;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -40,6 +41,8 @@ struct State {
     result: Option<SimulationResult>,
     undo: Vec<Pattern>,
     redo: Vec<Pattern>,
+    uv_doc: Option<UvEditDocument>,
+    uv_layout: Option<UvLayout>,
     input: Vec<u8>,
     output: Vec<u8>,
     message: String,
@@ -52,6 +55,8 @@ impl State {
             result: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            uv_doc: None,
+            uv_layout: None,
             input: Vec::new(),
             output: Vec::new(),
             message: String::new(),
@@ -240,6 +245,8 @@ pub extern "C" fn tm_new() -> u32 {
         s.result = None;
         s.undo.clear();
         s.redo.clear();
+        s.uv_doc = None;
+        s.uv_layout = None;
         s.output = text.into_bytes();
         s.message = format!("Pattern '{}' from template '{}'", kind, kind);
         Ok(())
@@ -340,6 +347,8 @@ pub extern "C" fn tm_simulate() -> u32 {
             s.redo.clear();
         }
         s.result = Some(result);
+        s.uv_doc = None;
+        s.uv_layout = None;
         s.output = out.to_string().into_bytes();
         s.message = format!(
             "Simulation finished: {} steps, {} particles, {} triangles",
@@ -403,6 +412,16 @@ pub extern "C" fn tm_result_json() -> u32 {
 /// - `{"op":"resize_pleat","pleat":"id","widthMm":40}` resizes a pleat.
 /// - `{"op":"set_dart_intake","piece":"id","line":"id","intakeMm":12}`
 ///   sets the intake of a full dart.
+/// - `{"op":"rotate_dart","piece":"id","line":"id","degrees":15}`, `move_dart`
+///   (`dxMm`, `dyMm`) and `transfer_dart` (`apex`, `mouthCenter`).
+/// - `{"op":"set_seam_allowance","piece":"id","segment":"top","mm":10}` sets a
+///   seam allowance (piece default when `segment` is absent; 0 removes it).
+/// - `{"op":"sew_seams","pieceA":"a","seamA":"x","pieceB":"b","seamB":"y"}` adds
+///   a sewing relation; `{"op":"remove_sewing","sewing":"id"}` removes one.
+/// - `{"op":"add_pleat","piece":"id","start":[x,y],"end":[x,y],"widthMm":20,
+///   "depthMm":10}`, and `{"op":"remove_pleat","pleat":"id"}`.
+/// - `{"op":"add_blank_piece","id":"id","name":"Pocket","points":[[x,y],...]}`
+///   adds a polygon piece drawn from scratch.
 ///
 /// The output is the new pattern JSON. Each accepted edit is undoable with
 /// `tm_undo`; a rejected edit leaves the pattern unchanged.
@@ -419,6 +438,9 @@ pub extern "C" fn tm_edit() -> u32 {
             .clone()
             .ok_or_else(|| "no pattern yet: build one first".to_string())?;
         let mut candidate = current.clone();
+        // A pattern edit can change the mesh, so a UV edit bound to the old
+        // simulated mesh is dropped rather than kept stale.
+        candidate.uv_edit = None;
         match op {
             "set_point" => {
                 let piece = input
@@ -599,6 +621,169 @@ pub extern "C" fn tm_edit() -> u32 {
                 edit::remove_seam(&mut candidate, piece, seam)
                     .map_err(|e| format!("edit error: {e}"))?;
             }
+            "set_seam_allowance" => {
+                let piece = str_field(&input, "piece", "set_seam_allowance")?;
+                let mm = input
+                    .get("mm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "set_seam_allowance needs a numeric 'mm'".to_string())?;
+                if let Some(segment) = input.get("segment").and_then(Value::as_str) {
+                    if !segment.is_empty() {
+                        markings::set_edge_seam_allowance(&mut candidate, piece, segment, mm)
+                            .map_err(|e| format!("edit error: {e}"))?;
+                    } else {
+                        markings::set_piece_seam_allowance(&mut candidate, piece, mm)
+                            .map_err(|e| format!("edit error: {e}"))?;
+                    }
+                } else {
+                    markings::set_piece_seam_allowance(&mut candidate, piece, mm)
+                        .map_err(|e| format!("edit error: {e}"))?;
+                }
+            }
+            "sew_seams" => {
+                let piece_a = str_field(&input, "pieceA", "sew_seams")?;
+                let seam_a = str_field(&input, "seamA", "sew_seams")?;
+                let piece_b = str_field(&input, "pieceB", "sew_seams")?;
+                let seam_b = str_field(&input, "seamB", "sew_seams")?;
+                let name = input.get("name").and_then(Value::as_str);
+                let reverse_b = input
+                    .get("reverseB")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                edit::sew_seams(
+                    &mut candidate,
+                    piece_a,
+                    seam_a,
+                    piece_b,
+                    seam_b,
+                    name,
+                    reverse_b,
+                )
+                .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_sewing" => {
+                let sewing = str_field(&input, "sewing", "remove_sewing")?;
+                edit::remove_sewing(&mut candidate, sewing)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_pleat" => {
+                let piece = str_field(&input, "piece", "add_pleat")?;
+                let landing = candidate
+                    .pieces
+                    .iter()
+                    .find(|pc| pc.id == piece)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: pattern has no piece '{piece}'"))?;
+                let id = match input.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_owned(),
+                    _ => {
+                        let mut n = candidate.pleats.len() + 1;
+                        loop {
+                            let candidate_id = format!("pleat-{n}");
+                            if !candidate.pleats.iter().any(|pl| pl.id == candidate_id) {
+                                break candidate_id;
+                            }
+                            n += 1;
+                        }
+                    }
+                };
+                let start = vec2_field(&input, "start", "add_pleat")?;
+                let end = vec2_field(&input, "end", "add_pleat")?;
+                let width = input
+                    .get("widthMm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "add_pleat needs a numeric 'widthMm'".to_string())?;
+                let depth = input
+                    .get("depthMm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "add_pleat needs a numeric 'depthMm'".to_string())?;
+                let kind_text = input.get("kind").and_then(Value::as_str).unwrap_or("knife");
+                let kind = kind_text
+                    .parse::<PleatKind>()
+                    .map_err(|e| format!("edit error: {e}"))?;
+                let name = input
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("Pleat on {}", landing.name));
+                let pleat = Pleat {
+                    id,
+                    name,
+                    piece: piece.to_owned(),
+                    start,
+                    end,
+                    width_mm: width,
+                    depth_mm: depth,
+                    kind,
+                    count: usize_of(&input, "count", 1).clamp(1, 64) as u32,
+                    spacing_mm: f64_of(&input, "spacingMm", 0.0),
+                    fold_direction: f64_of(&input, "foldDirection", 1.0).round() as i32,
+                };
+                edit::add_pleat(&mut candidate, pleat).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_pleat" => {
+                let pleat = str_field(&input, "pleat", "remove_pleat")?;
+                edit::remove_pleat(&mut candidate, pleat)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "rotate_dart" => {
+                let piece = str_field(&input, "piece", "rotate_dart")?;
+                let line = str_field(&input, "line", "rotate_dart")?;
+                let degrees = input
+                    .get("degrees")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "rotate_dart needs a numeric 'degrees'".to_string())?;
+                edit::rotate_dart(&mut candidate, piece, line, degrees)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "transfer_dart" => {
+                let piece = str_field(&input, "piece", "transfer_dart")?;
+                let line = str_field(&input, "line", "transfer_dart")?;
+                let apex = vec2_field(&input, "apex", "transfer_dart")?;
+                let mouth = vec2_field(&input, "mouthCenter", "transfer_dart")?;
+                edit::transfer_dart(&mut candidate, piece, line, apex, mouth)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "move_dart" => {
+                let piece = str_field(&input, "piece", "move_dart")?;
+                let line = str_field(&input, "line", "move_dart")?;
+                let dx = input
+                    .get("dxMm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "move_dart needs a numeric 'dxMm'".to_string())?;
+                let dy = input
+                    .get("dyMm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "move_dart needs a numeric 'dyMm'".to_string())?;
+                edit::move_dart(&mut candidate, piece, line, dx, dy)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_blank_piece" => {
+                let id = str_field(&input, "id", "add_blank_piece")?;
+                let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+                let points: Vec<Vec2> = input
+                    .get("points")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| "add_blank_piece needs 'points' as [[x, y], ...]".to_string())?
+                    .iter()
+                    .map(|item| {
+                        let arr = item.as_array().filter(|a| a.len() == 2).ok_or_else(|| {
+                            "add_blank_piece points must be [x, y] pairs".to_string()
+                        })?;
+                        let x = arr[0].as_f64().ok_or_else(|| {
+                            "add_blank_piece point x must be a number".to_string()
+                        })?;
+                        let y = arr[1].as_f64().ok_or_else(|| {
+                            "add_blank_piece point y must be a number".to_string()
+                        })?;
+                        Ok(Vec2::new(x, y))
+                    })
+                    .collect::<Result<Vec<Vec2>, String>>()?;
+                let layer = input.get("layer").and_then(Value::as_i64).unwrap_or(0) as i32;
+                edit::add_blank_piece(&mut candidate, id, name, &points, layer)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
             other => return Err(format!("unknown edit op '{other}'")),
         }
         let text = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
@@ -609,6 +794,8 @@ pub extern "C" fn tm_edit() -> u32 {
         s.redo.clear();
         s.pattern = Some(candidate);
         s.result = None;
+        s.uv_doc = None;
+        s.uv_layout = None;
         s.output = text.into_bytes();
         s.message = format!("Pattern edited ({op}) and validated by muslin-core");
         Ok(())
@@ -617,6 +804,261 @@ pub extern "C" fn tm_edit() -> u32 {
         Some(()) => 0,
         None => 1,
     }
+}
+
+fn uv_payload(
+    s: &State,
+    doc: &UvEditDocument,
+    layout: &UvLayout,
+    result: &SimulationResult,
+) -> Result<Value, String> {
+    let overlap = doc
+        .overlap
+        .clone()
+        .map(|value| serde_json::to_value(value).map_err(|e| e.to_string()))
+        .transpose()?;
+    let seams = doc.seam_set();
+    let slots = uv_island_uv_slots(result, layout, &seams);
+    let island_boxes: Vec<Value> = slots
+        .iter()
+        .enumerate()
+        .map(|(index, vertices)| {
+            let mut min_u = f64::INFINITY;
+            let mut max_u = f64::NEG_INFINITY;
+            let mut min_v = f64::INFINITY;
+            let mut max_v = f64::NEG_INFINITY;
+            for &vertex in vertices {
+                if let Some(uv) = layout.uvs.get(vertex as usize) {
+                    min_u = min_u.min(uv[0]);
+                    max_u = max_u.max(uv[0]);
+                    min_v = min_v.min(uv[1]);
+                    max_v = max_v.max(uv[1]);
+                }
+            }
+            json!({
+                "index": index,
+                "minU": if min_u.is_finite() { min_u } else { 0.0 },
+                "minV": if min_v.is_finite() { min_v } else { 0.0 },
+                "maxU": if max_u.is_finite() { max_u } else { 0.0 },
+                "maxV": if max_v.is_finite() { max_v } else { 0.0 },
+            })
+        })
+        .collect();
+    let mut seam_uv_edges: Vec<[f64; 4]> = Vec::new();
+    for (triangle_index, triangle) in result.triangles.iter().enumerate() {
+        let corners = triangle_uvs(layout, triangle_index, triangle);
+        for k in 0..3 {
+            let a = triangle[k];
+            let b = triangle[(k + 1) % 3];
+            let key = (a.min(b), a.max(b));
+            if seams.contains(&key) {
+                let pa = corners[k];
+                let pb = corners[(k + 1) % 3];
+                seam_uv_edges.push([pa[0], pa[1], pb[0], pb[1]]);
+            }
+        }
+    }
+    Ok(json!({
+        "ok": true,
+        "triangles": result.triangles,
+        "islandBoxes": island_boxes,
+        "seamUvEdges": seam_uv_edges,
+        "islands": layout.islands,
+        "uvs": layout.uvs,
+        "cornerUvs": layout.corner_uvs,
+        "stats": layout.stats,
+        "islandCount": layout.island_count,
+        "seamCutEdges": layout.seam_cut_edges,
+        "boundaryCutEdges": layout.boundary_cut_edges,
+        "atlasCoverage": layout.atlas_coverage,
+        "manualSeams": doc.manual_seams,
+        "transforms": doc.transforms,
+        "islandTransforms": (0..layout.islands.len())
+            .map(|island| doc.island_transform(island))
+            .collect::<Vec<_>>(),
+        "overlap": overlap,
+        "undoDepth": doc.undo.len(),
+        "redoDepth": doc.redo.len(),
+        "pattern": s.pattern,
+        "message": s.message,
+    }))
+}
+
+fn apply_uv(
+    s: &mut State,
+    doc: &mut UvEditDocument,
+    result: &SimulationResult,
+    note: String,
+) -> Result<Value, String> {
+    let (layout, _overlap) = doc
+        .apply(result)
+        .map_err(|e| format!("UV edit failed: {e}"))?;
+    s.message = note;
+    if let Some(pattern) = s.pattern.as_mut() {
+        pattern.uv_edit = Some(doc.clone());
+    }
+    s.uv_doc = Some(doc.clone());
+    s.uv_layout = Some(layout.clone());
+    uv_payload(s, doc, &layout, result)
+}
+
+/// Manual UV seam and island edit on the simulated mesh, using
+/// `muslin_core::uv_edit::UvEditDocument`. Input is a JSON object with an
+/// `op` field; every changing op applies the document through the core,
+/// stores it in `Pattern::uv_edit`, and returns the UV layout (UVs, islands,
+/// distortion stats, overlap report, undo/redo depths) plus the pattern JSON:
+///
+/// - `{"op":"new"}` (or `"reset"`) starts a fresh document from the last result.
+/// - `{"op":"restore"}` loads `Pattern::uv_edit` and checks it matches the mesh.
+/// - `{"op":"pick","u":0.5,"v":0.5}` picks the nearest mesh edge in UV space.
+/// - `{"op":"toggle_edge","a":0,"b":1}` marks or unmarks a manual UV seam.
+/// - `{"op":"move","island":0,"du":0.1,"dv":0}` / `"rotate"` (`degrees`) /
+///   `"scale"` (`factor`) transform one island; `{"op":"repack"}` clears
+///   transforms; `"undo"` and `"redo"` step through the document history.
+#[no_mangle]
+pub extern "C" fn tm_uv() -> u32 {
+    let r = with_state(|s| {
+        let input = parse_input(s)?;
+        let op = input
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "uv edit needs an 'op' field".to_string())?;
+        let result = s
+            .result
+            .clone()
+            .ok_or_else(|| "no simulation result yet: run the simulation first".to_string())?;
+        if op == "new" || op == "reset" {
+            let name = s
+                .pattern
+                .as_ref()
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            let mut doc = UvEditDocument::new(name, &result);
+            return apply_uv(
+                s,
+                &mut doc,
+                &result,
+                "UV edit started with a seam-aware layout from the last simulation".to_string(),
+            );
+        }
+        if op == "restore" {
+            let mut doc = s
+                .pattern
+                .as_ref()
+                .and_then(|p| p.uv_edit.clone())
+                .ok_or_else(|| "pattern has no saved UV edit".to_string())?;
+            let note = format!(
+                "Restored UV edit from the pattern: {} manual seam(s)",
+                doc.manual_seams.len()
+            );
+            return apply_uv(s, &mut doc, &result, note);
+        }
+        if op == "pick" {
+            let u = f64_of(&input, "u", 0.0);
+            let v = f64_of(&input, "v", 0.0);
+            let max_distance = f64_of(&input, "maxDistance", 0.035);
+            let layout = s
+                .uv_layout
+                .as_ref()
+                .ok_or_else(|| "UV editor is not open: run op new first".to_string())?;
+            let edge = pick_uv_edge(&result, layout, [u, v], max_distance);
+            return Ok(json!({
+                "ok": true,
+                "edge": edge.map(|(a, b)| [a, b]),
+                "message": format!("Picked UV edge {:?}", edge),
+            }));
+        }
+        let mut doc = s
+            .uv_doc
+            .clone()
+            .ok_or_else(|| "UV editor is not open: run op new first".to_string())?;
+        let island_count = s
+            .uv_layout
+            .as_ref()
+            .map(|layout| layout.islands.len())
+            .unwrap_or(0);
+        let note = match op {
+            "toggle_edge" => {
+                let a = usize_of(&input, "a", 0) as u32;
+                let b = usize_of(&input, "b", 0) as u32;
+                let key = (a.min(b), a.max(b));
+                let marked = doc
+                    .manual_seams
+                    .iter()
+                    .any(|&[x, y]| (x.min(y), x.max(y)) == key);
+                if marked {
+                    doc.unmark_seam(&result, a, b)
+                        .map_err(|e| format!("UV edit error: {e}"))?;
+                    format!("Unmarked UV seam on edge {}-{}", key.0, key.1)
+                } else {
+                    doc.mark_seam(&result, a, b)
+                        .map_err(|e| format!("UV edit error: {e}"))?;
+                    format!("Marked UV seam on edge {}-{}", key.0, key.1)
+                }
+            }
+            "mark" => {
+                let a = usize_of(&input, "a", 0) as u32;
+                let b = usize_of(&input, "b", 0) as u32;
+                doc.mark_seam(&result, a, b)
+                    .map_err(|e| format!("UV edit error: {e}"))?;
+                format!("Marked UV seam on edge {}-{}", a.min(b), a.max(b))
+            }
+            "unmark" => {
+                let a = usize_of(&input, "a", 0) as u32;
+                let b = usize_of(&input, "b", 0) as u32;
+                doc.unmark_seam(&result, a, b)
+                    .map_err(|e| format!("UV edit error: {e}"))?;
+                format!("Unmarked UV seam on edge {}-{}", a.min(b), a.max(b))
+            }
+            "move" => {
+                let island = usize_of(&input, "island", 0);
+                let du = f64_of(&input, "du", 0.0);
+                let dv = f64_of(&input, "dv", 0.0);
+                doc.move_island(island, du, dv, island_count)
+                    .map_err(|e| format!("UV edit error: {e}"))?;
+                format!("Moved UV island {island} by ({du:.3}, {dv:.3})")
+            }
+            "rotate" => {
+                let island = usize_of(&input, "island", 0);
+                let degrees = f64_of(&input, "degrees", 0.0);
+                doc.rotate_island(island, degrees, island_count)
+                    .map_err(|e| format!("UV edit error: {e}"))?;
+                format!("Rotated UV island {island} by {degrees:.1} degrees")
+            }
+            "scale" => {
+                let island = usize_of(&input, "island", 0);
+                let factor = f64_of(&input, "factor", 1.0);
+                doc.scale_island(island, factor, island_count)
+                    .map_err(|e| format!("UV edit error: {e}"))?;
+                format!("Scaled UV island {island} by {factor:.3}")
+            }
+            "repack" => {
+                let changed = doc.repack();
+                if changed {
+                    "Repacked UV islands and cleared island transforms".to_string()
+                } else {
+                    "No island transforms to clear".to_string()
+                }
+            }
+            "undo" => {
+                if doc.undo() {
+                    "Undid the last UV edit".to_string()
+                } else {
+                    "Nothing to undo in the UV edit".to_string()
+                }
+            }
+            "redo" => {
+                if doc.redo() {
+                    "Redid the last UV edit".to_string()
+                } else {
+                    "Nothing to redo in the UV edit".to_string()
+                }
+            }
+            other => return Err(format!("unknown UV edit op '{other}'")),
+        };
+        apply_uv(s, &mut doc, &result, note)
+    });
+    finish_json(r)
 }
 
 fn swap_pattern(s: &mut State, from_undo: bool) -> Result<(), String> {
@@ -636,6 +1078,8 @@ fn swap_pattern(s: &mut State, from_undo: bool) -> Result<(), String> {
         to.push(current);
     }
     s.result = None;
+    s.uv_doc = None;
+    s.uv_layout = None;
     let pattern = s.pattern.as_ref().expect("pattern was just set");
     let text = serde_json::to_string(pattern).map_err(|e| e.to_string())?;
     s.output = text.into_bytes();
@@ -689,6 +1133,8 @@ pub extern "C" fn tm_load_pattern() -> u32 {
         s.result = None;
         s.undo.clear();
         s.redo.clear();
+        s.uv_doc = None;
+        s.uv_layout = None;
         s.output = out.into_bytes();
         Ok(())
     });
@@ -715,6 +1161,8 @@ pub extern "C" fn tm_load_result() -> u32 {
             result.positions_m.len()
         );
         s.result = Some(result);
+        s.uv_doc = None;
+        s.uv_layout = None;
         s.output.clear();
         Ok(())
     });
