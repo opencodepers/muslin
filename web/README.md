@@ -15,7 +15,7 @@ Canvas 2D.
   C ABI (`tm_templates`, `tm_new`, `tm_edit`, `tm_undo`, `tm_redo`,
   `tm_simulate`, `tm_stats`, `tm_export`, `tm_result_json`,
   `tm_pattern_json`) and needs no wasm-bindgen. The local release build is
-  1,114,163 bytes (1,088 KB); the live Pages build is LIVE_MUSLIN_BYTES bytes.
+  1,114,163 bytes (1,088 KB); the live Pages build is 1,113,779 bytes.
 - **Renderer:** `web/src/app.js` is plain ES modules. The 3D Drape view draws
   the final cloth positions from the solver as a two-sided shaded triangle mesh
   in WebGL 2 with an orbit camera and a wireframe overlay, with a WebGL 1
@@ -120,7 +120,7 @@ Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
 - Core `muslin-core` 2.1.0 in WebAssembly, local release 1,114,163 bytes / live
-  Pages LIVE_MUSLIN_BYTES bytes; WebGL 2 (WebGL 1 fallback passes too).
+  Pages 1,113,779 bytes; WebGL 2 (WebGL 1 fallback passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   38 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-26T01:32:35.788Z",
+  "generatedAt": "2026-12-26T01:45:02.092Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
   "passed": 41,
   "failed": 0,
@@ -13,7 +13,7 @@
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 34,
+      "wallMs": 24,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 50,
+      "wallMs": 41,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -127,7 +127,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 34 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 24 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -137,7 +137,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 34 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · outline-point moves and M-based grading"
+      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 24 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · outline-point moves and M-based grading"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -197,7 +197,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 50 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 41 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -217,7 +217,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 6 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 16 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
