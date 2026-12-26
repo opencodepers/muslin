@@ -18,7 +18,7 @@ Canvas 2D.
   `tm_attachments`) and needs no wasm-bindgen. The local release build is
   1,743,710 bytes (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`; the live Pages build is 1,743,198 bytes (SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.6.0-web.1 changes only the web JS/HTML/CSS, so the wasm matches
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.7.0-web.1 changes only the web JS/HTML/CSS, so the wasm matches
   2.5.0-web.1 and 2.4.0-web.1).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back

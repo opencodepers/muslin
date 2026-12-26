@@ -108,10 +108,10 @@ no general frame-rate claim is made.
 - Local release wasm: **1,743,710 bytes** (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
   (identical to 2.6.0-web.1 to 2.4.0-web.1; no Rust changed).
-- Live Pages build: recorded after deploy (2.5.0-web.1 live was 1,743,198
-  bytes, SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`;
-  2.7.0-web.1 changes only the web JS/CSS, so the wasm matches).
+- Live Pages build: **1,743,198 bytes** (1,702 KB), SHA-256
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7` (CI
+  Pages toolchain; 2.7.0-web.1 changes only the web JS/CSS, so the wasm
+  matches 2.5.0-web.1).
 
 ## Limits
 
