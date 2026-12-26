@@ -1208,9 +1208,11 @@ function addTrimAction() {
   const attach = $("trim-attach").value;
   const payload = {
     op: "add_trim", piece: piece.id, kind, attach,
+    material: $("trim-material").value,
     spacingMm: Number($("trim-spacing").value), sizeMm: Number($("trim-size").value),
     offsetMm: Number($("trim-offset").value), startMm: Number($("trim-start").value),
   };
+  if (kind === "zipper" && $("trim-open")) payload.openFraction = Number($("trim-open").value);
   if (attach === "line") {
     const line = $("trim-line").value;
     if (!line) { setMessage("Select an internal line first.", true); return; }
@@ -1221,6 +1223,11 @@ function addTrimAction() {
     payload.seam = seam;
   }
   editAction(payload, `Added ${kind} trim on ${piece.id}`);
+}
+function syncTrimKindFields() {
+  const kind = $("trim-kind").value;
+  const openField = $("trim-open-field");
+  if (openField) openField.hidden = kind !== "zipper";
 }
 function selectedTrim() {
   if (!state.pattern || !state.pattern.trims || !state.pattern.trims.length) return null;
@@ -1249,17 +1256,19 @@ function updateSelectedTrim() {
   const trim = selectedTrim();
   if (!trim) { setMessage("This pattern has no trim to edit.", true); return; }
   const attach = $("trim-edit-attach").value;
+  const kind = $("trim-edit-kind").value;
   const payload = {
     op: "set_trim", trim: trim.id,
     name: $("trim-edit-name").value,
-    kind: $("trim-edit-kind").value,
+    kind,
     attach,
+    material: $("trim-edit-material").value,
     spacingMm: Number($("trim-edit-spacing").value),
     sizeMm: Number($("trim-edit-size").value),
     offsetMm: Number($("trim-edit-offset").value),
     startMm: Number($("trim-edit-start").value),
-    openFraction: Number($("trim-edit-open").value),
   };
+  if (kind === "zipper" && $("trim-edit-open")) payload.openFraction = Number($("trim-edit-open").value);
   if (attach === "line") payload.line = $("trim-edit-line").value;
   else payload.seam = $("trim-edit-seam").value;
   editAction(payload, `Updated trim ${trim.id}`);
@@ -1315,7 +1324,7 @@ function removeSelectedTrim() {
 function fastenSelectedButton(fastened) {
   const trim = selectedTrim();
   if (!trim) { setMessage("Select a button trim first.", true); return; }
-  const hole = $("trim-buttonhole").value;
+  const hole = $("trim-buttonhole") ? $("trim-buttonhole").value : "";
   const payload = { op: "fasten_button", trim: trim.id, fastened };
   if (hole) payload.buttonhole = hole;
   editAction(payload, `${fastened ? "Fastened" : "Unfastened"} button ${trim.id}${hole ? " through " + hole : ""}`);
@@ -1323,7 +1332,8 @@ function fastenSelectedButton(fastened) {
 function setSelectedZipper() {
   const trim = selectedTrim();
   if (!trim) { setMessage("Select a zipper trim first.", true); return; }
-  const open = Number($("trim-open").value);
+  const openField = $("trim-edit-open") || $("trim-open");
+  const open = Number(openField.value);
   editAction({ op: "set_zipper_open", trim: trim.id, openFraction: open }, `Set zipper ${trim.id} open to ${open}`);
 }
 function addButtonholeAction() {
@@ -1661,7 +1671,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry; trim view colours by kind, not material) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -2307,8 +2317,8 @@ function renderPanel() {
           <button class="btn btn-sm" id="btn-add-blank-piece" type="button">Add blank piece</button>
         </div>
         <div class="tm-subhead">Trims (button, zipper, piping)</div>
-        <p class="tm-section-note">Place a trim on a seam line or internal line through <code>muslin_core::edit::add_trim</code>; remove it, fasten a button through a buttonhole, or open a zipper.</p>
-        ${rowSelect("edit-trim", "Trim", pickOption(piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : [], state.editSel.trim, "id"), (piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : []).map((tr) => [tr.id, `${tr.name} (${tr.id}) · ${tr.kind} on ${tr.line ? "line " + tr.line : "seam " + tr.seam}${tr.buttonhole ? " · " + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : ""}${tr.kind === "zipper" ? " · open " + Number(tr.open_fraction || 0).toFixed(2) : ""}`]))}
+        <p class="tm-section-note">Place a trim on a seam line or internal line through <code>muslin_core::edit::add_trim</code>; remove it, fasten a button through a buttonhole, or open a zipper. The material is any of the 20 <code>muslin_core</code> fabric presets; the controls for a kind appear only when it applies.</p>
+        ${rowSelect("edit-trim", "Trim", pickOption(piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : [], state.editSel.trim, "id"), (piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : []).map((tr) => [tr.id, `${tr.name} (${tr.id}) · ${tr.kind}${tr.material ? " · " + tr.material : ""} on ${tr.line ? "line " + tr.line : "seam " + tr.seam}${tr.buttonhole ? " · " + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : ""}${tr.kind === "zipper" ? " · open " + Number(tr.open_fraction || 0).toFixed(2) : ""}`]))}
         <div class="tm-edit-row3">
           <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-kind"><option value="button">button</option><option value="zipper">zipper</option><option value="piping">piping</option></select></label>
           <label class="tm-edit-field"><span>Attach to</span><select class="form-select form-select-sm" id="trim-attach"><option value="seam">seam line</option><option value="line">internal line</option></select></label>
@@ -2322,21 +2332,18 @@ function renderPanel() {
         <div class="tm-edit-row3">
           <label class="tm-edit-field"><span>Offset (mm)</span><input class="form-control input-sm" type="number" id="trim-offset" step="0.5" value="0"></label>
           <label class="tm-edit-field"><span>Start (mm)</span><input class="form-control input-sm" type="number" id="trim-start" step="1" min="0" value="0"></label>
-          <label class="tm-edit-field"><span>Buttonhole</span><select class="form-select form-select-sm" id="trim-buttonhole"><option value="">(none)</option>${(state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => `<option value="${esc(h.id)}">${esc(h.id)} · ${esc(h.piece)}</option>`).join("")}</select></label>
+          <label class="tm-edit-field" id="trim-material-field"><span>Material</span><select class="form-select form-select-sm" id="trim-material">${FABRICS.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join("")}</select></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-open" step="0.05" min="0" max="1" value="0.5"></label>
+          <label class="tm-edit-field" id="trim-open-field" hidden><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-open" step="0.05" min="0" max="1" value="0.35"></label>
         </div>
         <div class="tm-btn-row">
           <button class="btn btn-sm" id="btn-add-trim" type="button">Add trim</button>
           <button class="btn btn-sm" id="btn-remove-trim" type="button">Remove trim</button>
-          <button class="btn btn-sm" id="btn-fasten-button" type="button">Fasten button</button>
-          <button class="btn btn-sm" id="btn-unfasten-button" type="button">Unfasten button</button>
-          <button class="btn btn-sm" id="btn-set-zipper" type="button">Set zipper open</button>
         </div>
         ${selTrim ? `
         <div class="tm-subhead">Edit selected trim</div>
-        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, placement and the buttonhole link. The fasten/unfasten buttons set the buttonhole link.</p>
+        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material in glTF/GLB export; the 2D and 3D views colour trims by kind.</p>
         <div class="tm-edit-row3">
           <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
           <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
@@ -2353,10 +2360,14 @@ function renderPanel() {
           <label class="tm-edit-field"><span>Start (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-start" step="1" min="0" value="${Number(selTrim.start_mm)}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-edit-open" step="0.05" min="0" max="1" value="${Number(selTrim.open_fraction || 0)}"></label>
+          <label class="tm-edit-field"><span>Material</span><select class="form-select form-select-sm" id="trim-edit-material">${FABRICS.map(([id, label]) => opt(id, selTrim.material || "cotton_poplin", label)).join("")}</select></label>
+          ${selTrim.kind === "button" ? `<label class="tm-edit-field"><span>Buttonhole</span><select class="form-select form-select-sm" id="trim-buttonhole"><option value="">(none)</option>${(state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => opt(h.id, selTrim.buttonhole || "", h.id + " · " + h.piece)).join("")}</select></label>` : ""}
+          ${selTrim.kind === "zipper" ? `<label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-edit-open" step="0.05" min="0" max="1" value="${Number(selTrim.open_fraction || 0)}"></label>` : ""}
         </div>
         <div class="tm-btn-row">
           <button class="btn btn-sm" id="btn-update-trim" type="button">Update trim</button>
+          ${selTrim.kind === "button" ? `<button class="btn btn-sm" id="btn-fasten-button" type="button">Fasten button</button><button class="btn btn-sm" id="btn-unfasten-button" type="button">Unfasten button</button>` : ""}
+          ${selTrim.kind === "zipper" ? `<button class="btn btn-sm" id="btn-set-zipper" type="button">Set zipper open</button>` : ""}
         </div>` : ""}
         <div class="tm-subhead">Buttonholes</div>
         ${rowSelect("edit-buttonhole", "Buttonhole", pickOption(state.pattern ? (state.pattern.buttonholes || []) : [], state.editSel.buttonhole, "id"), (state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => [h.id, `${h.id} · ${h.piece} at ${xy(h.at).map((v) => v.toFixed(0)).join(", ")} mm · ${Number(h.length_mm).toFixed(0)} mm @ ${Number(h.angle_deg).toFixed(0)}°`]))}
@@ -2579,9 +2590,14 @@ function renderPanel() {
     bindSel("edit-tack", "tack");
     $("btn-add-trim").addEventListener("click", () => addTrimAction());
     $("btn-remove-trim").addEventListener("click", () => removeSelectedTrim());
-    $("btn-fasten-button").addEventListener("click", () => fastenSelectedButton(true));
-    $("btn-unfasten-button").addEventListener("click", () => fastenSelectedButton(false));
-    $("btn-set-zipper").addEventListener("click", () => setSelectedZipper());
+    $("trim-kind").addEventListener("change", syncTrimKindFields);
+    syncTrimKindFields();
+    const editTrimKind = $("trim-edit-kind");
+    if (editTrimKind) editTrimKind.addEventListener("change", () => renderPanel());
+    const wireClick = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    wireClick("btn-fasten-button", () => fastenSelectedButton(true));
+    wireClick("btn-unfasten-button", () => fastenSelectedButton(false));
+    wireClick("btn-set-zipper", () => setSelectedZipper());
     $("btn-add-buttonhole").addEventListener("click", () => addButtonholeAction());
     $("btn-remove-buttonhole").addEventListener("click", () => removeSelectedButtonhole());
     $("btn-add-pin").addEventListener("click", () => addPinAction());
@@ -2883,9 +2899,9 @@ function buildStatusBody() {
     <h3>What works</h3>
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
-      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping), add/remove buttonholes, fasten buttons and open zippers, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
+      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits cannot be combined with decimation or remesh: the core refuses that combination with a clear error, and the page says so.</li>
-      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed.</li>
+      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The 2D and 3D views still colour trims by kind (button, zipper, piping), not by material.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Share link (no backend):</strong> the Share button builds a versioned link (<code>#pattern=v1z...</code> or <code>v1p...</code>) in the URL fragment with the template id and the edit operations, compressed with deflate-raw and base64url where the browser supports it. Opening the link rebuilds the pattern by replaying the edits through <code>muslin_core::edit</code>. The whole URL must be at or under 8,000 characters; a longer link is refused before copy, with the length and cap shown. A link does not carry the simulated mesh/drape or manual UV edits, and an opened <code>.muslin</code> file has no share link.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
@@ -2896,6 +2912,7 @@ function buildStatusBody() {
     <h3>Missing against the desktop app</h3>
     <ul>
       <li>Multi-select editing of several trims, buttonholes, pins, tacks, seam allowances or pleats at once, and a share link that carries a .muslin file, the simulated mesh, manual UV edits or last simulation result.</li>
+      <li>Separately draggable trim and buttonhole handles on the 2D view, editing a line-target tack as a line (it becomes a point target on the same piece), trim material shading in the 2D/3D views (colours stay by kind), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
       <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
@@ -3039,7 +3056,7 @@ window.__muslin = {
       trims: (state.attachments.trims || []).map((t) => ({ id: t.id, kind: t.kind, piece: t.piece, vertices: t.vertices.length, triangles: t.triangles.length, threadTriangles: (t.threadTriangles || []).length })),
       buttonholes: (state.attachments.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length, triangles: h.triangles.length })),
     } : null,
-    simTrims: (state.trims || []).map((t) => ({ id: t.id, kind: t.kind, piece: t.piece, vertices: t.vertices.length / 3, triangles: t.triangles.length / 3, threadTriangles: (t.threadTriangles || []).length / 3 })),
+    simTrims: (state.trims || []).map((t) => ({ id: t.id, kind: t.kind, material: t.material || null, piece: t.piece, vertices: t.vertices.length / 3, triangles: t.triangles.length / 3, threadTriangles: (t.threadTriangles || []).length / 3 })),
     simButtonholes: (state.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length / 3, triangles: h.triangles.length / 3 })),
     overlayDraw: state.overlayDraw || null,
     result: state.result ? {
@@ -3075,7 +3092,7 @@ window.__muslin = {
         sewing: p.sewing ? p.sewing.length : 0,
         sewings: (p.sewing || []).map((sw) => ({ id: sw.id, name: sw.name, a: sw.a, b: sw.b, reverse_b: sw.reverse_b })),
         seamAllowances: (p.seam_allowances || []).map((r) => ({ piece: r.piece, segment: r.segment ?? null, allow_mm: r.allow_mm })),
-        trims: (p.trims || []).map((tr) => ({ id: tr.id, name: tr.name, piece: tr.piece, kind: tr.kind, attachment: tr.attachment, seam: tr.seam ?? null, line: tr.line ?? null, spacing_mm: tr.spacing_mm, size_mm: tr.size_mm, offset_mm: tr.offset_mm, start_mm: tr.start_mm, buttonhole: tr.buttonhole ?? null, fastened: tr.fastened, open_fraction: tr.open_fraction })),
+        trims: (p.trims || []).map((tr) => ({ id: tr.id, name: tr.name, piece: tr.piece, kind: tr.kind, material: tr.material, attachment: tr.attachment, seam: tr.seam ?? null, line: tr.line ?? null, spacing_mm: tr.spacing_mm, size_mm: tr.size_mm, offset_mm: tr.offset_mm, start_mm: tr.start_mm, buttonhole: tr.buttonhole ?? null, fastened: tr.fastened, open_fraction: tr.open_fraction })),
         buttonholes: (p.buttonholes || []).map((h) => ({ id: h.id, name: h.name, piece: h.piece, at: xy(h.at), angle_deg: h.angle_deg, length_mm: h.length_mm })),
         pins: (p.pins || []).map((pin) => ({ id: pin.id, piece: pin.piece, target: pin.target, release_step: pin.release_step ?? null })),
         tacks: (p.tacks || []).map((tk) => ({ id: tk.id, name: tk.name, pieceA: tk.piece_a, atA: xy(tk.at_a), target: tk.target, release_step: tk.release_step ?? null })),

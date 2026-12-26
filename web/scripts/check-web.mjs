@@ -721,6 +721,21 @@ try {
     const el = document.getElementById("trim-seam");
     return el && el.options.length ? el.options[0].value : "";
   });
+  // Kind-specific trim controls: the add form shows the zipper open field only for a zipper and always shows the material picker.
+  const trimKindVis = {};
+  for (const k of ["button", "zipper", "piping"]) {
+    await page.selectOption("#trim-kind", k);
+    trimKindVis[k] = await page.evaluate(() => {
+      const open = document.getElementById("trim-open-field");
+      const mat = document.getElementById("trim-material");
+      return { openVisible: Boolean(open && !open.hidden && open.offsetParent !== null), material: Boolean(mat), materialOptions: mat ? mat.options.length : 0 };
+    });
+  }
+  ok("add-trim form shows the zipper open control only for zipper and the material picker for every kind",
+    trimKindVis.button.openVisible === false && trimKindVis.zipper.openVisible === true && trimKindVis.piping.openVisible === false
+      && trimKindVis.button.material && trimKindVis.zipper.material && trimKindVis.piping.material
+      && trimKindVis.button.materialOptions === 20,
+    `zipper open visible: button ${trimKindVis.button.openVisible}, zipper ${trimKindVis.zipper.openVisible}, piping ${trimKindVis.piping.openVisible}; material picker options ${trimKindVis.button.materialOptions}`);
   await page.selectOption("#trim-kind", "button");
   await page.selectOption("#trim-attach", "seam");
   await page.selectOption("#trim-seam", trimSeam);
@@ -728,14 +743,26 @@ try {
   await page.fill("#trim-size", "18");
   await page.fill("#trim-offset", "0");
   await page.fill("#trim-start", "0");
+  await page.selectOption("#trim-material", "silk");
   await page.click("#btn-add-trim");
   st = await wait150();
   const buttonTrim = st.pattern.trims[st.pattern.trims.length - 1];
-  ok("add_trim places a button trim on a seam line", st.pattern.trims.length === trimsBefore + 1 && buttonTrim && buttonTrim.kind === "button" && buttonTrim.piece === pieceId && buttonTrim.attachment === "seam" && buttonTrim.seam === trimSeam && Math.abs(Number(buttonTrim.size_mm) - 18) < 1e-9 && undoStepped(st, undo),
-    `trim ${buttonTrim ? buttonTrim.id : "?"} ${buttonTrim ? buttonTrim.kind : "?"} on ${buttonTrim ? buttonTrim.piece + "/" + buttonTrim.seam : "?"}, size ${buttonTrim ? buttonTrim.size_mm : "?"} mm, undo ${st.undoDepth}`);
+  ok("add_trim places a button trim on a seam line with the chosen material", st.pattern.trims.length === trimsBefore + 1 && buttonTrim && buttonTrim.kind === "button" && buttonTrim.piece === pieceId && buttonTrim.attachment === "seam" && buttonTrim.seam === trimSeam && Math.abs(Number(buttonTrim.size_mm) - 18) < 1e-9 && buttonTrim.material === "silk" && undoStepped(st, undo),
+    `trim ${buttonTrim ? buttonTrim.id : "?"} ${buttonTrim ? buttonTrim.kind : "?"} material ${buttonTrim ? buttonTrim.material : "?"} on ${buttonTrim ? buttonTrim.piece + "/" + buttonTrim.seam : "?"}, size ${buttonTrim ? buttonTrim.size_mm : "?"} mm, undo ${st.undoDepth}`);
   undo = st.undoDepth;
   await page.selectOption("#edit-trim", buttonTrim.id);
   await page.waitForTimeout(150);
+  const buttonEditVis = await page.evaluate(() => ({
+    material: document.getElementById("trim-edit-material") ? document.getElementById("trim-edit-material").value : null,
+    buttonhole: Boolean(document.getElementById("trim-buttonhole") && document.getElementById("trim-buttonhole").offsetParent !== null),
+    fasten: Boolean(document.getElementById("btn-fasten-button")),
+    unfasten: Boolean(document.getElementById("btn-unfasten-button")),
+    zipperOpen: Boolean(document.getElementById("trim-edit-open")),
+    setZipper: Boolean(document.getElementById("btn-set-zipper")),
+  }));
+  ok("edit-trim form shows button controls only for a button and keeps the material picker",
+    buttonEditVis.material === "silk" && buttonEditVis.buttonhole && buttonEditVis.fasten && buttonEditVis.unfasten && !buttonEditVis.zipperOpen && !buttonEditVis.setZipper,
+    `material ${buttonEditVis.material}, buttonhole ${buttonEditVis.buttonhole}, fasten ${buttonEditVis.fasten}, unfasten ${buttonEditVis.unfasten}, zipper open ${buttonEditVis.zipperOpen}, set zipper ${buttonEditVis.setZipper}`);
   await page.selectOption("#trim-buttonhole", newHole.id);
   await page.click("#btn-fasten-button");
   st = await wait150();
@@ -750,21 +777,33 @@ try {
     `trim ${buttonTrim.id}: buttonhole ${trimUnfastened ? trimUnfastened.buttonhole : "?"}, fastened ${trimUnfastened ? trimUnfastened.fastened : "?"}, undo ${st.undoDepth}`);
   undo = st.undoDepth;
 
-  // Zipper trim: add one and open it halfway.
+  // Zipper trim: add one with an opening and a material, then open it halfway.
   await page.selectOption("#trim-kind", "zipper");
   await page.selectOption("#trim-attach", "seam");
   await page.selectOption("#trim-seam", trimSeam);
   await page.fill("#trim-spacing", "20");
   await page.fill("#trim-size", "20");
+  await page.selectOption("#trim-material", "nylon");
+  await page.fill("#trim-open", "0.35");
   await page.click("#btn-add-trim");
   st = await wait150();
   const zipperTrim = st.pattern.trims[st.pattern.trims.length - 1];
-  ok("add_trim places a zipper trim on a seam line", st.pattern.trims.length === trimsBefore + 2 && zipperTrim && zipperTrim.kind === "zipper" && undoStepped(st, undo),
-    `trim ${zipperTrim ? zipperTrim.id : "?"} ${zipperTrim ? zipperTrim.kind : "?"} on ${zipperTrim ? zipperTrim.piece : "?"}, ${st.pattern.trims.length} trims, undo ${st.undoDepth}`);
+  ok("add_trim places a zipper trim with its material and starting open fraction", st.pattern.trims.length === trimsBefore + 2 && zipperTrim && zipperTrim.kind === "zipper" && zipperTrim.material === "nylon" && Math.abs(Number(zipperTrim.open_fraction) - 0.35) < 1e-9 && undoStepped(st, undo),
+    `trim ${zipperTrim ? zipperTrim.id : "?"} ${zipperTrim ? zipperTrim.kind : "?"} material ${zipperTrim ? zipperTrim.material : "?"} open ${zipperTrim ? zipperTrim.open_fraction : "?"} on ${zipperTrim ? zipperTrim.piece : "?"}, ${st.pattern.trims.length} trims, undo ${st.undoDepth}`);
   undo = st.undoDepth;
   await page.selectOption("#edit-trim", zipperTrim.id);
   await page.waitForTimeout(150);
-  await page.fill("#trim-open", "0.5");
+  const zipperEditVis = await page.evaluate(() => ({
+    material: document.getElementById("trim-edit-material") ? document.getElementById("trim-edit-material").value : null,
+    open: Boolean(document.getElementById("trim-edit-open") && document.getElementById("trim-edit-open").offsetParent !== null),
+    setZipper: Boolean(document.getElementById("btn-set-zipper")),
+    fasten: Boolean(document.getElementById("btn-fasten-button")),
+    buttonhole: Boolean(document.getElementById("trim-buttonhole")),
+  }));
+  ok("edit-trim form shows zipper controls only for a zipper and keeps the material picker",
+    zipperEditVis.material === "nylon" && zipperEditVis.open && zipperEditVis.setZipper && !zipperEditVis.fasten && !zipperEditVis.buttonhole,
+    `material ${zipperEditVis.material}, open ${zipperEditVis.open}, set zipper ${zipperEditVis.setZipper}, fasten ${zipperEditVis.fasten}, buttonhole ${zipperEditVis.buttonhole}`);
+  await page.fill("#trim-edit-open", "0.5");
   await page.click("#btn-set-zipper");
   st = await wait150();
   const zipperOpen = st.pattern.trims.find((tr) => tr.id === zipperTrim.id);
@@ -784,11 +823,21 @@ try {
   await page.click("#btn-add-trim");
   st = await wait150();
   const pipingTrim = st.pattern.trims[st.pattern.trims.length - 1];
-  ok("add_trim places a piping trim on an internal line", st.pattern.trims.length === trimsBefore + 3 && pipingTrim && pipingTrim.kind === "piping" && pipingTrim.attachment === "internal_line" && pipingTrim.line === trimLine && undoStepped(st, undo),
-    `trim ${pipingTrim ? pipingTrim.id : "?"} ${pipingTrim ? pipingTrim.kind : "?"} on line ${pipingTrim ? pipingTrim.line : "?"}, undo ${st.undoDepth}`);
+  ok("add_trim places a piping trim on an internal line", st.pattern.trims.length === trimsBefore + 3 && pipingTrim && pipingTrim.kind === "piping" && pipingTrim.attachment === "internal_line" && pipingTrim.line === trimLine && pipingTrim.material === "cotton_poplin" && undoStepped(st, undo),
+    `trim ${pipingTrim ? pipingTrim.id : "?"} ${pipingTrim ? pipingTrim.kind : "?"} material ${pipingTrim ? pipingTrim.material : "?"} on line ${pipingTrim ? pipingTrim.line : "?"}, undo ${st.undoDepth}`);
   undo = st.undoDepth;
   await page.selectOption("#edit-trim", pipingTrim.id);
   await page.waitForTimeout(150);
+  const pipingEditVis = await page.evaluate(() => ({
+    material: document.getElementById("trim-edit-material") ? document.getElementById("trim-edit-material").value : null,
+    fasten: Boolean(document.getElementById("btn-fasten-button")),
+    setZipper: Boolean(document.getElementById("btn-set-zipper")),
+    zipperOpen: Boolean(document.getElementById("trim-edit-open")),
+    buttonhole: Boolean(document.getElementById("trim-buttonhole")),
+  }));
+  ok("edit-trim form shows no button or zipper controls for piping and keeps the material picker",
+    pipingEditVis.material === "cotton_poplin" && !pipingEditVis.fasten && !pipingEditVis.setZipper && !pipingEditVis.zipperOpen && !pipingEditVis.buttonhole,
+    `material ${pipingEditVis.material}, fasten ${pipingEditVis.fasten}, set zipper ${pipingEditVis.setZipper}, zipper open ${pipingEditVis.zipperOpen}, buttonhole ${pipingEditVis.buttonhole}`);
   await page.click("#btn-remove-trim");
   st = await wait150();
   ok("remove_trim removes the selected trim", st.pattern.trims.length === trimsBefore + 2 && !st.pattern.trims.some((tr) => tr.id === pipingTrim.id) && undoStepped(st, undo),
@@ -868,12 +917,13 @@ try {
   await page.fill("#trim-edit-size", "16");
   await page.fill("#trim-edit-offset", "1.5");
   await page.fill("#trim-edit-start", "4");
+  await page.selectOption("#trim-edit-material", "leather");
   await page.click("#btn-update-trim");
   st = await wait150();
   const trimEdited = st.pattern.trims.find((tr) => tr.id === buttonTrim.id);
-  ok("set_trim edits an existing trim's name, spacing, size, offset and start",
-    trimEdited && trimEdited.name === "Front button edited" && Math.abs(trimEdited.spacing_mm - 42) < 1e-9 && Math.abs(trimEdited.size_mm - 16) < 1e-9 && Math.abs(trimEdited.offset_mm - 1.5) < 1e-9 && Math.abs(trimEdited.start_mm - 4) < 1e-9 && trimEdited.seam === trimSeam && trimEdited.buttonhole === newHole.id && trimEdited.fastened === false && undoStepped(st, undo),
-    `trim ${buttonTrim.id}: name "${trimEdited ? trimEdited.name : "?"}", spacing ${trimEdited ? trimEdited.spacing_mm : "?"} mm, size ${trimEdited ? trimEdited.size_mm : "?"} mm, offset ${trimEdited ? trimEdited.offset_mm : "?"} mm, start ${trimEdited ? trimEdited.start_mm : "?"} mm, link ${trimEdited ? trimEdited.buttonhole : "?"}, undo ${st.undoDepth}`);
+  ok("set_trim edits an existing trim's name, spacing, size, offset, start and material",
+    trimEdited && trimEdited.name === "Front button edited" && Math.abs(trimEdited.spacing_mm - 42) < 1e-9 && Math.abs(trimEdited.size_mm - 16) < 1e-9 && Math.abs(trimEdited.offset_mm - 1.5) < 1e-9 && Math.abs(trimEdited.start_mm - 4) < 1e-9 && trimEdited.material === "leather" && trimEdited.seam === trimSeam && trimEdited.buttonhole === newHole.id && trimEdited.fastened === false && undoStepped(st, undo),
+    `trim ${buttonTrim.id}: name "${trimEdited ? trimEdited.name : "?"}", material ${trimEdited ? trimEdited.material : "?"}, spacing ${trimEdited ? trimEdited.spacing_mm : "?"} mm, size ${trimEdited ? trimEdited.size_mm : "?"} mm, offset ${trimEdited ? trimEdited.offset_mm : "?"} mm, start ${trimEdited ? trimEdited.start_mm : "?"} mm, link ${trimEdited ? trimEdited.buttonhole : "?"}, undo ${st.undoDepth}`);
   undo = st.undoDepth;
 
   await page.selectOption("#edit-buttonhole", newHole.id);
@@ -982,12 +1032,12 @@ try {
   const savedTack = savedTacks.find((tk) => tk.id === (tackKeep ? tackKeep.id : ""));
   ok("Save .muslin keeps the edited trims, buttonholes, pins and tacks",
     savedTrims.length === st.pattern.trims.length && savedButton && savedButton.buttonhole === (newHole ? newHole.id : "") && savedButton.fastened === false && savedButton.seam === trimSeam
-      && savedButton.name === "Front button edited" && Math.abs(Number(savedButton.spacing_mm) - 42) < 1e-9 && Math.abs(Number(savedButton.size_mm) - 16) < 1e-9 && Math.abs(Number(savedButton.offset_mm) - 1.5) < 1e-9 && Math.abs(Number(savedButton.start_mm) - 4) < 1e-9
-      && savedZipper && savedZipper.kind === "zipper" && Math.abs(Number(savedZipper.open_fraction) - 0.5) < 1e-9
+      && savedButton.name === "Front button edited" && savedButton.material === "leather" && Math.abs(Number(savedButton.spacing_mm) - 42) < 1e-9 && Math.abs(Number(savedButton.size_mm) - 16) < 1e-9 && Math.abs(Number(savedButton.offset_mm) - 1.5) < 1e-9 && Math.abs(Number(savedButton.start_mm) - 4) < 1e-9
+      && savedZipper && savedZipper.kind === "zipper" && savedZipper.material === "nylon" && Math.abs(Number(savedZipper.open_fraction) - 0.5) < 1e-9
       && savedHole && Math.abs(Number(savedHole.length_mm) - 22) < 1e-9 && Math.abs(Number(savedHole.angle_deg) - 25) < 1e-9 && Math.abs(Number(savedHole.at[0]) - 31) < 1e-9 && Math.abs(Number(savedHole.at[1]) - 12) < 1e-9 && savedHole.name === "Front buttonhole edited"
       && savedPin && savedPin.target.kind === "point" && Math.abs(Number(savedPin.target.at[0]) - 12) < 1e-9 && Math.abs(Number(savedPin.target.at[1]) + 8) < 1e-9 && savedPin.release_step === 9
       && savedTack && Math.abs(Number(savedTack.at_a[0]) - 8) < 1e-9 && Math.abs(Number(savedTack.at_a[1]) - 6) < 1e-9 && savedTack.target.kind === "point" && Math.abs(Number(savedTack.target.at[0]) - 25) < 1e-9 && Math.abs(Number(savedTack.target.at[1]) + 12) < 1e-9 && savedTack.release_step === 11,
-    `trims ${savedTrims.map((tr) => tr.id + ":" + tr.kind + " " + tr.size_mm + "mm/" + tr.spacing_mm + "mm" + (tr.buttonhole ? "→" + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : "") + (tr.kind === "zipper" ? " open " + tr.open_fraction : "")).join(", ")}, buttonholes ${savedHoles.map((h) => h.id + "@(" + h.at.map((v) => Number(v).toFixed(0)).join(",") + ") " + h.length_mm + "mm/" + h.angle_deg + "°").join(", ")}, pins ${savedPins.map((pin) => pin.id + ":" + pin.target.kind + (pin.release_step != null ? "@" + pin.release_step : "")).join(", ")}, tacks ${savedTacks.map((tk) => tk.id + ":" + tk.target.kind + (tk.release_step != null ? "@" + tk.release_step : "")).join(", ")}`);
+    `trims ${savedTrims.map((tr) => tr.id + ":" + tr.kind + "/" + tr.material + " " + tr.size_mm + "mm/" + tr.spacing_mm + "mm" + (tr.buttonhole ? "→" + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : "") + (tr.kind === "zipper" ? " open " + tr.open_fraction : "")).join(", ")}, buttonholes ${savedHoles.map((h) => h.id + "@(" + h.at.map((v) => Number(v).toFixed(0)).join(",") + ") " + h.length_mm + "mm/" + h.angle_deg + "°").join(", ")}, pins ${savedPins.map((pin) => pin.id + ":" + pin.target.kind + (pin.release_step != null ? "@" + pin.release_step : "")).join(", ")}, tacks ${savedTacks.map((tk) => tk.id + ":" + tk.target.kind + (tk.release_step != null ? "@" + tk.release_step : "")).join(", ")}`);
   await page.reload({ waitUntil: "load" });
   await page.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
   await page.setInputFiles("#file-muslin", dlMuslin.path);
@@ -1015,7 +1065,7 @@ try {
       && rSaEdge && Math.abs(Number(rSaEdge.allow_mm) - 8) < 1e-9 && rPocket && stReloaded.undoDepth === 0,
     `pleat ${rPleat ? rPleat.width_mm : "?"} mm, dart intake ${rDart ? rDart.intakeMm.toFixed(1) : "?"} mm, notch ${rNotch ? rNotch.id + " " + rNotch.kind : "?"}, piece "${stReloaded.pattern.pieceNames[0]}", allowance piece ${rSaPiece ? rSaPiece.allow_mm : "?"} mm / edge ${saEdge} ${rSaEdge ? rSaEdge.allow_mm : "?"} mm, blank pocket ${rPocket}, undo ${stReloaded.undoDepth}`);
   ok(".muslin open after a page reload restores trims, buttonhole, button fastening, pin and tack",
-    rButton && rButton.kind === "button" && rButton.buttonhole === (newHole ? newHole.id : "") && rButton.fastened === false && rZipper && rZipper.kind === "zipper" && Math.abs(Number(rZipper.open_fraction) - 0.5) < 1e-9 && rButton && rButton.name === "Front button edited" && Math.abs(Number(rButton.spacing_mm) - 42) < 1e-9 && Math.abs(Number(rButton.size_mm) - 16) < 1e-9 && Math.abs(Number(rButton.offset_mm) - 1.5) < 1e-9 && Math.abs(Number(rButton.start_mm) - 4) < 1e-9 && rHole && rHole.piece === pieceId && rHole.name === "Front buttonhole edited" && Math.abs(Number(rHole.length_mm) - 22) < 1e-9 && Math.abs(Number(rHole.angle_deg) - 25) < 1e-9 && Math.abs(Number(rHole.at[0]) - 31) < 1e-9 && Math.abs(Number(rHole.at[1]) - 12) < 1e-9 && rPin && rPin.piece === pieceId && rPin.target.kind === "point" && Math.abs(Number(rPin.target.at[0]) - 12) < 1e-9 && Math.abs(Number(rPin.target.at[1]) + 8) < 1e-9 && rPin.release_step === 9 && rTack && rTack.pieceA === pieceId && rTack.target.piece === tackTargetPiece && rTack.target.kind === "point" && Math.abs(Number(rTack.atA[0]) - 8) < 1e-9 && Math.abs(Number(rTack.atA[1]) - 6) < 1e-9 && Math.abs(Number(rTack.target.at[0]) - 25) < 1e-9 && Math.abs(Number(rTack.target.at[1]) + 12) < 1e-9 && rTack.release_step === 11,
+    rButton && rButton.kind === "button" && rButton.material === "leather" && rButton.buttonhole === (newHole ? newHole.id : "") && rButton.fastened === false && rZipper && rZipper.kind === "zipper" && rZipper.material === "nylon" && Math.abs(Number(rZipper.open_fraction) - 0.5) < 1e-9 && rButton && rButton.name === "Front button edited" && Math.abs(Number(rButton.spacing_mm) - 42) < 1e-9 && Math.abs(Number(rButton.size_mm) - 16) < 1e-9 && Math.abs(Number(rButton.offset_mm) - 1.5) < 1e-9 && Math.abs(Number(rButton.start_mm) - 4) < 1e-9 && rHole && rHole.piece === pieceId && rHole.name === "Front buttonhole edited" && Math.abs(Number(rHole.length_mm) - 22) < 1e-9 && Math.abs(Number(rHole.angle_deg) - 25) < 1e-9 && Math.abs(Number(rHole.at[0]) - 31) < 1e-9 && Math.abs(Number(rHole.at[1]) - 12) < 1e-9 && rPin && rPin.piece === pieceId && rPin.target.kind === "point" && Math.abs(Number(rPin.target.at[0]) - 12) < 1e-9 && Math.abs(Number(rPin.target.at[1]) + 8) < 1e-9 && rPin.release_step === 9 && rTack && rTack.pieceA === pieceId && rTack.target.piece === tackTargetPiece && rTack.target.kind === "point" && Math.abs(Number(rTack.atA[0]) - 8) < 1e-9 && Math.abs(Number(rTack.atA[1]) - 6) < 1e-9 && Math.abs(Number(rTack.target.at[0]) - 25) < 1e-9 && Math.abs(Number(rTack.target.at[1]) + 12) < 1e-9 && rTack.release_step === 11,
     `trims ${rTrims.map((tr) => tr.id + ":" + tr.kind + " " + tr.size_mm + "mm/" + tr.spacing_mm + "mm" + (tr.buttonhole ? "→" + tr.buttonhole : "") + (tr.fastened === false ? " unfastened" : "") + (tr.kind === "zipper" ? " open " + tr.open_fraction : "")).join(", ")}, buttonhole ${rHole ? rHole.id + "@(" + rHole.at.map((v) => Number(v).toFixed(0)).join(",") + ") " + rHole.length_mm + "mm/" + rHole.angle_deg + "°" : "missing"}, pin ${rPin ? rPin.id + " " + rPin.target.kind + (rPin.target.at ? " (" + rPin.target.at.map((v) => Number(v).toFixed(0)).join(",") + ")" : "") + " release " + rPin.release_step : "missing"}, tack ${rTack ? rTack.id + " " + rTack.pieceA + "→" + rTack.target.piece + " release " + rTack.release_step : "missing"}`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-reloaded-1440.png") });
   await page.click('.tm-rail-btn[data-panel="pattern"]');
@@ -1210,6 +1260,10 @@ try {
     `${dlUvGltf.name}, ${dlUvGltf.buf.length} bytes: ${uvGltfPairs.length} triangle-corner UVs match the UV document`);
   ok("GLB export carries the manual UV edit in TEXCOORD_0", sameUvPairs(uvGlbPairs, expectedUvPairs) && glbDoc.asset.version === "2.0",
     `${dlUvGlb.name}, ${dlUvGlb.buf.length} bytes: ${uvGlbPairs.length} triangle-corner UVs match the UV document`);
+  const glbMaterials = (glbDoc.materials || []).map((m) => m.name);
+  ok("GLB export uses the chosen trim materials (button leather, zipper nylon) as trim materials",
+    glbMaterials.includes("fabric_leather") && glbMaterials.includes("fabric_nylon") && glbMaterials.includes("trim_thread"),
+    `materials: ${glbMaterials.join(", ")}`);
   await page.click('.tm-rail-btn[data-panel="pattern"]');
   await page.waitForTimeout(150);
   numbers.uv = {

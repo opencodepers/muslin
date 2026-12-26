@@ -365,6 +365,7 @@ pub extern "C" fn tm_simulate() -> u32 {
                     "id": trim.id,
                     "name": trim.name,
                     "kind": trim.kind.as_str(),
+                    "material": trim.material.as_str(),
                     "piece": trim.piece,
                     "vertices": flat,
                     "triangles": trim.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
@@ -556,7 +557,9 @@ pub extern "C" fn tm_result_json() -> u32 {
 /// - `{"op":"add_blank_piece","id":"id","name":"Pocket","points":[[x,y],...]}`
 ///   adds a polygon piece drawn from scratch.
 /// - `{"op":"add_trim","piece":"id","kind":"button|zipper|piping","attach":"seam|line",
-///   "seam":"id"}` adds a trim through `edit::add_trim`; `remove_trim`,
+///   "seam":"id","material":"denim","openFraction":0.0}` adds a trim through
+///   `edit::add_trim` (`material` is a core fabric preset id; `openFraction` is
+///   the starting zipper opening in 0..=1); `remove_trim`,
 ///   `fasten_button` (`trim`, `buttonhole`, `fastened`) and `set_zipper_open`
 ///   (`trim`, `openFraction`) wrap the matching `muslin_core::edit` calls.
 /// - `{"op":"add_buttonhole","piece":"id","at":[x,y],"angleDeg":0,"lengthMm":18}`
@@ -984,7 +987,7 @@ pub extern "C" fn tm_edit() -> u32 {
                     material,
                     buttonhole: None,
                     fastened: true,
-                    open_fraction: 0.0,
+                    open_fraction: f64_of(&input, "openFraction", 0.0),
                 };
                 edit::add_trim(&mut candidate, trim).map_err(|e| format!("edit error: {e}"))?;
             }

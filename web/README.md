@@ -15,11 +15,12 @@ Canvas 2D.
   pattern JSON). It exposes a plain C ABI (`tm_templates`, `tm_new`, `tm_edit`,
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
-  `tm_attachments`) and needs no wasm-bindgen. The local release build is
-  1,743,710 bytes (1,703 KB), SHA-256
-  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`; the live Pages build is 1,743,198 bytes (SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.7.0-web.2 changes only the web JS/HTML/CSS, so the wasm matches
-  2.5.0-web.1 and 2.4.0-web.1).
+  `tm_attachments`) and needs no wasm-bindgen. The local release build for
+  2.7.0-web.3 is 1,744,053 bytes (1,704 KB), SHA-256
+  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
+  (2.7.0-web.2 was 1,743,710 bytes; +343 bytes for the `add_trim` open fraction
+  and trim `material` in the simulate output). The live Pages build is recorded
+  in `docs/releases/web-2.7.0-web.3.md`.
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -53,9 +54,12 @@ Canvas 2D.
   `set_edge_seam_allowance`), sew and unsew seam lines (`edit::sew_seams`,
   `remove_sewing`), rename/duplicate/remove pieces, and draw a blank rectangle
   piece (`edit::add_blank_piece`), add/remove trims (button, zipper, piping) on
-  a seam or internal line (`add_trim`, `remove_trim`), edit an existing trim's
-  name, kind, attachment, spacing, size, offset, start and zipper opening
-  (`set_trim`), add/edit/remove buttonholes (`add_buttonhole`,
+  a seam or internal line (`add_trim`, `remove_trim`), choose the trim's
+  material from the 20 core fabric presets, edit an existing trim's name, kind,
+  attachment, material, spacing, size, offset, start and zipper opening
+  (`set_trim`), with kind-specific controls (button: buttonhole link and
+  Fasten/Unfasten; zipper: open fraction and Set zipper open, including a
+  starting `openFraction` on `add_trim`; piping: common fields only), add/edit/remove buttonholes (`add_buttonhole`,
   `set_buttonhole`, `remove_buttonhole`), fasten/unfasten a button through a
   buttonhole and set a zipper's open fraction (`fasten_button`,
   `set_zipper_open`), add/edit/remove pin groups (seam or point, optional
@@ -68,6 +72,9 @@ Canvas 2D.
   (yellow button, cyan zipper, magenta piping) and buttonhole (red) from the
   core's own 2D trim meshes (`tm_attachments`); the 3D drape view draws the
   simulated trim and buttonhole meshes bound to the cloth at the final pose.
+  Trim colours are by kind, not by material: the chosen material is stored in
+  the pattern, saved in `.muslin`, reported in `status().pattern.trims` and
+  `status().simTrims`, and used as the trim material in glTF/GLB export.
 - **Project files:** **Save .muslin** downloads the current pattern document
   (including seam allowance rules and `Pattern::uv_edit`); **Open .muslin
   file** validates and loads one through `Pattern::from_json`. A saved edited
@@ -162,8 +169,8 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Still desktop-only in editing:** trim fabric material picker and kind-
-  specific extra controls, separately draggable trim/buttonhole handles,
+- **Still desktop-only in editing:** separately draggable trim/buttonhole
+  handles, trim material shading in the 2D/3D views (colours stay by kind),
   editing a line-target tack as a line (an edit stores a point target on the
   same piece), multi-item operations and library management.
 - The wgpu studio renderer, textures and fabric paint, fabric swatches on the
@@ -178,8 +185,8 @@ Canvas 2D.
   takes while the page stays animated; the core allows up to 1,000 steps and
   5 mm spacing. Pattern and UV undo history and the last result are not saved
   in `.muslin`.
-- **What the browser build does not do:** no trim fabric material picker or
-  kind-specific extra controls; no separately draggable trim/buttonhole
+- **What the browser build does not do:** no trim material shading in the
+  2D/3D views (colours stay by kind); no separately draggable trim/buttonhole
   handles; editing a line-target tack stores a point target on the same piece;
   no combining a manual UV edit with decimation/remesh (the core refuses it
   with a clear error, and the page has no decimation controls); no share link
@@ -221,8 +228,9 @@ node web/scripts/check-web.mjs
 pointer, keyboard, select and download events at 1440×900 and 390×844 in dark
 and light, plus the WebGL 1 fallback. It asserts the templates, the real solver
 run (step count, particles, triangles, measured wall time, summary values),
-all editor controls (including edits to existing trims, buttonholes, pins and
-tacks), undo/redo, an edited-pattern simulation, grading, the
+all editor controls (including the trim material picker, kind-specific trim
+controls, starts-open zipper add, edits to existing trims, buttonholes, pins
+and tacks), undo/redo, an edited-pattern simulation, grading, the
 worker-vs-main-thread measurement, `.muslin` save/reload/open/drape, the UV
 editor and its save/restore round trip, manual-UV OBJ/glTF/GLB exports
 compared with the UV document, 2D and 3D trim/buttonhole drawing from core
@@ -233,18 +241,17 @@ malformed/out-of-range/unsupported-version errors, over-cap refusal before
 copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
-views, every export, layout and a zero console-error count: **142/142 checks
-pass**. Screenshots and `report.json` are in
+views, every export, layout and a zero console-error count: **147/147 checks
+pass** (142/142 before 2.7.0-web.3). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes
-  (1,703 KB), SHA-256
-  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
-  (unchanged: no Rust changed in 2.5.0-web.1, 2.6.0-web.1, 2.7.0-web.1 or 2.7.0-web.2); the live Pages
-  build is 1,743,198 bytes (SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`). WebGL 2 (WebGL 1 fallback
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,744,053 bytes
+  (1,704 KB), SHA-256
+  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
+  (2.7.0-web.2 was 1,743,710 bytes; +343 bytes). WebGL 2 (WebGL 1 fallback
   passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   50 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
@@ -252,30 +259,44 @@ software GL):
 - T-shirt on avatar (4 pieces, 482 particles, 785 triangles), 40 steps at
   45 mm spacing and 4 iterations: 41 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
-- Share links (2.7.0-web.2): test pattern `ensemble` with 7 edits (rename,
-  grade, add seam, add buttonhole, add trim, add pin, add tack). Pattern link:
-  payload 641 bytes → 284 bytes deflate-raw + base64url, 415 / 8,000 characters
-  (`#pattern=v1z.…`); fresh-page open rebuilt the same pattern in 36.9 ms and
+- Trim material and kind-specific controls (2.7.0-web.3): the Add trim form
+  shows the zipper open field only for Kind = zipper and the Material picker
+  (20 presets) for every kind. A button added with material `silk` is edited to
+  `leather` (name, spacing 42 mm, size 16 mm, offset 1.5 mm, start 4 mm), a
+  zipper is added with material `nylon` and starting open fraction 0.35, then
+  opened to 0.5 from the edit form; a piping trim keeps the default
+  `cotton_poplin`. The edit form shows button controls only for a button
+  (buttonhole, Fasten, Unfasten), zipper controls only for a zipper (open
+  fraction, Set zipper open) and neither for piping. `.muslin` save and reload
+  restore `material: leather` and `material: nylon`; the reloaded drape GLB
+  export lists materials `fabric_cotton_poplin, fabric_denim, trim_thread,
+  fabric_leather, fabric_silk, fabric_nylon`. The 2D and 3D views still colour
+  trims by kind, not by material.
+- Share links (2.7.0-web.2, lengths at 2.7.0-web.3): test pattern `ensemble`
+  with 7 edits (rename, grade, add seam, add buttonhole, add trim, add pin, add
+  tack). Pattern link: payload 668 bytes → 300 bytes deflate-raw + base64url,
+  436 / 8,000 characters (was 641 / 284 / 415 at 2.7.0-web.2; `#pattern=v1z.…`); fresh-page open rebuilt the same pattern in 36.9 ms and
   does not auto-run (no result); pasted-link open rebuilt it in 15.9 ms with
   view and theme kept and no auto-run. Run link v2 with steps 40, fabric
   `denim`, spacing 35 mm, 2 substeps, 6 iterations, 3.5 m/s wind, avatar off
-  and self-collision on: payload 772 bytes → 360 bytes deflate-raw + base64url,
-  512 / 8,000 characters (`#run=v2z.…`); fresh-page open rebuilt the pattern
+  and self-collision on: payload 799 bytes → 377 bytes deflate-raw + base64url,
+  535 / 8,000 characters (was 772 / 360 / 512 at 2.7.0-web.2; `#run=v2z.…`); fresh-page open rebuilt the pattern
   in 56.7 ms, restored all eight settings in state and controls, and ran the
   drape in the Web Worker: 40 steps, 1,195 particles, 2,080 triangles in
   1,338 ms, result shown. Hand-set comparison: the same pattern with the same
   controls set by hand and Run simulation gave 40 steps, 1,195 particles,
   2,080 triangles in 834 ms (equal counts). Plain fallback (`#run=v2p.…`, no
   CompressionStream/DecompressionStream) opens and runs with all settings;
-  plain link 1,062 characters (payload 772 bytes) and the browser builds the
-  same plain link. Legacy `#run=v1p` link (steps 40, `denim` only) still opens
-  and runs: 40 steps, 766 particles, 1,284 triangles, with defaults spacing
+  plain link 1,098 characters (payload 799 bytes; was 1,062 / 772) and the
+  browser builds the same plain link. Legacy `#run=v1p` link (steps 40, `denim` only) still opens
+  and runs (legacy link 968 characters, was 932): 40 steps, 766 particles,
+  1,284 triangles, with defaults spacing
   45 mm, 1 substep, 4 iterations, 0 m/s wind, avatar on (template default),
   self-collision off. Over-cap case: 12,000-character pseudo-random rename
   gives a 12,486-character pattern link (4,486 over) and a 12,615-character
   full-settings run link (4,615 over); both Copy buttons disabled with the
-  length and cap shown, no truncation; undo restores the 415-character
-  pattern link and the 512-character run link. Malformed, `v2` pattern /
+  length and cap shown, no truncation; undo restores the 436-character
+  pattern link and the 535-character run link. Malformed, `v2` pattern /
   `v3` run versions, legacy invalid run settings, unknown fabric and six
   out-of-range or wrong-type v2 settings (spacing 99, substeps 9, iterations
   0, wind −1, avatar `"yes"`, self-collision `1`) are refused with the pattern
@@ -366,10 +387,11 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
   drop a stale UV edit. A manual UV edit cannot be combined with decimation or
   remesh: the core refuses that combination with a clear error, and the page
   states it in the limits line, UV note and Status dialog. Editing a
-  line-target tack stores a point target on the same piece; the trim editor
-  does not change the fabric material or the buttonhole link (use Fasten /
-  Unfasten). Undo histories and results are in memory; `.muslin` files keep
-  the pattern and its `uv_edit` document across reloads.
+  line-target tack stores a point target on the same piece. The trim material
+  is stored, saved, reported and used in glTF/GLB trim materials, but the 2D
+  and 3D views colour trims by kind, not by material. Undo histories and
+  results are in memory; `.muslin` files keep the pattern and its `uv_edit`
+  document across reloads.
 - Steps 10–300 and spacing 20–80 mm in the UI; single-threaded wasm solver in a
   Web Worker (no wasm threads).
 - Not tested on a hardware GPU, Firefox, Safari, iOS or a physical phone.

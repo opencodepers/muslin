@@ -2,6 +2,84 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.3] - 2026-12-26
+
+**Muslin Web: trim fabric material picker and kind-specific trim controls** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.7.0-web.3`). Web JS/CSS
+plus a small `crates/muslin-web` change on `muslin-core` 2.4.0; the wasm is
+rebuilt.
+
+### Added
+
+- **Trim material picker (`web/src/app.js`):** the Add trim and Edit selected
+  trim forms have a Material picker with the 20 `muslin_core` fabric presets
+  (`FABRICS`). `add_trim` and `set_trim` send `material`; the core validates and
+  stores it in `Trim.material`. The trim list shows it, `.muslin` save/reload
+  keeps it, `status().pattern.trims` and the simulated trim data report it
+  (`"material"` added to the `tm_simulate` trim JSON and `status().simTrims`),
+  and glTF/GLB export uses it for the trim material (`fabric_leather`,
+  `fabric_nylon`, ...). Template defaults are kept (ensemble buttons leather,
+  piping silk, zipper denim).
+- **Kind-specific trim controls:** the Add trim form shows the zipper open
+  field only for Kind = zipper; the Edit selected trim form shows Buttonhole
+  link and Fasten/Unfasten buttons only for a button, Zipper open and Set
+  zipper open only for a zipper, and Material plus the common fields for
+  piping. Buttonhole link, fasten/unfasten and set-zipper buttons moved into
+  the Edit selected trim block for the matching kind (no unused controls).
+- **Starting zipper opening on add (`crates/muslin-web/src/lib.rs`):**
+  `add_trim` accepts `openFraction` (0..=1, default 0; validated by
+  `muslin_core::edit::add_trim`), so a new zipper can start open (the browser
+  check adds one at 0.35).
+
+### Honest limit
+
+- The 2D and 3D views still colour trims by kind (yellow button, cyan zipper,
+  magenta piping), not by material. The material is stored, saved, reported and
+  used in glTF/GLB trim materials; it is not painted in the web views. The
+  Status dialog and `web/README.md` say so.
+
+### Sizes
+
+- Local release wasm: **1,744,053 bytes** (1,704 KB), SHA-256
+  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08` (was
+  1,743,710 bytes at 2.7.0-web.2; **+343 bytes**).
+- Live Pages build: see the follow-up docs commit that records the deployed
+  wasm size and SHA-256.
+
+### Browser check
+
+**147/147** checks pass in headless Chromium (SwiftShader); was 142/142. New
+checks in `web/checks/report.json`:
+
+- Add-trim form shows the zipper open control only for zipper (button false,
+  zipper true, piping false) and the Material picker for every kind with 20
+  options.
+- `add_trim` places a button with material `silk`; `set_trim` edits name,
+  spacing, size, offset, start and material to `leather`; `.muslin` save and
+  reload restore `material: leather` on that button and `material: nylon` on
+  the added zipper.
+- Edit form shows button controls only for a button (material silk, buttonhole,
+  fasten, unfasten; no zipper open, no set-zipper), zipper controls only for a
+  zipper (material nylon, open, set-zipper; no fasten, no buttonhole), and no
+  button or zipper controls for piping (material cotton poplin).
+- `add_trim` places a zipper with material `nylon` and starting open fraction
+  0.35; `set_zipper_open` then sets 0.5 from the edit form field.
+- GLB export of the reloaded ensemble lists `fabric_leather` and
+  `fabric_nylon` next to `fabric_cotton_poplin`, `fabric_denim`, `fabric_silk`
+  and `trim_thread`.
+
+Measured before/after on the same machine (SwiftShader):
+
+- Local wasm `1,743,710` -> `1,744,053` bytes (+343 bytes, +0.02%).
+- Same 7-edit ensemble share pattern link: `415` -> `436` characters (payload
+  `641` -> `668` bytes, deflate-raw+base64url `284` -> `300` bytes); run link
+  `512` -> `535` characters (payload `772` -> `799` bytes, encoded `360` ->
+  `377`); plain fallback run link `1,062` -> `1,098`; legacy `#run=v1` link
+  `932` -> `968`. All far under the 8,000-character cap.
+- Unchanged solver result: drape 60 steps / 196 particles / 312 triangles;
+  T-shirt 40 steps / 529 particles / 873 triangles; worker and main-thread
+  particles/triangles equal.
+
 ## [2.7.0-web.2] - 2026-12-26
 
 **Muslin Web: named not-carried list at copy, per-contributor cap breakdown,

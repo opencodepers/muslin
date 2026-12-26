@@ -39,12 +39,16 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 ## Try it in your browser
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
-no install. It runs this repository's own `muslin-core` 2.1.0 compiled to
-WebAssembly (1,086,334 bytes): the built-in pattern templates, the real
-particle cloth solver with a real step count and timing, a WebGL 2 3D drape
-view (WebGL 1 fallback with `?gl=1`), a 2D pattern view, and OBJ, glTF, GLB,
-SVG, simulation JSON and pattern JSON export. Build steps and the honest
-missing list: [web/README.md](web/README.md).
+no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
+WebAssembly (1,744,053 bytes in the local release build for 2.7.0-web.3): six
+built-in pattern templates, the real particle cloth solver in a Web Worker
+with a real step count and timing, a pattern editor (outline points, grading,
+darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
+material from 20 presets and kind-specific controls, buttonholes, pins and
+tacks), a UV seam and packing editor, share links (pattern and full-settings
+run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
+pattern view, and OBJ, glTF, GLB, SVG, simulation JSON, pattern JSON and PNG
+export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 ![Muslin Web in the dark theme: the pattern and run panel, the 3D drape of the two-panel pattern and the status line with solver version, steps, timing, renderer and limits](web/checks/desktop-dark-1440.png)
 
@@ -52,13 +56,17 @@ missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-35 checks, all passing. Screenshots and the JSON report are in
+147 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.1.0-web.1.md](docs/releases/web-2.1.0-web.1.md) for the
+[docs/releases/web-2.7.0-web.3.md](docs/releases/web-2.7.0-web.3.md) for the
 numbers from this machine. The browser build has no feature parity with the
-desktop app: pattern editing, the UV editor, avatars beyond the parametric
-mannequin, animation, textures, FBX and textured exports, validation, grading
-and the AI workflows are missing and listed in the app's Status dialog.
+desktop app: the wgpu studio renderer, textures and fabric paint, fabric
+swatches on the 3D view, avatars beyond the parametric mannequin, avatar
+import, animation, rigs, timeline playback, FBX and textured exports, validation
+reports, library management and the AI workflows are missing and listed in the
+app's Status dialog. The 2D and 3D views colour trims by kind, not by the
+chosen material. A hardware GPU, Firefox, Safari, iOS and physical phones are
+untested.
 
 
 ## Showcase
