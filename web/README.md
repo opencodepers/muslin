@@ -18,7 +18,7 @@ Canvas 2D.
   `tm_attachments`) and needs no wasm-bindgen. The local release build is
   1,743,710 bytes (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`; the live Pages build is 1,743,198 bytes (SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.7.0-web.1 changes only the web JS/HTML/CSS, so the wasm matches
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.7.0-web.2 changes only the web JS/HTML/CSS, so the wasm matches
   2.5.0-web.1 and 2.4.0-web.1).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
@@ -103,7 +103,14 @@ Canvas 2D.
   **Cap:** the whole shared URL must be at or under **8,000 characters**; the
   panel shows both link lengths, payload bytes and the cap before any click.
   Over the cap, that link's Copy button is disabled and a warning gives the
-  length and how far it is over; the link is never truncated. Malformed,
+  length, how far it is over and every measured contributor with its character
+  cost (pattern edits and largest edit against no edits; each run setting
+  against its cheapest tested value with the other settings held); the link is
+  never truncated. Before a setting is changed, the Solver settings panel and
+  the Run link section compare every allowed value of the control with the cap
+  and warn by name and value if one setting alone would push the current edits
+  over; if none can, they state the measured maximum any one setting adds and
+  the headroom. Malformed,
   over-cap, unknown-template, invalid-run-settings and unsupported-version
   (`v2...` pattern / `v3...` run) links show a clear error and keep the
   current pattern. **What a run link carries:** the template id, the edits
@@ -111,8 +118,11 @@ Canvas 2D.
   constraint iterations, wind speed, avatar placement, self-collision).
   **Not in a link:** the simulated mesh/drape state (the mesh is computed
   here, not carried), manual UV edits (UV layout needs the simulated mesh),
-  view, camera, theme and panel state, and a pattern opened from a `.muslin`
-  file (it has no share link; use the file). The mesh of a run link is
+  redo history, view, camera, theme and panel state, and a pattern opened from
+  a `.muslin` file (it has no share link; use the file). Press **Copy link** or
+  **Copy run link** and the panel and copy message name the parts of the
+  current document the link leaves out (with counts for the simulated mesh and
+  manual UV edits), omitting the ones not present. The mesh of a run link is
   computed locally, so the result is whatever this browser computes for the
   carried settings.
 - **UV editor:** after a simulation, **Build UV layout** runs
@@ -220,8 +230,10 @@ geometry, share links (pattern and v2 run links, fresh-page and pasted
 rebuild, run-link auto-run with all eight solver settings restored, hand-set
 versus link-result match, legacy v1 run link with defaults, plain fallback,
 malformed/out-of-range/unsupported-version errors, over-cap refusal before
-copy for both links, undo restoring the links), the 3D drape and 2D pattern
-views, every export, layout and a zero console-error count: **136/136 checks
+copy for both links with the contributor breakdown, the named not-carried list
+at copy press, the single-setting cap warning before a change and the measured
+no-risk statement, undo restoring the links), the 3D drape and 2D pattern
+views, every export, layout and a zero console-error count: **142/142 checks
 pass**. Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
@@ -231,7 +243,7 @@ software GL):
 - Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes
   (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
-  (unchanged: no Rust changed in 2.5.0-web.1, 2.6.0-web.1 or 2.7.0-web.1); the live Pages
+  (unchanged: no Rust changed in 2.5.0-web.1, 2.6.0-web.1, 2.7.0-web.1 or 2.7.0-web.2); the live Pages
   build is 1,743,198 bytes (SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`). WebGL 2 (WebGL 1 fallback
   passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
@@ -240,7 +252,7 @@ software GL):
 - T-shirt on avatar (4 pieces, 482 particles, 785 triangles), 40 steps at
   45 mm spacing and 4 iterations: 41 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
-- Share links (2.7.0-web.1): test pattern `ensemble` with 7 edits (rename,
+- Share links (2.7.0-web.2): test pattern `ensemble` with 7 edits (rename,
   grade, add seam, add buttonhole, add trim, add pin, add tack). Pattern link:
   payload 641 bytes → 284 bytes deflate-raw + base64url, 415 / 8,000 characters
   (`#pattern=v1z.…`); fresh-page open rebuilt the same pattern in 36.9 ms and
@@ -268,6 +280,26 @@ software GL):
   out-of-range or wrong-type v2 settings (spacing 99, substeps 9, iterations
   0, wind −1, avatar `"yes"`, self-collision `1`) are refused with the pattern
   kept.
+- Named not-carried list and cap warning (2.7.0-web.2): on a fresh page with
+  an `ensemble` rename, 10-step run, one island UV move, 2D view, moved
+  camera and light theme, pressing **Copy run link** produced a 256-character
+  link and the message `Not carried from the current document: simulated
+  mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits
+  (0 manual seams, 1 island transform); view state (2D Pattern view); camera
+  state (yaw -0.34, pitch 0.57, distance 2.35); theme state (colour mode
+  light); panel state (current panel: share).` The same link showed `No single
+  setting alone can break the cap: the most any one setting adds is 4
+  characters` (headroom 7,744). With a 7,683-character pseudo-random rename
+  the link was 8,000 / 8,000 characters and the panel warned
+  `steps = 20 alone pushes the run link to 8,002 characters, 2 over the
+  8,000-character cap` before the setting was changed; setting steps to 20
+  made the link 8,002 characters (2 over) and listed every contributor:
+  pattern edits +7,796 (largest rename 7,683-character name +7,744), fabric
+  preset `cotton_poplin` +11, mesh spacing 45 +6, substeps 1 +6, constraint
+  iterations 4 +6, wind 0 +4, avatar on +4, self-collision off +4, steps 20
+  +3. On a short link no single setting alone crosses the cap; a setting can
+  only cross it when the edits already leave a headroom of a few characters
+  (0 characters in the tuned case).
 - Worker before/after, T-shirt graded M → L, 40 steps, 529 particles /
   873 triangles: main thread 17.7 ms with 0 animation frames (blocked); Web
   Worker 21.3 ms with 6 animation frames; identical result. The worker adds a

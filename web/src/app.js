@@ -5,7 +5,7 @@
 
 import { loadEngine } from "./wasm.js";
 import { icon } from "./icons.js";
-import { buildShareLink, decodeShareLink, SHARE_LINK_MAX } from "./share.js";
+import { buildShareLink, decodeShareLink, SHARE_LINK_MAX, analyzeRunLink, analyzePatternLink, RUN_SETTING_ORDER, describeRunSettingValue } from "./share.js";
 
 const enginePromise = loadEngine("muslin_web.wasm");
 
@@ -37,6 +37,11 @@ const state = {
   shareRun: null,
   shareLast: null,
   shareBoot: null,
+  sharePatAnalysis: null,
+  shareAnalysis: null,
+  shareNotCarried: null,
+  notCarriedAtCopy: null,
+  simCapWarning: "",
   edit: { piece: null, point: "start" },
   editSel: {},
   uv: null,
@@ -1689,6 +1694,139 @@ function describeRunSettings(run) {
   return `${run.steps} steps, ${run.fabric} fabric, ${run.spacingMm} mm spacing, ${run.substeps} substep${run.substeps === 1 ? "" : "s"}, ${run.iterations} iteration${run.iterations === 1 ? "" : "s"}, ${run.windSpeedMS} m/s wind, avatar ${run.avatar ? "on" : "off"}, self-collision ${run.selfCollision ? "on" : "off"}`;
 }
 
+const FABRIC_IDS = FABRICS.map(([id]) => id);
+const DEFAULT_CAMERA = { yaw: 0.72, pitch: 0.34, dist: 2.35 };
+
+function cameraChanged() {
+  const c = state.camera;
+  return Math.abs(c.yaw - DEFAULT_CAMERA.yaw) > 1e-6 || Math.abs(c.pitch - DEFAULT_CAMERA.pitch) > 1e-6 || Math.abs(c.dist - DEFAULT_CAMERA.dist) > 1e-6;
+}
+
+function uvEditSummary() {
+  const uv = state.uv || {};
+  const pe = (state.pattern && state.pattern.uv_edit) || null;
+  const seams = Math.max(
+    Array.isArray(uv.manualSeams) ? uv.manualSeams.length : 0,
+    pe && Array.isArray(pe.manual_seams) ? pe.manual_seams.length : 0,
+  );
+  const transforms = Math.max(
+    Array.isArray(uv.transforms) ? uv.transforms.length : 0,
+    pe && Array.isArray(pe.transforms) ? pe.transforms.length : 0,
+  );
+  return {
+    present: seams > 0 || transforms > 0,
+    seams,
+    transforms,
+    saved: Boolean(pe),
+    detail: `${seams} manual seam${seams === 1 ? "" : "s"}, ${transforms} island transform${transforms === 1 ? "" : "s"}`,
+  };
+}
+
+/** Parts of the current document/UI state that a link cannot carry, by name. */
+function shareNotCarriedItems() {
+  const items = [];
+  const uv = uvEditSummary();
+  if (state.result) {
+    items.push({
+      name: "simulated mesh/drape",
+      detail: `${state.result.steps} steps, ${Number(state.result.particles).toLocaleString("en-US")} particles, ${Number(state.result.triangles).toLocaleString("en-US")} triangles`,
+    });
+  }
+  if (uv.present) items.push({ name: "manual UV edits", detail: uv.detail });
+  if (state.redoLog.length) items.push({ name: "redo history", detail: `${state.redoLog.length} undone edit${state.redoLog.length === 1 ? "" : "s"}` });
+  if (state.patternOrigin === "file") items.push({ name: "opened .muslin file pattern", detail: "a link rebuilds from a template and edits only" });
+  if (state.view !== "3d" || state.wireframe) items.push({ name: "view state", detail: `${state.view === "2d" ? "2D Pattern" : "3D Drape"} view${state.wireframe ? ", wireframe on" : ""}` });
+  if (cameraChanged()) items.push({ name: "camera state", detail: `yaw ${state.camera.yaw.toFixed(2)}, pitch ${state.camera.pitch.toFixed(2)}, distance ${state.camera.dist.toFixed(2)}` });
+  const theme = currentTheme();
+  if (theme !== "dark") items.push({ name: "theme state", detail: `colour mode ${theme}` });
+  if (state.panel !== "pattern") items.push({ name: "panel state", detail: `current panel: ${state.panel}` });
+  return items;
+}
+
+function shareNotCarriedText(items) {
+  if (!items.length) return "Not carried from the current document: nothing else (no simulated mesh/drape, manual UV edits, redo history, view, camera, theme or panel state to leave out).";
+  return `Not carried from the current document: ${items.map((i) => `${i.name} (${i.detail})`).join("; ")}.`;
+}
+
+function overCapText(a, label) {
+  const contributors = (a && a.contributors) || [];
+  let contrib;
+  if (contributors.length) {
+    contrib = ` Contributors: ${contributors.map((c) => `${c.name} adds ${c.chars.toLocaleString("en-US")} char${c.chars === 1 ? "" : "s"}`).join("; ")}.`;
+    const bits = [];
+    if (a && a.kind === "run" && a.settings) {
+      const total = RUN_SETTING_ORDER.length;
+      const nonzero = RUN_SETTING_ORDER.filter((k) => a.settings[k] && a.settings[k].contribution > 0).length;
+      const zero = total - nonzero;
+      if (zero > 0) bits.push(`${zero} setting${zero === 1 ? "" : "s"} add${zero === 1 ? "s" : ""} 0 chars`);
+    }
+    if (bits.length) contrib += ` ${bits.join(", ")}.`;
+    contrib += " Setting costs are measured against that setting's cheapest tested value with the other settings as they are; the edit cost is measured against no edits.";
+  } else {
+    contrib = " No single contributor adds measured length.";
+  }
+  return `${label} is ${a.length.toLocaleString("en-US")} characters, ${a.overBy.toLocaleString("en-US")} over the ${a.cap.toLocaleString("en-US")}-character cap.${contrib} Copy is blocked; shorten the top contributor or save a .muslin file instead.`;
+}
+
+/** Panel warning before a setting is changed, or the measured no-risk statement. */
+function singleSettingAdvice(a) {
+  if (!a) return "";
+  if (a.overCap) return overCapText(a, "Run link");
+  if (a.singleSetting) {
+    return `Warning: with the current pattern edits and the other settings as they are, ${a.singleSetting.label} = ${describeRunSettingValue(a.singleSetting.key, a.singleSetting.value)} alone pushes the run link to ${a.singleSetting.length.toLocaleString("en-US")} characters, ${a.singleSetting.overBy.toLocaleString("en-US")} over the ${a.cap.toLocaleString("en-US")}-character cap. The link fits now at ${a.length.toLocaleString("en-US")} / ${a.cap.toLocaleString("en-US")} characters; shorten the pattern edits before raising that setting.`;
+  }
+  return `Cap check: run link is ${a.length.toLocaleString("en-US")} / ${a.cap.toLocaleString("en-US")} characters (headroom ${a.headroom.toLocaleString("en-US")}). No single setting alone can break the cap: the most any one setting adds is ${a.maxSingleSettingAdd.toLocaleString("en-US")} character${a.maxSingleSettingAdd === 1 ? "" : "s"} (measured over the page's allowed values); the pattern edits decide the length.`;
+}
+
+function summarizeAnalysis(a) {
+  if (!a) return null;
+  const out = {
+    kind: a.kind, length: a.length, cap: a.cap, overCap: a.overCap, overBy: a.overBy, headroom: a.headroom,
+    payloadBytes: a.payloadBytes, encodedBytes: a.encodedBytes, mode: a.mode, edits: a.edits,
+    editsContribution: a.editsContribution,
+    largestEdit: a.largestEdit ? { ...a.largestEdit } : null,
+    contributors: (a.contributors || []).map((c) => ({ ...c })),
+    singleSetting: a.singleSetting ? { ...a.singleSetting } : null,
+    maxSingleSettingAdd: a.maxSingleSettingAdd ?? null,
+  };
+  if (a.settings) {
+    out.settings = Object.fromEntries(Object.entries(a.settings).map(([k, v]) => [k, {
+      value: v.value, contribution: v.contribution, cheapestValue: v.cheapestValue,
+      currentLength: v.currentLength, maxValue: v.maxValue, maxLength: v.maxLength, maxAdd: v.maxAdd,
+    }]));
+  }
+  return out;
+}
+
+/** Recomputes the cap warning shown in the Solver settings panel and the Share panel. */
+let capWarningTimer = 0;
+function scheduleCapWarning() {
+  clearTimeout(capWarningTimer);
+  capWarningTimer = setTimeout(async () => {
+    const el = $("sim-cap-warning");
+    if (!el) return;
+    if (state.patternOrigin !== "template" || !state.pattern) {
+      el.hidden = true;
+      el.textContent = "";
+      state.simCapWarning = "";
+      return;
+    }
+    const a = await analyzeRunLink(location.href.split("#")[0], state.template, state.editLog, currentRunSettings(), { fabrics: FABRIC_IDS });
+    state.shareAnalysis = a;
+    const text = singleSettingAdvice(a);
+    state.simCapWarning = text;
+    el.hidden = !text;
+    el.textContent = text;
+    el.classList.toggle("tm-share-warning", Boolean(a.overCap || a.singleSetting));
+    const shareEl = $("share-run-single-warning");
+    if (shareEl) {
+      shareEl.hidden = !text;
+      shareEl.textContent = text;
+      shareEl.classList.toggle("tm-share-warning", Boolean(a.overCap || a.singleSetting));
+    }
+  }, 100);
+}
+
 /** Restores the run-settings controls in the panel from state. */
 function syncRunInputs() {
   const fab = $("sim-fabric");
@@ -1823,20 +1961,37 @@ async function refreshShareLink() {
       if (runCopyBtn) runCopyBtn.disabled = true;
       if (runWarning) { runWarning.hidden = true; runWarning.textContent = ""; }
     }
+    state.sharePatAnalysis = null;
+    state.shareAnalysis = null;
+    state.shareNotCarried = shareNotCarriedItems();
+    for (const id of ["share-not-carried", "share-run-not-carried"]) {
+      const el = $(id);
+      if (el) el.textContent = shareNotCarriedText(state.shareNotCarried);
+    }
     return null;
   }
   const base = location.href.split("#")[0];
-  const res = await buildShareLink(base, state.template, state.editLog);
-  const runRes = await buildShareLink(base, state.template, state.editLog, { run: currentRunSettings() });
+  const run = currentRunSettings();
+  const [res, runRes, patAnalysis, runAnalysis] = await Promise.all([
+    buildShareLink(base, state.template, state.editLog),
+    buildShareLink(base, state.template, state.editLog, { run }),
+    analyzePatternLink(base, state.template, state.editLog),
+    analyzeRunLink(base, state.template, state.editLog, run, { fabrics: FABRIC_IDS }),
+  ]);
   state.share = res;
   state.shareRun = runRes;
-  const show = (r, textEl, warnEl, boxEl, btn, label) => {
+  state.sharePatAnalysis = patAnalysis;
+  state.shareAnalysis = runAnalysis;
+  state.shareNotCarried = shareNotCarriedItems();
+  const ncText = shareNotCarriedText(state.shareNotCarried);
+  state.simCapWarning = singleSettingAdvice(runAnalysis);
+  const show = (r, textEl, warnEl, boxEl, btn, label, overText) => {
     if (state.panel !== "share" || !boxEl) return;
     boxEl.value = r.link;
     textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${describeRunSettings(r.run)}` : ""}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
     if (r.overCap) {
       warnEl.hidden = false;
-      warnEl.textContent = `${label} is ${r.length.toLocaleString("en-US")} characters, ${r.overBy.toLocaleString("en-US")} over the ${r.cap.toLocaleString("en-US")}-character cap. Copy is blocked; remove edits or save a .muslin file instead.`;
+      warnEl.textContent = overText;
       btn.disabled = true;
     } else {
       warnEl.hidden = true;
@@ -1845,8 +2000,19 @@ async function refreshShareLink() {
     }
   };
   if (state.panel === "share" && out) {
-    show(res, stateEl, warning, out, copyBtn, "Link");
-    show(runRes, runStateEl, runWarning, outRun, runCopyBtn, "Run link");
+    show(res, stateEl, warning, out, copyBtn, "Link", overCapText(patAnalysis, "Link"));
+    show(runRes, runStateEl, runWarning, outRun, runCopyBtn, "Run link", overCapText(runAnalysis, "Run link"));
+    for (const id of ["share-not-carried", "share-run-not-carried"]) {
+      const el = $(id);
+      if (el) el.textContent = ncText;
+    }
+    const singleEl = $("share-run-single-warning");
+    if (singleEl) {
+      const text = singleSettingAdvice(runAnalysis);
+      singleEl.hidden = !text;
+      singleEl.textContent = text;
+      singleEl.classList.toggle("tm-share-warning", Boolean(runAnalysis.overCap || runAnalysis.singleSetting));
+    }
   }
   return res;
 }
@@ -1857,10 +2023,22 @@ async function copyShareLink(which = "pattern") {
   const box = $(isRun ? "share-run-link" : "share-link");
   const label = isRun ? "run link" : "share link";
   const res = isRun ? state.shareRun : state.share;
+  // At press time list by name what in the current document the link leaves out.
+  const items = shareNotCarriedItems();
+  const ncText = shareNotCarriedText(items);
+  state.shareNotCarried = items;
+  state.notCarriedAtCopy = { which: label, items: items.map((i) => ({ ...i })), text: ncText };
+  const ncEl = $(isRun ? "share-run-not-carried" : "share-not-carried");
+  if (ncEl) ncEl.textContent = ncText;
   if (!res || res.overCap || state.patternOrigin !== "template") {
     const why = res && res.overCap ? `link is ${res.length} characters, above the ${res.cap}-character cap` : "no share link for this pattern";
-    if (msg) msg.textContent = `Copy blocked: ${why}.`;
-    setMessage(`${label[0].toUpperCase() + label.slice(1)} copy blocked: ${why}.`, true);
+    let detail = "";
+    if (res && res.overCap) {
+      const a = isRun ? state.shareAnalysis : state.sharePatAnalysis;
+      detail = a ? ` ${overCapText(a, isRun ? "Run link" : "Link")}` : "";
+    }
+    if (msg) msg.textContent = `Copy blocked: ${why}.${detail}`;
+    setMessage(`${label[0].toUpperCase() + label.slice(1)} copy blocked: ${why}.${detail}`, true);
     return false;
   }
   if (res.link.length > SHARE_LINK_MAX) {
@@ -1883,7 +2061,7 @@ async function copyShareLink(which = "pattern") {
       copied = document.execCommand("copy");
     } catch (e) {}
   }
-  if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters.` : "Clipboard is not available; the link is selected in the box above.";
+  if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters. ${ncText}` : `Clipboard is not available; the link is selected in the box above. ${ncText}`;
   setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
   return copied;
 }
@@ -1928,7 +2106,7 @@ function rowSelect(id, label, value, options, hint = "") {
       .join("")}</select></div>
   </div>`;
 }
-function bindRange(id, obj, key) {
+function bindRange(id, obj, key, onChange) {
   const range = $(id);
   const num = $(id + "-n");
   if (!range || !num) return;
@@ -1938,6 +2116,7 @@ function bindRange(id, obj, key) {
     obj[key] = n;
     range.value = String(n);
     num.value = String(n);
+    if (onChange) onChange();
   };
   range.addEventListener("input", () => set(range.value));
   num.addEventListener("change", () => set(num.value));
@@ -2315,6 +2494,7 @@ function renderPanel() {
         ${rowRange("sim-iterations", "Constraint iterations", state.iterations, 1, 12, 1, "per substep")}
         ${rowRange("sim-wind", "Wind speed (m/s)", state.windSpeedMS, 0, 10, 0.5)}
         <div class="tm-row-toggle"><label for="sim-self">Self-collision</label><input type="checkbox" id="sim-self"${state.selfCollision ? " checked" : ""}></div>
+        <p class="tm-section-note" id="sim-cap-warning" hidden></p>
         <div class="tm-btn-row">
           <button class="btn btn-primary btn-sm" id="btn-run-panel" type="button"><span data-icon="play"></span> Run simulation</button>
         </div>
@@ -2326,15 +2506,16 @@ function renderPanel() {
       await loadPattern();
       renderPanel();
     });
-    $("sim-fabric").addEventListener("change", (ev) => { state.fabric = ev.target.value; });
-    $("sim-avatar").addEventListener("change", (ev) => { state.avatar = ev.target.checked; });
-    $("sim-self").addEventListener("change", (ev) => { state.selfCollision = ev.target.checked; });
-    bindRange("sim-steps", state, "steps");
-    bindRange("sim-spacing", state, "spacingMm");
-    bindRange("sim-substeps", state, "substeps");
-    bindRange("sim-iterations", state, "iterations");
-    bindRange("sim-wind", state, "windSpeedMS");
+    $("sim-fabric").addEventListener("change", (ev) => { state.fabric = ev.target.value; scheduleCapWarning(); });
+    $("sim-avatar").addEventListener("change", (ev) => { state.avatar = ev.target.checked; scheduleCapWarning(); });
+    $("sim-self").addEventListener("change", (ev) => { state.selfCollision = ev.target.checked; scheduleCapWarning(); });
+    bindRange("sim-steps", state, "steps", scheduleCapWarning);
+    bindRange("sim-spacing", state, "spacingMm", scheduleCapWarning);
+    bindRange("sim-substeps", state, "substeps", scheduleCapWarning);
+    bindRange("sim-iterations", state, "iterations", scheduleCapWarning);
+    bindRange("sim-wind", state, "windSpeedMS", scheduleCapWarning);
     $("btn-run-panel").addEventListener("click", () => runSimulation());
+    scheduleCapWarning();
     $("edit-piece").addEventListener("change", (ev) => {
       state.edit = { piece: ev.target.value, point: "start" };
       ensureEditSelection();
@@ -2511,7 +2692,7 @@ function renderPanel() {
     body.innerHTML = `
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="link"></span> Share link (no backend)</div>
-        <p class="tm-section-note">The link carries the template id and the edits you made, inside the URL fragment (<code>#pattern=v1...</code>) so the server never sees it. It does not carry the simulated mesh/drape or manual UV edits. The whole URL must be ${SHARE_LINK_MAX.toLocaleString("en-US")} characters or fewer; a longer link is refused and never truncated. The same template and edits give the same link in this browser.</p>
+        <p class="tm-section-note">The link carries the template id and the edits you made, inside the URL fragment (<code>#pattern=v1...</code>) so the server never sees it. It does not carry the simulated mesh/drape or manual UV edits. The whole URL must be ${SHARE_LINK_MAX.toLocaleString("en-US")} characters or fewer; a longer link is refused and never truncated. The same template and edits give the same link in this browser. Press Copy link and the panel lists by name which parts of the current document the link leaves out.</p>
         <p class="tm-section-note" id="share-state">Building the link…</p>
         <div class="tm-btn-row">
           <button class="btn btn-primary btn-sm" id="btn-share-copy" type="button" disabled>Copy link</button>
@@ -2520,17 +2701,20 @@ function renderPanel() {
         <textarea class="form-control input-sm tm-share-box" id="share-link" rows="4" readonly aria-label="Share link"></textarea>
         <p class="tm-section-note tm-share-warning" id="share-warning" hidden></p>
         <p class="tm-section-note" id="share-copy-msg"></p>
+        <p class="tm-section-note" id="share-not-carried"></p>
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="play"></span> Run link (opens straight into a run)</div>
-        <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision. Opening it rebuilds the pattern, restores all of those controls and starts the drape on load; two people with the same link get the same cloth because the same settings are applied. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser.</p>
+        <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision. Opening it rebuilds the pattern, restores all of those controls and starts the drape on load; two people with the same link get the same cloth because the same settings are applied. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser. Press Copy run link and the panel lists by name which parts of the current document the link leaves out, and what pushes the link over the cap if it does.</p>
         <p class="tm-section-note" id="share-run-state">Building the run link…</p>
+        <p class="tm-section-note" id="share-run-single-warning" hidden></p>
         <div class="tm-btn-row">
           <button class="btn btn-primary btn-sm" id="btn-share-run-copy" type="button" disabled>Copy run link</button>
         </div>
         <textarea class="form-control input-sm tm-share-box" id="share-run-link" rows="4" readonly aria-label="Share run link"></textarea>
         <p class="tm-section-note tm-share-warning" id="share-run-warning" hidden></p>
         <p class="tm-section-note" id="share-run-copy-msg"></p>
+        <p class="tm-section-note" id="share-run-not-carried"></p>
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="upload"></span> Open a pasted link</div>
@@ -2833,6 +3017,11 @@ window.__muslin = {
     redoCount: state.redoLog.length,
     share: state.share ? { available: !state.share.overCap, edits: state.share.edits, length: state.share.length, cap: state.share.cap, overCap: state.share.overCap, overBy: state.share.overBy, payloadBytes: state.share.payloadBytes, encodedBytes: state.share.encodedBytes, compressed: state.share.compressed, version: state.share.version, mode: state.share.mode, kind: state.share.kind || "pattern" } : null,
     shareRun: state.shareRun ? { available: !state.shareRun.overCap, edits: state.shareRun.edits, length: state.shareRun.length, cap: state.shareRun.cap, overCap: state.shareRun.overCap, overBy: state.shareRun.overBy, payloadBytes: state.shareRun.payloadBytes, encodedBytes: state.shareRun.encodedBytes, compressed: state.shareRun.compressed, version: state.shareRun.version, mode: state.shareRun.mode, kind: state.shareRun.kind, run: state.shareRun.run ? { ...state.shareRun.run } : null } : null,
+    shareNotCarried: shareNotCarriedItems(),
+    notCarriedAtCopy: state.notCarriedAtCopy ? { which: state.notCarriedAtCopy.which, text: state.notCarriedAtCopy.text, items: state.notCarriedAtCopy.items.map((i) => ({ ...i })) } : null,
+    shareAnalysis: summarizeAnalysis(state.shareAnalysis),
+    sharePatAnalysis: summarizeAnalysis(state.sharePatAnalysis),
+    simCapWarning: state.simCapWarning || "",
     shareBoot: state.shareBoot ? { ...state.shareBoot } : null,
     shareLast: state.shareLast ? { ...state.shareLast } : null,
     fabric: state.fabric,
@@ -2926,6 +3115,9 @@ window.__muslin = {
   attachmentDraw: () => state.attachmentDraw,
   uvDetail: () => state.uv,
   shareLink: () => (state.patternOrigin === "template" ? buildShareLink(location.href.split("#")[0], state.template, state.editLog) : Promise.resolve(null)),
+  runLinkFor: (ops, run) => buildShareLink(location.href.split("#")[0], state.template, ops, { run: run || currentRunSettings() }),
+  analyzeRun: (ops, run) => analyzeRunLink(location.href.split("#")[0], state.template, ops, run || currentRunSettings(), { fabrics: FABRIC_IDS }),
+  notCarried: () => shareNotCarriedItems(),
   applyShare: (raw) => applyShareLink(raw),
   simulateDirect: (params) => {
     const t0 = performance.now();

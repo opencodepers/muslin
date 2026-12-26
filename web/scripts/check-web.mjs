@@ -1611,7 +1611,168 @@ try {
   ok("share: undoing the long edit also restores the run link under the cap and re-enables its copy",
     backRunLink === runLink && shBack.shareRun.overCap === false,
     `${backRunLink.length} chars, run copy enabled, identical to the first run link ${backRunLink === runLink}`);
-  ok("share: page has no console errors", shErrors.length === 0 && shareFreshErrors.length === 0 && runFreshErrors.length === 0 && plainErrors.length === 0, [...shErrors, ...shareFreshErrors, ...runFreshErrors, ...plainErrors].join(" | "));
+  // Not-carried names at Copy press, setting-change cap warning, and over-cap contributor breakdown.
+  const ncErrors = [];
+  const { context: ncCtx, page: nc } = await boot(browser, base, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, ncErrors);
+  await ncCtx.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  const waitNc = async (fn) => { await nc.waitForFunction(fn, null, { timeout: 30000 }); return nc.evaluate(() => window.__muslin.status()); };
+  await nc.selectOption("#sim-template", "ensemble");
+  await waitNc(() => { const s = window.__muslin.status(); return s.template === "ensemble" && s.editCount === 0 && !s.hasResult; });
+  await nc.waitForTimeout(150);
+  await nc.fill("#edit-piece-name", "Shared panel");
+  await nc.click("#btn-rename-piece");
+  const ncEdited = await waitNc(() => window.__muslin.status().editCount === 1);
+  // Real camera move (wheel), real simulation, real UV edit (island transform), 2D view and light theme.
+  await nc.click('.tm-rail-btn[data-panel="pattern"]');
+  await nc.waitForTimeout(150);
+  await setNumber(nc, "sim-steps", 10);
+  await nc.click("#btn-run-panel");
+  const ncRun = await waitStatus(nc, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps === 10 && document.getElementById("busy-msg").hidden; }, 180000);
+  // Orbit the 3D viewport with a real pointer drag after the run cleared the canvas message.
+  const camBox = await nc.locator("#viewport3d").boundingBox();
+  await nc.mouse.move(camBox.x + camBox.width * 0.45, camBox.y + camBox.height * 0.5);
+  await nc.mouse.down();
+  await nc.mouse.move(camBox.x + camBox.width * 0.58, camBox.y + camBox.height * 0.56, { steps: 6 });
+  await nc.mouse.up();
+  await nc.waitForTimeout(120);
+  const ncCam = await nc.evaluate(() => window.__muslin.status().camera);
+  await nc.click('.tm-view-tab[data-view="2d"]');
+  await nc.click('.tm-rail-btn[data-panel="pattern"]');
+  await nc.waitForTimeout(150);
+  await nc.click("#btn-uv-new");
+  await waitNc(() => window.__muslin.status().uv && window.__muslin.status().uv.islands > 0);
+  await nc.selectOption("#uv-island", "0");
+  await nc.fill("#uv-du", "0.03");
+  await nc.fill("#uv-dv", "0");
+  await nc.click("#btn-uv-move");
+  const ncUv = await waitNc(() => window.__muslin.status().uv && window.__muslin.status().uv.transforms >= 1);
+  await nc.click("#theme-toggle");
+  await nc.waitForTimeout(80);
+  await nc.click("#btn-share");
+  await waitNc(() => { const s = window.__muslin.status(); return Boolean(s.shareRun) && s.shareRun.overCap === false && document.getElementById("share-run-copy-msg") && document.getElementById("btn-share-run-copy") && !document.getElementById("btn-share-run-copy").disabled; });
+  await nc.waitForTimeout(250);
+  await nc.click("#btn-share-run-copy");
+  await nc.waitForFunction(() => { const el = document.getElementById("share-run-copy-msg"); return el && el.textContent.length > 0; }, null, { timeout: 15000 });
+  const ncCopySt = await nc.evaluate(() => window.__muslin.status());
+  const ncCopyMsg = (await nc.locator("#share-run-copy-msg").textContent()).replace(/\s+/g, " ");
+  const ncListText = (await nc.locator("#share-run-not-carried").textContent()).replace(/\s+/g, " ");
+  const ncNames = (ncCopySt.notCarriedAtCopy ? ncCopySt.notCarriedAtCopy.items : []).map((i) => i.name);
+  ok("share: pressing Copy run link names by name what the current document leaves out",
+    /Not carried from the current document:/.test(ncCopyMsg) && /Not carried from the current document:/.test(ncListText)
+      && ["simulated mesh/drape", "manual UV edits", "view state", "camera state", "theme state", "panel state"].every((n) => ncNames.includes(n))
+      && /simulated mesh\/drape \(10 steps, .* particles, .* triangles\)/.test(ncListText)
+      && new RegExp("manual UV edits \\(\\d+ manual seams?, " + ncUv.uv.transforms + " island transform").test(ncListText)
+      && /camera state \(yaw /.test(ncListText) && /theme state \(colour mode /.test(ncListText) && /panel state \(current panel: share\)/.test(ncListText)
+      && /Copied|Clipboard is not available/.test(ncCopyMsg),
+    `copy message "${ncCopyMsg.slice(0, 260)}"; names ${ncNames.join(", ")}; camera ${JSON.stringify(ncCam)}; UV transforms ${ncUv.uv.transforms}, result ${ncRun.result.steps} steps / ${ncRun.result.particles} particles`);
+  await nc.screenshot({ path: path.join(CHECKS, "desktop-share-not-carried-1440.png") });
+  const ncAdvice = (await nc.locator("#share-run-single-warning").textContent()).replace(/\s+/g, " ");
+  ok("share: with a short link the panel states no single setting alone can break the 8,000-character cap and gives the measured maximum",
+    ncCopySt.shareAnalysis && ncCopySt.shareAnalysis.singleSetting === null && Number.isFinite(ncCopySt.shareAnalysis.maxSingleSettingAdd)
+      && /No single setting alone can break the cap/.test(ncAdvice)
+      && new RegExp("the most any one setting adds is " + ncCopySt.shareAnalysis.maxSingleSettingAdd + " character").test(ncAdvice)
+      && ncCopySt.shareAnalysis.length === ncCopySt.shareRun.length && ncCopySt.shareAnalysis.headroom > 100,
+    `link ${ncCopySt.shareAnalysis ? ncCopySt.shareAnalysis.length : "?"} chars (headroom ${ncCopySt.shareAnalysis ? ncCopySt.shareAnalysis.headroom : "?"}), max single-setting add ${ncCopySt.shareAnalysis ? ncCopySt.shareAnalysis.maxSingleSettingAdd : "?"} chars, advice "${ncAdvice.slice(0, 190)}"`);
+
+  // Tune a long rename (deterministic incompressible text) so the link fits but one UI setting value crosses 8,000.
+  let single = null, ncTunedWarn = "", ncOver = { shareAnalysis: null, shareRun: null }, ncTunedSt = { shareAnalysis: null, simCapWarning: "" }, settingContribution = 0, ncOverWarn = "";
+  const tune = await nc.evaluate(async () => {
+    const st = window.__muslin.status();
+    const piece = st.pattern.pieceIds[0];
+    const run = { steps: st.stepsSetting, fabric: st.fabric, spacingMm: st.spacingMm, substeps: st.substeps, iterations: st.iterations, windSpeedMS: st.windSpeedMS, avatar: st.avatar, selfCollision: st.selfCollision };
+    const A = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    const makeName = (n) => { let seed = 424242, out = ""; for (let i = 0; i < n; i++) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; out += A[seed % 62]; } return out; };
+    const opsFor = (n) => [{ op: "rename_piece", piece, name: "Shared panel" }, { op: "rename_piece", piece, name: makeName(n) }];
+    const fonts = ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"];
+    const muts = [];
+    for (const v of [10, 20, 30, 100, 200, 300]) muts.push({ key: "steps", value: v, run: { ...run, steps: v } });
+    for (const v of fonts) muts.push({ key: "fabric", value: v, run: { ...run, fabric: v } });
+    for (const v of [20, 25, 30, 40, 80]) muts.push({ key: "spacingMm", value: v, run: { ...run, spacingMm: v } });
+    for (const v of [1, 2, 3, 4]) muts.push({ key: "substeps", value: v, run: { ...run, substeps: v } });
+    for (const v of [1, 2, 8, 10, 12]) muts.push({ key: "iterations", value: v, run: { ...run, iterations: v } });
+    for (const v of [0, 5, 10]) muts.push({ key: "windSpeedMS", value: v, run: { ...run, windSpeedMS: v } });
+    for (const v of [false, true]) { muts.push({ key: "avatar", value: v, run: { ...run, avatar: v } }); muts.push({ key: "selfCollision", value: v, run: { ...run, selfCollision: v } }); }
+    const lenFor = async (n, r) => (await window.__muslin.runLinkFor(opsFor(n), r)).length;
+    let lo = 10000, hi = 13500;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if ((await lenFor(mid, run)) <= 8000) lo = mid + 1; else hi = mid;
+    }
+    let best = null;
+    let tried = 0;
+    for (let n = lo - 1; n >= lo - 2500 && !best; n--) {
+      const baseLen = await lenFor(n, run);
+      if (baseLen > 8000) continue;
+      tried++;
+      for (const m of muts) {
+        const l = await lenFor(n, m.run);
+        if (l > 8000) { best = { n, name: makeName(n), baseLen, key: m.key, value: m.value, mutatedLen: l, overBy: l - 8000 }; break; }
+      }
+      if (tried > 400) break;
+    }
+    if (!best) {
+      const probe = await lenFor(lo - 1, run);
+      return { debug: { lo, probe, tried, muts: muts.length } };
+    }
+    return best;
+  });
+  ok("share: a tuned rename gives a fitting link that one page setting value alone pushes over the cap (found by measuring links)", Boolean(tune) && tune.baseLen <= 8000 && tune.mutatedLen > 8000, tune ? `name ${tune.n} chars, link ${tune.baseLen} chars; ${tune.key} = ${tune.value} gives ${tune.mutatedLen} chars (${tune.overBy} over)` : "no tuned case found");
+  if (tune && tune.name) {
+  await nc.click('.tm-rail-btn[data-panel="pattern"]');
+  await nc.waitForTimeout(150);
+  await nc.fill("#edit-piece-name", tune.name);
+  await nc.click("#btn-rename-piece");
+  const ncTuned = await waitNc(() => window.__muslin.status().editCount === 2);
+  await nc.waitForFunction(() => { const el = document.getElementById("sim-cap-warning"); return el && !el.hidden && /Warning:/.test(el.textContent); }, null, { timeout: 30000 });
+  ncTunedSt = await nc.evaluate(() => window.__muslin.status());
+  ncTunedWarn = (await nc.locator("#sim-cap-warning").textContent()).replace(/\s+/g, " ");
+  single = ncTunedSt.shareAnalysis ? ncTunedSt.shareAnalysis.singleSetting : null;
+  ok("share: before the user sets it, the Solver settings panel warns that one setting alone breaks the cap, by name and value",
+    Boolean(single) && ncTunedSt.shareAnalysis.length <= 8000 && ncTunedSt.shareAnalysis.singleSetting.length > 8000
+      && /^Warning: with the current pattern edits and the other settings as they are, /.test(ncTunedWarn)
+      && ncTunedWarn.includes(`${single.label} = ${single.key === "avatar" || single.key === "selfCollision" ? (single.value ? "on" : "off") : String(single.value)} alone pushes the run link to `)
+      && ncTunedWarn.includes(`over the 8,000-character cap`)
+      && ncTunedSt.simCapWarning === ncTunedWarn,
+    single ? `link ${ncTunedSt.shareAnalysis.length} / 8000 chars; breaker ${single.label} = ${single.value} → ${single.length} chars (${single.overBy} over); warning "${ncTunedWarn.slice(0, 230)}"` : "no single-setting breaker in status");
+  await nc.screenshot({ path: path.join(CHECKS, "desktop-share-single-warning-1440.png") });
+  await nc.click("#btn-share");
+  await waitNc(() => { const s = window.__muslin.status(); return Boolean(s.shareRun) && Boolean(s.shareAnalysis) && document.getElementById("share-run-single-warning") && !document.getElementById("share-run-single-warning").hidden; });
+  await nc.waitForTimeout(200);
+  const ncShareWarn = (await nc.locator("#share-run-single-warning").textContent()).replace(/\s+/g, " ");
+  ok("share: the Run link section repeats the same single-setting warning before copy", /^Warning: /.test(ncShareWarn) && ncShareWarn.includes("alone pushes the run link to "), ncShareWarn.slice(0, 200));
+  // Set the warned setting through the real control; the link goes over the cap and the warning names the contributor.
+  const ui = { steps: "sim-steps", fabric: "sim-fabric", spacingMm: "sim-spacing", substeps: "sim-substeps", iterations: "sim-iterations", windSpeedMS: "sim-wind", avatar: "sim-avatar", selfCollision: "sim-self" };
+  await nc.click('.tm-rail-btn[data-panel="pattern"]');
+  await nc.waitForTimeout(150);
+  const control = ui[single.key];
+  if (single.key === "avatar" || single.key === "selfCollision") {
+    if (single.value) await nc.check("#" + control); else await nc.uncheck("#" + control);
+  } else if (single.key === "fabric") {
+    await nc.selectOption("#" + control, String(single.value));
+  } else {
+    await setNumber(nc, control, single.value);
+  }
+  await nc.waitForFunction((key) => { const s = window.__muslin.status(); return s[key] === undefined || true; }, single.key).catch(() => {});
+  await nc.click("#btn-share");
+  ncOver = await waitNc(() => { const s = window.__muslin.status(); return Boolean(s.shareRun) && s.shareRun.overCap === true && Boolean(s.shareAnalysis) && s.shareAnalysis.overCap === true && document.getElementById("share-run-warning") && !document.getElementById("share-run-warning").hidden; });
+  await nc.waitForTimeout(200);
+  ncOverWarn = (await nc.locator("#share-run-warning").textContent()).replace(/\s+/g, " ");
+  const settingText = single ? `${single.label} = ${single.key === "avatar" || single.key === "selfCollision" ? (single.value ? "on" : "off") : String(single.value)}` : "";
+  const contrib = single && ncOver.shareAnalysis ? ncOver.shareAnalysis.contributors.find((c) => c.kind === "setting" && c.key === single.key) : null;
+  settingContribution = single && ncOver.shareAnalysis ? ncOver.shareAnalysis.settings[single.key].contribution : 0;
+  ok("share: after the setting is set, the over-cap warning names which setting pushed the link over and by how much",
+    Boolean(single) && ncOver.shareRun && ncOver.shareRun.length > 8000 && ncOver.shareAnalysis && ncOver.shareRun.overBy === ncOver.shareAnalysis.overBy && ncOver.shareRun.overBy > 0
+      && new RegExp(`Run link is [\\d,]+ characters, [\\d,]+ over the 8,000-character cap\\. Contributors:`).test(ncOverWarn)
+      && ncOverWarn.includes(`${settingText} adds ${settingContribution} char`)
+      && ncOverWarn.includes("Copy is blocked")
+      && contrib && contrib.chars === settingContribution
+      && ncOverWarn.includes("pattern edits (2 edits"),
+    `link ${ncOver.shareRun.length} chars (${ncOver.shareRun.overBy} over), ${settingText} contribution ${settingContribution} chars, contributors ${ncOver.shareAnalysis.contributors.map((c) => c.name + " +" + c.chars).join(" | ")}; warning "${ncOverWarn.slice(0, 260)}"`);
+  await nc.screenshot({ path: path.join(CHECKS, "desktop-share-over-cap-contributors-1440.png") });
+  }
+  await ncCtx.close();
+
+  ok("share: page has no console errors", shErrors.length === 0 && shareFreshErrors.length === 0 && runFreshErrors.length === 0 && plainErrors.length === 0 && ncErrors.length === 0, [...shErrors, ...shareFreshErrors, ...runFreshErrors, ...plainErrors, ...ncErrors].join(" | "));
   numbers.share = {
     linkLength: shareLink.length, cap: shOpen.share.cap, fragment: shareHash.slice(0, 14) + "…", mode: shOpen.share.mode,
     payloadBytes: shOpen.share.payloadBytes, encodedBytes: shOpen.share.encodedBytes, edits: shOpen.share.edits,
@@ -1638,6 +1799,23 @@ try {
     malformedError: shBad.st.message, unsupportedError: shOld.st.message,
     malformedRunError: shRunBad.st.message, unsupportedRunError: shRunOld.st.message,
     badRunSettingsError: shRunBadSteps.st.message, badRunFabricError: shRunBadFabric.st.message,
+    copyNotCarried: {
+      names: ncCopySt.notCarriedAtCopy ? ncCopySt.notCarriedAtCopy.items.map((i) => i.name) : [],
+      text: ncCopySt.notCarriedAtCopy ? ncCopySt.notCarriedAtCopy.text : "",
+      linkLength: ncCopySt.shareAnalysis ? ncCopySt.shareAnalysis.length : null,
+    },
+    singleSettingCheck: {
+      shortLink: ncCopySt.shareAnalysis ? { length: ncCopySt.shareAnalysis.length, maxSingleSettingAdd: ncCopySt.shareAnalysis.maxSingleSettingAdd, singleSetting: ncCopySt.shareAnalysis.singleSetting } : null,
+      tuned: tune && tune.name ? { nameChars: tune.n, linkLength: tune.baseLen, breakerKey: tune.key, breakerValue: tune.value, lengthAtBreaker: tune.mutatedLen, overBy: tune.overBy } : (tune && tune.debug ? tune.debug : null),
+      warning: ncTunedWarn,
+      settingCosts: ncTunedSt.shareAnalysis ? Object.fromEntries(Object.entries(ncTunedSt.shareAnalysis.settings).map(([k, v]) => [k, v.contribution])) : null,
+    },
+    overCapBreakdown: {
+      setting: single ? single.key : null, value: single ? single.value : null, settingContribution,
+      linkLength: ncOver.shareRun.length, overBy: ncOver.shareRun.overBy,
+      contributors: ncOver.shareAnalysis ? ncOver.shareAnalysis.contributors.map((c) => ({ name: c.name, chars: c.chars, kind: c.kind })) : [],
+      warning: ncOverWarn,
+    },
   };
   await shareFresh.screenshot({ path: path.join(CHECKS, "desktop-share-opened-1440.png") });
   await runFreshCtx.close();

@@ -2,6 +2,78 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.2] - 2026-12-26
+
+**Muslin Web: named not-carried list at copy, per-contributor cap breakdown,
+and a single-setting cap warning** at <https://opencodepers.github.io/muslin/>
+(tag `web-v2.7.0-web.2`). Web-only change on `muslin-core` 2.4.0: the wasm is
+unchanged from 2.7.0-web.1.
+
+### Changed
+
+- **Named "not carried" list at press time (`web/src/app.js`):** pressing
+  **Copy link** or **Copy run link** builds the list from the current
+  document and shows it by name in the panel and in the copy message:
+  `simulated mesh/drape` (steps, particles, triangles), `manual UV edits`
+  (manual seams and island transforms), `redo history`, `opened .muslin file
+  pattern`, `view state`, `camera state`, `theme state` and `panel state`.
+  Items with nothing to leave out are omitted; when nothing applies the panel
+  says so. The list is also kept live in the panel (`#share-not-carried`,
+  `#share-run-not-carried`) and stored in `notCarriedAtCopy` in
+  `window.__muslin.status()`.
+- **Over-cap breakdown (`web/src/share.js` `analyzeRunLink` /
+  `analyzePatternLink`):** the over-cap warning now names every contributor
+  and its measured character cost: the pattern edits total and largest edit,
+  and each run setting's link length minus its cheapest tested value (other
+  settings held). It states the length, how far over 8,000, the contributor
+  list and `Copy is blocked`. Example: 12,000-character pseudo-random rename
+  gives a 12,486-character pattern link (4,486 over) and a 12,615-character
+  run link (4,615 over), with the rename named as the largest contributor.
+- **Single-setting cap warning before the setting is changed:** the Solver
+  settings panel and the Run link section measure every allowed value of each
+  UI control against the cap with the current pattern edits. If one setting
+  value alone crosses 8,000 characters, the panel shows `Warning: … <setting>
+  = <value> alone pushes the run link to N characters, X over the 8,000-
+  character cap` before the user changes it. If none can, the panel states
+  the measured maximum any one setting adds and the current headroom, and
+  says the pattern edits decide the length. Measured: a short link (256 /
+  8,000 characters, headroom 7,744) has no single-setting breaker; the most
+  any one setting adds is 4 characters. With a 7,683-character pseudo-random
+  rename the link is 8,000 / 8,000 and `steps = 20` alone gives 8,002
+  characters (2 over), which the warning reports before the change.
+- **Cap and formats kept:** the whole-URL cap stays 8,000 characters; plain
+  fallback `#run=v2p`, pattern links `#pattern=v1p/v1z` and legacy `#run=v1`
+  links still work; no link format changed.
+
+### Sizes
+
+- Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
+  (unchanged: no Rust changed in this release).
+- Live Pages build: 1,743,198 bytes, SHA-256
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7` (CI
+  Pages toolchain; matches 2.5.0-web.1; deployment of 2.7.0-web.2 rebuilds the
+  same web-only change).
+
+### Browser check
+
+**142/142** (up from 136). New checks: pressing Copy run link lists
+`simulated mesh/drape (10 steps, 686 particles, 1,140 triangles)`, `manual UV
+edits (0 manual seams, 1 island transform)`, `view state (2D Pattern view)`,
+`camera state (yaw -0.34, pitch 0.57, distance 2.35)`, `theme state (colour
+mode light)` and `panel state (current panel: share)` for a 256-character link;
+short-link cap check states no single setting alone can break the cap, max
+single-setting add 4 characters; tuned rename (7,683 characters) gives a
+8,000-character link and the panel warns that `steps = 20` alone gives 8,002
+characters (2 over) before the change; setting steps to 20 makes the link
+over the cap and the warning lists every contributor (pattern edits +7,796,
+largest rename 7,683-character name +7,744; fabric preset `cotton_poplin`
++11; mesh spacing 45 +6; substeps 1 +6; constraint iterations 4 +6; wind 0
++4; avatar on +4; self-collision off +4; steps 20 +3) with `Run link is
+8,002 characters, 2 over the 8,000-character cap`. The earlier over-cap
+checks now also show the contributor breakdown (12,486 pattern / 12,615 run
+characters; 4,486 / 4,615 over).
+
 ## [2.7.0-web.1] - 2026-12-26
 
 **Muslin Web: run links carry every solver setting** at

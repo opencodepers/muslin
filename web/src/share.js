@@ -300,3 +300,205 @@ export async function decodeShareLink(input) {
     payloadBytes: jsonBytes.length,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Link length analysis: what each run setting and edit contributes to the
+// whole-URL length, plus single-setting cap risk. All lengths are measured by
+// building real links with the same builder; nothing is estimated.
+// ---------------------------------------------------------------------------
+
+export const RUN_SETTING_LABELS = {
+  steps: "steps",
+  fabric: "fabric preset",
+  spacingMm: "mesh spacing",
+  substeps: "substeps",
+  iterations: "constraint iterations",
+  windSpeedMS: "wind speed",
+  avatar: "avatar placement",
+  selfCollision: "self-collision",
+};
+export const RUN_SETTING_ORDER = ["steps", "fabric", "spacingMm", "substeps", "iterations", "windSpeedMS", "avatar", "selfCollision"];
+
+const DEFAULT_FABRICS = ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"];
+
+// Values the page's own controls allow (steps 10..300 in steps of 10, spacing
+// 20..80 in steps of 5, substeps 1..4, iterations 1..12, wind 0..10 in steps
+// of 0.5, avatar and self-collision on/off, the listed fabric presets), plus
+// the current value if it came from a link outside the UI range.
+function settingTestValues(key, fabricIds, current) {
+  const uniq = (list) => {
+    const out = [];
+    for (const v of list) {
+      if (!out.some((x) => x === v || (typeof x === "number" && typeof v === "number" && x === v))) out.push(v);
+    }
+    return out;
+  };
+  switch (key) {
+    case "steps": {
+      const list = [];
+      for (let v = 10; v <= 300; v += 10) list.push(v);
+      if (typeof current === "number") list.push(current);
+      return uniq(list).sort((a, b) => a - b);
+    }
+    case "fabric": return uniq([...(fabricIds && fabricIds.length ? fabricIds : DEFAULT_FABRICS), current]).filter(Boolean);
+    case "spacingMm": {
+      const list = [];
+      for (let v = 20; v <= 80; v += 5) list.push(v);
+      if (typeof current === "number") list.push(current);
+      return uniq(list).sort((a, b) => a - b);
+    }
+    case "substeps": {
+      const list = [1, 2, 3, 4];
+      if (typeof current === "number") list.push(current);
+      return uniq(list).sort((a, b) => a - b);
+    }
+    case "iterations": {
+      const list = [];
+      for (let v = 1; v <= 12; v++) list.push(v);
+      if (typeof current === "number") list.push(current);
+      return uniq(list).sort((a, b) => a - b);
+    }
+    case "windSpeedMS": {
+      const list = [];
+      for (let v = 0; v <= 10; v += 0.5) list.push(v);
+      if (typeof current === "number") list.push(current);
+      return uniq(list).sort((a, b) => a - b);
+    }
+    case "avatar": return [false, true];
+    case "selfCollision": return [false, true];
+    default: return [current];
+  }
+}
+
+export function describeRunSettingValue(key, value) {
+  if (key === "avatar" || key === "selfCollision") return value ? "on" : "off";
+  return String(value);
+}
+
+export function describeEditOp(op) {
+  if (!op || typeof op !== "object") return "edit";
+  const base = String(op.op || "edit");
+  if (typeof op.name === "string" && op.name.length > 24) return `${base} (${op.name.length.toLocaleString("en-US")}-character name)`;
+  if (typeof op.name === "string" && op.name.length > 0) return `${base} "${op.name}"`;
+  if (typeof op.piece === "string") return `${base} (${op.piece})`;
+  return base;
+}
+
+function editSummary(ops, largest) {
+  const n = ops.length;
+  const counts = new Map();
+  for (const op of ops) counts.set(op.op, (counts.get(op.op) || 0) + 1);
+  const kinds = [...counts.entries()].slice(0, 3).map(([k, c]) => `${c} × ${k}`).join(", ");
+  const kindText = counts.size > 3 ? `${kinds}, ${counts.size - 3} more kind(s)` : kinds;
+  return `${n} edit${n === 1 ? "" : "s"}${kindText ? `: ${kindText}` : ""}${largest ? `; largest: ${largest.label} +${largest.chars} chars` : ""}`;
+}
+
+/** Per-edit char contribution for a pattern-only link or any link. */
+async function editContributions(baseUrl, template, ops, options) {
+  const full = await buildShareLink(baseUrl, template, ops, options);
+  const none = await buildShareLink(baseUrl, template, [], options);
+  const items = [];
+  for (let i = 0; i < ops.length; i++) {
+    const without = ops.slice(0, i).concat(ops.slice(i + 1));
+    const r = await buildShareLink(baseUrl, template, without, options);
+    items.push({ index: i, op: ops[i].op, label: describeEditOp(ops[i]), chars: full.length - r.length });
+  }
+  const sorted = items.slice().sort((a, b) => b.chars - a.chars);
+  return { full, noEdits: none, editsContribution: full.length - none.length, items, largest: sorted.length && sorted[0].chars > 0 ? sorted[0] : null };
+}
+
+/**
+ * Measures a run link against its edits and each run setting.
+ * Returns per-setting char cost (link length minus the cheapest tested value of
+ * that setting, other settings as they are), the pattern-edit cost, the
+ * largest edit, and whether one setting alone can push a fitting link over the
+ * 8,000-character cap.
+ */
+export async function analyzeRunLink(baseUrl, template, ops, run, options = {}) {
+  const fabrics = options.fabrics || DEFAULT_FABRICS;
+  const editInfo = await editContributions(baseUrl, template, ops, { run });
+  const full = editInfo.full;
+  const settings = {};
+  let singleSetting = null;
+  let maxSingleSettingAdd = 0;
+  for (const key of RUN_SETTING_ORDER) {
+    const values = settingTestValues(key, fabrics, run[key]);
+    const rows = [];
+    for (const v of values) {
+      const r = await buildShareLink(baseUrl, template, ops, { run: { ...run, [key]: v } });
+      rows.push({ value: v, length: r.length });
+    }
+    rows.sort((a, b) => (typeof a.value === "number" && typeof b.value === "number" ? a.value - b.value : String(a.value).localeCompare(String(b.value))));
+    let cheapest = rows[0], longest = rows[0];
+    for (const row of rows) {
+      if (row.length < cheapest.length) cheapest = row;
+      if (row.length > longest.length) longest = row;
+    }
+    const currentRow = rows.find((row) => row.value === run[key]) || { value: run[key], length: full.length };
+    const contribution = Math.max(0, full.length - cheapest.length);
+    const maxAdd = Math.max(0, longest.length - currentRow.length);
+    settings[key] = {
+      key, label: RUN_SETTING_LABELS[key], value: run[key],
+      cheapestValue: cheapest.value, cheapestLength: cheapest.length,
+      maxValue: longest.value, maxLength: longest.length,
+      currentLength: currentRow.length, contribution, maxAdd,
+    };
+    if (maxAdd > maxSingleSettingAdd) maxSingleSettingAdd = maxAdd;
+    if (!singleSetting && !full.overCap && longest.length > full.cap) {
+      const hit = rows.find((row) => row.length > full.cap && row.value !== run[key]);
+      if (hit) singleSetting = { key, label: RUN_SETTING_LABELS[key], value: hit.value, length: hit.length, overBy: hit.length - full.cap };
+    }
+  }
+  const contributors = [];
+  if (ops && ops.length && editInfo.editsContribution > 0) {
+    contributors.push({
+      name: `pattern edits (${editSummary(ops, editInfo.largest)})`,
+      chars: editInfo.editsContribution, kind: "edits",
+    });
+  }
+  for (const key of RUN_SETTING_ORDER) {
+    const st = settings[key];
+    if (st.contribution > 0) contributors.push({
+      name: `${st.label} = ${describeRunSettingValue(key, st.value)}`,
+      chars: st.contribution, kind: "setting", key,
+    });
+  }
+  contributors.sort((a, b) => b.chars - a.chars);
+  const zeroSettings = RUN_SETTING_ORDER.filter((key) => settings[key].contribution === 0).length;
+  return {
+    kind: "run",
+    link: full.link, length: full.length, cap: full.cap, overCap: full.overCap, overBy: full.overBy,
+    headroom: Math.max(0, full.cap - full.length),
+    payloadBytes: full.payloadBytes, encodedBytes: full.encodedBytes, mode: full.mode,
+    edits: ops ? ops.length : 0,
+    editsContribution: editInfo.editsContribution,
+    largestEdit: editInfo.largest,
+    editItems: editInfo.items,
+    settings,
+    settingZeroCount: zeroSettings,
+    contributors,
+    singleSetting,
+    maxSingleSettingAdd,
+  };
+}
+
+/** Per-edit char contribution for a pattern-only link. */
+export async function analyzePatternLink(baseUrl, template, ops) {
+  const editInfo = await editContributions(baseUrl, template, ops, {});
+  const full = editInfo.full;
+  const contributors = [];
+  if (ops && ops.length && editInfo.editsContribution > 0) {
+    contributors.push({ name: `pattern edits (${editSummary(ops, editInfo.largest)})`, chars: editInfo.editsContribution, kind: "edits" });
+  }
+  return {
+    kind: "pattern",
+    link: full.link, length: full.length, cap: full.cap, overCap: full.overCap, overBy: full.overBy,
+    headroom: Math.max(0, full.cap - full.length),
+    payloadBytes: full.payloadBytes, encodedBytes: full.encodedBytes, mode: full.mode,
+    edits: ops ? ops.length : 0,
+    editsContribution: editInfo.editsContribution,
+    largestEdit: editInfo.largest,
+    editItems: editInfo.items,
+    contributors,
+  };
+}
