@@ -366,6 +366,7 @@ pub extern "C" fn tm_simulate() -> u32 {
                     "name": trim.name,
                     "kind": trim.kind.as_str(),
                     "material": trim.material.as_str(),
+                    "color": trim.material.material().base_color.to_vec(),
                     "piece": trim.piece,
                     "vertices": flat,
                     "triangles": trim.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
@@ -445,6 +446,9 @@ pub extern "C" fn tm_pattern_json() -> u32 {
 /// 2D pattern-space geometry for the pattern's trims and buttonholes. Input is ignored.
 /// Trims are built with `muslin_core::build_trim_mesh` and buttonholes with
 /// `muslin_core::build_buttonhole_mesh`, so the 2D view draws the core's own placement.
+/// Each trim record also carries its `material` id and `color`: the linear RGB base
+/// colour of that fabric preset from `FabricKind::material()` (the same factors that
+/// glTF/GLB export writes as `baseColorFactor`).
 #[no_mangle]
 pub extern "C" fn tm_attachments() -> u32 {
     let r = with_state(|s| {
@@ -467,6 +471,8 @@ pub extern "C" fn tm_attachments() -> u32 {
                 "name": trim.name,
                 "kind": trim.kind.as_str(),
                 "piece": trim.piece,
+                "material": trim.material.as_str(),
+                "color": trim.material.material().base_color.to_vec(),
                 "vertices": mesh.vertices.iter().map(|v| [v.pos.x, v.pos.y]).collect::<Vec<[f64; 2]>>(),
                 "triangles": mesh.triangles,
                 "threadTriangles": mesh.thread_triangles,

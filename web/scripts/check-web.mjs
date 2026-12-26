@@ -1081,6 +1081,11 @@ try {
     `rules: ${stLoadedRun.pattern.seamAllowances.map((r) => r.piece + (r.segment ? "/" + r.segment : "") + " " + r.allow_mm + " mm").join(", ")}`);
 
   // Trims and buttonholes are drawn in the 3D view from the simulated meshes and in the 2D view from core geometry.
+  // Fabric preset base colours (linear RGB, from muslin_core::FabricKind::material()).
+  const presetColor = { cotton_poplin: [0.87, 0.82, 0.74], denim: [0.19, 0.29, 0.43], silk: [0.72, 0.30, 0.36], leather: [0.23, 0.16, 0.12], nylon: [0.16, 0.22, 0.28] };
+  const srgb8 = (c) => Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055));
+  const presetSrgb = Object.fromEntries(Object.entries(presetColor).map(([k, c]) => [k, c.map(srgb8)]));
+  const nearLinear = (got, name) => { const base = presetColor[name]; return Array.isArray(got) && Array.isArray(base) && got.length === 3 && base.every((v, i) => Math.abs(got[i] - v) < 1e-6); };
   const stDrape = await page.evaluate(() => window.__muslin.status());
   await page.waitForTimeout(150);
   const ov3d = await page.evaluate(() => window.__muslin.overlayNow());
@@ -1091,6 +1096,13 @@ try {
       && trim3d.every((o) => o.triangles > 0) && trim3d.some((o) => o.kind === "button" && o.threadTriangles > 0) && trim3d.some((o) => o.kind === "zipper" && o.threadTriangles > 0) && hole3d.every((o) => o.triangles > 0)
       && ov3d.drawn > 30 && ov3d.bright > 10,
     `${stDrape.simTrims.length} trim mesh(es) and ${stDrape.simButtonholes.length} buttonhole mesh(es): ${trim3d.concat(hole3d).map((o) => o.id + ":" + o.triangles + " tri" + (o.threadTriangles ? "+" + o.threadTriangles + " thread" : "")).join(", ")}; overlay-only draw covers ${ov3d.drawn} px (${ov3d.bright} bright), ${ov3d.draw ? ov3d.draw.draws : 0} GL draw(s), ${ov3d.draw ? ov3d.draw.triangles : 0} triangles`);
+  const trim3dColoursOk = trim3d.every((o) => nearLinear(o.color, o.material)) && hole3d.every((o) => Array.isArray(o.color) && o.color[0] > 0.9 && o.color[1] < 0.4);
+  const simTrimsColoursOk = stDrape.simTrims.every((t) => nearLinear(t.color, t.material));
+  const shade3dMaterials = [...new Set(trim3d.map((o) => o.material))].sort();
+  ok("3D view uploads each trim's fabric preset base colour (linear RGB) as its body colour",
+    trim3dColoursOk && simTrimsColoursOk && shade3dMaterials.length >= 3 && shade3dMaterials.includes("leather") && shade3dMaterials.includes("denim") && shade3dMaterials.includes("silk")
+      && trim3d.every((o) => { const k = o.kind === "button" ? [1.0, 0.86, 0.22] : o.kind === "zipper" ? [0.20, 0.78, 1.0] : [0.86, 0.32, 0.95]; return o.color.some((v, i) => Math.abs(v - k[i]) > 1e-6); }),
+    `simulated trim materials ${shade3dMaterials.join(", ")}: ${trim3d.map((o) => o.id + "=" + o.material + " rgb(" + (o.color || []).map((v) => v.toFixed(2)).join(",") + ")").join("; ")}; buttonholes keep the red accent`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-attachments-drape-1440.png") });
   await page.click('.tm-view-tab[data-view="2d"]');
   await page.waitForTimeout(250);
@@ -1104,6 +1116,19 @@ try {
       && attItems.every((it) => it.triangles > 0 && it.probe && it.probe.rgba[3] > 200)
       && attTrims2d.some((it) => it.subkind === "zipper") && attTrims2d.some((it) => it.subkind === "button") && attHoles2d.length >= 1,
     `${draw2d ? draw2d.trims : 0} trim(s), ${draw2d ? draw2d.buttonholes : 0} buttonhole(s): ${attItems.map((it) => it.id + ":" + it.triangles + " tri, probe rgba(" + (it.probe ? it.probe.rgba.join(",") : "none") + ")").join("; ")}`);
+  // 2D fills use the sRGB form of the core preset base colour, not the old per-kind colours.
+  const attTrimColoursOk = attTrims2d.every((it) => nearLinear(it.colorLinear, it.material) && presetSrgb[it.material] && it.rgb.every((v, i) => Math.abs(v - presetSrgb[it.material][i]) <= 1));
+  const colourPixels = await page.evaluate((targets) => {
+    const cv = document.getElementById("viewport2d");
+    const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+    const count = (rgb, tol) => { let n = 0; for (let i = 0; i < d.length; i += 4) { if (Math.abs(d[i] - rgb[0]) <= tol && Math.abs(d[i + 1] - rgb[1]) <= tol && Math.abs(d[i + 2] - rgb[2]) <= tol) n++; } return n; };
+    const out = { materials: {}, oldKind: { buttonYellow: count([250, 209, 51], 20), zipperCyan: count([51, 199, 255], 20), pipingMagenta: count([219, 82, 242], 20) } };
+    for (const [name, rgb] of Object.entries(targets)) out.materials[name] = count(rgb, 24);
+    return out;
+  }, { leather: presetSrgb.leather, denim: presetSrgb.denim, nylon: presetSrgb.nylon });
+  ok("2D pattern view fills trims in their fabric preset base colours (sRGB), not the old kind colours",
+    attTrimColoursOk && Object.values(colourPixels.materials).every((n) => n > 40) && Object.values(colourPixels.oldKind).every((n) => n < 10),
+    `trims: ${attTrims2d.map((it) => it.id + "=" + it.material + " rgb(" + it.rgb.join(",") + ")").join("; ")}; canvas pixels within 24 of preset sRGB: ${Object.entries(colourPixels.materials).map(([k, n]) => k + " " + n).join(", ")} (no silk pixel target on this edited pattern: the narrow piping is covered by its triangle strokes at this zoom); old kind colours (within 20): ${Object.entries(colourPixels.oldKind).map(([k, n]) => k + " " + n).join(", ")}`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-attachments-2d-1440.png") });
 
   // Drag trim and buttonhole handles in the 2D view: one pointer drag = one core edit = one undo step.
@@ -1352,6 +1377,30 @@ try {
   ok("GLB export uses the chosen trim materials (button leather, zipper nylon) as trim materials",
     glbMaterials.includes("fabric_leather") && glbMaterials.includes("fabric_nylon") && glbMaterials.includes("trim_thread"),
     `materials: ${glbMaterials.join(", ")}`);
+  // glTF and GLB carry each trim preset's base colour as baseColorFactor, and trim primitives use it.
+  const baseColourOf = (doc, name) => { const m = (doc.materials || []).find((x) => x.name === name); return m && m.pbrMetallicRoughness ? m.pbrMetallicRoughness.baseColorFactor : null; };
+  const nearFactor = (got, rgb) => Array.isArray(got) && got.length === 4 && rgb.every((v, i) => Math.abs(got[i] - v) < 1e-6) && Math.abs(got[3] - 1) < 1e-9;
+  const trimBodyMat = (doc, id) => { const mesh = (doc.meshes || []).find((m) => m.name === "trim_" + id); const prim = mesh && mesh.primitives ? mesh.primitives[0] : null; const mat = prim && prim.material != null ? doc.materials[prim.material] : null; return mat ? mat.name : null; };
+  const gltfThread = baseColourOf(uvGltfDoc, "trim_thread");
+  const glbThread = baseColourOf(glbDoc, "trim_thread");
+  const exportColours = (doc, thread) => ({
+    leather: nearFactor(baseColourOf(doc, "fabric_leather"), presetColor.leather),
+    nylon: nearFactor(baseColourOf(doc, "fabric_nylon"), presetColor.nylon),
+    silk: nearFactor(baseColourOf(doc, "fabric_silk"), presetColor.silk),
+    denim: nearFactor(baseColourOf(doc, "fabric_denim"), presetColor.denim),
+    thread: nearFactor(thread, [0.86, 0.84, 0.76]),
+    trim1Body: trimBodyMat(doc, "trim-1") === "fabric_leather",
+    trim2Body: trimBodyMat(doc, "trim-2") === "fabric_nylon",
+  });
+  const gltfColours = exportColours(uvGltfDoc, gltfThread);
+  const glbColours = exportColours(glbDoc, glbThread);
+  ok("glTF export writes each trim preset's base colour as baseColorFactor and binds trim bodies to it",
+    Object.values(gltfColours).every(Boolean),
+    `fabric_leather ${JSON.stringify(baseColourOf(uvGltfDoc, "fabric_leather"))}, fabric_nylon ${JSON.stringify(baseColourOf(uvGltfDoc, "fabric_nylon"))}, fabric_silk ${JSON.stringify(baseColourOf(uvGltfDoc, "fabric_silk"))}, fabric_denim ${JSON.stringify(baseColourOf(uvGltfDoc, "fabric_denim"))}, trim_thread ${JSON.stringify(gltfThread)}; trim-1 body ${trimBodyMat(uvGltfDoc, "trim-1")}, trim-2 body ${trimBodyMat(uvGltfDoc, "trim-2")}`);
+  ok("GLB export writes each trim preset's base colour as baseColorFactor and binds trim bodies to it",
+    Object.values(glbColours).every(Boolean),
+    `fabric_leather ${JSON.stringify(baseColourOf(glbDoc, "fabric_leather"))}, fabric_nylon ${JSON.stringify(baseColourOf(glbDoc, "fabric_nylon"))}, fabric_silk ${JSON.stringify(baseColourOf(glbDoc, "fabric_silk"))}, fabric_denim ${JSON.stringify(baseColourOf(glbDoc, "fabric_denim"))}, trim_thread ${JSON.stringify(glbThread)}; trim-1 body ${trimBodyMat(glbDoc, "trim-1")}, trim-2 body ${trimBodyMat(glbDoc, "trim-2")}`);
+  numbers.trimColours = { presetSrgb, trim3d: trim3d.map((o) => ({ id: o.id, material: o.material, color: o.color })), trim2d: attTrims2d.map((it) => ({ id: it.id, material: it.material, rgb: it.rgb })), canvasPixels: colourPixels, gltfColours, glbColours };
   await page.click('.tm-rail-btn[data-panel="pattern"]');
   await page.waitForTimeout(150);
   numbers.uv = {

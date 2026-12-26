@@ -40,13 +40,14 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (1,744,053 bytes in the local release build for 2.7.0-web.4): six
+WebAssembly (1,745,014 bytes in the local release build for 2.7.0-web.5): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
 material from 20 presets and kind-specific controls, buttonholes, pins and
 tacks, plus draggable trim and buttonhole ring handles in the 2D pattern
-view), a UV seam and packing editor, share links (pattern and full-settings
+view and trims painted in their chosen fabric colour in 2D and 3D), a UV seam
+and packing editor, share links (pattern and full-settings
 run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
 pattern view, and OBJ, glTF, GLB, SVG, simulation JSON, pattern JSON and PNG
 export. Build steps and the honest missing list: [web/README.md](web/README.md).
@@ -57,18 +58,20 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-152 checks, all passing. Screenshots and the JSON report are in
+156 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.7.0-web.4.md](docs/releases/web-2.7.0-web.4.md) for the
+[docs/releases/web-2.7.0-web.5.md](docs/releases/web-2.7.0-web.5.md) for the
 numbers from this machine. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar
 import, animation, rigs, timeline playback, FBX and textured exports, validation
 reports, library management and the AI workflows are missing and listed in the
-app's Status dialog. The 2D and 3D views colour trims by kind, not by the
-chosen material. A trim or buttonhole handle drag moves a trim's start and
-offset along its edge or a buttonhole's centre; angle, length, spacing and size
-stay numeric fields. A hardware GPU, Firefox, Safari, iOS and physical phones
+app's Status dialog. The 2D and 3D views paint each trim in the flat base
+colour of its chosen fabric preset (no texture or sheen; very light presets
+such as chiffon, organza and tulle can look near-white); buttonholes stay red.
+A trim or buttonhole handle drag moves a trim's start and offset along its
+edge or a buttonhole's centre; angle, length, spacing and size stay numeric
+fields. A hardware GPU, Firefox, Safari, iOS and physical phones
 are untested.
 
 

@@ -2,6 +2,30 @@
 
 Short notes from the Freebuff Muslin chats. Newest first.
 
+## 2026-12-26 - web 2.7.0-web.5
+
+- Picked the next open browser editing gap: trims painted in their chosen
+  fabric material colour in the 2D and 3D views.
+- `crates/muslin-web/src/lib.rs`: `tm_attachments` trim records carry
+  `material` and `color` (linear RGB, `FabricKind::material().base_color`);
+  `tm_simulate` trim records carry `color` next to `material`. Core unchanged.
+- `web/src/app.js`: 2D fills use the sRGB form of the preset colour
+  (`linearToSrgb`); 3D overlays upload the linear colour through the existing
+  cloth shader; old per-kind colours remain only as a fallback when a record
+  has no colour. Buttonholes stay red; thread/teeth accent kept. Status dialog,
+  limits line and Pattern panel note updated with the flat-colour limits and
+  the pale/close presets. `.muslin` save/reload unchanged.
+- Rust test `crates/muslin-core/tests/v24_trim_material.rs`: 20 presets in
+  range and distinct; glTF and GLB trim bodies bound to their preset material
+  with the preset `baseColorFactor`.
+- Local wasm 1,744,053 -> 1,745,014 bytes (+961), SHA-256 18d5e13b...c63666b.
+- Browser check 152/152 -> 156/156: 3D preset colours, 2D sRGB rgb and canvas
+  pixels (leather 65, denim 441, nylon 855 within 24; old kind colours 0),
+  glTF and GLB `baseColorFactor` and trim body material binding. Workspace
+  tests 269 -> 271.
+- Next candidate: dragging trim and buttonhole handles in the 3D view, or
+  rotation handles / multi-select drag in 2D. `opencodepers-ui` still 404.
+
 ## 2026-12-26 - web 2.7.0-web.3
 
 - Picked the first open browser pattern-editing gap in `docs/ROADMAP.md`:
