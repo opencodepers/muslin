@@ -6,6 +6,7 @@ members = [
     "crates/muslin-cli",
     "crates/muslin-render",
     "crates/muslin-app",
+    "crates/muslin-web",
 ]
 
 [workspace.package]

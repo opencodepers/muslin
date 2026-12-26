@@ -2,6 +2,35 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0-web.1] - 2026-12-26
+
+First browser build: **Muslin Web**, live at <https://opencodepers.github.io/muslin/>
+(tag `web-v2.1.0`). Desktop crate versions are unchanged.
+
+### Added
+
+- **`crates/muslin-web`**: `cdylib` for `wasm32-unknown-unknown` around
+  `muslin-core` with a plain C ABI (`tm_*`, no wasm-bindgen): the six built-in
+  pattern templates, the real PBD cloth solver (`sim::simulate`), OBJ, glTF,
+  GLB, SVG preview, simulation JSON and pattern JSON. `cargo test -p
+  muslin-web` passes; local release wasm is 1,086,334 bytes.
+- **`web/`**: single-screen Primer workspace with fixed rail, custom
+  scrollbars, dark/light/auto themes, one status line (solver version, pattern,
+  steps and wall time, particle/triangle counts, renderer backend, limits),
+  3D Drape view in WebGL 2 (two-sided fabric shading, wireframe overlay, orbit,
+  zoom; WebGL 1 fallback with `?gl=1`), 2D Pattern view on Canvas 2D, solver
+  controls (template, 20 fabric presets, steps, spacing, substeps, iterations,
+  wind, self-collision), Results panel with the core's `SimulationSummary`,
+  and OBJ/glTF/GLB/SVG/simulation JSON/pattern JSON/PNG export. Changing the
+  template rebuilds the pattern with the core and enables avatar placement for
+  the avatar templates.
+- **CI and deployment**: `web` job in `ci.yml` (wasm build, Playwright/Chromium
+  browser check, screenshots and report artifact) and `pages.yml` deploying
+  `web/dist` to GitHub Pages.
+- **Docs**: [web/README.md](../web/README.md) (what works, what is missing,
+  build/serve/check), `docs/releases/web-2.1.0-web.1.md`, roadmap browser
+  section checked off with evidence and new gaps, `AGENTS.md`.
+
 ## [2.1.0] - 2026-12-23
 
 "Manual UV, edge loops and seam allowance". Adds manual UV seam picking and island packing, field-aligned edge-loop retopology, and pattern notches with per-piece/per-edge seam allowance. Pattern and result schema stay `1`; MCP has **80 tools** (16 new).

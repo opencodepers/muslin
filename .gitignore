@@ -7,3 +7,7 @@ Thumbs.db
 .vscode/
 
 /dist/
+
+# Browser app
+/web/node_modules/
+/web/dist/

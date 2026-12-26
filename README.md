@@ -36,6 +36,31 @@ muslin-editor --screenshot ai.png --ui-demo generate --mode ai
 
 The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for exactly what it can and cannot do. Existing commands (`design`, `sketch`, `design-to-mesh`, `simulate`, `export`, `render-3d`) are unchanged.
 
+## Try it in your browser
+
+**Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
+no install. It runs this repository's own `muslin-core` 2.1.0 compiled to
+WebAssembly (1,086,334 bytes): the built-in pattern templates, the real
+particle cloth solver with a real step count and timing, a WebGL 2 3D drape
+view (WebGL 1 fallback with `?gl=1`), a 2D pattern view, and OBJ, glTF, GLB,
+SVG, simulation JSON and pattern JSON export. Build steps and the honest
+missing list: [web/README.md](web/README.md).
+
+![Muslin Web in the dark theme: the pattern and run panel, the 3D drape of the two-panel pattern and the status line with solver version, steps, timing, renderer and limits](web/checks/desktop-dark-1440.png)
+
+![Muslin Web on a phone in the light theme: the 2D pattern view](web/checks/phone-light-390.png)
+
+`node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
+keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
+35 checks, all passing. Screenshots and the JSON report are in
+[web/checks/](web/checks/report.json). See
+[docs/releases/web-2.1.0-web.1.md](docs/releases/web-2.1.0-web.1.md) for the
+numbers from this machine. The browser build has no feature parity with the
+desktop app: pattern editing, the UV editor, avatars beyond the parametric
+mannequin, animation, textures, FBX and textured exports, validation, grading
+and the AI workflows are missing and listed in the app's Status dialog.
+
+
 ## Showcase
 
 ### v2.1.0 manual UV seams, field retopology, and pattern markings

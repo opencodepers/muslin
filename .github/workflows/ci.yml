@@ -78,3 +78,46 @@ jobs:
           test -s "${RUNNER_TEMP}/muslin-editor-library.png"
           cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor-validation.png" --width 800 --height 600 --mode 2d --pattern "${RUNNER_TEMP}/muslin-tshirt.muslin" --ui-demo validation
           test -s "${RUNNER_TEMP}/muslin-editor-validation.png"
+
+  web:
+    name: Web app (WASM core + browser check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the WebAssembly core
+        run: cargo build --release --locked -p muslin-web --target wasm32-unknown-unknown
+
+      - name: Install web dependencies and Chromium
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Build the browser app
+        run: node web/scripts/build-web.mjs
+
+      # Serves web/dist and drives real Chromium: template patterns, the real
+      # cloth solver, 3D drape and 2D pattern views, OBJ/glTF/GLB/SVG/JSON/PNG
+      # exports, 1440 and 390 px, dark and light, WebGL 1 and the console.
+      - name: Browser check
+        run: node web/scripts/check-web.mjs
+
+      - name: Upload screenshots and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-checks
+          path: web/checks/

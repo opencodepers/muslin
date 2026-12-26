@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" data-color-mode="dark" data-light-theme="light" data-dark-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muslin Web — free browser cloth simulation and pattern viewer</title>
+<meta name="description" content="Muslin Web: a free browser cloth studio. Real pattern templates, particle cloth simulation with real step count and timing, 3D drape and 2D pattern views, OBJ, glTF, GLB, SVG, simulation JSON export. muslin-core in WebAssembly, WebGL viewport. No install, no account.">
+<link rel="canonical" href="https://opencodepers.github.io/muslin/">
+<meta property="og:title" content="Muslin Web — free browser cloth studio">
+<meta property="og:description" content="Pick a pattern, run Muslin's own cloth solver in your browser, inspect the drape and export the garment.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://opencodepers.github.io/muslin/">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/primer.css">
+<link rel="stylesheet" href="vendor/primer-primitives-dark.css">
+<link rel="stylesheet" href="vendor/primer-primitives-light.css">
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="src/app.css">
+<script>
+  (function () {
+    try {
+      var m = localStorage.getItem("muslin-web-theme");
+      if (m === "dark" || m === "light" || m === "auto") document.documentElement.setAttribute("data-color-mode", m);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+<header class="tm-header">
+  <div class="tm-header-inner">
+    <a class="tm-brand" href="https://github.com/opencodepers/muslin" title="Muslin on GitHub">
+      <span class="tm-mark" id="brand-icon"></span>
+      <span class="tm-brand-name">Muslin</span>
+      <span class="Label Label--accent">Web</span>
+    </a>
+    <span class="tm-build" id="build-id" title="Browser build identifier">web</span>
+    <div class="tm-header-tools">
+      <button class="btn btn-sm" id="btn-run-top" type="button" title="Run the cloth simulation with the current settings">
+        <span data-icon="play"></span><span class="tm-btn-label">Run</span>
+      </button>
+      <button class="btn btn-sm" id="btn-export" type="button" title="Export OBJ, glTF, GLB, SVG, simulation JSON or pattern JSON">
+        <span data-icon="download"></span><span class="tm-btn-label">Export</span>
+      </button>
+      <button class="btn btn-sm" id="btn-status" type="button" title="What works, what is missing, what is untested">
+        <span data-icon="info"></span><span class="tm-btn-label">Status</span>
+      </button>
+      <button class="btn btn-sm tm-theme-btn" id="theme-toggle" type="button" aria-label="Switch colour mode" title="Colour mode: dark">
+        <span id="theme-icon"></span>
+      </button>
+    </div>
+  </div>
+  <div class="tm-banner" role="note">
+    <span class="tm-banner-dot" id="banner-dot" aria-hidden="true"></span>
+    <span id="banner-text">Loading muslin-core in WebAssembly…</span>
+    <button class="tm-link-btn" id="banner-status-link" type="button">What works and what is missing</button>
+  </div>
+</header>
+
+<main class="tm-main" id="main">
+  <nav class="tm-rail" id="rail" aria-label="Workspace panels">
+    <button class="tm-rail-btn is-active" type="button" data-panel="pattern" title="Pattern and run" aria-label="Pattern and run">
+      <span data-icon="image"></span><span class="tm-rail-label">Pattern</span>
+    </button>
+    <button class="tm-rail-btn" type="button" data-panel="results" title="Simulation results" aria-label="Simulation results">
+      <span data-icon="table"></span><span class="tm-rail-label">Results</span>
+    </button>
+    <button class="tm-rail-btn" type="button" data-panel="views" title="Views" aria-label="Views">
+      <span data-icon="gear"></span><span class="tm-rail-label">Views</span>
+    </button>
+    <button class="tm-rail-btn" type="button" data-panel="export" title="Export" aria-label="Export">
+      <span data-icon="download"></span><span class="tm-rail-label">Export</span>
+    </button>
+  </nav>
+
+  <section class="tm-panel" id="panel" aria-label="Tool panel">
+    <div class="Box tm-panel-box">
+      <div class="Box-header tm-box-head">
+        <h2 class="Box-title"><span id="panel-icon"></span> <span id="panel-title">Pattern</span></h2>
+        <span class="Label" id="panel-chip">muslin-core</span>
+      </div>
+      <div class="tm-panel-scroll" id="panel-body"></div>
+    </div>
+  </section>
+
+  <section class="tm-stage" aria-label="Cloth viewport">
+    <div class="Box tm-viewport-box">
+      <div class="tm-viewport-top">
+        <div class="tm-view-tabs" role="tablist" aria-label="View mode">
+          <button class="tm-view-tab is-active" type="button" role="tab" aria-selected="true" data-view="3d">3D Drape</button>
+          <button class="tm-view-tab" type="button" role="tab" aria-selected="false" data-view="2d">2D Pattern</button>
+        </div>
+        <div class="tm-view-tools">
+          <span class="Label tm-grid-chip" id="stat-mesh">—</span>
+        </div>
+      </div>
+      <div class="tm-canvas-wrap" id="canvas-wrap" data-view="3d">
+        <canvas id="viewport3d" class="tm-canvas" aria-label="3D cloth viewport"></canvas>
+        <canvas id="viewport2d" class="tm-canvas" aria-label="2D pattern viewport" hidden></canvas>
+        <div class="tm-canvas-hint" id="canvas-hint">Drag to orbit · wheel to zoom · double-click to reset camera</div>
+        <div class="tm-zoom-btns" aria-label="Camera zoom">
+          <button class="tm-zoom-btn" id="btn-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+          <button class="tm-zoom-btn" id="btn-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+        </div>
+        <div class="tm-canvas-msg" id="canvas-msg" hidden></div>
+        <div class="tm-busy" id="busy-msg" hidden></div>
+      </div>
+      <div class="tm-transport">
+        <div class="tm-transport-buttons">
+          <button class="btn btn-primary btn-sm" id="btn-run" type="button" title="Run the core cloth solver">
+            <span data-icon="play"></span><span class="tm-btn-label">Run simulation</span>
+          </button>
+          <button class="btn btn-sm" id="btn-reset-cam" type="button" title="Reset the camera (R)">
+            <span data-icon="sync"></span><span class="tm-btn-label">Reset view</span>
+          </button>
+        </div>
+        <div class="tm-readout" aria-live="off">
+          <span>steps <b id="stat-steps">–</b></span>
+          <span>time <b id="stat-simtime">–</b> s</span>
+          <span>wall <b id="stat-wall">–</b> ms</span>
+          <span>particles <b id="stat-particles">–</b></span>
+          <span>triangles <b id="stat-triangles">–</b></span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="tm-status" id="status-line" aria-label="Status line">
+  <span class="tm-status-item" id="status-solver">Muslin core —</span>
+  <span class="tm-status-item" id="status-pattern">pattern —</span>
+  <span class="tm-status-item" id="status-sim">simulation —</span>
+  <span class="tm-status-item" id="status-backend">renderer —</span>
+  <span class="tm-status-item tm-status-limits" id="status-limits">limits —</span>
+</footer>
+
+<div class="tm-modal" id="modal-status" hidden>
+  <div class="tm-modal-backdrop" data-close="status"></div>
+  <div class="Box tm-modal-box tm-status-box" role="dialog" aria-modal="true" aria-labelledby="status-title">
+    <div class="Box-header tm-box-head">
+      <h2 class="Box-title" id="status-title"><span data-icon="info"></span> About this web build</h2>
+      <button class="btn btn-sm tm-icon-only" type="button" data-close="status" aria-label="Close status dialog"><span data-icon="x"></span></button>
+    </div>
+    <div class="Box-body tm-modal-body" id="status-body"></div>
+  </div>
+</div>
+
+<div class="tm-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>

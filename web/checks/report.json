@@ -1,0 +1,274 @@
+{
+  "generatedAt": "2026-12-26T00:41:32.299Z",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
+  "passed": 35,
+  "failed": 0,
+  "total": 35,
+  "numbers": {
+    "boot": {
+      "core": "2.1.0",
+      "wasmBytes": 1086334,
+      "backend": "WebGL 2",
+      "template": "drape",
+      "steps": 60,
+      "particles": 196,
+      "triangles": 312,
+      "wallMs": 38,
+      "simulatedTimeS": 0.5,
+      "summary": {
+        "bend_constraint_count": 430,
+        "body_motion": "none",
+        "body_motion_cycles": 1,
+        "body_motion_end_step": 0,
+        "body_motion_peak_displacement_m": 0,
+        "body_motion_start_step": 0,
+        "body_pose": "a_pose",
+        "body_size": "medium",
+        "bounds_max_m": [
+          0.3,
+          0.22,
+          -0.1512469712731023
+        ],
+        "bounds_min_m": [
+          -0.3033267683737491,
+          0,
+          -0.5
+        ],
+        "buttonhole_count": 0,
+        "dt_s": 0.008333333333333333,
+        "fabric": "cotton_poplin",
+        "fabric_mass_kg": 0.045000000000000095,
+        "fastened_button_count": 0,
+        "fold_constraint_count": 0,
+        "ground_contact_particle_count": 96,
+        "kinetic_energy_j": 0.000015526427092068495,
+        "max_speed_m_s": 0.0916603166677301,
+        "mean_drop_m": 0.1657563729707371,
+        "particle_count": 196,
+        "pattern_name": "Two-panel drape",
+        "pinned_particle_count": 16,
+        "pressure_mode": "direct",
+        "pressure_pa": 0,
+        "self_collision": false,
+        "sewing_max_stage": 0,
+        "sewing_ramp_steps": 0,
+        "sewing_relation_count": 1,
+        "shear_constraint_count": 188,
+        "simulated_time_s": 0.5,
+        "solver": "pbd",
+        "solver_iteration_count": 4,
+        "step_count": 60,
+        "stitch_constraint_count": 12,
+        "stitch_gap_max_mm": 5.551284527130373e-14,
+        "stitch_gap_mean_mm": 1.448818090160658e-14,
+        "stretch_constraint_count": 506,
+        "stretch_error_max_ratio": 0.014741116830384936,
+        "stretch_error_mean_ratio": 0.0023751748988245663,
+        "substep_count": 1,
+        "tack_constraint_count": 0,
+        "total_area_m2": 0.29999999999999993,
+        "triangle_count": 312,
+        "trim_body_collision_count": 0,
+        "trim_body_count": 0,
+        "trim_collider_count": 0,
+        "trim_collision_count": 0,
+        "trim_count": 0,
+        "wind_speed_m_s": 0,
+        "zipper_constraint_count": 0,
+        "zipper_open_count": 0,
+        "zipper_open_tooth_count": 0,
+        "zipper_tooth_count": 0
+      }
+    },
+    "tshirt": {
+      "steps": 40,
+      "particles": 482,
+      "triangles": 785,
+      "wallMs": 24,
+      "simulatedTimeS": 0.3333333333333333,
+      "pieces": 4,
+      "stretchMax": 1.291143616462346,
+      "stitchGapMaxMm": 1.6558377248374154,
+      "areaM2": 0.7669608476989958,
+      "massKg": 0.11504412715484977
+    },
+    "wasmBytes": 1086334
+  },
+  "results": [
+    {
+      "name": "boots with muslin-core in WebAssembly and WebGL",
+      "ok": true,
+      "detail": "core 2.1.0, wasm 1061 KB, WebGL 2"
+    },
+    {
+      "name": "opening drape pattern comes from the core template",
+      "ok": true,
+      "detail": "2 pieces, 1 sewing relations"
+    },
+    {
+      "name": "opening simulation ran the real solver with a real step count and timing",
+      "ok": true,
+      "detail": "60 steps, 196 particles, 312 triangles, 38 ms, 0.500 s simulated"
+    },
+    {
+      "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
+      "ok": true,
+      "detail": "area 0.300 m², mass 0.045 kg, stretch max 0.0147, stitch gap max 0.00 mm"
+    },
+    {
+      "name": "status line names solver version, pattern, simulation, renderer and limits",
+      "ok": true,
+      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 38 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · steps 10–300 in the UI (core allows 1,0"
+    },
+    {
+      "name": "3D drape viewport renders real cloth triangles",
+      "ok": true,
+      "detail": "mean 34.64, bright 4936, warm fabric 4946 of 20408 samples"
+    },
+    {
+      "name": "dragging orbits the camera and redraws the cloth",
+      "ok": true,
+      "detail": "yaw 0.72 → -0.34, mean 34.64 → 38.38"
+    },
+    {
+      "name": "wireframe overlay toggles on the 3D cloth",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "2D pattern view draws pieces from the core's pattern JSON",
+      "ok": true,
+      "detail": "349175 drawn pixels, mean 133.1"
+    },
+    {
+      "name": "results panel lists the core summary fields",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "status dialog states what works, what is missing and what is not tested",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "theme toggles dark and light Primer colours",
+      "ok": true,
+      "detail": "light: bg rgb(255, 255, 255), fg rgb(36, 41, 47)"
+    },
+    {
+      "name": "3D cloth and 2D pattern still draw in light theme",
+      "ok": true,
+      "detail": "3D mean 34.64, 2D drawn 349168"
+    },
+    {
+      "name": "desktop layout: no sideways scroll and no clipped text",
+      "ok": true,
+      "detail": "scrollWidth 1440/1440, page height 900/900, issues none"
+    },
+    {
+      "name": "changing template rebuilds the pattern with the core and enables avatar placement",
+      "ok": true,
+      "detail": "4 pieces, 10 sewing relations, avatar true"
+    },
+    {
+      "name": "3D view asks for a simulation before draping the new pattern",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "T-shirt simulation runs the real solver with the requested step count",
+      "ok": true,
+      "detail": "40 steps, 482 particles, 785 triangles, 24 ms, simulated 0.333 s"
+    },
+    {
+      "name": "T-shirt uses a different mesh than the drape (not a mock)",
+      "ok": true,
+      "detail": "drape 196/312 vs tshirt 482/785"
+    },
+    {
+      "name": "3D viewport draws the T-shirt drape",
+      "ok": true,
+      "detail": "mean 41.51, warm 6005"
+    },
+    {
+      "name": "2D view draws the T-shirt pattern pieces",
+      "ok": true,
+      "detail": "286307 drawn pixels"
+    },
+    {
+      "name": "step count in the UI is the step count the core ran",
+      "ok": true,
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 7 ms"
+    },
+    {
+      "name": "OBJ export is written by muslin-core",
+      "ok": true,
+      "detail": "muslin-tshirt.obj, 68502 bytes"
+    },
+    {
+      "name": "glTF export is valid JSON glTF 2.0 with mesh data",
+      "ok": true,
+      "detail": "muslin-tshirt.gltf, 45931 bytes, meshes 1"
+    },
+    {
+      "name": "GLB export is a binary glTF container",
+      "ok": true,
+      "detail": "muslin-tshirt.glb, 35064 bytes, magic glTF v2"
+    },
+    {
+      "name": "SVG preview is written by muslin-core",
+      "ok": true,
+      "detail": "muslin-preview.svg, 114389 bytes"
+    },
+    {
+      "name": "simulation JSON is the core's SimulationResult with the real steps",
+      "ok": true,
+      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.1.0"
+    },
+    {
+      "name": "pattern JSON is the core's Pattern with pieces and sewing",
+      "ok": true,
+      "detail": "tshirt.muslin, 15173 bytes, 4 pieces"
+    },
+    {
+      "name": "PNG snapshot of the 3D viewport has real pixels",
+      "ok": true,
+      "detail": "muslin-tshirt-3d.png, 1022×639, 142777 bytes"
+    },
+    {
+      "name": "desktop page has no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "phone: boots at 390 px with WebGL and a real drape simulation",
+      "ok": true,
+      "detail": "WebGL 2, 60 steps, 196 particles, mean 40.35"
+    },
+    {
+      "name": "phone layout: no sideways scroll and no clipped text",
+      "ok": true,
+      "detail": "scrollWidth 390/390, issues none"
+    },
+    {
+      "name": "phone: 2D pattern view draws and light theme keeps the layout",
+      "ok": true,
+      "detail": "2D drawn 270090, scrollWidth 390"
+    },
+    {
+      "name": "phone page has no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "WebGL 1 fallback runs the solver and draws the 3D drape",
+      "ok": true,
+      "detail": "WebGL 1, 60 steps, mean 34.64, warm 4946"
+    },
+    {
+      "name": "WebGL 1 page has no console errors",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

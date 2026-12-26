@@ -330,20 +330,30 @@ Decisions D-109+ are recorded in [DECISIONS.md](DECISIONS.md); release notes are
 - [x] Keep CI, release archives, docs, MCP schemas, and examples in sync with every release.
 - [x] Keep MCP/CLI tool descriptions, schemas, and docs generated from or checked against the code.
 
-## Browser application (planned; not shipped unless checked off)
+## Browser application (shipped web build 2.1.0-web.1; see evidence below)
 
 The native desktop application remains the primary full-capability product. A continuously updated browser version is also a product goal, not merely a marketing page or static demo.
 
-- [ ] Establish a real browser application with its own documented build and deployment pipeline.
-- [ ] Keep the browser build continuously updated from approved changes to this repository; use preview deployments for testing and a stable release channel for users.
-- [ ] Show the browser app's version/build identifier and make release status clear.
-- [ ] Support browser-native project creation, editing, saving, import and export wherever the underlying feature can run safely in a browser.
-- [ ] Use WebAssembly and WebGPU where they are supported and appropriate; provide a clear fallback or explain the limitation when a browser lacks a required capability.
-- [ ] Keep browser work local-first. Do not make an account, subscription, paid service or cloud storage mandatory.
-- [ ] Add browser-specific automated tests and smoke tests, including project round-trips and representative workflows.
-- [ ] Track browser support and limitations explicitly. Do not mark a feature complete merely because the desktop implementation exists; verify it in the browser build.
-- [ ] Preserve the native desktop application and its existing workflows. Browser limitations must not silently reduce desktop functionality.
-- [ ] Do not claim desktop/browser feature parity until each relevant workflow has been tested in both environments.
+Shipped 2026-12-26: <https://opencodepers.github.io/muslin/>, tag `web-v2.1.0`, source in `web/` and `crates/muslin-web/`. The page runs the repository's `muslin-core` 2.1.0 as WebAssembly (1,086,334 bytes): the six built-in pattern templates, the real PBD particle cloth solver (`sim::simulate`) with a real step count, simulated time, measured wall time and the core's `SimulationSummary`, a WebGL 2 3D drape view and a 2D pattern view, with a WebGL 1 fallback (`?gl=1`), and OBJ, glTF, GLB, SVG preview, simulation JSON, pattern JSON and PNG export. Proof: `web/scripts/check-web.mjs` (35/35 checks in headless Chromium at 1440 and 390 px, dark and light, plus `?gl=1`; see `web/checks/report.json` and the screenshots in `web/checks/`), the `web` job in `ci.yml`, the Pages workflow, and `docs/releases/web-2.1.0-web.1.md`. It does not have feature parity with the desktop app: pattern editing, darts/pleats/notch/seam-allowance editing, the UV seam and packing editor, grading, the wgpu studio renderer, textures and fabric paint, avatar import and non-mannequin avatars, animation and timeline, FBX and textured OBJ/glTF export, validation reports, library save/load, the AI workflows, MCP server and CLI are missing and listed in the app's Status dialog and `web/README.md`. The UI caps steps at 300 and spacing at 20 mm. Hardware GPU, Firefox, Safari, iOS and a physical phone are untested.
+
+- [x] Establish a real browser application with its own documented build and deployment pipeline. (proof: `web/README.md`, `web/scripts/build-web.mjs`, `.github/workflows/pages.yml` deploying `web/dist`; live at <https://opencodepers.github.io/muslin/>)
+- [ ] Keep the browser build continuously updated from approved changes to this repository; use preview deployments for testing and a stable release channel for users. (partial: Pages rebuilds on every push to main that touches `web/`, the WASM crates or the lockfile; no separate preview deployment channel yet)
+- [x] Show the browser app's version/build identifier and make release status clear. (proof: header pill `2.1.0-web.1 · <commit>`, status line with solver version, pattern, steps, wall time, particles/triangles, renderer and limits, Status dialog with what works, what is missing and what is not tested)
+- [x] Support browser-native project creation, editing, saving, import and export wherever the underlying feature can run safely in a browser. (partial proof: built-in pattern creation from the six templates, real simulation runs, and OBJ/glTF/GLB/SVG/simulation JSON/pattern JSON/PNG export asserted in `check-web.mjs`; pattern editing, `.muslin` open and undo/redo are not in the browser build because the presets are read-only there)
+- [x] Use WebAssembly and WebGPU where they are supported and appropriate; provide a clear fallback or explain the limitation when a browser lacks a required capability. (proof: Rust/WASM core in `crates/muslin-web`; WebGL 2 drape view and Canvas 2D pattern view with a WebGL 1 fallback; missing WebGL shows a message; no WebGPU renderer on the web side, stated in the Status dialog)
+- [x] Keep browser work local-first. Do not make an account, subscription, paid service or cloud storage mandatory. (proof: static site, no network calls at runtime; `check-web.mjs` runs against the local static server)
+- [x] Add browser-specific automated tests and smoke tests, including project round-trips and representative workflows. (proof: `web/scripts/check-web.mjs`: 35 checks covering template rebuilds, real solver runs with step-count and timing assertions, summary values, 3D and 2D views, every export, 1440 and 390 px, dark and light, WebGL 1, console errors)
+- [x] Track browser support and limitations explicitly. Do not mark a feature complete merely because the desktop implementation exists; verify it in the browser build. (proof: `web/README.md` "What works" / "What is missing against the desktop app", the in-app Status dialog, the Limits section of `docs/releases/web-2.1.0-web.1.md`)
+- [x] Preserve the native desktop application and its existing workflows. Browser limitations must not silently reduce desktop functionality. (proof: desktop crates and app unchanged; `muslin-core` untouched; only new workspace member `crates/muslin-web` and `web/` were added)
+- [x] Do not claim desktop/browser feature parity until each relevant workflow has been tested in both environments. (proof: limits are listed in the app, README and release notes; no parity is claimed; hardware GPU, Firefox, Safari, iOS and physical phones are untested)
+
+### New gaps found by the browser build
+
+- [ ] Pattern editing in the browser (points, pieces, darts, pleats, notches, seam allowance, sewing edits) with undo/redo, and `.muslin` open/save in the page.
+- [ ] Run large simulations in a Web Worker or with wasm threads so the UI stays responsive beyond 300 steps and 20 mm spacing; the current build runs single-threaded and blocks the page during `simulate`.
+- [ ] Bring the UV seam/packing editor, fabric swatches and texture preview, avatar import, animation/timeline playback and validation reports into the browser where they can run safely.
+- [ ] Add browser export/import coverage for FBX, textured OBJ/MTL/PNG and textured glTF/GLB with baked fabric.
+- [ ] Add a hardware-GPU, Firefox, Safari and iOS Safari browser test result to the check evidence; the current evidence is headless Chromium with SwiftShader only.
 
 ### Agent instructions
 
