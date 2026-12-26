@@ -16,8 +16,8 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build is
-  1,743,710 bytes (1,703 KB); the live Pages build size is recorded after
-  deploy (the previous live build, 2.3.0-web.1, was 1,711,303 bytes).
+  1,743,710 bytes (1,703 KB); the live Pages build is 1,743,198 bytes
+  (SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -173,9 +173,8 @@ console-error count: **105/105 checks pass**. Screenshots and `report.json` are 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes;
-  live Pages build size recorded after deploy. WebGL 2 (WebGL 1 fallback
-  passes too).
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes; live
+  Pages build 1,743,198 bytes. WebGL 2 (WebGL 1 fallback passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   50 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.

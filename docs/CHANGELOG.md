@@ -43,8 +43,8 @@ animation frames** at <https://opencodepers.github.io/muslin/> (tag
   dialog state the manual UV scope and the decimation/remesh refusal.
 - Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`.
-  Live Pages build: recorded after deploy (previous live build, 2.3.0-web.1,
-  was 1,711,303 bytes).
+  Live Pages build: 1,743,198 bytes, SHA-256
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`.
 
 ### Measured in the check run
 
