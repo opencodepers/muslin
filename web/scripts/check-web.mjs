@@ -15,6 +15,7 @@ import { startServer } from "./serve-web.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1337,6 +1338,35 @@ try {
     /8,000 characters/.test(shareNoteText) && /does not carry the simulated mesh\/drape or manual UV edits/.test(shareNoteText) && /7000|8000/.test(shareNoteText.replace(/,/g, "")),
     shareStateLine.replace(/\s+/g, " ").slice(0, 180));
 
+  // Run link: pattern + run settings (steps, fabric preset), opens straight into a run.
+  await sh.click('.tm-rail-btn[data-panel="pattern"]');
+  await sh.waitForTimeout(150);
+  await sh.selectOption("#sim-fabric", "denim");
+  await sh.fill("#sim-steps-n", "80");
+  await sh.locator("#sim-steps-n").dispatchEvent("change");
+  await waitSh(() => { const s = window.__muslin.status(); return s.fabric === "denim" && s.stepsSetting === 80; });
+  await sh.click('#btn-share');
+  const shRunOpen = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.shareRun) && document.getElementById("share-run-link") && document.getElementById("share-run-link").value.startsWith("http"); });
+  const runLink = await sh.inputValue("#share-run-link");
+  const runHash = runLink.slice(runLink.indexOf("#"));
+  const runToken = runHash.slice("#run=".length);
+  const runFmt = /^v1([zp])\.([A-Za-z0-9_-]+)$/.exec(runToken);
+  const runCopyEnabled = await sh.evaluate(() => !document.getElementById("btn-share-run-copy").disabled);
+  ok("share: Share panel builds a versioned #run= link with the pattern and run settings under the cap",
+    Boolean(runFmt) && runHash.startsWith("#run=") && shRunOpen.shareRun.version === 1 && shRunOpen.shareRun.kind === "run" && shRunOpen.shareRun.run && shRunOpen.shareRun.run.steps === 80 && shRunOpen.shareRun.run.fabric === "denim" && shRunOpen.shareRun.edits === 7 && shRunOpen.shareRun.cap === 8000 && shRunOpen.shareRun.overCap === false && runLink.length === shRunOpen.shareRun.length && runLink.length <= 8000 && runCopyEnabled && runLink.length > shareLink.length,
+    `format v1${runFmt ? runFmt[1] : "?"}, ${runLink.length} / 8000 chars (pattern-only link ${shareLink.length}), payload ${shRunOpen.shareRun.payloadBytes} bytes → ${shRunOpen.shareRun.encodedBytes} bytes (${shRunOpen.shareRun.compressed ? "deflate-raw" : "plain"} + base64url), run ${shRunOpen.shareRun.run.steps} steps / ${shRunOpen.shareRun.run.fabric}, copy enabled`);
+  const runStateLine = (await sh.locator("#share-run-state").textContent()).replace(/\s+/g, " ");
+  const runNoteText = (await sh.locator("#panel-body").textContent()).replace(/\s+/g, " ");
+  ok("share: the Run link UI states steps and fabric preset, the mesh is computed not carried, and manual UV is not carried",
+    /computed here, not carried/.test(runNoteText) && /steps and fabric preset/.test(runNoteText) && /cannot carry manual UV edits/.test(runNoteText) && /8,000 characters/.test(runNoteText) && /run 80 steps \/ denim fabric/.test(runStateLine),
+    runStateLine.slice(0, 180));
+  await sh.locator("#share-run-link").scrollIntoViewIfNeeded();
+  await sh.screenshot({ path: path.join(CHECKS, "desktop-share-run-1440.png") });
+  await sh.click("#btn-share-refresh");
+  await sh.waitForTimeout(250);
+  const runLinkAgain = await sh.inputValue("#share-run-link");
+  ok("share: the same template, edits and run settings give the same run link", runLinkAgain === runLink, `${runLinkAgain.length} chars, identical ${runLinkAgain === runLink}`);
+
   // Open the link in a fresh context: it rebuilds the same edited pattern.
   const shareFreshErrors = [];
   const { context: shareFreshCtx, page: shareFresh } = await boot(browser, shareLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, shareFreshErrors);
@@ -1351,6 +1381,9 @@ try {
   ok("share: the link page shows a short success message and no console errors",
     /Opened shared link/.test(shareBootSt.message) && shareFreshErrors.length === 0,
     `${shareBootSt.message.replace(/\s+/g, " ").slice(0, 150)}; errors ${shareFreshErrors.join(" | ") || "none"}`);
+  ok("share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
+    shareBootSt.shareBoot.kind === "pattern" && shareBootSt.shareBoot.ran === false && shareBootSt.hasResult === false && /Press Run simulation to drape it/.test(shareBootSt.message),
+    `kind ${shareBootSt.shareBoot.kind}, ran ${shareBootSt.shareBoot.ran}, hasResult ${shareBootSt.hasResult}, message "${shareBootSt.message.replace(/\s+/g, " ").slice(0, 110)}"`);
 
   // Malformed, unsupported-version and over-cap links fail with a clear error and keep the page state.
   await shareFresh.click('#btn-share');
@@ -1377,6 +1410,24 @@ try {
   ok("share: a URL with no #pattern= fragment is refused without a crash",
     shNoHash.st.message.includes("malformed share link") && shareSnap(shNoHash.st) === keepBefore,
     shNoHash.msg.slice(0, 140));
+  const shRunBad = await tryPaste("#run=v1z.!!!not-base64!!!");
+  ok("share: a malformed run link shows a clear error and keeps the current pattern",
+    shRunBad.st.message.includes("malformed share link") && shareSnap(shRunBad.st) === keepBefore && /Not opened: malformed share link/.test(shRunBad.msg),
+    shRunBad.msg.slice(0, 140));
+  const shRunOld = await tryPaste("#run=v2z.AAAA");
+  ok("share: an unsupported-version run link shows a clear error and keeps the current pattern",
+    shRunOld.st.message.includes("unsupported share link version v2") && shareSnap(shRunOld.st) === keepBefore,
+    shRunOld.msg.slice(0, 140));
+  const badRunJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: "many", fabric: "denim" } })).toString("base64url");
+  const shRunBadSteps = await tryPaste(`#run=v1p.${badRunJson}`);
+  ok("share: a run link with invalid run settings is refused as malformed",
+    shRunBadSteps.st.message.includes("malformed share link: run steps must be an integer") && shareSnap(shRunBadSteps.st) === keepBefore && /Not opened: malformed share link/.test(shRunBadSteps.msg),
+    shRunBadSteps.msg.slice(0, 140));
+  const badFabricJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: 60, fabric: "unobtainium" } })).toString("base64url");
+  const shRunBadFabric = await tryPaste(`#run=v1p.${badFabricJson}`);
+  ok("share: a run link with an unknown fabric preset is refused and keeps the current pattern",
+    shRunBadFabric.st.message.includes('unsupported fabric "unobtainium" in run link') && shareSnap(shRunBadFabric.st) === keepBefore && /Not opened: unsupported fabric/.test(shRunBadFabric.msg),
+    shRunBadFabric.msg.slice(0, 140));
   // Pasted-link opening rebuilds a different state back to the shared pattern.
   await shareFresh.click('.tm-rail-btn[data-panel="pattern"]');
   await shareFresh.selectOption("#sim-template", "drape");
@@ -1389,9 +1440,56 @@ try {
   await shareFresh.waitForFunction(() => window.__muslin.status().template === "ensemble" && window.__muslin.status().editCount === 7);
   const shPasted = await shareFresh.evaluate(() => window.__muslin.status());
   const viewAfterPaste = await shareFresh.evaluate(() => ({ view: document.getElementById("canvas-wrap").dataset.view, theme: document.documentElement.getAttribute("data-color-mode") }));
-  ok("share: opening a pasted link rebuilds the shared pattern and keeps the rest of the page state",
-    shareSnap(shPasted) === editedSnap && shPasted.shareLast && shPasted.shareLast.ok === true && /Opened shared link/.test(shPasted.message) && viewAfterPaste.view === viewBeforePaste.view && viewAfterPaste.theme === viewBeforePaste.theme,
-    `rebuilt in ${shPasted.shareLast ? shPasted.shareLast.ms.toFixed(1) : "?"} ms, view ${viewAfterPaste.view}, theme ${viewAfterPaste.theme} kept`);
+  ok("share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
+    shareSnap(shPasted) === editedSnap && shPasted.shareLast && shPasted.shareLast.ok === true && shPasted.shareLast.kind === "pattern" && shPasted.shareLast.ran === false && shPasted.hasResult === false && /Opened shared link/.test(shPasted.message) && /Press Run simulation to drape it/.test(shPasted.message) && viewAfterPaste.view === viewBeforePaste.view && viewAfterPaste.theme === viewBeforePaste.theme,
+    `rebuilt in ${shPasted.shareLast ? shPasted.shareLast.ms.toFixed(1) : "?"} ms, view ${viewAfterPaste.view}, theme ${viewAfterPaste.theme} kept, hasResult ${shPasted.hasResult}, ran ${shPasted.shareLast ? shPasted.shareLast.ran : "?"}`);
+
+  // Run link in a fresh context: rebuilds the pattern, restores the run settings, starts the drape and shows the result.
+  const runFreshErrors = [];
+  const { context: runFreshCtx, page: runFresh } = await boot(browser, runLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, runFreshErrors);
+  const runBootSt = await runFresh.evaluate(() => window.__muslin.status());
+  const runBootSnap = shareSnap(runBootSt);
+  const runBootUi = await runFresh.evaluate(() => ({
+    msgHidden: document.getElementById("canvas-msg").hidden,
+    statParticles: document.getElementById("stat-particles").textContent,
+    statSteps: document.getElementById("stat-steps").textContent,
+    statWall: document.getElementById("stat-wall").textContent,
+    statSim: document.getElementById("status-sim").textContent,
+    stepsInput: document.getElementById("sim-steps-n") ? document.getElementById("sim-steps-n").value : null,
+    fabricSelect: document.getElementById("sim-fabric") ? document.getElementById("sim-fabric").value : null,
+    simPath: window.__muslin.status().simPath,
+  }));
+  ok("share: opening a #run link in a fresh page rebuilds the pattern, restores steps and fabric, starts the drape and shows the result",
+    runBootSt.shareBoot && runBootSt.shareBoot.ok === true && runBootSt.shareBoot.kind === "run" && runBootSt.shareBoot.ran === true && runBootSt.shareBoot.run && runBootSt.shareBoot.run.steps === 80 && runBootSt.shareBoot.run.fabric === "denim" && runBootSt.template === "ensemble" && runBootSt.editCount === 7 && runBootSnap === editedSnap && runBootSt.stepsSetting === 80 && runBootSt.fabric === "denim" && runBootSt.hasResult === true && runBootSt.result && runBootSt.result.steps === 80 && runBootSt.result.particles > 0 && runBootSt.result.triangles > 0 && runBootSt.shareBoot.runResult && runBootSt.shareBoot.runResult.particles === runBootSt.result.particles && runBootUi.msgHidden === true && runBootUi.statSteps === "80" && runBootUi.statParticles !== "–" && runBootUi.simPath === "worker" && runBootUi.stepsInput === "80" && runBootUi.fabricSelect === "denim" && /Opened shared #run link/.test(runBootSt.message) && /computed here, not carried/.test(runBootSt.message) && runFreshErrors.length === 0,
+    `template ${runBootSt.template}, ${runBootSt.editCount} edits, pattern match ${runBootSnap === editedSnap}, rebuilt in ${runBootSt.shareBoot ? runBootSt.shareBoot.ms.toFixed(1) : "?"} ms; drape ${runBootSt.result ? runBootSt.result.steps : 0} steps, ${runBootSt.result ? runBootSt.result.particles.toLocaleString("en-US") : 0} particles, ${runBootSt.result ? runBootSt.result.triangles.toLocaleString("en-US") : 0} triangles in ${runBootSt.lastMs ? runBootSt.lastMs.toFixed(0) : "?"} ms (${runBootUi.simPath}); steps input ${runBootUi.stepsInput}, fabric ${runBootUi.fabricSelect}, canvas message hidden ${runBootUi.msgHidden}; errors ${runFreshErrors.join(" | ") || "none"}`);
+  await runFresh.click('#btn-share');
+  await runFresh.waitForFunction(() => document.getElementById("share-run-link") && document.getElementById("share-run-link").value.startsWith("http"));
+  await runFresh.screenshot({ path: path.join(CHECKS, "desktop-share-run-opened-1440.png") });
+
+  // Plain fallback (#run=v1p) in a browser with no CompressionStream/DecompressionStream.
+  const plainBase = runLink.slice(0, runLink.indexOf("#"));
+  const runBody = Buffer.from(runFmt[2].replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (runFmt[2].length % 4)) % 4), "base64");
+  const runJsonBytes = runFmt[1] === "z" ? zlib.inflateRawSync(runBody) : runBody;
+  const plainRunLink = plainBase + "#run=v1p." + runJsonBytes.toString("base64url");
+  const plainErrors = [];
+  const plainCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const plainPage = await plainCtx.newPage();
+  plainPage.setDefaultTimeout(120000);
+  plainPage.on("console", (m) => { if (m.type() === "error") plainErrors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 240)); });
+  plainPage.on("pageerror", (e) => plainErrors.push("pageerror: " + String(e.message).slice(0, 240)));
+  await plainPage.addInitScript(() => { for (const k of ["CompressionStream", "DecompressionStream"]) { try { Object.defineProperty(window, k, { value: undefined, configurable: true }); } catch (e) {} } });
+  await plainPage.goto(plainRunLink, { waitUntil: "load" });
+  await plainPage.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+  await plainPage.waitForTimeout(200);
+  const plainSt = await plainPage.evaluate(() => window.__muslin.status());
+  const plainSnap = shareSnap(plainSt);
+  await plainPage.click('#btn-share');
+  await plainPage.waitForFunction(() => document.getElementById("share-run-link") && document.getElementById("share-run-link").value.length > 0);
+  const plainUi = await plainPage.evaluate(() => ({ runLink: document.getElementById("share-run-link").value, shareRun: window.__muslin.status().shareRun }));
+  ok("share: the plain fallback (#run=v1p) opens and runs without CompressionStream/DecompressionStream, and the browser builds the same plain link",
+    plainSt.shareBoot && plainSt.shareBoot.ok === true && plainSt.shareBoot.mode === "p" && plainSt.shareBoot.ran === true && plainSt.template === "ensemble" && plainSt.editCount === 7 && plainSnap === editedSnap && plainSt.stepsSetting === 80 && plainSt.fabric === "denim" && plainSt.hasResult === true && plainSt.result.steps === 80 && plainUi.runLink === plainRunLink && plainUi.shareRun && plainUi.shareRun.mode === "p" && plainUi.shareRun.compressed === false && plainErrors.length === 0,
+    `mode ${plainSt.shareBoot ? plainSt.shareBoot.mode : "?"}, link ${plainRunLink.length} chars, payload ${plainSt.shareBoot ? plainSt.shareBoot.payloadBytes : 0} bytes, drape ${plainSt.result ? plainSt.result.steps : 0} steps / ${plainSt.result ? plainSt.result.particles : 0} particles, rebuilt link identical ${plainUi.runLink === plainRunLink}; errors ${plainErrors.join(" | ") || "none"}`);
+  await plainCtx.close();
 
   // Over-cap: a long edit produces a link over 8,000 characters; the UI says so before any click and blocks copy.
   await sh.click('.tm-rail-btn[data-panel="pattern"]');
@@ -1404,7 +1502,7 @@ try {
   await sh.click("#btn-rename-piece");
   const shOverSt = await waitSh(() => window.__muslin.status().editCount === 8);
   await sh.click('#btn-share');
-  const shOver = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === true && document.getElementById("btn-share-copy").disabled === true; });
+  const shOver = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === true && Boolean(s.shareRun) && s.shareRun.overCap === true && document.getElementById("btn-share-copy").disabled === true && document.getElementById("btn-share-run-copy").disabled === true; });
   const overWarn = (await sh.locator("#share-warning").textContent()).replace(/\s+/g, " ");
   const overLink = await sh.inputValue("#share-link");
   const overCopyDisabled = await sh.evaluate(() => document.getElementById("btn-share-copy").disabled);
@@ -1416,26 +1514,55 @@ try {
   const overCopyMsg = (await sh.locator("#share-copy-msg").textContent()).trim();
   ok("share: clicking the blocked copy control does not copy or claim success", !/Copied/.test(overCopyMsg) && overCopyDisabled === true,
     overCopyMsg ? `copy message "${overCopyMsg.slice(0, 90)}"` : "no copy message, button stayed disabled");
+  const runOverWarn = (await sh.locator("#share-run-warning").textContent()).replace(/\s+/g, " ");
+  const overRunLink = await sh.inputValue("#share-run-link");
+  const overRunCopyDisabled = await sh.evaluate(() => document.getElementById("btn-share-run-copy").disabled);
+  ok("share: an over-cap run link is refused before copy, with the length and cap shown and no truncation",
+    shOver.shareRun.overCap === true && shOver.shareRun.length > 8000 && overRunLink.length === shOver.shareRun.length && overRunCopyDisabled === true && /Run link is .* over the 8,000-character cap/.test(runOverWarn) && shOver.shareRun.run.steps === 80 && shOver.shareRun.run.fabric === "denim",
+    `run link ${shOver.shareRun.length} chars (${shOver.shareRun.overBy} over 8,000), payload ${shOver.shareRun.payloadBytes} bytes, copy disabled ${overRunCopyDisabled}, warning "${runOverWarn.slice(0, 110)}"`);
+  await sh.evaluate(() => { const b = document.getElementById("btn-share-run-copy"); if (b) b.click(); });
+  await sh.waitForTimeout(150);
+  const overRunCopyMsg = (await sh.locator("#share-run-copy-msg").textContent()).trim();
+  ok("share: clicking the blocked run-link copy control does not copy or claim success", !/Copied/.test(overRunCopyMsg) && overRunCopyDisabled === true,
+    overRunCopyMsg ? `copy message "${overRunCopyMsg.slice(0, 90)}"` : "no copy message, button stayed disabled");
   // Undo the long rename: the link returns under the cap and copy is enabled again.
   await sh.click('.tm-rail-btn[data-panel="pattern"]');
   await sh.waitForTimeout(120);
   await sh.click("#btn-undo-edit");
   await waitSh(() => window.__muslin.status().editCount === 7);
   await sh.click('#btn-share');
-  const shBack = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === false && document.getElementById("btn-share-copy") && document.getElementById("btn-share-copy").disabled === false; });
+  const shBack = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === false && Boolean(s.shareRun) && s.shareRun.overCap === false && document.getElementById("btn-share-copy") && document.getElementById("btn-share-copy").disabled === false && document.getElementById("btn-share-run-copy") && document.getElementById("btn-share-run-copy").disabled === false; });
   const backLink = await sh.inputValue("#share-link");
+  const backRunLink = await sh.inputValue("#share-run-link");
   ok("share: undoing the long edit restores a link under the cap and re-enables copy",
     backLink === shareLink && shBack.share.overCap === false,
     `${backLink.length} chars, copy enabled, identical to the first link ${backLink === shareLink}`);
-  ok("share: page has no console errors", shErrors.length === 0 && shareFreshErrors.length === 0, [...shErrors, ...shareFreshErrors].join(" | "));
+  ok("share: undoing the long edit also restores the run link under the cap and re-enables its copy",
+    backRunLink === runLink && shBack.shareRun.overCap === false,
+    `${backRunLink.length} chars, run copy enabled, identical to the first run link ${backRunLink === runLink}`);
+  ok("share: page has no console errors", shErrors.length === 0 && shareFreshErrors.length === 0 && runFreshErrors.length === 0 && plainErrors.length === 0, [...shErrors, ...shareFreshErrors, ...runFreshErrors, ...plainErrors].join(" | "));
   numbers.share = {
     linkLength: shareLink.length, cap: shOpen.share.cap, fragment: shareHash.slice(0, 14) + "…", mode: shOpen.share.mode,
     payloadBytes: shOpen.share.payloadBytes, encodedBytes: shOpen.share.encodedBytes, edits: shOpen.share.edits,
     rebuiltFreshMs: shareBootSt.shareBoot ? shareBootSt.shareBoot.ms : null, rebuiltPasteMs: shPasted.shareLast ? shPasted.shareLast.ms : null,
+    patternBootHasResult: shareBootSt.hasResult, patternPasteHasResult: shPasted.hasResult,
+    runLinkLength: runLink.length, runCap: shRunOpen.shareRun.cap, runFragment: runHash.slice(0, 10) + "…", runMode: shRunOpen.shareRun.mode,
+    runSteps: shRunOpen.shareRun.run.steps, runFabric: shRunOpen.shareRun.run.fabric,
+    runPayloadBytes: shRunOpen.shareRun.payloadBytes, runEncodedBytes: shRunOpen.shareRun.encodedBytes,
+    runRebuildMs: runBootSt.shareBoot ? runBootSt.shareBoot.ms : null,
+    runAutoSteps: runBootSt.result ? runBootSt.result.steps : null, runAutoParticles: runBootSt.result ? runBootSt.result.particles : null,
+    runAutoTriangles: runBootSt.result ? runBootSt.result.triangles : null, runAutoWallMs: runBootSt.lastMs || null, runSimPath: runBootUi.simPath,
+    plainRunLinkLength: plainRunLink.length, plainRunMode: plainSt.shareBoot ? plainSt.shareBoot.mode : null,
+    plainRunPayloadBytes: plainSt.shareBoot ? plainSt.shareBoot.payloadBytes : null,
+    plainRunSteps: plainSt.result ? plainSt.result.steps : null, plainRunParticles: plainSt.result ? plainSt.result.particles : null,
     overCapLength: shOver.share.length, overCapOverBy: shOver.share.overBy, overCapPayloadBytes: shOver.share.payloadBytes,
+    overCapRunLinkLength: shOver.shareRun.length, overCapRunOverBy: shOver.shareRun.overBy, overCapRunPayloadBytes: shOver.shareRun.payloadBytes,
     malformedError: shBad.st.message, unsupportedError: shOld.st.message,
+    malformedRunError: shRunBad.st.message, unsupportedRunError: shRunOld.st.message,
+    badRunSettingsError: shRunBadSteps.st.message, badRunFabricError: shRunBadFabric.st.message,
   };
   await shareFresh.screenshot({ path: path.join(CHECKS, "desktop-share-opened-1440.png") });
+  await runFreshCtx.close();
   await shareFreshCtx.close();
   await shCtx.close();
 

@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-26T09:13:37.880Z",
+  "generatedAt": "2026-12-26T10:03:01.714Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 120,
+  "passed": 133,
   "failed": 0,
-  "total": 120,
+  "total": 133,
   "numbers": {
     "boot": {
       "core": "2.4.0",
@@ -13,7 +13,7 @@
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 33,
+      "wallMs": 45,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 22,
+      "wallMs": 32,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 15.5,
+      "mainThreadMs": 15.8,
       "mainThreadFrames": 0,
-      "workerMs": 17.9,
-      "workerFrames": 6,
+      "workerMs": 20.2,
+      "workerFrames": 7,
       "particles": 529,
       "triangles": 873
     },
@@ -476,13 +476,41 @@
       "payloadBytes": 641,
       "encodedBytes": 284,
       "edits": 7,
-      "rebuiltFreshMs": 23.800000000745058,
-      "rebuiltPasteMs": 15.799999997019768,
+      "rebuiltFreshMs": 22.600000001490116,
+      "rebuiltPasteMs": 13.699999995529652,
+      "patternBootHasResult": false,
+      "patternPasteHasResult": false,
+      "runLinkLength": 438,
+      "runCap": 8000,
+      "runFragment": "#run=v1z.h…",
+      "runMode": "z",
+      "runSteps": 80,
+      "runFabric": "denim",
+      "runPayloadBytes": 675,
+      "runEncodedBytes": 304,
+      "runRebuildMs": 22.700000002980232,
+      "runAutoSteps": 80,
+      "runAutoParticles": 766,
+      "runAutoTriangles": 1284,
+      "runAutoWallMs": 265.1000000014901,
+      "runSimPath": "worker",
+      "plainRunLinkLength": 932,
+      "plainRunMode": "p",
+      "plainRunPayloadBytes": 675,
+      "plainRunSteps": 80,
+      "plainRunParticles": 766,
       "overCapLength": 12486,
       "overCapOverBy": 4486,
       "overCapPayloadBytes": 12695,
+      "overCapRunLinkLength": 12522,
+      "overCapRunOverBy": 4522,
+      "overCapRunPayloadBytes": 12729,
       "malformedError": "Share link not opened: malformed share link: expected #pattern=v1z.<data> or #pattern=v1p.<data>",
-      "unsupportedError": "Share link not opened: unsupported share link version v2; this build reads v1"
+      "unsupportedError": "Share link not opened: unsupported share link version v2; this build reads v1",
+      "malformedRunError": "Share link not opened: malformed share link: expected #run=v1z.<data> or #run=v1p.<data>",
+      "unsupportedRunError": "Share link not opened: unsupported share link version v2; this build reads v1",
+      "badRunSettingsError": "Share link not opened: malformed share link: run steps must be an integer from 1 to 1000",
+      "badRunFabricError": "Share link not opened: unsupported fabric \"unobtainium\" in run link"
     },
     "wasmBytes": 1743710
   },
@@ -500,7 +528,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 33 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 45 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -510,7 +538,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 33 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
+      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 45 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -570,7 +598,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 22 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 32 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -590,7 +618,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 9 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 10 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -660,7 +688,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 16 ms with 0 animation frames (blocked); worker 18 ms with 6 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 16 ms with 0 animation frames (blocked); worker 20 ms with 7 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -905,7 +933,7 @@
     {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 89 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 92 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -1033,9 +1061,24 @@
       "detail": "Format v1 (deflate-raw + base64url): 7 edits, 641 payload bytes, link 415 / 8,000 characters — fits."
     },
     {
+      "name": "share: Share panel builds a versioned #run= link with the pattern and run settings under the cap",
+      "ok": true,
+      "detail": "format v1z, 438 / 8000 chars (pattern-only link 415), payload 675 bytes → 304 bytes (deflate-raw + base64url), run 80 steps / denim, copy enabled"
+    },
+    {
+      "name": "share: the Run link UI states steps and fabric preset, the mesh is computed not carried, and manual UV is not carried",
+      "ok": true,
+      "detail": "Format v1 (deflate-raw + base64url): 7 edits, run 80 steps / denim fabric, 675 payload bytes, link 438 / 8,000 characters — fits."
+    },
+    {
+      "name": "share: the same template, edits and run settings give the same run link",
+      "ok": true,
+      "detail": "438 chars, identical true"
+    },
+    {
       "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
       "ok": true,
-      "detail": "template ensemble, 7 edits replayed, rebuild 23.8 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+      "detail": "template ensemble, 7 edits replayed, rebuild 22.6 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
     },
     {
       "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
@@ -1045,7 +1088,12 @@
     {
       "name": "share: the link page shows a short success message and no console errors",
       "ok": true,
-      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 23.8 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 22.6 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+    },
+    {
+      "name": "share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
+      "ok": true,
+      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 22.6 ms. The simulated mesh and manual UV edi\""
     },
     {
       "name": "share: a malformed link shows a clear error and keeps the current pattern",
@@ -1060,12 +1108,42 @@
     {
       "name": "share: a URL with no #pattern= fragment is refused without a crash",
       "ok": true,
-      "detail": "Not opened: malformed share link: expected a #pattern=... fragment or a full share URL"
+      "detail": "Not opened: malformed share link: expected a #pattern=... or #run=... fragment or a full share URL"
     },
     {
-      "name": "share: opening a pasted link rebuilds the shared pattern and keeps the rest of the page state",
+      "name": "share: a malformed run link shows a clear error and keeps the current pattern",
       "ok": true,
-      "detail": "rebuilt in 15.8 ms, view 3d, theme dark kept"
+      "detail": "Not opened: malformed share link: expected #run=v1z.<data> or #run=v1p.<data>"
+    },
+    {
+      "name": "share: an unsupported-version run link shows a clear error and keeps the current pattern",
+      "ok": true,
+      "detail": "Not opened: unsupported share link version v2; this build reads v1"
+    },
+    {
+      "name": "share: a run link with invalid run settings is refused as malformed",
+      "ok": true,
+      "detail": "Not opened: malformed share link: run steps must be an integer from 1 to 1000"
+    },
+    {
+      "name": "share: a run link with an unknown fabric preset is refused and keeps the current pattern",
+      "ok": true,
+      "detail": "Not opened: unsupported fabric \"unobtainium\" in run link"
+    },
+    {
+      "name": "share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
+      "ok": true,
+      "detail": "rebuilt in 13.7 ms, view 3d, theme dark kept, hasResult false, ran false"
+    },
+    {
+      "name": "share: opening a #run link in a fresh page rebuilds the pattern, restores steps and fabric, starts the drape and shows the result",
+      "ok": true,
+      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 22.7 ms; drape 80 steps, 766 particles, 1,284 triangles in 265 ms (worker); steps input 80, fabric denim, canvas message hidden true; errors none"
+    },
+    {
+      "name": "share: the plain fallback (#run=v1p) opens and runs without CompressionStream/DecompressionStream, and the browser builds the same plain link",
+      "ok": true,
+      "detail": "mode p, link 932 chars, payload 675 bytes, drape 80 steps / 766 particles, rebuilt link identical true; errors none"
     },
     {
       "name": "share: an over-cap link is refused before copy, with the length and cap shown and no truncation",
@@ -1078,9 +1156,24 @@
       "detail": "no copy message, button stayed disabled"
     },
     {
+      "name": "share: an over-cap run link is refused before copy, with the length and cap shown and no truncation",
+      "ok": true,
+      "detail": "run link 12522 chars (4522 over 8,000), payload 12729 bytes, copy disabled true, warning \"Run link is 12,522 characters, 4,522 over the 8,000-character cap. Copy is blocked; remove edits or save a .mu\""
+    },
+    {
+      "name": "share: clicking the blocked run-link copy control does not copy or claim success",
+      "ok": true,
+      "detail": "no copy message, button stayed disabled"
+    },
+    {
       "name": "share: undoing the long edit restores a link under the cap and re-enables copy",
       "ok": true,
       "detail": "415 chars, copy enabled, identical to the first link true"
+    },
+    {
+      "name": "share: undoing the long edit also restores the run link under the cap and re-enables its copy",
+      "ok": true,
+      "detail": "438 chars, run copy enabled, identical to the first run link true"
     },
     {
       "name": "share: page has no console errors",

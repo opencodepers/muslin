@@ -34,6 +34,7 @@ const state = {
   editLog: [],
   redoLog: [],
   share: null,
+  shareRun: null,
   shareLast: null,
   shareBoot: null,
   edit: { piece: null, point: "start" },
@@ -1655,7 +1656,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share link (URL fragment, template + edits only, max 8,000 characters, not the mesh or manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern or pattern + run settings; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1670,13 +1671,31 @@ function restoreEngineFromJson(json) {
   } catch (e) {}
 }
 
-/** Rebuilds the pattern from a shared link (template + replayed edits). Keeps the page state on error. */
-async function applyShareLink(raw) {
+function syncRunInputs() {
+  const fab = $("sim-fabric");
+  if (fab && Array.from(fab.options).some((o) => o.value === state.fabric)) fab.value = state.fabric;
+  for (const id of ["sim-steps", "sim-steps-n"]) {
+    const el = $(id);
+    if (el) el.value = String(state.steps);
+  }
+}
+
+/**
+ * Rebuilds the pattern from a shared link (template + replayed edits). A run
+ * link also restores its run settings (steps, fabric preset) and, unless
+ * `options.autoRun` is false (the opening drape runs on boot), starts the
+ * drape. Keeps the page state on error.
+ */
+async function applyShareLink(raw, options = {}) {
+  const autoRun = options.autoRun !== false;
   const t0 = performance.now();
   try {
     const parsed = await decodeShareLink(raw);
     if (!state.templates.some((t) => t.id === parsed.template)) {
       throw new Error(`unsupported template "${parsed.template}" in share link`);
+    }
+    if (parsed.kind === "run" && !FABRICS.some(([id]) => id === parsed.run.fabric)) {
+      throw new Error(`unsupported fabric "${parsed.run.fabric}" in run link`);
     }
     const oldJson = new TextDecoder().decode(state.engine.patternJson());
     let pattern;
@@ -1697,60 +1716,113 @@ async function applyShareLink(raw) {
     state.editSel = {};
     state.uv = null;
     state.uvIsland = 0;
-    const msg = `Opened shared link: rebuilt the ${parsed.template} pattern with ${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"} in ${ms.toFixed(1)} ms (v${parsed.version}, ${parsed.mode === "z" ? "deflate-raw" : "plain"} payload). The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`;
+    if (parsed.kind === "run") {
+      state.fabric = parsed.run.fabric;
+      state.steps = parsed.run.steps;
+      syncRunInputs();
+    }
+    const modeWord = parsed.mode === "z" ? "deflate-raw" : "plain";
+    const editsWord = `${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"}`;
+    const msg = parsed.kind === "run"
+      ? `Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${parsed.run.steps} steps, ${parsed.run.fabric} fabric). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
+      : `Opened shared link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload). The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`;
     applyPattern(pattern, msg);
-    state.shareLast = { ok: true, template: parsed.template, edits: parsed.ops.length, ms, version: parsed.version, mode: parsed.mode, payloadBytes: parsed.payloadBytes, linkLength: parsed.linkLength };
-    return state.shareLast;
+    const record = {
+      ok: true, kind: parsed.kind, template: parsed.template, edits: parsed.ops.length, ms,
+      version: parsed.version, mode: parsed.mode, payloadBytes: parsed.payloadBytes, linkLength: parsed.linkLength,
+      run: parsed.run ? { ...parsed.run } : null, ran: false,
+    };
+    if (parsed.kind === "run" && autoRun) {
+      const data = await runSimulation({ steps: parsed.run.steps, fabric: parsed.run.fabric });
+      if (data) {
+        record.ran = true;
+        record.runResult = { steps: data.steps, particles: data.particles, triangles: data.triangles, wallMs: state.wallMs, simulatedTimeS: data.simulatedTimeS };
+        setMessage(`Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} and ran the drape (${parsed.run.steps} steps, ${parsed.run.fabric} fabric): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+      } else {
+        record.ok = false;
+        record.error = "the drape run failed";
+        setMessage(`Opened shared #run link, but the drape run failed: ${state.lastError || "see the message above"}`, true);
+      }
+    }
+    state.shareLast = record;
+    return record;
   } catch (err) {
     const error = String((err && err.message) || err);
     setMessage(`Share link not opened: ${error}`, true);
-    if (state.panel === "share") { const m = $("share-open-msg"); if (m) m.textContent = `Not opened: ${error}`; }
-    state.shareLast = { ok: false, error, ms: performance.now() - t0 };
+    if (state.panel === "share") {
+      const m = $("share-open-msg");
+      if (m) m.textContent = `Not opened: ${error}`;
+      if (/^Opened shared #run link, but the drape run failed/.test(state.message)) {
+        if (m) m.textContent = `Opened link, run failed: ${state.lastError || error}`;
+      }
+    }
+    state.shareLast = { ok: false, kind: null, error, ms: performance.now() - t0 };
     return state.shareLast;
   }
 }
 
-/** Builds the current share link and updates the Share panel if it is open. */
+/** Builds the current pattern and run share links and updates the Share panel if it is open. */
 async function refreshShareLink() {
   const out = $("share-link");
   const stateEl = $("share-state");
   const warning = $("share-warning");
   const copyBtn = $("btn-share-copy");
+  const outRun = $("share-run-link");
+  const runStateEl = $("share-run-state");
+  const runWarning = $("share-run-warning");
+  const runCopyBtn = $("btn-share-run-copy");
   if (state.patternOrigin !== "template") {
     state.share = null;
+    state.shareRun = null;
+    const noLink = "No share link: this pattern was opened from a .muslin file. Links rebuild a pattern from a template and its edits.";
     if (out) {
       out.value = "";
-      stateEl.textContent = "No share link: this pattern was opened from a .muslin file. Links rebuild a pattern from a template and its edits.";
+      stateEl.textContent = noLink;
       copyBtn.disabled = true;
       warning.hidden = true;
+      if (outRun) outRun.value = "";
+      if (runStateEl) runStateEl.textContent = noLink;
+      if (runCopyBtn) runCopyBtn.disabled = true;
+      if (runWarning) { runWarning.hidden = true; runWarning.textContent = ""; }
     }
     return null;
   }
   const base = location.href.split("#")[0];
   const res = await buildShareLink(base, state.template, state.editLog);
+  const runRes = await buildShareLink(base, state.template, state.editLog, { run: { steps: state.steps, fabric: state.fabric } });
   state.share = res;
-  if (state.panel !== "share" || !$("share-link")) return res;
-  out.value = res.link;
-  stateEl.textContent = `Format v${res.version} (${res.compressed ? "deflate-raw" : "plain"} + base64url): ${res.edits} edit${res.edits === 1 ? "" : "s"}, ${res.payloadBytes.toLocaleString("en-US")} payload bytes, link ${res.length.toLocaleString("en-US")} / ${res.cap.toLocaleString("en-US")} characters — ${res.overCap ? "over the cap" : "fits"}.`;
-  if (res.overCap) {
-    warning.hidden = false;
-    warning.textContent = `Link is ${res.length.toLocaleString("en-US")} characters, ${res.overBy.toLocaleString("en-US")} over the ${res.cap.toLocaleString("en-US")}-character cap. Copy is blocked; remove edits or save a .muslin file instead.`;
-    copyBtn.disabled = true;
-  } else {
-    warning.hidden = true;
-    warning.textContent = "";
-    copyBtn.disabled = false;
+  state.shareRun = runRes;
+  const show = (r, textEl, warnEl, boxEl, btn, label) => {
+    if (state.panel !== "share" || !boxEl) return;
+    boxEl.value = r.link;
+    textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${r.run.steps} steps / ${r.run.fabric} fabric` : ""}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
+    if (r.overCap) {
+      warnEl.hidden = false;
+      warnEl.textContent = `${label} is ${r.length.toLocaleString("en-US")} characters, ${r.overBy.toLocaleString("en-US")} over the ${r.cap.toLocaleString("en-US")}-character cap. Copy is blocked; remove edits or save a .muslin file instead.`;
+      btn.disabled = true;
+    } else {
+      warnEl.hidden = true;
+      warnEl.textContent = "";
+      btn.disabled = false;
+    }
+  };
+  if (state.panel === "share" && out) {
+    show(res, stateEl, warning, out, copyBtn, "Link");
+    show(runRes, runStateEl, runWarning, outRun, runCopyBtn, "Run link");
   }
   return res;
 }
 
-async function copyShareLink() {
-  const msg = $("share-copy-msg");
-  const res = state.share;
+async function copyShareLink(which = "pattern") {
+  const isRun = which === "run";
+  const msg = $(isRun ? "share-run-copy-msg" : "share-copy-msg");
+  const box = $(isRun ? "share-run-link" : "share-link");
+  const label = isRun ? "run link" : "share link";
+  const res = isRun ? state.shareRun : state.share;
   if (!res || res.overCap || state.patternOrigin !== "template") {
     const why = res && res.overCap ? `link is ${res.length} characters, above the ${res.cap}-character cap` : "no share link for this pattern";
     if (msg) msg.textContent = `Copy blocked: ${why}.`;
-    setMessage(`Share link copy blocked: ${why}.`, true);
+    setMessage(`${label[0].toUpperCase() + label.slice(1)} copy blocked: ${why}.`, true);
     return false;
   }
   if (res.link.length > SHARE_LINK_MAX) {
@@ -1766,14 +1838,15 @@ async function copyShareLink() {
   } catch (e) {}
   if (!copied) {
     try {
-      const ta = $("share-link");
-      ta.focus();
-      ta.select();
+      if (box) {
+        box.focus();
+        box.select();
+      }
       copied = document.execCommand("copy");
     } catch (e) {}
   }
   if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters.` : "Clipboard is not available; the link is selected in the box above.";
-  setMessage(copied ? `Copied the share link (${res.edits} edits, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
+  setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${res.run.steps} steps, ${res.run.fabric} fabric` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
   return copied;
 }
 
@@ -2411,13 +2484,25 @@ function renderPanel() {
         <p class="tm-section-note" id="share-copy-msg"></p>
       </div>
       <div class="tm-section">
+        <div class="tm-section-title"><span data-icon="play"></span> Run link (opens straight into a run)</div>
+        <p class="tm-section-note">A run link (<code>#run=v1...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap) carries the pattern and the run settings: steps and fabric preset. Opening it rebuilds the pattern, applies those settings and starts the drape on load. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser.</p>
+        <p class="tm-section-note" id="share-run-state">Building the run link…</p>
+        <div class="tm-btn-row">
+          <button class="btn btn-primary btn-sm" id="btn-share-run-copy" type="button" disabled>Copy run link</button>
+        </div>
+        <textarea class="form-control input-sm tm-share-box" id="share-run-link" rows="4" readonly aria-label="Share run link"></textarea>
+        <p class="tm-section-note tm-share-warning" id="share-run-warning" hidden></p>
+        <p class="tm-section-note" id="share-run-copy-msg"></p>
+      </div>
+      <div class="tm-section">
         <div class="tm-section-title"><span data-icon="upload"></span> Open a pasted link</div>
-        <textarea class="form-control input-sm tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
+        <textarea class="form-control input-sm tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
         <div class="tm-btn-row"><button class="btn btn-sm" id="btn-share-open" type="button">Open link</button></div>
         <p class="tm-section-note" id="share-open-msg"></p>
         <p class="tm-section-note">A link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). It also cannot rebuild a pattern opened from a .muslin file; save or send that file instead.</p>
       </div>`;
     $("btn-share-copy").addEventListener("click", () => copyShareLink());
+    $("btn-share-run-copy").addEventListener("click", () => copyShareLink("run"));
     $("btn-share-refresh").addEventListener("click", () => refreshShareLink());
     $("btn-share-open").addEventListener("click", () => openShareFromInput());
     refreshShareLink();
@@ -2669,13 +2754,25 @@ async function boot() {
     state.avatar = currentTemplateInfo().avatar;
     setMessage("Building the opening drape pattern with muslin-core…");
     await loadPattern();
-    if (location.hash.startsWith("#pattern=")) state.shareBoot = await applyShareLink(location.hash);
+    if (location.hash.startsWith("#pattern=") || location.hash.startsWith("#run=")) state.shareBoot = await applyShareLink(location.hash, { autoRun: false });
     selectPanel("pattern");
     updateStatus();
-    // Run the opening drape so the 3D view opens with real cloth.
-    await runSimulation();
+    // Run the opening drape so the 3D view opens with real cloth. A pattern
+    // link shows the rebuilt pattern only; a run link starts its drape with
+    // the link's settings.
+    if (!state.shareBoot || !state.shareBoot.ok || state.shareBoot.kind === "run") await runSimulation();
     if (state.shareBoot) {
-      if (state.shareBoot.ok) setMessage(`Opened shared link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} in ${state.shareBoot.ms.toFixed(1)} ms. The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`);
+      if (state.shareBoot.ok && state.shareBoot.kind === "run") {
+        if (state.result) {
+          state.shareBoot.ran = true;
+          state.shareBoot.runResult = { steps: state.result.steps, particles: state.result.particles, triangles: state.result.triangles, wallMs: state.wallMs, simulatedTimeS: state.result.simulatedTimeS };
+          setMessage(`Opened shared #run link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} and ran the drape (${state.shareBoot.run.steps} steps, ${state.shareBoot.run.fabric} fabric): ${Number(state.result.particles).toLocaleString("en-US")} particles, ${Number(state.result.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+        } else {
+          state.shareBoot.ok = false;
+          state.shareBoot.error = "the drape run failed";
+          setMessage(`Opened shared #run link, but the drape run failed: ${state.lastError || "see the message above"}`, true);
+        }
+      } else if (state.shareBoot.ok) setMessage(`Opened shared link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} in ${state.shareBoot.ms.toFixed(1)} ms. The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`);
       else setMessage(`Share link not opened: ${state.shareBoot.error}`, true);
     }
     state.ready = true;
@@ -2696,10 +2793,12 @@ window.__muslin = {
     patternOrigin: state.patternOrigin,
     editCount: state.editLog.length,
     redoCount: state.redoLog.length,
-    share: state.share ? { available: !state.share.overCap, edits: state.share.edits, length: state.share.length, cap: state.share.cap, overCap: state.share.overCap, overBy: state.share.overBy, payloadBytes: state.share.payloadBytes, encodedBytes: state.share.encodedBytes, compressed: state.share.compressed, version: state.share.version, mode: state.share.mode } : null,
+    share: state.share ? { available: !state.share.overCap, edits: state.share.edits, length: state.share.length, cap: state.share.cap, overCap: state.share.overCap, overBy: state.share.overBy, payloadBytes: state.share.payloadBytes, encodedBytes: state.share.encodedBytes, compressed: state.share.compressed, version: state.share.version, mode: state.share.mode, kind: state.share.kind || "pattern" } : null,
+    shareRun: state.shareRun ? { available: !state.shareRun.overCap, edits: state.shareRun.edits, length: state.shareRun.length, cap: state.shareRun.cap, overCap: state.shareRun.overCap, overBy: state.shareRun.overBy, payloadBytes: state.shareRun.payloadBytes, encodedBytes: state.shareRun.encodedBytes, compressed: state.shareRun.compressed, version: state.shareRun.version, mode: state.shareRun.mode, kind: state.shareRun.kind, run: state.shareRun.run ? { ...state.shareRun.run } : null } : null,
     shareBoot: state.shareBoot ? { ...state.shareBoot } : null,
     shareLast: state.shareLast ? { ...state.shareLast } : null,
     fabric: state.fabric,
+    stepsSetting: state.steps,
     avatar: state.avatar,
     steps: state.result ? state.steps : 0,
     lastMs: state.wallMs,

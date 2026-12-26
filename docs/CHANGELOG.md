@@ -2,6 +2,69 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.0-web.1] - 2026-12-26
+
+**Muslin Web: share links that open straight into a run** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.6.0-web.1`). Web-only
+change on `muslin-core` 2.4.0: the wasm is unchanged from 2.5.0-web.1.
+
+### Added
+
+- **Run link (`web/src/share.js`, `web/src/app.js`):** the Share panel now
+  offers **Copy run link** next to **Copy link**. A run link is
+  `#run=v1z.<base64url>` (deflate-raw) or `#run=v1p.<base64url>` (plain
+  fallback), the same version 1 URL-fragment format with the same
+  8,000-character whole-URL cap. Its payload is
+  `{"v":1,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>"}}`:
+  the pattern plus the run settings (steps and fabric preset). Pattern links
+  (`#pattern=v1...`) keep their old payload and behavior.
+- **Opens straight into a run:** loading a page with `#run=...`, or pasting
+  a run link and pressing **Open link**, rebuilds the pattern, restores the
+  steps and fabric preset in the controls, starts the drape automatically in
+  the Web Worker and shows the result (80 steps, 766 particles, 1,284
+  triangles in 265 ms for the check pattern; 3D drape, readout and message).
+  A run link that fails to run shows a clear error. Pattern links rebuild the
+  pattern and do **not** auto-run (a fresh page with `#pattern=...` and a
+  pasted pattern link both leave the result empty with "Press Run
+  simulation"); a page with no hash keeps its opening drape.
+- **The mesh is computed, not carried (stated in the panel and the docs):**
+  a run link carries the pattern and run settings only; the receiving browser
+  rebuilds the pattern and runs its own drape. Neither link carries the
+  simulated mesh/drape state, manual UV edits or a pattern opened from a
+  `.muslin` file.
+- **Pre-click cap for both links:** the panel shows the length, payload
+  bytes and cap of the pattern link and the run link before any click. Over
+  the cap, that link's Copy button is disabled and its warning shows the
+  length, how far over it is and that copy is blocked; the link text is not
+  truncated.
+- **Errors:** malformed data, a URL with no `#pattern=`/`#run=` fragment, an
+  unknown template, an unknown fabric preset, run steps that are not an
+  integer from 1 to 1000 and unsupported versions (`v2...`) show a clear
+  error and keep the current pattern.
+- **Browser check:** **133/133** (up from 120). New checks: run link format
+  `v1z`, 438 / 8,000 characters, payload 675 → 304 bytes, 80 steps / denim,
+  copy enabled, identical on rebuild; panel states steps/fabric, "computed
+  here, not carried" and that manual UV is not carried; fresh `#run=` page
+  rebuilds the pattern (22.7 ms), restores 80 steps and denim, runs 80 steps /
+  766 particles / 1,284 triangles in 265 ms in the worker, shows the result
+  and hides the canvas message; plain `#run=v1p` page with
+  CompressionStream/DecompressionStream removed opens and runs and builds the
+  same 932-character plain link; `#pattern=` fresh page and pasted pattern
+  link do not auto-run; malformed layout, `v2`, invalid run steps and unknown
+  fabric run links rejected with the pattern kept; over-cap run link (12,522
+  characters, 4,522 over) refused before copy; undo restores the run link.
+  New screenshots `desktop-share-run-1440.png` and
+  `desktop-share-run-opened-1440.png`.
+
+### Sizes
+
+- Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
+  (unchanged: no Rust changed in this release).
+- Live Pages build: recorded after deploy (2.5.0-web.1 live was 1,743,198
+  bytes, SHA-256
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`).
+
 ## [2.5.0-web.1] - 2026-12-26
 
 **Muslin Web: share an edited pattern with a link that needs no backend** at
