@@ -39,6 +39,10 @@ const state = {
   result: null,
   positions: null,
   triangles: null,
+  trims: [],
+  buttonholes: [],
+  attachments: null,
+  attachmentDraw: null,
   wallMs: 0,
   view3d: null,
   view2d: null,
@@ -200,6 +204,51 @@ function disposeView(view) {
   const gl = state.gl;
   if (!view || !gl) return;
   for (const k of ["vbo", "nbo", "cbo", "ibo", "wireIbo"]) if (view[k]) gl.deleteBuffer(view[k]);
+  for (const overlay of view.overlays || []) {
+    for (const part of [overlay.body, overlay.thread]) {
+      if (!part) continue;
+      for (const k of ["vbo", "nbo", "cbo", "ibo"]) if (part[k]) gl.deleteBuffer(part[k]);
+    }
+  }
+}
+
+// Builds one normalized WebGL mesh for a simulated trim or buttonhole (metres in, same
+// centre/scale as the cloth view). Returns null when there is no geometry.
+function makeOverlayMesh(rawVerts, rawTris, color, center, k) {
+  const gl = state.gl;
+  if (!gl || !rawVerts || !rawTris || rawVerts.length === 0 || rawTris.length === 0) return null;
+  const n = Math.floor(rawVerts.length / 3);
+  if (n === 0) return null;
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < 3; a++) pos[i * 3 + a] = (rawVerts[i * 3 + a] - center[a]) * k;
+  }
+  const nrm = new Float32Array(n * 3);
+  for (let t = 0; t + 2 < rawTris.length; t += 3) {
+    const ia = rawTris[t] * 3, ib = rawTris[t + 1] * 3, ic = rawTris[t + 2] * 3;
+    if (ia + 2 >= n * 3 || ib + 2 >= n * 3 || ic + 2 >= n * 3) continue;
+    const ux = pos[ib] - pos[ia], uy = pos[ib + 1] - pos[ia + 1], uz = pos[ib + 2] - pos[ia + 2];
+    const vx = pos[ic] - pos[ia], vy = pos[ic + 1] - pos[ia + 1], vz = pos[ic + 2] - pos[ia + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const idx of [ia, ib, ic]) { nrm[idx] += nx; nrm[idx + 1] += ny; nrm[idx + 2] += nz; }
+  }
+  for (let i = 0; i < n; i++) {
+    const l = Math.hypot(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) || 1;
+    nrm[i * 3] /= l; nrm[i * 3 + 1] /= l; nrm[i * 3 + 2] /= l;
+  }
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { col[i * 3] = color[0]; col[i * 3 + 1] = color[1]; col[i * 3 + 2] = color[2]; }
+  const use32 = n - 1 > 65535;
+  const can32 = state.gl2 || !!gl.getExtension("OES_element_index_uint");
+  if (use32 && !can32) return null;
+  const IndexArray = use32 ? Uint32Array : Uint16Array;
+  const idx = new IndexArray(rawTris.length);
+  idx.set(rawTris);
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+  const nbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nbo); gl.bufferData(gl.ARRAY_BUFFER, nrm, gl.STATIC_DRAW);
+  const cbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cbo); gl.bufferData(gl.ARRAY_BUFFER, col, gl.STATIC_DRAW);
+  const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  return { vbo, nbo, cbo, ibo, count: idx.length, type: use32 && can32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
 }
 
 function buildClothView() {
@@ -290,10 +339,24 @@ function buildClothView() {
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, wireArr, gl.STATIC_DRAW);
   state.view3d.wireIbo = wireIbo;
   state.view3d.wireCount = wireArr.length;
+  // Trim and buttonhole geometry from the simulation result, drawn over the cloth.
+  const overlays = [];
+  for (const trim of state.trims || []) {
+    const color = trim.kind === "button" ? [1.0, 0.86, 0.22] : trim.kind === "zipper" ? [0.20, 0.78, 1.0] : [0.86, 0.32, 0.95];
+    const body = makeOverlayMesh(trim.vertices, trim.triangles, color, center, k);
+    if (!body) continue;
+    const thread = makeOverlayMesh(trim.vertices, trim.threadTriangles, [0.30, 0.22, 0.14], center, k);
+    overlays.push({ id: trim.id, kind: trim.kind, piece: trim.piece, body, thread });
+  }
+  for (const hole of state.buttonholes || []) {
+    const body = makeOverlayMesh(hole.vertices, hole.triangles, [1.0, 0.22, 0.16], center, k);
+    if (body) overlays.push({ id: hole.id, kind: "buttonhole", piece: hole.piece, body, thread: null });
+  }
+  state.view3d.overlays = overlays;
   state.view2d = { pieces: state.pattern ? state.pattern.pieces : [] };
 }
 
-function draw3d() {
+function draw3d(onlyOverlays = false) {
   const gl = state.gl;
   if (!gl) return;
   resizeCanvases();
@@ -313,27 +376,80 @@ function draw3d() {
   const aPos = gl.getAttribLocation(gfx.prog, "a_pos");
   const aNrm = gl.getAttribLocation(gfx.prog, "a_nrm");
   const aCol = gl.getAttribLocation(gfx.prog, "a_col");
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
-  gl.enableVertexAttribArray(aPos);
-  gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nbo);
-  gl.enableVertexAttribArray(aNrm);
-  gl.vertexAttribPointer(aNrm, 3, gl.FLOAT, false, 0, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, mesh.cbo);
-  gl.enableVertexAttribArray(aCol);
-  gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
+  if (!onlyOverlays) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vbo);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.nbo);
+    gl.enableVertexAttribArray(aNrm);
+    gl.vertexAttribPointer(aNrm, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.cbo);
+    gl.enableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
 
+    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 0);
+    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
+    gl.drawElements(gl.TRIANGLES, mesh.count, mesh.type, 0);
+
+    if (state.wireframe) {
+      gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 1);
+      gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.003);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.wireIbo);
+      gl.drawElements(gl.LINES, mesh.wireCount, mesh.type, 0);
+    }
+  }
+  // Trims and buttonholes: the simulation result's bound meshes at the final pose.
   gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 0);
   gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
-  gl.drawElements(gl.TRIANGLES, mesh.count, mesh.type, 0);
-
-  if (state.wireframe) {
-    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 1);
-    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.003);
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.wireIbo);
-    gl.drawElements(gl.LINES, mesh.wireCount, mesh.type, 0);
+  let overlayDraws = 0;
+  let overlayTriangles = 0;
+  for (const overlay of mesh.overlays || []) {
+    for (const part of [overlay.body, overlay.thread]) {
+      if (!part) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.vbo);
+      gl.enableVertexAttribArray(aPos);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.nbo);
+      gl.enableVertexAttribArray(aNrm);
+      gl.vertexAttribPointer(aNrm, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, part.cbo);
+      gl.enableVertexAttribArray(aCol);
+      gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.ibo);
+      gl.drawElements(gl.TRIANGLES, part.count, part.type, 0);
+      overlayDraws++;
+      overlayTriangles += part.count / 3;
+    }
   }
+  state.drawnOverlays = (mesh.overlays || []).map((o) => ({
+    id: o.id, kind: o.kind, piece: o.piece,
+    triangles: o.body ? o.body.count / 3 : 0,
+    threadTriangles: o.thread ? o.thread.count / 3 : 0,
+  }));
+  state.overlayDraw = { draws: overlayDraws, triangles: Math.round(overlayTriangles) };
+}
+
+// Draws only the trim and buttonhole overlays into the 3D canvas and counts the pixels they
+// cover; then redraws the full scene. Used by the browser check as pixel evidence.
+function readOverlayPixels() {
+  const gl = state.gl;
+  if (!gl) return null;
+  draw3d(true);
+  const w = canvas3d.width;
+  const h = canvas3d.height;
+  const px = new Uint8Array(w * h * 4);
+  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  let drawn = 0, bright = 0;
+  for (let i = 0; i < w * h; i++) {
+    const sum = px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2];
+    if (sum > 45) {
+      drawn++;
+      if (sum > 150) bright++;
+    }
+  }
+  draw3d();
+  return { width: w, height: h, drawn, bright, overlays: state.drawnOverlays || [], draw: state.overlayDraw || null };
 }
 
 function readGLPixels() {
@@ -396,6 +512,56 @@ function allowanceLabel(pattern, piece) {
   const overrides = rules.filter((r) => r.piece === piece.id && r.segment != null).length;
   if (!baseMm && !overrides) return "SA 0 mm";
   return overrides ? `SA ${baseMm.toFixed(1)} mm + ${overrides} edge` : `SA ${baseMm.toFixed(1)} mm`;
+}
+
+function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summary) {
+  const verts = item.vertices || [];
+  const tris = item.triangles || [];
+  if (!verts.length || !tris.length) return;
+  const sx = (p) => ox + p[0] * scale;
+  const sy = (p) => oy - p[1] * scale;
+  ctx.save();
+  ctx.beginPath();
+  for (const tri of tris) {
+    const a = verts[tri[0]], b = verts[tri[1]], c = verts[tri[2]];
+    if (!a || !b || !c) continue;
+    ctx.moveTo(sx(a), sy(a)); ctx.lineTo(sx(b), sy(b)); ctx.lineTo(sx(c), sy(c)); ctx.closePath();
+  }
+  ctx.globalAlpha = 0.94;
+  ctx.fillStyle = `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = "rgba(13, 17, 23, 0.7)";
+  ctx.lineWidth = Math.max(0.7, dpr);
+  ctx.stroke();
+  if (item.threadTriangles && item.threadTriangles.length) {
+    ctx.beginPath();
+    for (const tri of item.threadTriangles) {
+      const a = verts[tri[0]], b = verts[tri[1]], c = verts[tri[2]];
+      if (!a || !b || !c) continue;
+      ctx.moveTo(sx(a), sy(a)); ctx.lineTo(sx(b), sy(b)); ctx.lineTo(sx(c), sy(c)); ctx.closePath();
+    }
+    ctx.fillStyle = "rgb(70, 52, 32)";
+    ctx.fill();
+  }
+  ctx.restore();
+  // Sample the centre of the first triangle to prove the attachment is painted on the canvas.
+  const t0 = tris[0];
+  const pa = verts[t0[0]], pb = verts[t0[1]], pc = verts[t0[2]];
+  let probe = null;
+  if (pa && pb && pc) {
+    const cx = Math.round(sx([(pa[0] + pb[0] + pc[0]) / 3, 0]));
+    const cy = Math.round(sy([0, (pa[1] + pb[1] + pc[1]) / 3]));
+    if (cx >= 0 && cy >= 0 && cx < ctx.canvas.width && cy < ctx.canvas.height) {
+      const d = ctx.getImageData(cx, cy, 1, 1).data;
+      probe = { x: cx, y: cy, rgba: [d[0], d[1], d[2], d[3]] };
+    }
+  }
+  summary.push({
+    id: item.id, kind, subkind, piece: item.piece,
+    vertices: verts.length, triangles: tris.length, threadTriangles: (item.threadTriangles || []).length,
+    probe,
+  });
 }
 
 function drawPattern() {
@@ -468,6 +634,19 @@ function drawPattern() {
     ctx.fillText(`${pts.length} pts · layer ${piece.layer ?? 0} · ${allowanceLabel(pattern, piece)}`, tx, ty + 8 * dpr);
     ctx.restore();
   });
+  // Trims and buttonholes: the core-built 2D meshes from tm_attachments.
+  const att = state.attachments;
+  const attDrawn = [];
+  if (att) {
+    const trimColor = (kind) => kind === "zipper" ? [0.20, 0.78, 1.0] : kind === "piping" ? [0.86, 0.32, 0.95] : [0.98, 0.82, 0.20];
+    for (const trim of att.trims || []) drawAttachment(ctx, trim, "trim", trim.kind, trimColor(trim.kind), ox, oy, scale, dpr, attDrawn);
+    for (const hole of att.buttonholes || []) drawAttachment(ctx, hole, "buttonhole", "buttonhole", [0.95, 0.25, 0.18], ox, oy, scale, dpr, attDrawn);
+  }
+  state.attachmentDraw = {
+    trims: att && att.trims ? att.trims.length : 0,
+    buttonholes: att && att.buttonholes ? att.buttonholes.length : 0,
+    items: attDrawn,
+  };
   // Highlight the point selected for editing.
   const sel = selectedEditablePoint();
   if (sel) {
@@ -645,7 +824,11 @@ function applyPattern(pattern, message) {
   state.uvIsland = 0;
   state.positions = null;
   state.triangles = null;
+  state.trims = [];
+  state.buttonholes = [];
+  state.overlayDraw = null;
   state.wallMs = 0;
+  try { state.attachments = state.engine.attachments(); } catch (e) { state.attachments = null; }
   ensureEditSelection();
   try {
     const st = state.engine.stats();
@@ -1021,6 +1204,86 @@ function selectedTrim() {
   const id = pickOption(state.pattern.trims, state.editSel.trim, "id");
   return state.pattern.trims.find((t) => t.id === id) || state.pattern.trims[0];
 }
+function selectedButtonhole() {
+  const list = (state.pattern && state.pattern.buttonholes) || [];
+  if (!list.length) return null;
+  const id = pickOption(list, state.editSel.buttonhole, "id");
+  return list.find((h) => h.id === id) || list[0];
+}
+function selectedPin() {
+  const list = (state.pattern && state.pattern.pins) || [];
+  if (!list.length) return null;
+  const id = pickOption(list, state.editSel.pin, "id");
+  return list.find((p) => p.id === id) || list[0];
+}
+function selectedTack() {
+  const list = (state.pattern && state.pattern.tacks) || [];
+  if (!list.length) return null;
+  const id = pickOption(list, state.editSel.tack, "id");
+  return list.find((t) => t.id === id) || list[0];
+}
+function updateSelectedTrim() {
+  const trim = selectedTrim();
+  if (!trim) { setMessage("This pattern has no trim to edit.", true); return; }
+  const attach = $("trim-edit-attach").value;
+  const payload = {
+    op: "set_trim", trim: trim.id,
+    name: $("trim-edit-name").value,
+    kind: $("trim-edit-kind").value,
+    attach,
+    spacingMm: Number($("trim-edit-spacing").value),
+    sizeMm: Number($("trim-edit-size").value),
+    offsetMm: Number($("trim-edit-offset").value),
+    startMm: Number($("trim-edit-start").value),
+    openFraction: Number($("trim-edit-open").value),
+  };
+  if (attach === "line") payload.line = $("trim-edit-line").value;
+  else payload.seam = $("trim-edit-seam").value;
+  editAction(payload, `Updated trim ${trim.id}`);
+}
+function updateSelectedButtonhole() {
+  const hole = selectedButtonhole();
+  if (!hole) { setMessage("This pattern has no buttonhole to edit.", true); return; }
+  editAction({
+    op: "set_buttonhole", buttonhole: hole.id,
+    piece: $("hole-edit-piece").value,
+    at: [Number($("hole-edit-x").value), Number($("hole-edit-y").value)],
+    angleDeg: Number($("hole-edit-angle").value),
+    lengthMm: Number($("hole-edit-length").value),
+    name: $("hole-edit-name").value,
+  }, `Updated buttonhole ${hole.id}`);
+}
+function updateSelectedPin() {
+  const pin = selectedPin();
+  if (!pin) { setMessage("This pattern has no pin group to edit.", true); return; }
+  const mode = $("pin-edit-target").value;
+  const payload = { op: "set_pin", pin: pin.id, piece: pin.piece };
+  if (mode === "seam") {
+    const parts = ($("pin-edit-seam").value || "").split("|");
+    if (parts.length !== 2 || !parts[1]) { setMessage("Select a seam line first.", true); return; }
+    payload.piece = parts[0];
+    payload.seam = parts[1];
+  } else {
+    payload.point = [Number($("pin-edit-x").value), Number($("pin-edit-y").value)];
+  }
+  const rel = ($("pin-edit-release").value || "").trim();
+  payload.releaseStep = rel === "" ? null : Number(rel);
+  editAction(payload, `Updated pin group ${pin.id}`);
+}
+function updateSelectedTack() {
+  const tack = selectedTack();
+  if (!tack) { setMessage("This pattern has no tack to edit.", true); return; }
+  const payload = {
+    op: "set_tack", tack: tack.id,
+    pieceA: $("tack-edit-piece-a").value,
+    atA: [Number($("tack-edit-ax").value), Number($("tack-edit-ay").value)],
+    targetPiece: $("tack-edit-piece-b").value,
+    targetAt: [Number($("tack-edit-x").value), Number($("tack-edit-y").value)],
+  };
+  const rel = ($("tack-edit-release").value || "").trim();
+  payload.releaseStep = rel === "" ? null : Number(rel);
+  editAction(payload, `Updated tack ${tack.id}`);
+}
 function removeSelectedTrim() {
   const trim = selectedTrim();
   if (!trim) { setMessage("This pattern has no trim to remove.", true); return; }
@@ -1322,6 +1585,8 @@ async function runSimulation(overrides) {
     state.result = data;
     state.positions = new Float32Array(data.positions);
     state.triangles = new Uint32Array(data.triangleIndices);
+    state.trims = data.trims || [];
+    state.buttonholes = data.buttonholes || [];
     buildClothView();
     $("canvas-msg").hidden = true;
     draw();
@@ -1363,7 +1628,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ/glTF/GLB exports · .muslin open/save · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1420,6 +1685,15 @@ function renderPanel() {
   if (panel === "pattern") {
     const piece = currentPiece();
     const pleatSel = state.pattern && state.pattern.pleats ? state.pattern.pleats.find((pl) => pl.id === pickOption(state.pattern.pleats, state.editSel.pleat, "id")) : null;
+    const selTrim = selectedTrim();
+    const selHole = selectedButtonhole();
+    const selPin = selectedPin();
+    const selTack = selectedTack();
+    const pieces = state.pattern ? state.pattern.pieces : [];
+    const opt = (value, current, label) => `<option value="${esc(value)}"${String(value) === String(current) ? " selected" : ""}>${esc(label)}</option>`;
+    const pieceById = (id) => pieces.find((pc) => pc.id === id) || null;
+    const pinTargetAt = selPin && selPin.target.kind === "point" ? xy(selPin.target.at) : [0, 0];
+    const tackTargetAt = selTack && selTack.target.kind === "point" ? xy(selTack.target.at) : selTack && selTack.target.kind === "line" ? xy(selTack.target.start) : [0, 0];
     const templateOptions = state.templates.map((t) => [t.id, `${t.name} (${t.id})${t.avatar ? " · avatar" : ""}`]);
     body.innerHTML = `
       <div class="tm-section">
@@ -1611,6 +1885,30 @@ function renderPanel() {
           <button class="btn btn-sm" id="btn-unfasten-button" type="button">Unfasten button</button>
           <button class="btn btn-sm" id="btn-set-zipper" type="button">Set zipper open</button>
         </div>
+        ${selTrim ? `
+        <div class="tm-subhead">Edit selected trim</div>
+        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, placement and the buttonhole link. The fasten/unfasten buttons set the buttonhole link.</p>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
+          <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
+          <label class="tm-edit-field"><span>Attach to</span><select class="form-select form-select-sm" id="trim-edit-attach">${opt("seam", selTrim.attachment === "seam" ? "seam" : "line", "seam line")}${opt("line", selTrim.attachment === "internal_line" ? "line" : "seam", "internal line")}</select></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="trim-edit-seam">${((pieceById(selTrim.piece) || {}).seam_lines || []).map((sm) => opt(sm.id, selTrim.seam || "", sm.name + " (" + sm.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Internal line</span><select class="form-select form-select-sm" id="trim-edit-line">${((pieceById(selTrim.piece) || {}).internal_lines || []).map((ln) => opt(ln.id, selTrim.line || "", (ln.name || ln.id) + " (" + ln.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Spacing (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-spacing" step="1" min="0.5" value="${Number(selTrim.spacing_mm)}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Size (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-size" step="1" min="0.5" value="${Number(selTrim.size_mm)}"></label>
+          <label class="tm-edit-field"><span>Offset (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-offset" step="0.5" value="${Number(selTrim.offset_mm)}"></label>
+          <label class="tm-edit-field"><span>Start (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-start" step="1" min="0" value="${Number(selTrim.start_mm)}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-edit-open" step="0.05" min="0" max="1" value="${Number(selTrim.open_fraction || 0)}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-update-trim" type="button">Update trim</button>
+        </div>` : ""}
         <div class="tm-subhead">Buttonholes</div>
         ${rowSelect("edit-buttonhole", "Buttonhole", pickOption(state.pattern ? (state.pattern.buttonholes || []) : [], state.editSel.buttonhole, "id"), (state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => [h.id, `${h.id} · ${h.piece} at ${xy(h.at).map((v) => v.toFixed(0)).join(", ")} mm · ${Number(h.length_mm).toFixed(0)} mm @ ${Number(h.angle_deg).toFixed(0)}°`]))}
         <div class="tm-edit-row3">
@@ -1625,6 +1923,22 @@ function renderPanel() {
           <button class="btn btn-sm" id="btn-add-buttonhole" type="button">Add buttonhole</button>
           <button class="btn btn-sm" id="btn-remove-buttonhole" type="button">Remove buttonhole</button>
         </div>
+        ${selHole ? `
+        <div class="tm-subhead">Edit selected buttonhole</div>
+        <p class="tm-section-note">Update <code>${esc(selHole.id)}</code> through <code>muslin_core::edit::set_buttonhole</code>; the core validates the piece, centre, angle and length.</p>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Piece</span><select class="form-select form-select-sm" id="hole-edit-piece">${pieces.map((pc) => opt(pc.id, selHole.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>X (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-x" step="1" value="${xy(selHole.at)[0].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Y (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-y" step="1" value="${xy(selHole.at)[1].toFixed(1)}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Angle (deg)</span><input class="form-control input-sm" type="number" id="hole-edit-angle" step="5" value="${Number(selHole.angle_deg)}"></label>
+          <label class="tm-edit-field"><span>Length (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-length" step="1" min="1" value="${Number(selHole.length_mm)}"></label>
+          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="hole-edit-name" value="${esc(selHole.name)}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-update-buttonhole" type="button">Update buttonhole</button>
+        </div>` : ""}
         <div class="tm-subhead">Pins</div>
         <p class="tm-section-note">Pin a seam line or a point on the current piece through <code>muslin_core::edit::add_pin</code>; remove a pin group again. Pinned particles hold the cloth from the first simulation step.</p>
         ${rowSelect("edit-pin", "Pin group", pickOption(state.pattern ? (state.pattern.pins || []) : [], state.editSel.pin, "id"), (state.pattern ? (state.pattern.pins || []) : []).map((pin) => [pin.id, `${pin.id} · ${pin.piece} · ${pin.target.kind === "seam" ? "seam " + pin.target.seam : "point " + xy(pin.target.at).map((v) => v.toFixed(0)).join(", ") + " mm"}${pin.release_step != null ? " · release " + pin.release_step : ""}`]))}
@@ -1641,6 +1955,21 @@ function renderPanel() {
           <button class="btn btn-sm" id="btn-add-pin" type="button">Add pin group</button>
           <button class="btn btn-sm" id="btn-remove-pin" type="button">Remove pin group</button>
         </div>
+        ${selPin ? `
+        <div class="tm-subhead">Edit selected pin group</div>
+        <p class="tm-section-note">Change <code>${esc(selPin.id)}</code> through <code>muslin_core::edit::set_pin</code>; the core validates the piece, seam or point target and the release step.</p>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Target</span><select class="form-select form-select-sm" id="pin-edit-target">${opt("seam", selPin.target.kind, "seam line")}${opt("point", selPin.target.kind, "point")}</select></label>
+          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="pin-edit-seam">${pieces.flatMap((pc) => (pc.seam_lines || []).map((sm) => opt(pc.id + "|" + sm.id, selPin.target.kind === "seam" ? selPin.piece + "|" + selPin.target.seam : "", pc.id + " / " + sm.name + " (" + sm.id + ")"))).join("")}</select></label>
+          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="pin-edit-release" step="1" min="1" placeholder="never" value="${selPin.release_step != null ? selPin.release_step : ""}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Point X (mm)</span><input class="form-control input-sm" type="number" id="pin-edit-x" step="1" value="${Number(pinTargetAt[0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Point Y (mm)</span><input class="form-control input-sm" type="number" id="pin-edit-y" step="1" value="${Number(pinTargetAt[1]).toFixed(1)}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-update-pin" type="button">Update pin group</button>
+        </div>` : ""}
         <div class="tm-subhead">Tacks</div>
         <p class="tm-section-note">Tack the centre of the current piece to a point on another piece through <code>muslin_core::edit::add_tack</code>; remove a tack again.</p>
         ${rowSelect("edit-tack", "Tack", pickOption(state.pattern ? (state.pattern.tacks || []) : [], state.editSel.tack, "id"), (state.pattern ? (state.pattern.tacks || []) : []).map((tk) => [tk.id, `${tk.name} (${tk.id}) · ${tk.piece_a} → ${tk.target.kind === "point" ? "point on " + tk.target.piece : "line on " + tk.target.piece}${tk.release_step != null ? " · release " + tk.release_step : ""}`]))}
@@ -1656,10 +1985,29 @@ function renderPanel() {
           <button class="btn btn-sm" id="btn-add-tack" type="button">Add tack</button>
           <button class="btn btn-sm" id="btn-remove-tack" type="button">Remove tack</button>
         </div>
+        ${selTack ? `
+        <div class="tm-subhead">Edit selected tack</div>
+        <p class="tm-section-note">Update <code>${esc(selTack.id)}</code> through <code>muslin_core::edit::set_tack</code>. Editing a line-target tack stores a point target on the same piece at the given coordinates.</p>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>From piece</span><select class="form-select form-select-sm" id="tack-edit-piece-a">${pieces.map((pc) => opt(pc.id, selTack.piece_a, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>From X (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ax" step="1" value="${xy(selTack.at_a)[0].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>From Y (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ay" step="1" value="${xy(selTack.at_a)[1].toFixed(1)}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Target piece</span><select class="form-select form-select-sm" id="tack-edit-piece-b">${pieces.map((pc) => opt(pc.id, selTack.target.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Target X (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-x" step="1" value="${Number(tackTargetAt[0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Target Y (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-y" step="1" value="${Number(tackTargetAt[1]).toFixed(1)}"></label>
+        </div>
+        <div class="tm-edit-row3">
+          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="tack-edit-release" step="1" min="1" placeholder="never" value="${selTack.release_step != null ? selTack.release_step : ""}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-update-tack" type="button">Update tack</button>
+        </div>` : ""}
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="image"></span> UV seam and packing editor</div>
-        <p class="tm-section-note">Build a seam-aware UV layout from the last simulation through <code>muslin_core::uv_edit::UvEditDocument</code>, click near a triangle edge to mark or unmark a seam, transform an island, repack, undo and redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>. OBJ, glTF and GLB exports use the manual UV layout when a saved UV edit is present (and the pattern still matches the simulated mesh).</p>
+        <p class="tm-section-note">Build a seam-aware UV layout from the last simulation through <code>muslin_core::uv_edit::UvEditDocument</code>, click near a triangle edge to mark or unmark a seam, transform an island, repack, undo and redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>. OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when a saved UV edit is present (and the pattern still matches the simulated mesh). Manual UV edits are refused when combined with decimation or remesh.</p>
         <div class="tm-uv-note" id="uv-note">${
           state.uv
             ? `${state.uv.islandCount} island(s) · ${(state.uv.manualSeams || []).length} manual seam(s) · stretch max ${Number(state.uv.stats.stretch_error_max || 0).toFixed(3)} · ${state.uv.overlap ? (state.uv.overlap.overlap_free ? "overlap-free" : `${state.uv.overlap.overlapping_pairs} overlapping pair(s)`) : "overlap n/a"} · UV undo ${state.uv.undoDepth} / redo ${state.uv.redoDepth}`
@@ -1789,6 +2137,11 @@ function renderPanel() {
     $("btn-remove-pin").addEventListener("click", () => removeSelectedPin());
     $("btn-add-tack").addEventListener("click", () => addTackAction());
     $("btn-remove-tack").addEventListener("click", () => removeSelectedTack());
+    const wireUpdate = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    wireUpdate("btn-update-trim", () => updateSelectedTrim());
+    wireUpdate("btn-update-buttonhole", () => updateSelectedButtonhole());
+    wireUpdate("btn-update-pin", () => updateSelectedPin());
+    wireUpdate("btn-update-tack", () => updateSelectedTack());
     $("btn-uv-new").addEventListener("click", () => uvNew());
     $("btn-uv-restore").addEventListener("click", () => uvRestore());
     const bindUv = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
@@ -2037,7 +2390,8 @@ function buildStatusBody() {
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
       <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping), add/remove buttonholes, fasten buttons and open zippers, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
-      <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ, glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout, while manual UV edits cannot be combined with decimation or remesh.</li>
+      <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits cannot be combined with decimation or remesh: the core refuses that combination with a clear error, and the page says so.</li>
+      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
       <li><strong>Simulation:</strong> the real particle cloth solver (<code>sim::simulate</code>, PBD constraints, stitch constraints, ground plane, optional avatar mannequin collision, wind, self-collision) compiled to wasm. You choose template, fabric preset, steps, mesh spacing, substeps, iterations, wind and self-collision. The step count, simulated time, particle and triangle counts, stretch error, stitch gap and wall time are real numbers measured around the call.</li>
@@ -2150,6 +2504,13 @@ window.__muslin = {
     steps: state.result ? state.steps : 0,
     lastMs: state.wallMs,
     hasResult: Boolean(state.result),
+    attachments: state.attachments ? {
+      trims: (state.attachments.trims || []).map((t) => ({ id: t.id, kind: t.kind, piece: t.piece, vertices: t.vertices.length, triangles: t.triangles.length, threadTriangles: (t.threadTriangles || []).length })),
+      buttonholes: (state.attachments.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length, triangles: h.triangles.length })),
+    } : null,
+    simTrims: (state.trims || []).map((t) => ({ id: t.id, kind: t.kind, piece: t.piece, vertices: t.vertices.length / 3, triangles: t.triangles.length / 3, threadTriangles: (t.threadTriangles || []).length / 3 })),
+    simButtonholes: (state.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length / 3, triangles: h.triangles.length / 3 })),
+    overlayDraw: state.overlayDraw || null,
     result: state.result ? {
       steps: state.result.steps,
       simulatedTimeS: state.result.simulatedTimeS,
@@ -2218,6 +2579,9 @@ window.__muslin = {
     wireframe: state.wireframe,
   }),
   renderNow: () => (state.view === "3d" ? readGLPixels() : read2DPixels()),
+  overlayNow: () => readOverlayPixels(),
+  attachments: () => state.attachments,
+  attachmentDraw: () => state.attachmentDraw,
   uvDetail: () => state.uv,
   simulateDirect: (params) => {
     const t0 = performance.now();

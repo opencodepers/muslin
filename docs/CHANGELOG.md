@@ -2,6 +2,64 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.4.0-web.1] - 2026-12-26
+
+**Muslin Web: edit existing trims, buttonholes, pins and tacks, draw trims and
+buttonholes in the 2D and 3D views, and carry manual UV edits into OBJ
+animation frames** at <https://opencodepers.github.io/muslin/> (tag
+`web-v2.4.0-web.1`). Built on `muslin-core` 2.4.0.
+
+### Added
+
+- **`muslin-core` 2.4.0:** `edit::set_pin` and `edit::set_buttonhole`;
+  `add_trim`/`set_trim` now validate spacing, size, offset, start, open
+  fraction, buttonhole link, piece and seam/internal line through the core's
+  trim edge code; `add_buttonhole`/`set_buttonhole` validate piece, finite
+  centre/angle and length. Unit test covers add/edit/remove for trims,
+  buttonholes, pins and tacks. `export_obj_frame_with_options` carries
+  `Pattern::uv_edit` into OBJ animation frames (same per-corner seam cuts and
+  island transforms as the final pose, each frame's own positions); the
+  automatic layout stays the default for `export_obj_frame_string`, and a
+  manual edit with decimation/remesh is refused. Test
+  `manual_uv_edit_is_carried_into_obj_animation_frames` in
+  `crates/muslin-core/tests/v23_uv_export.rs`.
+- **`muslin-web` ABI:** `tm_edit` ops `set_trim`, `set_buttonhole`, `set_pin`,
+  `set_tack` (partial updates); `tm_attachments` returns core-built 2D trim and
+  buttonhole geometry; `tm_simulate` returns evaluated trim and buttonhole
+  meshes at the final pose.
+- **Editor UI:** edit an existing trim (name, kind, seam or internal line,
+  spacing, size, offset, start, zipper open), buttonhole (name, piece, centre,
+  angle, length), pin group (seam/point target, release step) and tack (from
+  and target points, release step), and remove each; core-validated, one undo
+  step each.
+- **Views:** the 2D pattern view draws trims (yellow button, cyan zipper,
+  magenta piping) and buttonholes (red) from the core's trim meshes; the 3D
+  drape view draws the simulated trim and buttonhole meshes over the cloth.
+- **Browser check:** 105/105 (up from 98), adding edits, buttonhole removal,
+  `.muslin` save/reload/open/drape with the edited items (32,456 bytes),
+  overlay-only 3D pixel count and 2D canvas probes; new screenshots
+  `desktop-editor-attachments-drape-1440.png` and
+  `desktop-editor-attachments-2d-1440.png`. Page limits, UV note and Status
+  dialog state the manual UV scope and the decimation/remesh refusal.
+- Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`.
+  Live Pages build: recorded after deploy (previous live build, 2.3.0-web.1,
+  was 1,711,303 bytes).
+
+### Measured in the check run
+
+- Edits: trim spacing 42 mm, size 16 mm, offset 1.5 mm, start 4 mm; buttonhole
+  at (31, 12) mm, 22 mm, 25°; pin point target (12, -8) mm, release 9; tack
+  from (8, 6) to (25, -12) mm, release 11; 3D overlay-only draw 927 pixels
+  (722 bright) from 5 trim and 6 buttonhole meshes (15 GL draws, 4,544
+  triangles); 2D probe pixels opaque for 5 trims and 6 buttonholes; `.muslin`
+  32,456 bytes, 20-step drape after reload (719 particles, 89 ms); worker
+  T-shirt 40 steps main 17.7 ms / 0 frames vs worker 21.3 ms / 6 frames,
+  identical 529 particles / 873 triangles.
+- Limits: tack edits store a point target; trim editor does not change the
+  fabric material or buttonhole link; manual UV with decimation/remesh is
+  refused; hardware GPU, Firefox, Safari, iOS and phones untested.
+
 ## [2.3.0-web.1] - 2026-12-26
 
 **Muslin Web: manual UV edits in OBJ/glTF/GLB exports, trim/buttonhole editing

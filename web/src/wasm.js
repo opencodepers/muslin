@@ -86,6 +86,12 @@ export async function loadEngine(url) {
       call(ex.tm_pattern_json());
       return outputBytes();
     },
+    /** 2D pattern geometry of trims and buttonholes built by the core trim mesh builders. */
+    attachments() {
+      writeInput("attachments");
+      call(ex.tm_attachments());
+      return JSON.parse(outputText());
+    },
     /** Opens a `.muslin` pattern document through the core reader; returns pattern JSON. */
     loadPattern(text) {
       writeInput(text);

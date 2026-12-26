@@ -14,10 +14,10 @@ Canvas 2D.
   `Pattern::from_json`, OBJ, glTF, GLB, SVG preview, simulation JSON and
   pattern JSON). It exposes a plain C ABI (`tm_templates`, `tm_new`, `tm_edit`,
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
-  `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`) and
-  needs no wasm-bindgen. The local release build is 1,711,815 bytes (1,672 KB);
-  the live Pages build is 1,711,303 bytes (SHA-256
-  `5ec11ce9a2b8be7ff8996675ebe24a609e8ddb3cb55772a91a54f1460c731b63`).
+  `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
+  `tm_attachments`) and needs no wasm-bindgen. The local release build is
+  1,743,710 bytes (1,703 KB); the live Pages build size is recorded after
+  deploy (the previous live build, 2.3.0-web.1, was 1,711,303 bytes).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -51,15 +51,21 @@ Canvas 2D.
   `set_edge_seam_allowance`), sew and unsew seam lines (`edit::sew_seams`,
   `remove_sewing`), rename/duplicate/remove pieces, and draw a blank rectangle
   piece (`edit::add_blank_piece`), add/remove trims (button, zipper, piping) on
-  a seam or internal line (`add_trim`, `remove_trim`), add/remove buttonholes
-  (`add_buttonhole`, `remove_buttonhole`), fasten/unfasten a button through a
+  a seam or internal line (`add_trim`, `remove_trim`), edit an existing trim's
+  name, kind, attachment, spacing, size, offset, start and zipper opening
+  (`set_trim`), add/edit/remove buttonholes (`add_buttonhole`,
+  `set_buttonhole`, `remove_buttonhole`), fasten/unfasten a button through a
   buttonhole and set a zipper's open fraction (`fasten_button`,
-  `set_zipper_open`), add/remove pin groups (seam or point, optional release
-  step; `edit::add_pin`/`remove_pin`) and tacks (point target, optional release
-  step; `add_tack`/`remove_tack`) — all through `muslin_core::edit` and
-  `markings`, with undo/redo (8 steps kept). Each edit is validated by the
+  `set_zipper_open`), add/edit/remove pin groups (seam or point, optional
+  release step; `edit::add_pin`/`set_pin`/`remove_pin`) and tacks (point
+  target, optional release step; `add_tack`/`set_tack`/`remove_tack`) — all
+  through `muslin_core::edit` and `markings`, with undo/redo (8 steps kept). Each edit is validated by the
   core, clears the stale result and the next **Run simulation** drapes the
   edited pattern. Piece labels in the 2D Pattern view show the seam allowance.
+- **Trims and buttonholes in the views:** the 2D pattern view draws every trim
+  (yellow button, cyan zipper, magenta piping) and buttonhole (red) from the
+  core's own 2D trim meshes (`tm_attachments`); the 3D drape view draws the
+  simulated trim and buttonhole meshes bound to the cloth at the final pose.
 - **Project files:** **Save .muslin** downloads the current pattern document
   (including seam allowance rules and `Pattern::uv_edit`); **Open .muslin
   file** validates and loads one through `Pattern::from_json`. A saved edited
@@ -73,9 +79,10 @@ Canvas 2D.
   and GLB exports use the manual UV layout automatically when `Pattern::uv_edit`
   is present and matches the simulated mesh: manual seam cuts (per-corner UVs),
   island transforms and undo state (textured export paths in core use the same
-  layout). Core refuses a manual UV edit together with decimation or remesh;
-  OBJ animation-frame export (`export_obj_frame_string`) still uses the
-  automatic layout.
+  layout). OBJ animation frames carry the same manual layout through
+  `export_obj_frame_with_options` (each frame keeps its own positions). Core
+  refuses a manual UV edit together with decimation or remesh, and the page
+  says so in its limits line, UV note and Status dialog.
 - **Simulation:** the real particle cloth solver (`sim::simulate`, PBD
   constraints, stitch constraints, ground plane, optional avatar mannequin
   collision, wind, self-collision) with a choice of 20 fabric presets and
@@ -100,10 +107,10 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Still desktop-only in editing:** changing existing trim, pin or tack
-  parameters after creation from the page (remove and add again; release steps
-  are set on add), trim/buttonhole/hardware appearance, multi-item operations
-  and library management.
+- **Still desktop-only in editing:** trim fabric material picker and kind-
+  specific extra controls, separately draggable trim/buttonhole handles,
+  editing a line-target tack as a line (an edit stores a point target on the
+  same piece), multi-item operations and library management.
 - The wgpu studio renderer, textures and fabric paint, fabric swatches on the
   3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
   animation clips, rigs, body motion and timeline playback.
@@ -116,14 +123,14 @@ Canvas 2D.
   takes while the page stays animated; the core allows up to 1,000 steps and
   5 mm spacing. Pattern and UV undo history and the last result are not saved
   in `.muslin`.
-- **What the browser build does not do:** no editing of an existing trim,
-  pin or tack after it is created (no release-step edit, material change or
-  trimming); no trim or buttonhole geometry in the 2D/3D views; no manual UV
-  layout in OBJ animation-frame export; no combining a manual UV edit with
-  decimation/remesh; no fabric textures, paint maps or studio renderer; no
-  avatar import, animation, rigs or timeline; no FBX or textured mesh export;
-  no validation reports, AI workflows, library UI, MCP server or CLI; no wasm
-  threads.
+- **What the browser build does not do:** no trim fabric material picker or
+  kind-specific extra controls; no separately draggable trim/buttonhole
+  handles; editing a line-target tack stores a point target on the same piece;
+  no combining a manual UV edit with decimation/remesh (the core refuses it
+  with a clear error, and the page has no decimation controls); no fabric
+  textures, paint maps or studio renderer; no avatar import, animation, rigs
+  or timeline; no FBX or textured mesh export in the page; no validation
+  reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
 
 ## Build, serve and check
 
@@ -154,19 +161,21 @@ node web/scripts/check-web.mjs
 pointer, keyboard, select and download events at 1440×900 and 390×844 in dark
 and light, plus the WebGL 1 fallback. It asserts the templates, the real solver
 run (step count, particles, triangles, measured wall time, summary values),
-all editor controls, undo/redo, an edited-pattern simulation, grading, the
-worker-vs-main-thread measurement, `.muslin` save/reload/open, every editor
-control including trims, buttonholes, pins and tacks, the UV editor and its
-save/restore round trip, manual-UV OBJ/glTF/GLB exports compared with the UV
-document, the 3D drape and 2D pattern views, every export, layout and a zero
-console-error count: **98/98 checks pass**. Screenshots and `report.json` are in
+all editor controls (including edits to existing trims, buttonholes, pins and
+tacks), undo/redo, an edited-pattern simulation, grading, the
+worker-vs-main-thread measurement, `.muslin` save/reload/open/drape, the UV
+editor and its save/restore round trip, manual-UV OBJ/glTF/GLB exports
+compared with the UV document, 2D and 3D trim/buttonhole drawing from core
+geometry, the 3D drape and 2D pattern views, every export, layout and a zero
+console-error count: **105/105 checks pass**. Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.3.0 in WebAssembly, local release 1,711,815 bytes; live
-  Pages build 1,711,303 bytes. WebGL 2 (WebGL 1 fallback passes too).
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes;
+  live Pages build size recorded after deploy. WebGL 2 (WebGL 1 fallback
+  passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   50 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.
@@ -174,8 +183,8 @@ software GL):
   45 mm spacing and 4 iterations: 41 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
 - Worker before/after, T-shirt graded M → L, 40 steps, 529 particles /
-  873 triangles: main thread 16.1 ms with 0 animation frames (blocked); Web
-  Worker 20.0 ms with 7 animation frames; identical result. The worker adds a
+  873 triangles: main thread 17.7 ms with 0 animation frames (blocked); Web
+  Worker 21.3 ms with 6 animation frames; identical result. The worker adds a
   few milliseconds of copy overhead on a small run; its gain is keeping the
   page live.
 - Editor on shirt-and-skirt: pleat width 140 → 144 mm; dart intake
@@ -189,10 +198,27 @@ software GL):
   opened to 0.5 at 20 mm spacing; piping trim on internal line `waist_dart_1`
   added and removed; pin `pin-1` on shirt_front/hem seam with release step 5;
   point pin `pin-2` at (-10, 20) mm added and removed; tack `tack-1`
-  shirt_front → shirt_back at (15, -10) mm with release step 6; saved `.muslin`
-  32,420 bytes and restored after reload with seam allowance rules, blank
-  piece, trims, buttonhole, fastening state, pin and tack; loaded pattern
-  drapes in 20 steps (719 particles).
+  shirt_front → shirt_back at (15, -10) mm with release step 6. Then edited in
+  place: trim `trim-1` name "Front button edited", spacing 42 mm, size 16 mm,
+  offset 1.5 mm, start 4 mm; buttonhole `buttonhole-1` at (31, 12) mm, 22 mm,
+  25°; pin `pin-1` point target (12, -8) mm, release 9; tack `tack-1` from
+  (8, 6) mm to `shirt_back` (25, -12) mm, release 11; an extra buttonhole was
+  added and removed. Saved `.muslin` 32,456 bytes and restored after reload
+  with seam allowance rules, blank piece, edited trims, buttonhole, fastening
+  state, pin and tack; loaded pattern drapes in 20 steps (719 particles,
+  89 ms).
+- 3D trim/buttonhole draw after that reloaded drape: 5 trim meshes and 6
+  buttonhole meshes, 15 GL draws, 4,544 triangles; an overlay-only draw into
+  the cleared 3D canvas covers 927 pixels (722 bright).
+- 2D draw after that reloaded drape: 5 trims (120 / 416 / 320 / 1,456 / 84
+  triangles) and 6 buttonholes (48 triangles each); the sampled pixel at each
+  attachment centroid is opaque, and the zipper samples read cyan
+  (54, 187, 236) and (55, 198, 251).
+- OBJ animation frames with a manual UV edit (core test, 4-step panel, 3
+  captured frames): frame 0 and the last frame carry the manual source
+  comment, their face-corner UVs match the UV document and differ from the
+  automatic layout, frame 0 uses its own positions, and decimation/remesh
+  with a manual edit is refused.
 - UV editor on that 719-vertex / 1,191-triangle mesh: 6 islands, 221 seam-cut
   edges, stretch error max 1.917, overlap-free; canvas click marks 1 manual
   seam; move/rotate/scale keep 1 transform and 4 undo steps; repack, undo and
@@ -220,12 +246,12 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 
 - The UV editor needs a simulation result on the current mesh; pattern edits
   drop a stale UV edit. A manual UV edit cannot be combined with decimation or
-  remesh in core, and OBJ animation-frame export uses the automatic layout.
-  Trims and buttonholes are editable data and trim geometry is exported, but
-  the 2D/3D views do not draw them. Existing trim, pin and tack parameters
-  cannot be edited after creation from the page. Undo histories and results
-  are in memory; `.muslin` files keep the pattern and its `uv_edit` document
-  across reloads.
+  remesh: the core refuses that combination with a clear error, and the page
+  states it in the limits line, UV note and Status dialog. Editing a
+  line-target tack stores a point target on the same piece; the trim editor
+  does not change the fabric material or the buttonhole link (use Fasten /
+  Unfasten). Undo histories and results are in memory; `.muslin` files keep
+  the pattern and its `uv_edit` document across reloads.
 - Steps 10–300 and spacing 20–80 mm in the UI; single-threaded wasm solver in a
   Web Worker (no wasm threads).
 - Not tested on a hardware GPU, Firefox, Safari, iOS or a physical phone.

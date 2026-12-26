@@ -355,6 +355,39 @@ pub extern "C" fn tm_simulate() -> u32 {
             "pieces": result.pieces.len(),
             "positions": positions,
             "triangleIndices": triangles,
+            "trims": result.trims.iter().map(|trim| {
+                let verts = trim.evaluated_vertices(&result.positions_m, &result.triangles);
+                let flat: Vec<f32> = verts
+                    .iter()
+                    .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32])
+                    .collect();
+                json!({
+                    "id": trim.id,
+                    "name": trim.name,
+                    "kind": trim.kind.as_str(),
+                    "piece": trim.piece,
+                    "vertices": flat,
+                    "triangles": trim.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
+                    "threadTriangles": trim.thread_triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
+                    "buttonhole": trim.buttonhole,
+                    "fastened": trim.fastened,
+                    "openFraction": trim.open_fraction,
+                })
+            }).collect::<Vec<Value>>(),
+            "buttonholes": result.buttonholes.iter().map(|hole| {
+                let verts = hole.evaluated_vertices(&result.positions_m, &result.triangles);
+                let flat: Vec<f32> = verts
+                    .iter()
+                    .flat_map(|v| [v.x as f32, v.y as f32, v.z as f32])
+                    .collect();
+                json!({
+                    "id": hole.id,
+                    "name": hole.name,
+                    "piece": hole.piece,
+                    "vertices": flat,
+                    "triangles": hole.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
+                })
+            }).collect::<Vec<Value>>(),
             "summary": result.summary,
             "config": {
                 "steps": config.steps,
@@ -400,6 +433,80 @@ pub extern "C" fn tm_pattern_json() -> u32 {
         let text = serde_json::to_string_pretty(pattern).map_err(|e| e.to_string())?;
         s.output = text.into_bytes();
         s.message = format!("Pattern JSON ({} bytes)", s.output.len());
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// 2D pattern-space geometry for the pattern's trims and buttonholes. Input is ignored.
+/// Trims are built with `muslin_core::build_trim_mesh` and buttonholes with
+/// `muslin_core::build_buttonhole_mesh`, so the 2D view draws the core's own placement.
+#[no_mangle]
+pub extern "C" fn tm_attachments() -> u32 {
+    let r = with_state(|s| {
+        let pattern = s
+            .pattern
+            .as_ref()
+            .ok_or_else(|| "no pattern yet: build one first".to_string())?;
+        let mut trims: Vec<Value> = Vec::new();
+        for trim in &pattern.trims {
+            let piece = pattern.piece(&trim.piece).ok_or_else(|| {
+                format!(
+                    "trim '{}' references unknown piece '{}'",
+                    trim.id, trim.piece
+                )
+            })?;
+            let mesh = muslin_core::build_trim_mesh(piece, trim)
+                .map_err(|e| format!("trim '{}' mesh error: {e}", trim.id))?;
+            trims.push(json!({
+                "id": trim.id,
+                "name": trim.name,
+                "kind": trim.kind.as_str(),
+                "piece": trim.piece,
+                "vertices": mesh.vertices.iter().map(|v| [v.pos.x, v.pos.y]).collect::<Vec<[f64; 2]>>(),
+                "triangles": mesh.triangles,
+                "threadTriangles": mesh.thread_triangles,
+                "buttonhole": trim.buttonhole,
+                "fastened": trim.fastened,
+                "openFraction": trim.open_fraction,
+            }));
+        }
+        let mut buttonholes: Vec<Value> = Vec::new();
+        for hole in &pattern.buttonholes {
+            let piece = pattern.piece(&hole.piece).ok_or_else(|| {
+                format!(
+                    "buttonhole '{}' references unknown piece '{}'",
+                    hole.id, hole.piece
+                )
+            })?;
+            let mesh = muslin_core::build_buttonhole_mesh(piece, hole)
+                .map_err(|e| format!("buttonhole '{}' mesh error: {e}", hole.id))?;
+            buttonholes.push(json!({
+                "id": hole.id,
+                "name": hole.name,
+                "piece": hole.piece,
+                "at": [hole.at.x, hole.at.y],
+                "angleDeg": hole.angle_deg,
+                "lengthMm": hole.length_mm,
+                "vertices": mesh.vertices.iter().map(|v| [v.pos.x, v.pos.y]).collect::<Vec<[f64; 2]>>(),
+                "triangles": mesh.triangles,
+            }));
+        }
+        s.output = json!({
+            "ok": true,
+            "trims": trims,
+            "buttonholes": buttonholes,
+        })
+        .to_string()
+        .into_bytes();
+        s.message = format!(
+            "Attachment geometry: {} trim(s), {} buttonhole(s)",
+            trims.len(),
+            buttonholes.len()
+        );
         Ok(())
     });
     match r {
@@ -903,6 +1010,178 @@ pub extern "C" fn tm_edit() -> u32 {
                     .ok_or_else(|| "set_zipper_open needs a numeric 'openFraction'".to_string())?;
                 edit::set_zipper_open(&mut candidate, trim, open)
                     .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_trim" => {
+                let trim_id = str_field(&input, "trim", "set_trim")?;
+                let mut trim = candidate
+                    .trims
+                    .iter()
+                    .find(|t| t.id == trim_id)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: trim '{trim_id}' not found"))?;
+                if let Some(kind) = input.get("kind").and_then(Value::as_str) {
+                    trim.kind = kind
+                        .parse::<TrimKind>()
+                        .map_err(|e| format!("edit error: {e}"))?;
+                }
+                if let Some(attach) = input.get("attach").and_then(Value::as_str) {
+                    trim.attachment = if attach == "line" {
+                        TrimAttachment::InternalLine {
+                            line: str_field(&input, "line", "set_trim")?.to_owned(),
+                        }
+                    } else {
+                        TrimAttachment::Seam {
+                            seam: str_field(&input, "seam", "set_trim")?.to_owned(),
+                        }
+                    };
+                }
+                if let Some(name) = input
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.trim().is_empty())
+                {
+                    trim.name = name.to_owned();
+                }
+                if let Some(v) = input.get("spacingMm").and_then(Value::as_f64) {
+                    trim.spacing_mm = v;
+                }
+                if let Some(v) = input.get("sizeMm").and_then(Value::as_f64) {
+                    trim.size_mm = v;
+                }
+                if let Some(v) = input.get("offsetMm").and_then(Value::as_f64) {
+                    trim.offset_mm = v;
+                }
+                if let Some(v) = input.get("startMm").and_then(Value::as_f64) {
+                    trim.start_mm = v;
+                }
+                if let Some(v) = input.get("openFraction").and_then(Value::as_f64) {
+                    trim.open_fraction = v;
+                }
+                if let Some(material) = input.get("material").and_then(Value::as_str) {
+                    trim.material = material
+                        .parse::<FabricKind>()
+                        .map_err(|e| format!("edit error: {e}"))?;
+                }
+                edit::set_trim(&mut candidate, trim).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_buttonhole" => {
+                let hole_id = str_field(&input, "buttonhole", "set_buttonhole")?;
+                let mut hole = candidate
+                    .buttonholes
+                    .iter()
+                    .find(|h| h.id == hole_id)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: buttonhole '{hole_id}' not found"))?;
+                if let Some(piece) = input.get("piece").and_then(Value::as_str) {
+                    hole.piece = piece.to_owned();
+                }
+                if input.get("at").is_some() {
+                    hole.at = vec2_field(&input, "at", "set_buttonhole")?;
+                }
+                if let Some(v) = input.get("angleDeg").and_then(Value::as_f64) {
+                    hole.angle_deg = v;
+                }
+                if let Some(v) = input.get("lengthMm").and_then(Value::as_f64) {
+                    hole.length_mm = v;
+                }
+                if let Some(name) = input
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.trim().is_empty())
+                {
+                    hole.name = name.to_owned();
+                }
+                edit::set_buttonhole(&mut candidate, hole)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_pin" => {
+                let pin_id = str_field(&input, "pin", "set_pin")?;
+                let mut pin = candidate
+                    .pins
+                    .iter()
+                    .find(|p| p.id == pin_id)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: pin group '{pin_id}' not found"))?;
+                if let Some(piece) = input.get("piece").and_then(Value::as_str) {
+                    pin.piece = piece.to_owned();
+                }
+                if let Some(seam) = input
+                    .get("seam")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    pin.target = PinTarget::Seam {
+                        seam: seam.to_owned(),
+                    };
+                } else if input.get("point").is_some() {
+                    pin.target = PinTarget::Point {
+                        at: vec2_field(&input, "point", "set_pin")?,
+                    };
+                }
+                if input.get("releaseStep").is_some() {
+                    pin.release_step = optional_release(&input, "set_pin")?;
+                }
+                edit::set_pin(&mut candidate, pin).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_tack" => {
+                let tack_id = str_field(&input, "tack", "set_tack")?;
+                let mut tack = candidate
+                    .tacks
+                    .iter()
+                    .find(|t| t.id == tack_id)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: tack '{tack_id}' not found"))?;
+                if let Some(piece) = input.get("pieceA").and_then(Value::as_str) {
+                    tack.piece_a = piece.to_owned();
+                }
+                if input.get("atA").is_some() {
+                    tack.at_a = vec2_field(&input, "atA", "set_tack")?;
+                }
+                let current_piece = match &tack.target {
+                    TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => {
+                        piece.clone()
+                    }
+                };
+                let target_piece = input
+                    .get("targetPiece")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or(current_piece);
+                if input.get("lineStart").is_some() || input.get("lineEnd").is_some() {
+                    tack.target = TackTarget::Line {
+                        piece: target_piece,
+                        start: vec2_field(&input, "lineStart", "set_tack")?,
+                        end: vec2_field(&input, "lineEnd", "set_tack")?,
+                    };
+                } else if input.get("targetAt").is_some() {
+                    tack.target = TackTarget::Point {
+                        piece: target_piece,
+                        at: vec2_field(&input, "targetAt", "set_tack")?,
+                    };
+                } else if input.get("targetPiece").is_some() {
+                    tack.target = match &tack.target {
+                        TackTarget::Point { at, .. } => TackTarget::Point {
+                            piece: target_piece,
+                            at: *at,
+                        },
+                        TackTarget::Line { start, end, .. } => TackTarget::Line {
+                            piece: target_piece,
+                            start: *start,
+                            end: *end,
+                        },
+                    };
+                }
+                if input.get("releaseStep").is_some() {
+                    tack.release_step = optional_release(&input, "set_tack")?;
+                }
+                if let Some(name) = input
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.trim().is_empty())
+                {
+                    tack.name = name.to_owned();
+                }
+                edit::set_tack(&mut candidate, tack).map_err(|e| format!("edit error: {e}"))?;
             }
             "add_buttonhole" => {
                 let piece = str_field(&input, "piece", "add_buttonhole")?;

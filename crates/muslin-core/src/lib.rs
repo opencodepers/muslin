@@ -88,11 +88,11 @@ pub use edit::{
 pub use error::{MuslinError, Result};
 pub use export::{
     export_animation_cache, export_animation_cache_json, export_diagnostics,
-    export_fbx_with_options, export_fbx_with_texture, export_obj_frame_string, export_obj_string,
-    export_obj_with_options, export_obj_with_texture, render_preview_svg, write_animation_cache,
-    write_fbx_with_options, write_obj, write_obj_frames, write_obj_with_options,
-    write_obj_with_texture, write_preview_svg, AnimationCache, ExportDiagnostics, ObjOptions,
-    PreviewOptions, TexturedObj, UvLayoutSummary,
+    export_fbx_with_options, export_fbx_with_texture, export_obj_frame_string,
+    export_obj_frame_with_options, export_obj_string, export_obj_with_options,
+    export_obj_with_texture, render_preview_svg, write_animation_cache, write_fbx_with_options,
+    write_obj, write_obj_frames, write_obj_with_options, write_obj_with_texture, write_preview_svg,
+    AnimationCache, ExportDiagnostics, ObjOptions, PreviewOptions, TexturedObj, UvLayoutSummary,
 };
 pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, FabricPresetInfo};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};

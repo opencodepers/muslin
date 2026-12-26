@@ -1,8 +1,10 @@
 //! Manual UV edit (`Pattern::uv_edit`) carried into OBJ, glTF and GLB exports.
 
-use muslin_core::export::{export_obj_with_options, ObjOptions};
+use muslin_core::export::{
+    export_obj_frame_string, export_obj_frame_with_options, export_obj_with_options, ObjOptions,
+};
 use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
-use muslin_core::sim::{simulate, SimConfig};
+use muslin_core::sim::{simulate, simulate_with_frames, SimConfig};
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::uv::{compute_uv_layout, UvMethod};
 use muslin_core::uv_edit::{mesh_edges, UvEditDocument};
@@ -15,6 +17,16 @@ fn panel_result() -> muslin_core::SimulationResult {
         ..SimConfig::default()
     };
     simulate(&pattern, &config).unwrap()
+}
+
+fn panel_result_with_frames() -> muslin_core::SimulationResult {
+    let pattern = create_pattern(TemplateKind::Panel, None);
+    let config = SimConfig {
+        steps: 4,
+        spacing_mm: 45.0,
+        ..SimConfig::default()
+    };
+    simulate_with_frames(&pattern, &config, 2, |_| {}).unwrap()
 }
 
 fn manual_document(result: &muslin_core::SimulationResult) -> UvEditDocument {
@@ -271,4 +283,71 @@ fn manual_uv_edit_is_rejected_with_decimation_or_remesh() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("manual UV edit cannot be combined"), "{err}");
+}
+
+#[test]
+fn manual_uv_edit_is_carried_into_obj_animation_frames() {
+    let result = panel_result_with_frames();
+    assert!(
+        result.frames.len() >= 2,
+        "captured frames: {}",
+        result.frames.len()
+    );
+    let doc = manual_document(&result);
+    let expected = doc.exported_layout(&result).unwrap();
+    let want = expected_corner_uvs(&result, &expected);
+    let options = ObjOptions {
+        uv_edit: Some(doc.clone()),
+        ..ObjOptions::default()
+    };
+    let final_obj = export_obj_with_options(&result, &options).unwrap();
+    let first_v = |text: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix("v ").map(str::to_owned))
+            .expect("obj has positions")
+    };
+    for index in [0, result.frames.len() - 1] {
+        let frame = export_obj_frame_with_options(&result, index, &options).unwrap();
+        assert!(frame.contains("# uv source: manual UV edit (Pattern::uv_edit)"));
+        assert!(
+            frame.contains(&format!("# frame: {index} ")),
+            "frame note in {index}"
+        );
+        assert_uvs_match(&obj_corner_uvs(&frame), &want, "OBJ frame manual");
+        let auto = export_obj_frame_with_options(&result, index, &ObjOptions::default()).unwrap();
+        assert!(!auto.contains("# uv source: manual UV edit"));
+        assert_ne!(
+            obj_corner_uvs(&frame),
+            obj_corner_uvs(&auto),
+            "frame {index} must differ from the automatic layout"
+        );
+        if index == 0 {
+            assert_ne!(
+                first_v(&frame),
+                first_v(&final_obj),
+                "frame 0 uses the frame's own positions, not the final pose"
+            );
+        }
+    }
+    // The default frame export stays automatic.
+    let plain = export_obj_frame_string(&result, 0).unwrap();
+    assert!(!plain.contains("# uv source: manual UV edit"));
+
+    // Manual UV with decimation or remesh is refused on frames as well.
+    let blocked = ObjOptions {
+        uv_edit: Some(doc.clone()),
+        process: muslin_core::decimate::MeshProcessOptions {
+            decimate_triangles: Some(20),
+            ..Default::default()
+        },
+        ..ObjOptions::default()
+    };
+    let err = export_obj_frame_with_options(&result, 0, &blocked)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("manual UV edit cannot be combined"), "{err}");
+    let err = export_obj_frame_with_options(&result, 999, &options)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("out of range"), "{err}");
 }

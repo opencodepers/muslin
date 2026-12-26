@@ -232,20 +232,61 @@ fn write_obj_document(
     Ok(out)
 }
 
+fn frame_normals(positions: &[Vec3], triangles: &[[u32; 3]]) -> Vec<[f64; 3]> {
+    let mut normals = vec![Vec3::zero(); positions.len()];
+    for triangle in triangles {
+        let a = triangle[0] as usize;
+        let b = triangle[1] as usize;
+        let c = triangle[2] as usize;
+        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
+            continue;
+        }
+        let normal = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    normals
+        .iter()
+        .map(|n| {
+            let unit = n.normalize_or_zero();
+            let out = if unit.length_sq() > 0.5 {
+                unit
+            } else {
+                Vec3::up()
+            };
+            [out.x, out.y, out.z]
+        })
+        .collect()
+}
+
 fn export_obj_positions_string(
     result: &SimulationResult,
     positions: &[Vec3],
     frame_note: Option<&str>,
-    uv_method: UvMethod,
+    options: &ObjOptions,
 ) -> Result<String> {
     result.validate()?;
+    options.process.validate()?;
     if positions.len() != result.positions_m.len() {
         return Err(MuslinError::Export(
             "OBJ export position count does not match the result".to_owned(),
         ));
     }
+    let manual_uv = options.uv_edit.is_some();
+    let layout = export_uv_layout(result, options)?;
+    if manual_uv {
+        // Carry the manual per-corner layout into the frame with the same split vertices,
+        // using the frame's own positions and normals for the geometry.
+        let (processed, source_map) = crate::decimate::expand_layout_vertices(result, &layout)?;
+        let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+        let frame_positions: Vec<Vec3> = source_map.iter().map(|&src| positions[src]).collect();
+        doc.positions_m = frame_positions.iter().map(|p| [p.x, p.y, p.z]).collect();
+        doc.normals = frame_normals(&frame_positions, &processed.triangles);
+        crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
+        return write_obj_document(result, &doc, options.uv_method, frame_note, true);
+    }
     let vertex_count = positions.len();
-    let layout = compute_uv_layout(result, uv_method)?;
     let mut normals = vec![Vec3::zero(); vertex_count];
     for triangle in &result.triangles {
         let a = triangle[0] as usize;
@@ -317,7 +358,7 @@ fn export_obj_positions_string(
         true,
     );
     crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
-    write_obj_document(result, &doc, uv_method, frame_note, false)
+    write_obj_document(result, &doc, options.uv_method, frame_note, false)
 }
 
 /// Build an ASCII FBX string for a simulation result with seam-aware UVs, fabric materials, and
@@ -346,7 +387,20 @@ pub fn write_fbx_with_options(
 /// Build an OBJ string for one captured animation frame. `frame_index` indexes
 /// [`SimulationResult::frames`]; use [`export_obj_string`] for the final pose.
 pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) -> Result<String> {
+    export_obj_frame_with_options(result, frame_index, &ObjOptions::default())
+}
+
+/// Build an OBJ string for one captured animation frame with explicit UV and mesh options.
+/// A manual UV edit (`Pattern::uv_edit`) is carried into the frame with the same per-corner
+/// seam cuts and island transforms as the final pose; it cannot be combined with decimation
+/// or remesh.
+pub fn export_obj_frame_with_options(
+    result: &SimulationResult,
+    frame_index: usize,
+    options: &ObjOptions,
+) -> Result<String> {
     result.validate()?;
+    options.process.validate()?;
     let frame = result.frames.get(frame_index).ok_or_else(|| {
         MuslinError::Export(format!(
             "frame index {frame_index} is out of range: result has {} captured frames",
@@ -357,7 +411,7 @@ pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) ->
         "{} time {:.4} s step {}",
         frame_index, frame.simulated_time_s, frame.step
     );
-    export_obj_positions_string(result, &frame.positions_m, Some(&note), UvMethod::SeamAware)
+    export_obj_positions_string(result, &frame.positions_m, Some(&note), options)
 }
 
 /// Write one OBJ file per captured frame into `directory`, named `{prefix}_0000.obj` onward.

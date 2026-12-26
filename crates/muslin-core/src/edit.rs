@@ -974,6 +974,25 @@ pub fn add_pin(pattern: &mut Pattern, pin: PinGroup) -> Result<PinGroup> {
     Ok(pin)
 }
 
+/// Replace an existing pin group (matched by id) with updated piece, target and release step.
+pub fn set_pin(pattern: &mut Pattern, pin: PinGroup) -> Result<()> {
+    if pin.id.trim().is_empty() {
+        return Err(edit_error("pin group id must not be empty"));
+    }
+    if pin.release_step == Some(0) {
+        return Err(edit_error("pin release_step must be at least 1"));
+    }
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .pins
+            .iter()
+            .position(|existing| existing.id == pin.id)
+            .ok_or_else(|| edit_error(format!("pin group '{}' not found", pin.id)))?;
+        candidate.pins[position] = pin.clone();
+        Ok(())
+    })
+}
+
 /// Remove a pin group by identifier.
 pub fn remove_pin(pattern: &mut Pattern, pin_id: &str) -> Result<()> {
     apply_edit(pattern, |candidate| {
@@ -1178,6 +1197,76 @@ pub fn add_pleat(pattern: &mut Pattern, pleat: Pleat) -> Result<Pleat> {
     Ok(pleat)
 }
 
+/// Validate trim placement, size and reference data before it is stored in the pattern.
+fn validate_trim(pattern: &Pattern, trim: &Trim) -> Result<()> {
+    if !trim.spacing_mm.is_finite() || trim.spacing_mm <= 0.0 {
+        return Err(edit_error(format!(
+            "trim '{}': spacing must be a finite number of millimetres above 0",
+            trim.id
+        )));
+    }
+    if !trim.size_mm.is_finite() || trim.size_mm <= 0.0 {
+        return Err(edit_error(format!(
+            "trim '{}': size must be a finite number of millimetres above 0",
+            trim.id
+        )));
+    }
+    if !trim.offset_mm.is_finite() || !trim.start_mm.is_finite() {
+        return Err(edit_error(format!(
+            "trim '{}': offset and start must be finite millimetres",
+            trim.id
+        )));
+    }
+    if !trim.open_fraction.is_finite() || !(0.0..=1.0).contains(&trim.open_fraction) {
+        return Err(edit_error(format!(
+            "trim '{}': open fraction must be in [0, 1]",
+            trim.id
+        )));
+    }
+    if let Some(hole) = &trim.buttonhole {
+        if !pattern.buttonholes.iter().any(|h| h.id == *hole) {
+            return Err(edit_error(format!(
+                "trim '{}': buttonhole '{hole}' not found",
+                trim.id
+            )));
+        }
+    }
+    let piece = pattern.piece(&trim.piece).ok_or_else(|| {
+        edit_error(format!(
+            "trim '{}' references unknown piece '{}'",
+            trim.id, trim.piece
+        ))
+    })?;
+    crate::trims::trim_edge_polyline(piece, trim)?;
+    Ok(())
+}
+
+/// Validate a buttonhole's piece, centre, angle and length before it is stored in the pattern.
+fn validate_buttonhole(pattern: &Pattern, hole: &Buttonhole) -> Result<()> {
+    if hole.id.trim().is_empty() {
+        return Err(edit_error("buttonhole id must not be empty"));
+    }
+    pattern.piece(&hole.piece).ok_or_else(|| {
+        edit_error(format!(
+            "buttonhole '{}' references unknown piece '{}'",
+            hole.id, hole.piece
+        ))
+    })?;
+    if !hole.at.x.is_finite() || !hole.at.y.is_finite() || !hole.angle_deg.is_finite() {
+        return Err(edit_error(format!(
+            "buttonhole '{}': position and angle must be finite",
+            hole.id
+        )));
+    }
+    if !hole.length_mm.is_finite() || hole.length_mm <= 0.0 || hole.length_mm > 500.0 {
+        return Err(edit_error(format!(
+            "buttonhole '{}': length must be a finite number in (0, 500] millimetres",
+            hole.id
+        )));
+    }
+    Ok(())
+}
+
 /// Add a trim (button, zipper, or piping) attached to a seam or internal line.
 pub fn add_trim(pattern: &mut Pattern, trim: Trim) -> Result<Trim> {
     if trim.id.trim().is_empty() {
@@ -1194,6 +1283,7 @@ pub fn add_trim(pattern: &mut Pattern, trim: Trim) -> Result<Trim> {
                 trim.id
             )));
         }
+        validate_trim(candidate, &trim)?;
         candidate.trims.push(trim.clone());
         Ok(())
     })?;
@@ -1208,6 +1298,7 @@ pub fn set_trim(pattern: &mut Pattern, trim: Trim) -> Result<()> {
             .iter()
             .position(|existing| existing.id == trim.id)
             .ok_or_else(|| edit_error(format!("trim '{}' not found", trim.id)))?;
+        validate_trim(candidate, &trim)?;
         candidate.trims[position] = trim.clone();
         Ok(())
     })
@@ -1242,10 +1333,28 @@ pub fn add_buttonhole(pattern: &mut Pattern, buttonhole: Buttonhole) -> Result<B
                 buttonhole.id
             )));
         }
+        validate_buttonhole(candidate, &buttonhole)?;
         candidate.buttonholes.push(buttonhole.clone());
         Ok(())
     })?;
     Ok(buttonhole)
+}
+
+/// Replace an existing buttonhole (matched by id) with updated piece, centre, angle or length.
+pub fn set_buttonhole(pattern: &mut Pattern, buttonhole: Buttonhole) -> Result<()> {
+    if buttonhole.id.trim().is_empty() {
+        return Err(edit_error("buttonhole id must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .buttonholes
+            .iter()
+            .position(|existing| existing.id == buttonhole.id)
+            .ok_or_else(|| edit_error(format!("buttonhole '{}' not found", buttonhole.id)))?;
+        validate_buttonhole(candidate, &buttonhole)?;
+        candidate.buttonholes[position] = buttonhole.clone();
+        Ok(())
+    })
 }
 
 /// Remove a buttonhole by identifier.
@@ -1826,6 +1935,181 @@ mod tests {
         remove_pin(&mut pattern, "pin-extra").unwrap();
         assert_eq!(pattern.pins.len(), before);
         assert!(remove_pin(&mut pattern, "pin-extra").is_err());
+    }
+
+    #[test]
+    fn trim_buttonhole_pin_and_tack_can_be_edited_and_removed() {
+        use crate::pattern::{PinTarget, Tack, TackTarget, TrimAttachment, TrimKind};
+        let mut pattern = create_pattern(TemplateKind::Drape, None);
+        let piece = pattern.pieces[0].id.clone();
+        let seam = pattern.pieces[0].seam_lines[0].id.clone();
+
+        // Buttonhole add, edit and remove.
+        let mut hole = Buttonhole {
+            id: "hole-edit".to_owned(),
+            name: "Buttonhole".to_owned(),
+            piece: piece.clone(),
+            at: Vec2::new(10.0, 20.0),
+            angle_deg: 0.0,
+            length_mm: 18.0,
+        };
+        add_buttonhole(&mut pattern, hole.clone()).unwrap();
+        hole.at = Vec2::new(30.0, 40.0);
+        hole.angle_deg = 30.0;
+        hole.length_mm = 22.0;
+        set_buttonhole(&mut pattern, hole.clone()).unwrap();
+        let stored = pattern
+            .buttonholes
+            .iter()
+            .find(|h| h.id == "hole-edit")
+            .unwrap();
+        assert_eq!(stored.at, Vec2::new(30.0, 40.0));
+        assert_eq!(stored.angle_deg, 30.0);
+        assert_eq!(stored.length_mm, 22.0);
+        assert!(set_buttonhole(
+            &mut pattern,
+            Buttonhole {
+                id: "missing".to_owned(),
+                ..hole.clone()
+            }
+        )
+        .is_err());
+        let mut bad_hole = hole.clone();
+        bad_hole.length_mm = 0.0;
+        assert!(set_buttonhole(&mut pattern, bad_hole).is_err());
+        bad_hole = hole.clone();
+        bad_hole.piece = "missing".to_owned();
+        assert!(set_buttonhole(&mut pattern, bad_hole).is_err());
+
+        // Trim add, edit, invalid edit and remove.
+        let mut trim = Trim {
+            id: "trim-edit".to_owned(),
+            name: "Button".to_owned(),
+            piece: piece.clone(),
+            kind: TrimKind::Button,
+            attachment: TrimAttachment::Seam { seam: seam.clone() },
+            spacing_mm: 60.0,
+            size_mm: 18.0,
+            offset_mm: 0.0,
+            start_mm: 0.0,
+            material: Default::default(),
+            buttonhole: Some("hole-edit".to_owned()),
+            fastened: false,
+            open_fraction: 0.0,
+        };
+        add_trim(&mut pattern, trim.clone()).unwrap();
+        trim.spacing_mm = 35.0;
+        trim.size_mm = 14.0;
+        trim.offset_mm = 2.5;
+        trim.start_mm = 5.0;
+        set_trim(&mut pattern, trim.clone()).unwrap();
+        let stored = pattern.trims.iter().find(|t| t.id == "trim-edit").unwrap();
+        assert_eq!(stored.spacing_mm, 35.0);
+        assert_eq!(stored.size_mm, 14.0);
+        assert_eq!(stored.offset_mm, 2.5);
+        assert_eq!(stored.start_mm, 5.0);
+        assert!(set_trim(
+            &mut pattern,
+            Trim {
+                id: "missing".to_owned(),
+                ..trim.clone()
+            }
+        )
+        .is_err());
+        let mut bad_trim = trim.clone();
+        bad_trim.spacing_mm = 0.0;
+        assert!(set_trim(&mut pattern, bad_trim).is_err());
+        let mut bad_link = trim.clone();
+        bad_link.buttonhole = Some("missing-hole".to_owned());
+        assert!(set_trim(&mut pattern, bad_link).is_err());
+
+        // Pin group add, edit (piece/target/release) and remove.
+        let before_pins = pattern.pins.len();
+        let mut pin = PinGroup {
+            id: "pin-edit".to_owned(),
+            piece: piece.clone(),
+            target: PinTarget::Seam { seam: seam.clone() },
+            release_step: Some(4),
+        };
+        add_pin(&mut pattern, pin.clone()).unwrap();
+        pin.target = PinTarget::Point {
+            at: Vec2::new(12.0, -8.0),
+        };
+        pin.release_step = Some(9);
+        set_pin(&mut pattern, pin.clone()).unwrap();
+        let stored = pattern.pins.iter().find(|p| p.id == "pin-edit").unwrap();
+        assert!(matches!(stored.target, PinTarget::Point { .. }));
+        assert_eq!(stored.release_step, Some(9));
+        assert!(set_pin(
+            &mut pattern,
+            PinGroup {
+                id: "missing".to_owned(),
+                ..pin.clone()
+            }
+        )
+        .is_err());
+        let mut bad_pin = pin.clone();
+        bad_pin.release_step = Some(0);
+        assert!(set_pin(&mut pattern, bad_pin).is_err());
+        let mut bad_pin_piece = pin.clone();
+        bad_pin_piece.piece = "missing".to_owned();
+        assert!(set_pin(&mut pattern, bad_pin_piece).is_err());
+        remove_pin(&mut pattern, "pin-edit").unwrap();
+        assert_eq!(pattern.pins.len(), before_pins);
+
+        // Tack add, edit target/release and remove.
+        let before_tacks = pattern.tacks.len();
+        let other = pattern
+            .pieces
+            .iter()
+            .find(|p| p.id != piece)
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| piece.clone());
+        let mut tack = Tack {
+            id: "tack-edit".to_owned(),
+            name: "Tack".to_owned(),
+            piece_a: piece.clone(),
+            at_a: Vec2::new(5.0, 5.0),
+            target: TackTarget::Point {
+                piece: other.clone(),
+                at: Vec2::new(0.0, 0.0),
+            },
+            release_step: Some(3),
+        };
+        add_tack(&mut pattern, tack.clone()).unwrap();
+        tack.target = TackTarget::Point {
+            piece: other.clone(),
+            at: Vec2::new(25.0, -12.0),
+        };
+        tack.release_step = Some(11);
+        set_tack(&mut pattern, tack.clone()).unwrap();
+        let stored = pattern.tacks.iter().find(|t| t.id == "tack-edit").unwrap();
+        assert_eq!(stored.release_step, Some(11));
+        assert!(
+            matches!(&stored.target, TackTarget::Point { at, .. } if *at == Vec2::new(25.0, -12.0))
+        );
+        assert!(set_tack(
+            &mut pattern,
+            Tack {
+                id: "missing".to_owned(),
+                ..tack.clone()
+            }
+        )
+        .is_err());
+        let mut bad_tack = tack.clone();
+        bad_tack.release_step = Some(0);
+        assert!(set_tack(&mut pattern, bad_tack).is_err());
+
+        let json = pattern.to_json().unwrap();
+        let back = Pattern::from_json(&json).unwrap();
+        assert_eq!(back.trims.len(), pattern.trims.len());
+        assert_eq!(back.buttonholes.len(), pattern.buttonholes.len());
+        assert_eq!(back.tacks.len(), pattern.tacks.len());
+        remove_trim(&mut pattern, "trim-edit").unwrap();
+        remove_buttonhole(&mut pattern, "hole-edit").unwrap();
+        remove_tack(&mut pattern, "tack-edit").unwrap();
+        assert_eq!(pattern.tacks.len(), before_tacks);
+        pattern.validate().unwrap();
     }
 
     #[test]
