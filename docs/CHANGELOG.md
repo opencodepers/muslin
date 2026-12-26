@@ -2,6 +2,60 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.5.0-web.1] - 2026-12-26
+
+**Muslin Web: share an edited pattern with a link that needs no backend** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.5.0-web.1`). Web-only
+change on `muslin-core` 2.4.0: the wasm is unchanged from 2.4.0-web.1.
+
+### Added
+
+- **Share link (`web/src/share.js`):** the **Share** button and Share panel
+  build a compact, versioned link in the URL fragment
+  (`#pattern=v1z.<base64url>` with deflate-raw, or `#pattern=v1p.<base64url>`
+  when compression is unavailable or does not help). The payload is JSON
+  `{"v":1,"t":"<template id>","e":[<edit ops>]}`: the template id and the
+  edit operations accepted by `muslin-core`, not the mesh. The fragment never
+  goes to the server; there is no backend. The same template and edits give
+  the same link in the same browser.
+- **Opening a link:** loading a page with `#pattern=...`, or pasting a link or
+  fragment into the Share panel and pressing **Open link**, rebuilds the
+  pattern by calling `tm_new` with the template and replaying each edit
+  through `tm_edit`, then refreshes the core's attachment meshes (trims and
+  buttonholes) and shows a short success message. Undo works from the rebuilt
+  state; the pattern can be simulated, saved and exported as usual. Other page
+  state (view, theme, settings) is kept. A malformed link, a URL without
+  `#pattern=`, an unknown template, an edit that fails to replay, or an
+  unsupported version (`v2...`) shows a clear error and keeps the current
+  pattern.
+- **Size cap:** the whole shared URL must be at or under **8,000 characters**.
+  The Share panel shows the current link length, payload bytes and cap before
+  any click. A link over the cap is refused in the UI: the Copy button is
+  disabled, the warning gives the length and how far it is over the cap, and
+  the link text is not truncated. Copy also re-checks the cap and does not
+  truncate.
+- **What a link cannot carry (stated on the page and in the Status dialog):**
+  the simulated mesh/drape state, manual UV edits (the UV layout needs the
+  simulated mesh) and a pattern opened from a `.muslin` file (links rebuild
+  from a template and its edits; such a pattern shows "No share link").
+- **Browser check:** 120/120 (up from 105). New share checks: 7 UI edits
+  (rename, grade, add seam, add buttonhole, add trim, add pin, add tack), link
+  format `v1z`, 415 / 8,000 characters for that pattern, identical link on
+  rebuild, fresh-context open rebuilds the same template, pieces, trims,
+  buttonholes, pins and tacks (23.8 ms), attachment meshes refreshed, success
+  message, malformed / unsupported-version / no-fragment links rejected with
+  the current pattern kept, pasted-link rebuild (15.8 ms), an over-cap link
+  (12,486 characters, 4,486 over) refused before copy with copy disabled and
+  no truncation, and undo restoring the link. New screenshots
+  `desktop-share-1440.png` and `desktop-share-opened-1440.png`.
+
+### Sizes
+
+- Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
+  (unchanged: no Rust changed in this release).
+- Live Pages build: recorded after deploy.
+
 ## [2.4.0-web.1] - 2026-12-26
 
 **Muslin Web: edit existing trims, buttonholes, pins and tacks, draw trims and

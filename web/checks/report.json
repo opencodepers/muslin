@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-26T06:50:44.236Z",
+  "generatedAt": "2026-12-26T09:13:37.880Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 105,
+  "passed": 120,
   "failed": 0,
-  "total": 105,
+  "total": 120,
   "numbers": {
     "boot": {
       "core": "2.4.0",
@@ -13,7 +13,7 @@
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 34,
+      "wallMs": 33,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -114,9 +114,9 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 17.7,
+      "mainThreadMs": 15.5,
       "mainThreadFrames": 0,
-      "workerMs": 21.3,
+      "workerMs": 17.9,
       "workerFrames": 6,
       "particles": 529,
       "triangles": 873
@@ -468,6 +468,22 @@
         }
       ]
     },
+    "share": {
+      "linkLength": 415,
+      "cap": 8000,
+      "fragment": "#pattern=v1z.h…",
+      "mode": "z",
+      "payloadBytes": 641,
+      "encodedBytes": 284,
+      "edits": 7,
+      "rebuiltFreshMs": 23.800000000745058,
+      "rebuiltPasteMs": 15.799999997019768,
+      "overCapLength": 12486,
+      "overCapOverBy": 4486,
+      "overCapPayloadBytes": 12695,
+      "malformedError": "Share link not opened: malformed share link: expected #pattern=v1z.<data> or #pattern=v1p.<data>",
+      "unsupportedError": "Share link not opened: unsupported share link version v2; this build reads v1"
+    },
     "wasmBytes": 1743710
   },
   "results": [
@@ -484,7 +500,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 34 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 33 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -494,7 +510,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 34 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
+      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 33 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -574,7 +590,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 10 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 9 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -644,7 +660,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 18 ms with 0 animation frames (blocked); worker 21 ms with 6 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 16 ms with 0 animation frames (blocked); worker 18 ms with 6 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -993,6 +1009,81 @@
     },
     {
       "name": "WebGL 1 page has no console errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "share: test pattern has edits incl. trim, buttonhole, pin and tack",
+      "ok": true,
+      "detail": "7 edits, 4 trim(s), 6 buttonhole(s), 1 pin(s), 3 tack(s)"
+    },
+    {
+      "name": "share: Share panel builds a versioned #pattern= link at or under the 8,000-character cap",
+      "ok": true,
+      "detail": "format v1z, 415 / 8000 chars, payload 641 bytes → 284 bytes (deflate-raw + base64url), 7 edits, copy enabled"
+    },
+    {
+      "name": "share: the same template and edits give the same link",
+      "ok": true,
+      "detail": "415 chars, identical true"
+    },
+    {
+      "name": "share: the UI states the cap and what a link cannot carry",
+      "ok": true,
+      "detail": "Format v1 (deflate-raw + base64url): 7 edits, 641 payload bytes, link 415 / 8,000 characters — fits."
+    },
+    {
+      "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
+      "ok": true,
+      "detail": "template ensemble, 7 edits replayed, rebuild 23.8 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+    },
+    {
+      "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
+      "ok": true,
+      "detail": "4 trim mesh(es), 6 buttonhole mesh(es)"
+    },
+    {
+      "name": "share: the link page shows a short success message and no console errors",
+      "ok": true,
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 23.8 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+    },
+    {
+      "name": "share: a malformed link shows a clear error and keeps the current pattern",
+      "ok": true,
+      "detail": "Not opened: malformed share link: expected #pattern=v1z.<data> or #pattern=v1p.<data>"
+    },
+    {
+      "name": "share: an unsupported-version link shows a clear error and keeps the current pattern",
+      "ok": true,
+      "detail": "Not opened: unsupported share link version v2; this build reads v1"
+    },
+    {
+      "name": "share: a URL with no #pattern= fragment is refused without a crash",
+      "ok": true,
+      "detail": "Not opened: malformed share link: expected a #pattern=... fragment or a full share URL"
+    },
+    {
+      "name": "share: opening a pasted link rebuilds the shared pattern and keeps the rest of the page state",
+      "ok": true,
+      "detail": "rebuilt in 15.8 ms, view 3d, theme dark kept"
+    },
+    {
+      "name": "share: an over-cap link is refused before copy, with the length and cap shown and no truncation",
+      "ok": true,
+      "detail": "link 12486 chars (4486 over 8,000), payload 12695 bytes, copy disabled true, warning \"Link is 12,486 characters, 4,486 over the 8,000-character cap. Copy is blocked; remove edits or save a .muslin\""
+    },
+    {
+      "name": "share: clicking the blocked copy control does not copy or claim success",
+      "ok": true,
+      "detail": "no copy message, button stayed disabled"
+    },
+    {
+      "name": "share: undoing the long edit restores a link under the cap and re-enables copy",
+      "ok": true,
+      "detail": "415 chars, copy enabled, identical to the first link true"
+    },
+    {
+      "name": "share: page has no console errors",
       "ok": true,
       "detail": ""
     }

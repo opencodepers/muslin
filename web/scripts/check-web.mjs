@@ -1262,6 +1262,183 @@ try {
   ok("WebGL 1 page has no console errors", w1Errors.length === 0, w1Errors.join(" | "));
   await w1Ctx.close();
 
+  // ------------------------------------------------------------- share link
+  section("Share link (#pattern=v1, no backend)");
+  const shErrors = [];
+  const { context: shCtx, page: sh } = await boot(browser, base, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, shErrors);
+  const waitSh = async (fn) => { await sh.waitForFunction(fn, null, { timeout: 30000 }); return sh.evaluate(() => window.__muslin.status()); };
+  await sh.selectOption("#sim-template", "ensemble");
+  await waitSh(() => { const s = window.__muslin.status(); return s.template === "ensemble" && !s.hasResult && s.editCount === 0; });
+  await sh.waitForTimeout(150);
+  // Edits of several kinds through the real UI: rename, grade, add seam, add buttonhole, add trim, add pin, add tack.
+  await sh.fill("#edit-piece-name", "Shared panel");
+  await sh.click("#btn-rename-piece");
+  const shAfterRename = await waitSh(() => window.__muslin.status().editCount === 1);
+  await sh.selectOption("#grade-base", "m");
+  await sh.selectOption("#grade-target", "l");
+  await sh.click("#btn-grade");
+  await waitSh(() => window.__muslin.status().editCount === 2);
+  await sh.click("#btn-add-seam");
+  await waitSh(() => window.__muslin.status().editCount === 3);
+  await sh.fill("#btn-hole-angle", "0");
+  await sh.fill("#btn-hole-length", "18");
+  await sh.click("#btn-add-buttonhole");
+  await waitSh(() => window.__muslin.status().editCount === 4);
+  const shTrimSeam = await sh.evaluate(() => { const el = document.getElementById("trim-seam"); return el && el.options.length ? el.options[0].value : ""; });
+  await sh.selectOption("#trim-kind", "button");
+  await sh.selectOption("#trim-attach", "seam");
+  await sh.selectOption("#trim-seam", shTrimSeam);
+  await sh.fill("#trim-spacing", "60");
+  await sh.fill("#trim-size", "18");
+  await sh.fill("#trim-offset", "0");
+  await sh.fill("#trim-start", "0");
+  await sh.click("#btn-add-trim");
+  await waitSh(() => window.__muslin.status().editCount === 5);
+  const shPinSeam = await sh.evaluate(() => { const el = document.getElementById("pin-seam"); return el && el.options.length ? el.options[0].value : ""; });
+  await sh.selectOption("#pin-target", "seam");
+  await sh.selectOption("#pin-seam", shPinSeam);
+  await sh.fill("#pin-release", "5");
+  await sh.click("#btn-add-pin");
+  await waitSh(() => window.__muslin.status().editCount === 6);
+  await sh.fill("#tack-x", "15");
+  await sh.fill("#tack-y", "-10");
+  await sh.fill("#tack-release", "6");
+  await sh.click("#btn-add-tack");
+  const shEdited = await waitSh(() => window.__muslin.status().editCount === 7);
+  const shareSnap = (st) => JSON.stringify({
+    template: st.template, pieces: st.pattern.pieces, pieceIds: st.pattern.pieceIds, pieceNames: st.pattern.pieceNames,
+    sewing: st.pattern.sewing, sewings: st.pattern.sewings, seamAllowances: st.pattern.seamAllowances,
+    trims: st.pattern.trims, buttonholes: st.pattern.buttonholes, pins: st.pattern.pins, tacks: st.pattern.tacks,
+    pleats: st.pattern.pleats, darts: st.pattern.darts, notches: st.pattern.notches, seamLines: st.pattern.seamLines,
+    segmentCounts: st.pattern.segmentCounts,
+  });
+  const editedSnap = shareSnap(shEdited);
+  ok("share: test pattern has edits incl. trim, buttonhole, pin and tack",
+    shEdited.pattern.trims.length >= 1 && shEdited.pattern.buttonholes.length >= 1 && shEdited.pattern.pins.length >= 1 && shEdited.pattern.tacks.length >= 1 && shEdited.pattern.pieceNames.includes("Shared panel") && shEdited.editCount === 7,
+    `${shEdited.editCount} edits, ${shEdited.pattern.trims.length} trim(s), ${shEdited.pattern.buttonholes.length} buttonhole(s), ${shEdited.pattern.pins.length} pin(s), ${shEdited.pattern.tacks.length} tack(s)`);
+  await sh.click('#btn-share');
+  const shOpen = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && document.getElementById("share-link") && document.getElementById("share-link").value.startsWith("http"); });
+  const shareLink = await sh.inputValue("#share-link");
+  const shareHash = shareLink.slice(shareLink.indexOf("#"));
+  const shareToken = shareHash.slice("#pattern=".length);
+  const shareFmt = /^v1([zp])\.([A-Za-z0-9_-]+)$/.exec(shareToken);
+  const shareCopyEnabled = await sh.evaluate(() => !document.getElementById("btn-share-copy").disabled);
+  ok("share: Share panel builds a versioned #pattern= link at or under the 8,000-character cap",
+    Boolean(shareFmt) && shOpen.share.version === 1 && shOpen.share.edits === 7 && shOpen.share.cap === 8000 && shareLink.length === shOpen.share.length && shareLink.length <= 8000 && shOpen.share.overCap === false && shareCopyEnabled,
+    `format v1${shareFmt ? shareFmt[1] : "?"}, ${shareLink.length} / 8000 chars, payload ${shOpen.share.payloadBytes} bytes → ${shOpen.share.encodedBytes} bytes (${shOpen.share.compressed ? "deflate-raw" : "plain"} + base64url), ${shOpen.share.edits} edits, copy enabled`);
+  await sh.screenshot({ path: path.join(CHECKS, "desktop-share-1440.png") });
+  await sh.click("#btn-share-refresh");
+  await sh.waitForTimeout(250);
+  const shareLinkAgain = await sh.inputValue("#share-link");
+  ok("share: the same template and edits give the same link", shareLinkAgain === shareLink, `${shareLinkAgain.length} chars, identical ${shareLinkAgain === shareLink}`);
+  const shareStateLine = await sh.locator("#share-state").textContent();
+  const shareNoteText = await sh.locator("#panel-body").textContent();
+  ok("share: the UI states the cap and what a link cannot carry",
+    /8,000 characters/.test(shareNoteText) && /does not carry the simulated mesh\/drape or manual UV edits/.test(shareNoteText) && /7000|8000/.test(shareNoteText.replace(/,/g, "")),
+    shareStateLine.replace(/\s+/g, " ").slice(0, 180));
+
+  // Open the link in a fresh context: it rebuilds the same edited pattern.
+  const shareFreshErrors = [];
+  const { context: shareFreshCtx, page: shareFresh } = await boot(browser, shareLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, shareFreshErrors);
+  const shareBootSt = await shareFresh.evaluate(() => window.__muslin.status());
+  const bootSnap = shareSnap(shareBootSt);
+  ok("share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
+    shareBootSt.shareBoot && shareBootSt.shareBoot.ok === true && shareBootSt.template === "ensemble" && shareBootSt.editCount === 7 && bootSnap === editedSnap && shareBootSt.pattern.trims.length >= 1 && shareBootSt.pattern.buttonholes.length >= 1 && shareBootSt.pattern.pins.length >= 1 && shareBootSt.pattern.tacks.length >= 1,
+    `template ${shareBootSt.template}, ${shareBootSt.editCount} edits replayed, rebuild ${shareBootSt.shareBoot ? shareBootSt.shareBoot.ms.toFixed(1) : "?"} ms, pattern match ${bootSnap === editedSnap}, ${shareBootSt.pattern.trims.length} trim / ${shareBootSt.pattern.buttonholes.length} buttonhole / ${shareBootSt.pattern.pins.length} pin / ${shareBootSt.pattern.tacks.length} tack`);
+  ok("share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
+    shareBootSt.attachments && shareBootSt.attachments.trims.length >= 1 && shareBootSt.attachments.buttonholes.length >= 1 && shareBootSt.attachments.trims.every((t) => t.triangles > 0) && shareBootSt.attachments.buttonholes.every((h) => h.triangles > 0),
+    `${shareBootSt.attachments ? shareBootSt.attachments.trims.length : 0} trim mesh(es), ${shareBootSt.attachments ? shareBootSt.attachments.buttonholes.length : 0} buttonhole mesh(es)`);
+  ok("share: the link page shows a short success message and no console errors",
+    /Opened shared link/.test(shareBootSt.message) && shareFreshErrors.length === 0,
+    `${shareBootSt.message.replace(/\s+/g, " ").slice(0, 150)}; errors ${shareFreshErrors.join(" | ") || "none"}`);
+
+  // Malformed, unsupported-version and over-cap links fail with a clear error and keep the page state.
+  await shareFresh.click('#btn-share');
+  await shareFresh.waitForFunction(() => document.getElementById("share-link") && document.getElementById("share-link").value.length > 0);
+  const keepBefore = shareSnap(await shareFresh.evaluate(() => window.__muslin.status()));
+  const tryPaste = async (raw) => {
+    await shareFresh.fill("#share-open-input", raw);
+    await shareFresh.evaluate(() => { window.__muslin.status(); });
+    await shareFresh.click("#btn-share-open");
+    await shareFresh.waitForFunction(() => /Not opened:|Opened shared link/.test(document.getElementById("share-open-msg") ? document.getElementById("share-open-msg").textContent : ""));
+    const st = await shareFresh.evaluate(() => window.__muslin.status());
+    const msg = await shareFresh.locator("#share-open-msg").textContent();
+    return { st, msg: msg.replace(/\s+/g, " ") };
+  };
+  const shBad = await tryPaste("#pattern=v1z.!!!not-base64!!!");
+  ok("share: a malformed link shows a clear error and keeps the current pattern",
+    shBad.st.message.includes("malformed share link") && shareSnap(shBad.st) === keepBefore && /Not opened: malformed share link/.test(shBad.msg),
+    shBad.msg.slice(0, 140));
+  const shOld = await tryPaste("#pattern=v2z.AAAA");
+  ok("share: an unsupported-version link shows a clear error and keeps the current pattern",
+    shOld.st.message.includes("unsupported share link version v2") && shareSnap(shOld.st) === keepBefore && /Not opened: unsupported share link version v2/.test(shOld.msg),
+    shOld.msg.slice(0, 140));
+  const shNoHash = await tryPaste("https://example.test/muslin/");
+  ok("share: a URL with no #pattern= fragment is refused without a crash",
+    shNoHash.st.message.includes("malformed share link") && shareSnap(shNoHash.st) === keepBefore,
+    shNoHash.msg.slice(0, 140));
+  // Pasted-link opening rebuilds a different state back to the shared pattern.
+  await shareFresh.click('.tm-rail-btn[data-panel="pattern"]');
+  await shareFresh.selectOption("#sim-template", "drape");
+  await shareFresh.waitForFunction(() => { const s = window.__muslin.status(); return s.template === "drape" && s.editCount === 0; });
+  const viewBeforePaste = await shareFresh.evaluate(() => ({ view: document.getElementById("canvas-wrap").dataset.view, theme: document.documentElement.getAttribute("data-color-mode") }));
+  await shareFresh.click('#btn-share');
+  await shareFresh.waitForFunction(() => document.getElementById("share-link") && document.getElementById("share-link").value.length > 0);
+  await shareFresh.fill("#share-open-input", shareLink);
+  await shareFresh.click("#btn-share-open");
+  await shareFresh.waitForFunction(() => window.__muslin.status().template === "ensemble" && window.__muslin.status().editCount === 7);
+  const shPasted = await shareFresh.evaluate(() => window.__muslin.status());
+  const viewAfterPaste = await shareFresh.evaluate(() => ({ view: document.getElementById("canvas-wrap").dataset.view, theme: document.documentElement.getAttribute("data-color-mode") }));
+  ok("share: opening a pasted link rebuilds the shared pattern and keeps the rest of the page state",
+    shareSnap(shPasted) === editedSnap && shPasted.shareLast && shPasted.shareLast.ok === true && /Opened shared link/.test(shPasted.message) && viewAfterPaste.view === viewBeforePaste.view && viewAfterPaste.theme === viewBeforePaste.theme,
+    `rebuilt in ${shPasted.shareLast ? shPasted.shareLast.ms.toFixed(1) : "?"} ms, view ${viewAfterPaste.view}, theme ${viewAfterPaste.theme} kept`);
+
+  // Over-cap: a long edit produces a link over 8,000 characters; the UI says so before any click and blocks copy.
+  await sh.click('.tm-rail-btn[data-panel="pattern"]');
+  await sh.waitForTimeout(150);
+  let shSeed = 12345;
+  let shLong = "";
+  const shAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  for (let i = 0; i < 12000; i++) { shSeed = (Math.imul(shSeed, 1103515245) + 12345) >>> 0; shLong += shAlphabet[shSeed % 62]; }
+  await sh.fill("#edit-piece-name", shLong);
+  await sh.click("#btn-rename-piece");
+  const shOverSt = await waitSh(() => window.__muslin.status().editCount === 8);
+  await sh.click('#btn-share');
+  const shOver = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === true && document.getElementById("btn-share-copy").disabled === true; });
+  const overWarn = (await sh.locator("#share-warning").textContent()).replace(/\s+/g, " ");
+  const overLink = await sh.inputValue("#share-link");
+  const overCopyDisabled = await sh.evaluate(() => document.getElementById("btn-share-copy").disabled);
+  ok("share: an over-cap link is refused before copy, with the length and cap shown and no truncation",
+    shOver.share.overCap === true && shOver.share.length > 8000 && overLink.length === shOver.share.length && overCopyDisabled === true && /over the 8,000-character cap/.test(overWarn) && !/^$/.test(overLink),
+    `link ${shOver.share.length} chars (${shOver.share.overBy} over 8,000), payload ${shOver.share.payloadBytes} bytes, copy disabled ${overCopyDisabled}, warning "${overWarn.slice(0, 110)}"`);
+  await sh.evaluate(() => { const b = document.getElementById("btn-share-copy"); if (b) b.click(); });
+  await sh.waitForTimeout(150);
+  const overCopyMsg = (await sh.locator("#share-copy-msg").textContent()).trim();
+  ok("share: clicking the blocked copy control does not copy or claim success", !/Copied/.test(overCopyMsg) && overCopyDisabled === true,
+    overCopyMsg ? `copy message "${overCopyMsg.slice(0, 90)}"` : "no copy message, button stayed disabled");
+  // Undo the long rename: the link returns under the cap and copy is enabled again.
+  await sh.click('.tm-rail-btn[data-panel="pattern"]');
+  await sh.waitForTimeout(120);
+  await sh.click("#btn-undo-edit");
+  await waitSh(() => window.__muslin.status().editCount === 7);
+  await sh.click('#btn-share');
+  const shBack = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.share) && s.share.overCap === false && document.getElementById("btn-share-copy") && document.getElementById("btn-share-copy").disabled === false; });
+  const backLink = await sh.inputValue("#share-link");
+  ok("share: undoing the long edit restores a link under the cap and re-enables copy",
+    backLink === shareLink && shBack.share.overCap === false,
+    `${backLink.length} chars, copy enabled, identical to the first link ${backLink === shareLink}`);
+  ok("share: page has no console errors", shErrors.length === 0 && shareFreshErrors.length === 0, [...shErrors, ...shareFreshErrors].join(" | "));
+  numbers.share = {
+    linkLength: shareLink.length, cap: shOpen.share.cap, fragment: shareHash.slice(0, 14) + "…", mode: shOpen.share.mode,
+    payloadBytes: shOpen.share.payloadBytes, encodedBytes: shOpen.share.encodedBytes, edits: shOpen.share.edits,
+    rebuiltFreshMs: shareBootSt.shareBoot ? shareBootSt.shareBoot.ms : null, rebuiltPasteMs: shPasted.shareLast ? shPasted.shareLast.ms : null,
+    overCapLength: shOver.share.length, overCapOverBy: shOver.share.overBy, overCapPayloadBytes: shOver.share.payloadBytes,
+    malformedError: shBad.st.message, unsupportedError: shOld.st.message,
+  };
+  await shareFresh.screenshot({ path: path.join(CHECKS, "desktop-share-opened-1440.png") });
+  await shareFreshCtx.close();
+  await shCtx.close();
+
   numbers.wasmBytes = st0.wasmBytes;
   const report = {
     generatedAt: new Date().toISOString(),
