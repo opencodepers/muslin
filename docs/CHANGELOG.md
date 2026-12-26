@@ -2,6 +2,55 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0-web.3] - 2026-12-26
+
+**Muslin Web: full pattern editor, `.muslin` open/save and a Web Worker solver**
+at <https://opencodepers.github.io/muslin/> (tag `web-v2.1.0-web.3`). Desktop
+crate versions and `muslin-core` are unchanged.
+
+### Added
+
+- **`muslin-web` C ABI**: `tm_edit` adds `add_piece` (duplicate with new id),
+  `remove_piece`, `rename_piece`, `add_point` (split a segment), `remove_point`,
+  `add_dart`, `remove_dart`, `add_notch`, `remove_notch`, `add_seam` (a seam
+  line) and `remove_seam`; `tm_load_pattern` opens a `.muslin` file through
+  `Pattern::from_json`; `tm_load_result` loads a worker-computed
+  `SimulationResult` into the page engine so exports keep working. No new core
+  functions were needed: these call existing `muslin_core::edit`,
+  `markings` and `pattern` code. Local release wasm is 1,547,454 bytes,
+  SHA-256 `a7cacb1bba6390442bb65c482635416eafb47b1bca044a681aecea81623875ac`.
+- **Editor UI**: pleat width/depth resize (`resize_pleat`), dart intake
+  (`set_dart_intake`), add/remove dart, add/remove V/double/single notch,
+  add/remove seam line, split segment and remove outline point, rename /
+  duplicate / remove piece. Every accepted edit is core-validated and adds one
+  undo step (8 steps are kept).
+- **`.muslin` project open/save**: save the edited pattern document as
+  `<name>.muslin`; open a `.muslin` file through the core reader and
+  validation. Checked that a saved edited pattern survives a page reload and
+  drapes in the worker solver.
+- **Web Worker simulation**: `web/src/sim-worker.js` owns a second wasm
+  instance, parses the current pattern and runs `sim::simulate`; the page
+  loads the returned result back into its engine (`tm_load_result`). Falls
+  back to the main thread with a labelled message if workers are missing.
+- **Browser check**: 59/59 checks, adding worker before/after measurement,
+  every editor control, and the `.muslin` save/reload/open round-trip. New
+  screenshots `desktop-editor-1440.png`, `desktop-editor-reloaded-1440.png`.
+- **Docs**: [web/README.md](../web/README.md), `docs/releases/web-2.1.0-web.3.md`,
+  roadmap updated.
+
+### Measured in the check
+
+- Worker: same T-shirt (graded M → L) 40 steps, 45 mm spacing, 4 iterations,
+  529 particles / 873 triangles: main thread 17.9 ms with 0 animation frames
+  (page blocked) vs Web Worker 21.3 ms with 7 animation frames; identical
+  result. The worker adds ~3 ms overhead at this size; it keeps the page live,
+  not the solver faster.
+- Editor: pleat width 140 → 144 mm; dart intake 24.0 → 18.5 mm; notch,
+  seam line, point split (8 → 9 → 8 segments), piece rename/duplicate/remove;
+  saved `.muslin` 29,684 bytes and restored after reload (pleat 144 mm, dart
+  18.5 mm, double notch, "Front edited"); 20-step worker run on the loaded
+  pattern.
+
 ## [2.1.0-web.2] - 2026-12-26
 
 **Editable patterns in Muslin Web** at <https://opencodepers.github.io/muslin/>

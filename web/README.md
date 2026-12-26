@@ -10,12 +10,16 @@ Canvas 2D.
 
 - **Solver:** `crates/muslin-web` is a small `cdylib` for
   `wasm32-unknown-unknown` around `muslin-core`
-  (`templates::create_pattern`, `edit`, `grading`, `sim::simulate`, OBJ,
-  glTF, GLB, SVG preview, simulation JSON and pattern JSON). It exposes a plain
-  C ABI (`tm_templates`, `tm_new`, `tm_edit`, `tm_undo`, `tm_redo`,
-  `tm_simulate`, `tm_stats`, `tm_export`, `tm_result_json`,
-  `tm_pattern_json`) and needs no wasm-bindgen. The local release build is
-  1,114,163 bytes (1,088 KB); the live Pages build is 1,113,779 bytes.
+  (`templates::create_pattern`, `edit`, `markings`, `grading`, `sim::simulate`,
+  `Pattern::from_json`, OBJ, glTF, GLB, SVG preview, simulation JSON and
+  pattern JSON). It exposes a plain C ABI (`tm_templates`, `tm_new`, `tm_edit`,
+  `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
+  `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`) and needs no
+  wasm-bindgen. The local release build is 1,547,454 bytes (1,511 KB); the
+  live Pages build is 1,113,779 bytes.
+- **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
+  cloth solver off the main thread; the page loads the returned result back
+  through `tm_load_result` for exports.
 - **Renderer:** `web/src/app.js` is plain ES modules. The 3D Drape view draws
   the final cloth positions from the solver as a two-sided shaded triangle mesh
   in WebGL 2 with an orbit camera and a wireframe overlay, with a WebGL 1
@@ -35,20 +39,25 @@ Canvas 2D.
   relations, pins, pleats, trims, notches and seam allowances. Changing the
   template rebuilds the pattern through the core; avatar placement turns on
   automatically for the T-shirt, layered outfit and ensemble templates.
-- **Pattern editing:** move any outline point by clicking it in the 2D Pattern
-  view or picking it from the list and typing millimetre coordinates
-  (`muslin_core::edit::set_outline_point`), grade the pattern from a base size
-  to a target size XS–XXL with the core's M-based size table
-  (`muslin_core::grading::grade_pattern`), and undo/redo (8 steps). Each edit
+- **Pattern editing:** move, add (split a segment) or remove outline points
+  (`set_outline_point`, `add_point`, `remove_point`), grade XS–XXL
+  (`grading::grade_pattern`), resize pleats width/depth (`resize_pleat`), set
+  dart intake (`set_dart_intake`), add/remove full darts, add/remove
+  single/double/V notches (`markings::add_notch`/`remove_notch`), add/remove
+  seam lines, and rename/duplicate/remove pieces — all through
+  `muslin_core::edit` and `markings`, with undo/redo (8 steps kept). Each edit
   is validated by the core, clears the stale result and the next **Run
-  simulation** drapes the edited pattern. The ABI (`tm_edit`) also accepts
-  `resize_pleat` and `set_dart_intake`; the page has no controls for those yet.
+  simulation** drapes the edited pattern.
+- **Project files:** **Save .muslin** downloads the current pattern document;
+  **Open .muslin file** validates and loads one through `Pattern::from_json`.
+  A saved edited pattern survives a page reload and drapes in the worker.
 - **Simulation:** the real particle cloth solver (`sim::simulate`, PBD
   constraints, stitch constraints, ground plane, optional avatar mannequin
   collision, wind, self-collision) with a choice of 20 fabric presets and
   controls for steps (10–300), mesh spacing (20–80 mm), substeps, constraint
-  iterations, wind speed and self-collision. The browser times the whole
-  `simulate` call and shows the real step count, simulated time, particle and
+  iterations, wind speed and self-collision. The solver runs in a Web Worker
+  and returns the same result as the main-thread path. The browser times the
+  whole call and shows the real step count, simulated time, particle and
   triangle counts, wall time and ms per step the core returns.
 - **Results:** the core's `SimulationSummary`: pinned particles, stretch, bend
   and stitch constraint counts, sewing relations, cloth area, fabric mass, mean
@@ -66,21 +75,20 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Pattern editing beyond outline points and grading:** adding or removing
-  pieces, darts, pleats, notches, seam allowance, sewing edits, and the UV seam
-  and packing editor. The built-in templates are the only starting point; the
-  page has no `.muslin` open/save and edits live in memory only.
+- **Still desktop-only in editing:** seam allowance and sewing relation
+  editing, pleat add/remove, dart rotate/transfer/move, a blank new piece drawn
+  from scratch, library management, and the UV seam and packing editor.
 - The wgpu studio renderer, textures and fabric paint, fabric swatches on the
   3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
   animation clips, rigs, body motion and timeline playback.
 - FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric,
   animated morph targets, validation reports, library save/load and the AI
   prompt/spec/sketch workflows.
-- Opening `.muslin` project files (the pattern JSON exports, but there is no
-  open/import here), the MCP server and the CLI.
-- The UI caps steps at 300 and mesh spacing at 20 mm so a run stays
-  interactive in single-threaded WebAssembly; the core allows up to 1,000 steps
-  and 5 mm spacing.
+- The MCP server and the CLI.
+- The UI caps steps at 300 and mesh spacing at 20 mm. The solver is
+  single-threaded inside the worker, so a large run takes as long as the core
+  takes while the page stays animated; the core allows up to 1,000 steps and
+  5 mm spacing. Undo history and the last result are not saved in `.muslin`.
 
 ## Build, serve and check
 
@@ -111,22 +119,30 @@ node web/scripts/check-web.mjs
 pointer, keyboard, select and download events at 1440×900 and 390×844 in dark
 and light, plus the WebGL 1 fallback. It asserts the templates, the real solver
 run (step count, particles, triangles, measured wall time, summary values),
-outline-point edits, undo/redo, an edited-pattern simulation, grading, the
-3D drape and 2D pattern views, every export, layout and a zero console-error
-count: **41/41 checks pass**. Screenshots and `report.json` are in
+all editor controls, undo/redo, an edited-pattern simulation, grading, the
+worker-vs-main-thread measurement, `.muslin` save/reload/open, the 3D drape
+and 2D pattern views, every export, layout and a zero console-error count:
+**59/59 checks pass**. Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.1.0 in WebAssembly, local release 1,114,163 bytes / live
+- Core `muslin-core` 2.1.0 in WebAssembly, local release 1,547,454 bytes / live
   Pages 1,113,779 bytes; WebGL 2 (WebGL 1 fallback passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
-  38 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
+  42 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.
 - T-shirt on avatar (4 pieces, 482 particles, 785 triangles), 40 steps at
-  45 mm spacing and 4 iterations: 24 ms wall, 0.333 s simulated, stretch error
+  45 mm spacing and 4 iterations: 28 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
+- Worker before/after, T-shirt graded M → L, 40 steps, 529 particles /
+  873 triangles: main thread 17.9 ms with 0 animation frames (blocked); Web
+  Worker 21.3 ms with 7 animation frames; identical result.
+- Editor on shirt-and-skirt: pleat width 140 → 144 mm; dart intake
+  24.0 → 18.5 mm; add/remove notch, seam line, outline point split (8 → 9 → 8
+  segments), piece rename/duplicate/remove; saved `.muslin` 29,684 bytes and
+  restored after reload; loaded pattern drapes in 20 steps (686 particles).
 - A 10-step T-shirt run reports exactly 10 steps in the UI and in the exported
   simulation JSON.
 - Pattern editing on the T-shirt (base area 0.76696 m²): Front body point
@@ -140,11 +156,11 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 
 ## Limits stated in the app
 
-- Six built-in templates as the starting point; outline-point moves and M-based
-  grading with an 8-step undo. No piece/dart/pleat/notch/seam/UV editing, no
-  avatar import or animation, and no `.muslin` open/save in the browser.
-- Steps 10–300 and spacing 20–80 mm in the UI; single-threaded WebAssembly.
-- No persistent storage between page loads.
+- Seam allowance/sewing editing, pleat add/remove, dart rotate/transfer, a
+  blank new piece and the UV editor are not in the browser. Undo (8 steps) and
+  results are in memory; `.muslin` files keep the pattern across reloads.
+- Steps 10–300 and spacing 20–80 mm in the UI; single-threaded wasm solver in a
+  Web Worker (no wasm threads).
 - Not tested on a hardware GPU, Firefox, Safari, iOS or a physical phone.
 
 ## Files
@@ -153,6 +169,8 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 - `src/app.js` — Primer workspace, panels, WebGL drape view, 2D pattern view,
   exports and the `window.__muslin` test hook.
 - `src/wasm.js` — loader for `muslin_web.wasm` and the `tm_*` C ABI.
+- `src/sim-worker.js` — Web Worker that runs the cloth solver with its own wasm
+  instance.
 - `src/app.css` — layout, rail, status line and custom scrollbars.
 - `src/icons.js`, `vendor/` — real Octicons, Primer CSS, Primer primitives and
   Noto fonts (MIT).

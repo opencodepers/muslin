@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-26T01:45:02.092Z",
+  "generatedAt": "2026-12-26T03:11:01.393Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 41,
+  "passed": 59,
   "failed": 0,
-  "total": 41,
+  "total": 59,
   "numbers": {
     "boot": {
       "core": "2.1.0",
-      "wasmBytes": 1114163,
+      "wasmBytes": 1547454,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 24,
+      "wallMs": 35,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 41,
+      "wallMs": 22,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -111,13 +111,46 @@
       "gradedParticles": 529,
       "gradedTriangles": 873
     },
-    "wasmBytes": 1114163
+    "worker": {
+      "template": "tshirt",
+      "steps": 40,
+      "mainThreadMs": 17.3,
+      "mainThreadFrames": 0,
+      "workerMs": 22.9,
+      "workerFrames": 7,
+      "particles": 529,
+      "triangles": 873
+    },
+    "editor": {
+      "template": "ensemble",
+      "pieceId": "shirt_front",
+      "pleatId": "skirt-front-box-pleat",
+      "pleatWidthFrom": 140,
+      "pleatWidthTo": 144,
+      "dartLine": "waist_dart_1",
+      "dartIntakeMm": 18.5,
+      "notchId": "notch-1",
+      "notchKind": "double",
+      "segmentsBefore": 8,
+      "segmentsAfterSplit": 9,
+      "pieceName": "Front edited",
+      "undoDepth": 8
+    },
+    "muslinRoundTrip": {
+      "file": "shirt-and-pleated-skirt.muslin",
+      "bytes": 29684,
+      "restoredPleatWidth": 144,
+      "restoredDartIntake": 18.5,
+      "restoredNotch": "double",
+      "workerSteps": 20
+    },
+    "wasmBytes": 1547454
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.1.0, wasm 1088 KB, WebGL 2"
+      "detail": "core 2.1.0, wasm 1511 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -127,7 +160,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 24 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 35 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -137,7 +170,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 24 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · outline-point moves and M-based grading"
+      "detail": "Muslin core 2.1.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 35 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -182,7 +215,7 @@
     {
       "name": "desktop layout: no sideways scroll and no clipped text",
       "ok": true,
-      "detail": "scrollWidth 1440/1440, page height 900/900, issues none"
+      "detail": "scrollWidth 1440/1440, page height 901/900, issues none"
     },
     {
       "name": "changing template rebuilds the pattern with the core and enables avatar placement",
@@ -197,7 +230,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 41 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 22 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -217,7 +250,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 16 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 8 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -283,6 +316,96 @@
       "name": "2D view draws the edited, graded pattern",
       "ok": true,
       "detail": "296059 drawn pixels"
+    },
+    {
+      "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
+      "ok": true,
+      "detail": "main thread 17 ms with 0 animation frames (blocked); worker 23 ms with 7 animation frames; same 529 particles, 873 triangles"
+    },
+    {
+      "name": "resize_pleat changes pleat width from the UI",
+      "ok": true,
+      "detail": "pleat skirt-front-box-pleat: width 140 → 144 mm (depth 32), undo 1"
+    },
+    {
+      "name": "full darts are listed on the selected piece and add_dart works at the piece centre",
+      "ok": true,
+      "detail": "2 dart(s) on shirt_front: waist_dart_1 24.0 mm, waist_dart_2 24.0 mm (from the template)"
+    },
+    {
+      "name": "second add_dart grows the dart list and the undo stack",
+      "ok": true,
+      "detail": "3 darts, undo 2"
+    },
+    {
+      "name": "remove_dart removes the selected dart",
+      "ok": true,
+      "detail": "2 darts left, undo 3"
+    },
+    {
+      "name": "set_dart_intake sets the dart intake from the UI",
+      "ok": true,
+      "detail": "dart waist_dart_1: 24.0 → 18.5 mm, undo 4"
+    },
+    {
+      "name": "add_notch adds a V notch on the selected segment",
+      "ok": true,
+      "detail": "notch notch-1 on shirt_front/hem at t=0.4 (v), undo 5"
+    },
+    {
+      "name": "remove_notch removes the selected notch",
+      "ok": true,
+      "detail": "0 notch(es), undo 6"
+    },
+    {
+      "name": "add_seam adds a seam line on the selected segment",
+      "ok": true,
+      "detail": "seam seam-1 on shirt_front (hem), undo 8"
+    },
+    {
+      "name": "remove_seam removes the selected seam line",
+      "ok": true,
+      "detail": "29 seam line(s), undo 8"
+    },
+    {
+      "name": "add_point splits an outline segment with de Casteljau",
+      "ok": true,
+      "detail": "piece segments 8 → 9 (split hem at t=0.5, new segment hem_1)"
+    },
+    {
+      "name": "remove_point removes the point at the selected segment end",
+      "ok": true,
+      "detail": "piece segments 9 → 8, undo 8"
+    },
+    {
+      "name": "rename_piece renames the selected piece",
+      "ok": true,
+      "detail": "piece shirt_front → \"Front edited\", undo 8"
+    },
+    {
+      "name": "add_piece duplicates a piece with a new id",
+      "ok": true,
+      "detail": "pieces shirt_front, shirt_back, skirt_front, skirt_back, sleeve, shirt_front-2, undo 8"
+    },
+    {
+      "name": "remove_piece removes the selected piece",
+      "ok": true,
+      "detail": "pieces shirt_front, shirt_back, skirt_front, skirt_back, sleeve, undo 8"
+    },
+    {
+      "name": "Save .muslin writes the edited pattern document from the core",
+      "ok": true,
+      "detail": "shirt-and-pleated-skirt.muslin, 29684 bytes, 5 pieces (page has 5), names Front edited, Shirt back, Skirt front, Skirt back, Shirt sleeve"
+    },
+    {
+      "name": ".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name)",
+      "ok": true,
+      "detail": "pleat 144 mm, dart intake 18.5 mm, notch notch-1 double, piece \"Front edited\", undo 0"
+    },
+    {
+      "name": "the loaded .muslin pattern drapes in the worker solver",
+      "ok": true,
+      "detail": "20 steps, 686 particles, 5 pieces, 47 ms"
     },
     {
       "name": "desktop page has no console errors",

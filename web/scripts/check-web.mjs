@@ -388,6 +388,235 @@ try {
   await page.click('.tm-view-tab[data-view="3d"]');
   await page.click('.tm-rail-btn[data-panel="pattern"]');
 
+  // ------------------------------------------------------- Web Worker solver
+  section("Simulation in a Web Worker: same template and step count, before and after");
+  const paramsNow = { template: "tshirt", fabric: "cotton_poplin", steps: 40, spacingMm: 45, substeps: 1, iterations: 4, avatar: true, windSpeedMS: 0, selfCollision: false };
+  const before = await page.evaluate(async (params) => {
+    window.__probeRun = true;
+    const loop = () => { if (!window.__probeRun) return; window.__probeFrames++; requestAnimationFrame(loop); };
+    window.__probeFrames = 0;
+    requestAnimationFrame(loop);
+    await new Promise((r) => setTimeout(r, 60));
+    window.__probeFrames = 0;
+    const res = window.__muslin.simulateDirect(params);
+    window.__probeRun = false;
+    return { wallMs: res.wallMs, frames: window.__probeFrames, steps: res.steps, particles: res.particles, triangles: res.triangles };
+  }, paramsNow);
+  await page.evaluate(() => {
+    window.__probeFrames = 0;
+    window.__probeRun = true;
+    const loop = () => { if (!window.__probeRun) return; window.__probeFrames++; requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  });
+  await setNumber(page, "sim-steps", 40);
+  await page.click("#btn-run-panel");
+  const stWorker = await waitStatus(page, () => {
+    const s = window.__muslin.status();
+    return s.hasResult && s.simPath === "worker" && /Web Worker/.test(s.message) && s.result && s.result.steps === 40 && document.getElementById("busy-msg").hidden;
+  }, 180000);
+  const afterFrames = await page.evaluate(() => { window.__probeRun = false; return window.__probeFrames; });
+  ok("solver runs in a Web Worker and returns the same result as the main-thread path",
+    stWorker.worker === true && stWorker.simPath === "worker" && afterFrames >= 3 && before.frames <= 1
+      && stWorker.result.particles === before.particles && stWorker.result.triangles === before.triangles,
+    `main thread ${before.wallMs.toFixed(0)} ms with ${before.frames} animation frames (blocked); worker ${stWorker.lastMs.toFixed(0)} ms with ${afterFrames} animation frames; same ${before.particles} particles, ${before.triangles} triangles`);
+  numbers.worker = { template: "tshirt", steps: 40, mainThreadMs: Number(before.wallMs.toFixed(1)), mainThreadFrames: before.frames, workerMs: Number(stWorker.lastMs.toFixed(1)), workerFrames: afterFrames, particles: before.particles, triangles: before.triangles };
+
+  // ------------------------------------------------------- full pattern editor
+  section("Editor: pieces, points, darts, notches, seams, pleats and .muslin");
+  await page.selectOption("#sim-template", "ensemble");
+  await waitStatus(page, () => {
+    const s = window.__muslin.status();
+    return s.template === "ensemble" && s.pattern && s.pattern.pleats && s.pattern.pleats.length > 0 && !s.hasResult;
+  }, 60000);
+  const wait150 = async () => { await page.waitForTimeout(180); return page.evaluate(() => window.__muslin.status()); };
+  const undoStepped = (stNow, prev) => stNow.undoDepth === Math.min(8, prev + 1);
+  let st = await wait150();
+  const pieceId = st.pattern.pieceIds[0];
+  let undo = st.undoDepth;
+
+  // Pleat: resize_pleat through the UI.
+  const pleat0 = st.pattern.pleats[0];
+  const newWidth = Number((Number(pleat0.width_mm) + 4).toFixed(1));
+  await page.fill("#pleat-width", String(newWidth));
+  await page.click("#btn-resize-pleat");
+  st = await wait150();
+  const pleat1 = st.pattern.pleats.find((pl) => pl.id === pleat0.id);
+  ok("resize_pleat changes pleat width from the UI", undoStepped(st, undo) && pleat1 && Math.abs(Number(pleat1.width_mm) - newWidth) < 1e-6,
+    `pleat ${pleat0.id}: width ${pleat0.width_mm} → ${pleat1 ? pleat1.width_mm : "missing"} mm (depth ${pleat1 ? pleat1.depth_mm : "?"}), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Dart: add two, remove the second, then set the first intake.
+  let dartsHere = st.pattern.darts.filter((d) => d.piece === pieceId);
+  let dartAdded = false;
+  if (dartsHere.length === 0) {
+    await page.fill("#dart-intake", "12");
+    await page.click("#btn-add-dart");
+    st = await wait150();
+    dartsHere = st.pattern.darts.filter((d) => d.piece === pieceId);
+    dartAdded = true;
+  }
+  const dartBefore = dartsHere.length;
+  ok("full darts are listed on the selected piece and add_dart works at the piece centre", dartsHere.length > 0 && (!dartAdded || Math.abs(dartsHere[0].intakeMm - 12) < 0.6),
+    `${dartsHere.length} dart(s) on ${pieceId}: ${dartsHere.map((d) => d.line + " " + d.intakeMm.toFixed(1) + " mm").join(", ")}${dartAdded ? " (added one)" : " (from the template)"}`);
+  undo = st.undoDepth;
+  await page.fill("#dart-intake", "14");
+  await page.click("#btn-add-dart");
+  st = await wait150();
+  const dartsTwo = st.pattern.darts.filter((d) => d.piece === pieceId);
+  const secondDart = dartsTwo[dartsTwo.length - 1];
+  ok("second add_dart grows the dart list and the undo stack", dartsTwo.length === dartBefore + 1 && undoStepped(st, undo), `${dartsTwo.length} darts, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-dart", secondDart.line);
+  await page.waitForTimeout(120);
+  await page.click("#btn-remove-dart");
+  st = await wait150();
+  const dartsAfterRemove = st.pattern.darts.filter((d) => d.piece === pieceId);
+  ok("remove_dart removes the selected dart", dartsAfterRemove.length === dartBefore && undoStepped(st, undo), `${dartsAfterRemove.length} darts left, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  const firstDart = dartsAfterRemove[0];
+  await page.selectOption("#edit-dart", firstDart.line);
+  await page.waitForTimeout(120);
+  await page.fill("#dart-intake", "18.5");
+  await page.click("#btn-dart-intake");
+  st = await wait150();
+  const intakeNow = st.pattern.darts.find((d) => d.piece === pieceId && d.line === firstDart.line);
+  ok("set_dart_intake sets the dart intake from the UI", intakeNow && Math.abs(intakeNow.intakeMm - 18.5) < 0.4 && undoStepped(st, undo),
+    `dart ${firstDart.line}: ${firstDart.intakeMm.toFixed(1)} → ${intakeNow ? intakeNow.intakeMm.toFixed(1) : "missing"} mm, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Notch: add a V notch, remove it, then add one to keep for the .muslin file.
+  const notchSeg = await page.evaluate(() => {
+    const el = document.getElementById("edit-notch-segment");
+    return el && el.options.length ? el.options[0].value : "";
+  });
+  await page.fill("#edit-notch-t", "0.4");
+  await page.fill("#edit-notch-depth", "9");
+  await page.selectOption("#edit-notch-kind", "v");
+  await page.click("#btn-add-notch");
+  st = await wait150();
+  const added = st.pattern.notches[st.pattern.notches.length - 1];
+  ok("add_notch adds a V notch on the selected segment", st.pattern.notches.length > 0 && added && added.kind === "v" && Math.abs(added.t - 0.4) < 1e-9 && added.segment === notchSeg && Math.abs(added.depth_mm - 9) < 1e-9 && undoStepped(st, undo),
+    `notch ${added ? added.id : "?"} on ${added ? added.piece + "/" + added.segment : "?"} at t=${added ? added.t : "?"} (${added ? added.kind : "?"}), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-notch", added.id);
+  await page.waitForTimeout(120);
+  await page.click("#btn-remove-notch");
+  st = await wait150();
+  ok("remove_notch removes the selected notch", !st.pattern.notches.some((n) => n.id === added.id) && undoStepped(st, undo), `${st.pattern.notches.length} notch(es), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.fill("#edit-notch-t", "0.6");
+  await page.selectOption("#edit-notch-kind", "double");
+  await page.click("#btn-add-notch");
+  st = await wait150();
+  const keepNotch = st.pattern.notches[st.pattern.notches.length - 1];
+  undo = st.undoDepth;
+
+  // Seam line: add on the selected segment, then remove it.
+  const seamBeforeList = st.pattern.seamLines.map((sm) => sm.id + "@" + sm.piece);
+  const seamBefore = seamBeforeList.length;
+  await page.click("#btn-add-seam");
+  st = await wait150();
+  const seamNew = st.pattern.seamLines.find((sm) => !seamBeforeList.includes(sm.id + "@" + sm.piece));
+  ok("add_seam adds a seam line on the selected segment", st.pattern.seamLines.length === seamBefore + 1 && seamNew && undoStepped(st, undo),
+    `seam ${seamNew ? seamNew.id : "?"} on ${seamNew ? seamNew.piece : "?"} (${seamNew ? seamNew.segments.join("+") : "?"}), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  if (seamNew) {
+    await page.selectOption("#edit-seam", seamNew.id);
+    await page.waitForTimeout(120);
+    await page.click("#btn-remove-seam");
+    st = await wait150();
+    ok("remove_seam removes the selected seam line", st.pattern.seamLines.length === seamBefore && !st.pattern.seamLines.some((sm) => sm.id === seamNew.id && sm.piece === seamNew.piece) && undoStepped(st, undo), `${st.pattern.seamLines.length} seam line(s), undo ${st.undoDepth}`);
+    undo = st.undoDepth;
+  }
+
+  // Outline point: split a segment, then remove the new point again.
+  const segPick = await page.evaluate(() => {
+    const el = document.getElementById("edit-point");
+    if (!el) return "";
+    const opt = Array.from(el.options).find((o) => o.value !== "start");
+    return opt ? opt.value : "";
+  });
+  const segCount0 = st.pattern.segmentCounts[0];
+  const segIds0 = await page.evaluate(() => Array.from(document.getElementById("edit-point").options).map((o) => o.value));
+  await page.selectOption("#edit-point", segPick);
+  await page.waitForTimeout(120);
+  await page.fill("#edit-point-t", "0.5");
+  await page.click("#btn-split-point");
+  st = await wait150();
+  const segCount1 = st.pattern.segmentCounts[0];
+  const segIds1 = await page.evaluate(() => Array.from(document.getElementById("edit-point").options).map((o) => o.value));
+  const newSeg = segIds1.find((id) => !segIds0.includes(id)) || segPick;
+  ok("add_point splits an outline segment with de Casteljau", segCount1 === segCount0 + 1 && undoStepped(st, undo), `piece segments ${segCount0} → ${segCount1} (split ${segPick} at t=0.5, new segment ${newSeg})`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-point", newSeg);
+  await page.waitForTimeout(120);
+  await page.click("#btn-remove-point");
+  st = await wait150();
+  ok("remove_point removes the point at the selected segment end", st.pattern.segmentCounts[0] === segCount0 && undoStepped(st, undo), `piece segments ${segCount1} → ${st.pattern.segmentCounts[0]}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Piece: rename, duplicate, remove the copy.
+  await page.fill("#edit-piece-name", "Front edited");
+  await page.click("#btn-rename-piece");
+  st = await wait150();
+  ok("rename_piece renames the selected piece", st.pattern.pieceNames[0] === "Front edited" && undoStepped(st, undo), `piece ${pieceId} → "${st.pattern.pieceNames[0]}", undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.click("#btn-duplicate-piece");
+  st = await wait150();
+  const copyId = `${pieceId}-2`;
+  ok("add_piece duplicates a piece with a new id", st.pattern.pieceIds.includes(copyId) && undoStepped(st, undo), `pieces ${st.pattern.pieceIds.join(", ")}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-piece", copyId);
+  await page.waitForTimeout(150);
+  await page.click("#btn-remove-piece");
+  st = await wait150();
+  ok("remove_piece removes the selected piece", !st.pattern.pieceIds.includes(copyId) && undoStepped(st, undo), `pieces ${st.pattern.pieceIds.join(", ")}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  numbers.editor = {
+    template: "ensemble", pieceId, pleatId: pleat0.id, pleatWidthFrom: pleat0.width_mm, pleatWidthTo: newWidth,
+    dartLine: firstDart.line, dartIntakeMm: intakeNow ? intakeNow.intakeMm : null,
+    notchId: keepNotch ? keepNotch.id : null, notchKind: keepNotch ? keepNotch.kind : null,
+    segmentsBefore: segCount0, segmentsAfterSplit: segCount1, pieceName: st.pattern.pieceNames[0],
+    undoDepth: st.undoDepth,
+  };
+  await page.screenshot({ path: path.join(CHECKS, "desktop-editor-1440.png") });
+
+  // Save .muslin, reload the page and open the file again.
+  const dlMuslin = await grabDownload(page, () => page.click("#btn-save-muslin"));
+  let savedMuslin = null;
+  try { savedMuslin = JSON.parse(dlMuslin.buf.toString("utf8")); } catch (err) { savedMuslin = null; }
+  const savedNames = savedMuslin && Array.isArray(savedMuslin.pieces) ? savedMuslin.pieces.map((pc) => pc.name) : [];
+  ok("Save .muslin writes the edited pattern document from the core", dlMuslin.name.endsWith(".muslin") && savedMuslin !== null && Array.isArray(savedMuslin.pieces) && savedMuslin.pieces.length === st.pattern.pieceIds.length && savedNames.includes("Front edited"),
+    `${dlMuslin.name}, ${dlMuslin.buf.length} bytes, ${savedMuslin ? savedMuslin.pieces.length : 0} pieces (page has ${st.pattern.pieceIds.length}), names ${savedNames.join(", ")}`);
+  await page.reload({ waitUntil: "load" });
+  await page.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+  await page.setInputFiles("#file-muslin", dlMuslin.path);
+  await page.waitForFunction((want) => {
+    const s = window.__muslin.status();
+    return s.pattern && s.pattern.name === want.name && s.undoDepth === 0 && s.pattern.pleats.some((pl) => Math.abs(Number(pl.width_mm) - want.width) < 1e-6);
+  }, { name: savedMuslin.name, width: Number(savedMuslin.pleats[0].width_mm) }, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  const stReloaded = await page.evaluate(() => window.__muslin.status());
+  const rPleat = stReloaded.pattern.pleats.find((pl) => pl.id === pleat0.id);
+  const rDart = stReloaded.pattern.darts.find((d) => d.piece === pieceId && d.line === firstDart.line);
+  const rNotch = stReloaded.pattern.notches.find((n) => n.id === (keepNotch ? keepNotch.id : ""));
+  ok(".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name)",
+    rPleat && Math.abs(Number(rPleat.width_mm) - newWidth) < 1e-6 && rDart && Math.abs(rDart.intakeMm - 18.5) < 0.4 && rNotch && rNotch.kind === "double"
+      && stReloaded.pattern.pieceNames[0] === "Front edited" && stReloaded.undoDepth === 0,
+    `pleat ${rPleat ? rPleat.width_mm : "?"} mm, dart intake ${rDart ? rDart.intakeMm.toFixed(1) : "?"} mm, notch ${rNotch ? rNotch.id + " " + rNotch.kind : "?"}, piece "${stReloaded.pattern.pieceNames[0]}", undo ${stReloaded.undoDepth}`);
+  await page.screenshot({ path: path.join(CHECKS, "desktop-editor-reloaded-1440.png") });
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+  await setNumber(page, "sim-steps", 20);
+  await page.click("#btn-run-panel");
+  const stLoadedRun = await waitStatus(page, () => {
+    const s = window.__muslin.status();
+    return s.hasResult && s.simPath === "worker" && s.result && s.result.steps === 20 && /Web Worker/.test(s.message) && document.getElementById("busy-msg").hidden;
+  }, 180000);
+  ok("the loaded .muslin pattern drapes in the worker solver", stLoadedRun.result.steps === 20 && stLoadedRun.result.pieces === savedMuslin.pieces.length && stLoadedRun.result.particles > 50,
+    `${stLoadedRun.result.steps} steps, ${stLoadedRun.result.particles} particles, ${stLoadedRun.result.pieces} pieces, ${stLoadedRun.lastMs.toFixed(0)} ms`);
+  numbers.muslinRoundTrip = { file: dlMuslin.name, bytes: dlMuslin.buf.length, restoredPleatWidth: rPleat ? Number(rPleat.width_mm) : null, restoredDartIntake: rDart ? Number(rDart.intakeMm.toFixed(2)) : null, restoredNotch: rNotch ? rNotch.kind : null, workerSteps: stLoadedRun.result.steps };
+
   // theme back to dark for the rest
   await setTheme(page, "dark");
   await page.waitForTimeout(100);

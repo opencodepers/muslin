@@ -80,6 +80,18 @@ export async function loadEngine(url) {
       call(ex.tm_pattern_json());
       return outputBytes();
     },
+    /** Opens a `.muslin` pattern document through the core reader; returns pattern JSON. */
+    loadPattern(text) {
+      writeInput(text);
+      call(ex.tm_load_pattern());
+      return JSON.parse(outputText());
+    },
+    /** Loads a simulation result computed by another wasm instance (worker). */
+    loadResult(text) {
+      writeInput(text);
+      call(ex.tm_load_result());
+      return true;
+    },
     resultJson() {
       writeInput("");
       call(ex.tm_result_json());

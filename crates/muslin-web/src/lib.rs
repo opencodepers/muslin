@@ -12,7 +12,9 @@ use muslin_core::export::{export_obj_string, render_preview_svg, PreviewOptions}
 use muslin_core::fabric::FabricKind;
 use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
 use muslin_core::grading::{self, GradeSize};
+use muslin_core::markings;
 use muslin_core::math::Vec2;
+use muslin_core::pattern::NotchKind;
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::uv::UvMethod;
@@ -113,6 +115,34 @@ fn f64_of(v: &Value, key: &str, default: f64) -> f64 {
 
 fn usize_of(v: &Value, key: &str, default: usize) -> usize {
     f64_of(v, key, default as f64).round().max(0.0) as usize
+}
+
+fn str_field<'a>(v: &'a Value, key: &str, op: &str) -> Result<&'a str, String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{op} needs '{key}'"))
+}
+
+fn vec2_field(v: &Value, key: &str, op: &str) -> Result<Vec2, String> {
+    let item = v
+        .get(key)
+        .ok_or_else(|| format!("{op} needs '{key}' as [x, y]"))?;
+    if let Some(arr) = item.as_array() {
+        if arr.len() == 2 {
+            if let (Some(x), Some(y)) = (arr[0].as_f64(), arr[1].as_f64()) {
+                return Ok(Vec2::new(x, y));
+            }
+        }
+    }
+    if let (Some(x), Some(y)) = (
+        item.get("x").and_then(Value::as_f64),
+        item.get("y").and_then(Value::as_f64),
+    ) {
+        return Ok(Vec2::new(x, y));
+    }
+    Err(format!(
+        "{op} needs '{key}' as [x, y] or {{\"x\":..,\"y\":..}}"
+    ))
 }
 
 fn template_of(v: &Value, key: &str) -> Result<TemplateKind, String> {
@@ -460,6 +490,115 @@ pub extern "C" fn tm_edit() -> u32 {
                 edit::set_dart_intake(&mut candidate, piece, line, intake)
                     .map_err(|e| format!("edit error: {e}"))?;
             }
+            "add_piece" => {
+                let piece = str_field(&input, "piece", "add_piece")?;
+                let id = str_field(&input, "id", "add_piece")?;
+                let mut copy = candidate
+                    .piece(piece)
+                    .cloned()
+                    .ok_or_else(|| format!("edit error: pattern has no piece '{piece}'"))?;
+                if candidate.piece(id).is_some() {
+                    return Err(format!("edit error: piece '{id}' already exists"));
+                }
+                copy.id = id.to_owned();
+                if let Some(name) = input.get("name").and_then(Value::as_str) {
+                    if !name.trim().is_empty() {
+                        copy.name = name.to_owned();
+                    }
+                }
+                edit::upsert_piece(&mut candidate, copy).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_piece" => {
+                let piece = str_field(&input, "piece", "remove_piece")?;
+                edit::remove_piece(&mut candidate, piece)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "rename_piece" => {
+                let piece = str_field(&input, "piece", "rename_piece")?;
+                let name = str_field(&input, "name", "rename_piece")?;
+                edit::rename_piece(&mut candidate, piece, name)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_point" => {
+                let piece = str_field(&input, "piece", "add_point")?;
+                let segment = str_field(&input, "segment", "add_point")?;
+                let t = input.get("t").and_then(Value::as_f64).unwrap_or(0.5);
+                edit::add_point(&mut candidate, piece, segment, t)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_point" => {
+                let piece = str_field(&input, "piece", "remove_point")?;
+                let segment = str_field(&input, "segment", "remove_point")?;
+                edit::remove_point(&mut candidate, piece, segment)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_dart" => {
+                let piece = str_field(&input, "piece", "add_dart")?;
+                let line = str_field(&input, "line", "add_dart")?;
+                let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+                let apex = vec2_field(&input, "apex", "add_dart")?;
+                let leg_a = vec2_field(&input, "legA", "add_dart")?;
+                let leg_b = vec2_field(&input, "legB", "add_dart")?;
+                edit::add_dart(&mut candidate, piece, line, name, apex, leg_a, leg_b)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_dart" => {
+                let piece = str_field(&input, "piece", "remove_dart")?;
+                let line = str_field(&input, "line", "remove_dart")?;
+                edit::remove_dart(&mut candidate, piece, line)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_notch" => {
+                let piece = str_field(&input, "piece", "add_notch")?;
+                let segment = str_field(&input, "segment", "add_notch")?;
+                let t = input.get("t").and_then(Value::as_f64).unwrap_or(0.5);
+                let kind_text = input
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("single");
+                let kind = kind_text
+                    .parse::<NotchKind>()
+                    .map_err(|e| format!("edit error: {e}"))?;
+                let depth = input.get("depthMm").and_then(Value::as_f64).unwrap_or(8.0);
+                let label = input
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let id = input.get("id").and_then(Value::as_str).map(str::to_owned);
+                markings::add_notch(&mut candidate, piece, segment, t, kind, depth, label, id)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_notch" => {
+                let notch = str_field(&input, "notch", "remove_notch")?;
+                markings::remove_notch(&mut candidate, notch)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_seam" => {
+                let piece = str_field(&input, "piece", "add_seam")?;
+                let seam = str_field(&input, "seam", "add_seam")?;
+                let name = input.get("name").and_then(Value::as_str).unwrap_or("");
+                let mut segments: Vec<String> = Vec::new();
+                if let Some(arr) = input.get("segments").and_then(Value::as_array) {
+                    for item in arr {
+                        if let Some(id) = item.as_str() {
+                            segments.push(id.to_owned());
+                        }
+                    }
+                }
+                if let Some(id) = input.get("segment").and_then(Value::as_str) {
+                    if !segments.iter().any(|s| s == id) {
+                        segments.push(id.to_owned());
+                    }
+                }
+                edit::add_seam(&mut candidate, piece, seam, name, segments)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_seam" => {
+                let piece = str_field(&input, "piece", "remove_seam")?;
+                let seam = str_field(&input, "seam", "remove_seam")?;
+                edit::remove_seam(&mut candidate, piece, seam)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
             other => return Err(format!("unknown edit op '{other}'")),
         }
         let text = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
@@ -523,6 +662,62 @@ pub extern "C" fn tm_undo() -> u32 {
 #[no_mangle]
 pub extern "C" fn tm_redo() -> u32 {
     let r = with_state(|s| swap_pattern(s, false));
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Open a `.muslin` pattern file (the core's pattern document JSON).
+/// The input buffer holds the file bytes; the output is the canonical
+/// pattern JSON. The core reader validates the document before it is kept,
+/// and the edit history starts fresh.
+#[no_mangle]
+pub extern "C" fn tm_load_pattern() -> u32 {
+    let r = with_state(|s| {
+        let text = String::from_utf8(s.input.clone())
+            .map_err(|e| format!("pattern file is not UTF-8: {e}"))?;
+        let pattern = Pattern::from_json(&text).map_err(|e| format!("pattern load failed: {e}"))?;
+        let out = serde_json::to_string(&pattern).map_err(|e| e.to_string())?;
+        s.message = format!(
+            "Pattern '{}' loaded from .muslin: {} pieces, {} bytes",
+            pattern.name,
+            pattern.pieces.len(),
+            out.len()
+        );
+        s.pattern = Some(pattern);
+        s.result = None;
+        s.undo.clear();
+        s.redo.clear();
+        s.output = out.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Load a simulation result computed elsewhere (the Web Worker runs the
+/// solver on its own wasm instance). Input is the terrain-free simulation
+/// result JSON from `SimulationResult::to_json`; the core parses and
+/// validates it, then exports use it like a local run.
+#[no_mangle]
+pub extern "C" fn tm_load_result() -> u32 {
+    let r = with_state(|s| {
+        let text =
+            String::from_utf8(s.input.clone()).map_err(|e| format!("result is not UTF-8: {e}"))?;
+        let result =
+            SimulationResult::from_json(&text).map_err(|e| format!("result load failed: {e}"))?;
+        s.message = format!(
+            "Simulation result loaded: {} steps, {} particles",
+            result.summary.step_count,
+            result.positions_m.len()
+        );
+        s.result = Some(result);
+        s.output.clear();
+        Ok(())
+    });
     match r {
         Some(()) => 0,
         None => 1,
