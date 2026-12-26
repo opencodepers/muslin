@@ -69,10 +69,21 @@ build.
 
 - Local release wasm: **1,744,053 bytes** (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`,
-  unchanged from 2.7.0-web.3 (web JS/CSS only). Live Pages wasm after deploy:
-  same as 2.7.0-web.3 (1,743,477 bytes, SHA-256
-  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`); verified
-  live after merge and recorded in the follow-up docs PR.
+  unchanged from 2.7.0-web.3 (web JS/CSS only). Live Pages build: **1,743,477
+  bytes** (1,703 KB), SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`, commit
+  `a19db71` (CI Pages toolchain, same source; unchanged from 2.7.0-web.3).
+  Verified live at 1440 x 900 and 390 x 844 in headless Chromium (SwiftShader):
+  header `2.7.0-web.4 · a19db71`, WebGL 2, opening drape 60 steps / 196
+  particles / 312 triangles, 8 ring handles on the default ensemble (3 trims,
+  5 buttonholes), scrollWidth 1440/1440 and 390/390, the Status dialog names
+  the 2D drag handles and their limits, zero console errors. Live drags on
+  `ensemble` in the 2D view: buttonhole `placket-hole-1` moved (-200, 55) →
+  (-137.4, 17.4) mm for a 30, 18 px pointer drag (62.6, -37.56 mm expected),
+  angle and length kept, one edit; button trim `front-buttons` moved start 0 →
+  0 mm and offset 0 → -54.3 mm for a 26, 12 px drag (the drag was across the
+  edge), spacing and size kept, one edit. Not tested live: a physical touch
+  screen, a hardware GPU, Firefox, Safari, iOS.
 - Share links unchanged (same 7-edit pattern): pattern 436, run 535, plain run
   1,098, legacy v1 968 chars.
 - Drag numbers from the check run at 1440 px (1 px = 0.4793 mm on this

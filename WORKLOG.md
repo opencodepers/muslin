@@ -66,3 +66,20 @@ Short notes from the Freebuff Muslin chats. Newest first.
   turn; adopt from docs/adoption.md as soon as the repo and tag exist.
 - Next candidate: trim material shading in the 2D/3D views (colours by kind
   today), or dragging handles in 3D / validation reports in the browser.
+
+### 2.7.0-web.4 shipped and live-verified
+
+- PR #1 (branch web/draggable-trim-buttonhole-handles) checks: Format and
+  clippy, Linux/macOS/Windows tests, Web app (WASM core + browser check) all
+  success. Merged as a19db71; remote and local branch deleted; tag
+  web-v2.7.0-web.4 pushed on a19db71.
+- Live Pages: 2.7.0-web.4 at a19db71, wasm 1,743,477 bytes, SHA-256
+  e7c1d337...ede2a6 (unchanged). Live check at 1440 and 390 px: WebGL 2,
+  60/196/312, 8 handles (3 trims, 5 buttonholes), scroll 1440/1440 and
+  390/390, zero console errors; live drags: placket-hole-1 (-200, 55) ->
+  (-137.4, 17.4) mm for 30, 18 px (expected 62.6, -37.56 mm), angle/length
+  kept, one edit; front-buttons start 0 -> 0, offset 0 -> -54.3 mm for 26,
+  12 px, spacing/size kept, one edit.
+- Live values recorded in docs via a docs-only PR (docs/CHANGELOG.md,
+  docs/releases/web-2.7.0-web.4.md, docs/ROADMAP.md, WORKLOG.md) so Pages did
+  not rebuild.

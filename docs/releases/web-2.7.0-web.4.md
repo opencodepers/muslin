@@ -60,9 +60,10 @@ Exports and wasm did not change.
 - Local release wasm: **1,744,053 bytes**, SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`,
   unchanged from 2.7.0-web.3.
-- Live Pages wasm: expected unchanged (1,743,477 bytes, SHA-256
-  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`); the
-  deployed commit and live check are recorded in the follow-up docs PR.
+- Live Pages build (commit `a19db71`, tag `web-v2.7.0-web.4`): **1,743,477
+  bytes** (1,703 KB), SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`
+  (unchanged from 2.7.0-web.3; CI Pages toolchain, same source).
 - Browser check: **147/147 → 152/152** checks. New checks: one handle per trim
   and buttonhole; buttonhole drag moves the centre by the pointer distance;
   buttonhole undo/redo; trim drag sets start and offset through `set_trim`;
@@ -84,6 +85,32 @@ Exports and wasm did not change.
   --all-targets --locked -- -D warnings` pass; `cargo test --workspace
   --locked` 269 passed, 0 failed (the render-3d test needs software Vulkan;
   run here with local lavapipe). No Rust code changed.
+
+## Live verification
+
+Opened <https://opencodepers.github.io/muslin/> in headless Chromium (SwiftShader)
+at 1440 x 900 and 390 x 844 after the Pages deploy:
+
+- `build.json` and the header report `2.7.0-web.4 · a19db71`, `muslin-core`
+  2.4.0, wasm 1,743,477 bytes, SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`.
+- Opening drape: WebGL 2, 60 steps, 196 particles, 312 triangles (37 ms at
+  1440 px, 36 ms at 390 px).
+- Status dialog names the draggable trim/buttonhole ring handles in the 2D
+  pattern view and their limits (no separate rotation handles, no multi-select
+  drag, no dragging in the 3D view).
+- Default ensemble in the 2D view: 8 ring handles (3 trims, 5 buttonholes) at
+  both widths.
+- Live drag on desktop: buttonhole `placket-hole-1` moved (-200, 55) →
+  (-137.4, 17.4) mm for a 30, 18 px drag (62.6, -37.56 mm expected); angle and
+  length kept; one edit. Button trim `front-buttons` moved start 0 → 0 mm and
+  offset 0 → -54.3 mm for a 26, 12 px drag (across the edge); spacing and size
+  kept; one edit. Message names the core op (`set_buttonhole` / `set_trim`).
+- No sideways scroll: 1440/1440 and 390/390 (body the same; also after the
+  drags at 1440). Zero console errors at both widths.
+
+Not tested live: a physical touch screen or phone, a hardware GPU, Firefox,
+Safari, iOS.
 
 ## Design system
 
