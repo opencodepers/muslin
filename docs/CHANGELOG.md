@@ -2,6 +2,105 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.4] - 2026-12-26
+
+**Muslin Web: draggable trim and buttonhole handles in the 2D pattern view** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.7.0-web.4`). Web JS/CSS
+only (`web/src/app.js`, `web/src/app.css`, `web/scripts/check-web.mjs`); no
+Rust or wasm change, so the wasm stays 1,744,053 bytes in the local release
+build.
+
+### Added
+
+- **Ring handles in the 2D pattern view (`web/src/app.js`):** every trim and
+  every buttonhole has one ring handle. A trim handle sits at the centre of
+  that trim's core-built 2D mesh (`tm_attachments`); a buttonhole handle sits
+  at its centre (`at`). A pointer down within 16 CSS px of a handle starts a
+  drag (handles are hit before outline points). The drag selects that trim or
+  buttonhole in the Pattern panel and picks its piece, draws a larger ring and
+  translates the trim/buttonhole preview mesh under the pointer, and on release
+  calls `muslin_core::edit` once, so one drag is one edit and one undo step.
+- **Trim drag = new start along the edge, new offset from the edge:** the
+  page flattens the trim's attachment edge (the seam line's segments or the
+  internal line, with the same 10-step cubic sampling as the 2D view) and
+  projects the pointer onto it with the core's left-normal convention. New
+  start = old start + (pointer arc length - grabbed handle arc length), clamped
+  to 0..edge length; new offset = old offset + (pointer signed distance - handle
+  signed distance). Values are rounded to 0.1 mm and sent through `set_trim`
+  with the trim's name, kind, attach, material, spacing, size and zipper open
+  fraction kept. Spacing, size, angle and the attachment edge do not change.
+- **Buttonhole drag = new centre:** the pointer delta in millimetres (0.1 mm
+  rounding) moves `at` through `set_buttonhole`; angle and length stay as they
+  were.
+- **Undo and redo:** one undo button press restores the old trim start/offset
+  or buttonhole centre, one redo press re-applies the drag. `touch-action: none`
+  on `#viewport2d` lets the same drag work with touch pointers; a double-click
+  or a release with less than 0.2 mm of movement cancels without an edit.
+- **Status and docs text:** the Status dialog, limits line, Pattern panel note
+  and `web/README.md` state that the handles are draggable and what a drag can
+  and cannot change.
+
+### Check fix
+
+- `sameUvPairs` in `web/scripts/check-web.mjs` now compares UV multiset pairs
+  with a 1e-5 tolerance (bucket by u, match v) instead of comparing two sorted
+  lists. A plain sorted compare pairs tied coordinates wrongly when a 6-decimal
+  OBJ value rounds one 1e-5 unit away; that made the manual-UV OBJ export check
+  fail on 12 of 3,573 corners while the OBJ was correct (same UV multiset as
+  the UV document: 0 missing, 0 extra, verified from the dumped OBJ and UV
+  document). Exports and wasm did not change.
+
+### Honest limits
+
+- A trim handle moves only the trim's start along its attached edge and its
+  offset from that edge. It cannot change the attachment edge, spacing, size or
+  angle; there is no rotation handle, no multi-select drag and no dragging in
+  the 3D view. Start is clamped to the edge length; offset can be negative
+  (other side of the edge).
+- The preview mesh follows the pointer rigidly. On release the core recomputes
+  the placement along the edge; on a curved edge the released handle can land
+  slightly away from where the preview was, because the trim's mesh centre is
+  projected onto the edge.
+- `trim-1` handle test dragged a button trim; the same code path is shared by
+  zipper and piping trims (all use `set_trim` and the edge projection). The
+  check covers one buttonhole and one button trim drag, not every kind.
+
+### Sizes and numbers
+
+- Local release wasm: **1,744,053 bytes** (1,704 KB), SHA-256
+  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`,
+  unchanged from 2.7.0-web.3 (web JS/CSS only). Live Pages wasm after deploy:
+  same as 2.7.0-web.3 (1,743,477 bytes, SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`); verified
+  live after merge and recorded in the follow-up docs PR.
+- Share links unchanged (same 7-edit pattern): pattern 436, run 535, plain run
+  1,098, legacy v1 968 chars.
+- Drag numbers from the check run at 1440 px (1 px = 0.4793 mm on this
+  pattern): 11 handles (5 trims, 6 buttonholes). Buttonhole drag of 36, 24 px
+  (75.12, -50.08 mm) moved `buttonhole-1` from (31, 12) to (106.1, -38.1) mm,
+  error 0.017, 0.022 mm, angle 25° and length 22 mm kept, edit count +1. Trim
+  drag of 32, 14 px moved `trim-1` start 4.0 → 70.8 mm and offset 1.5 →
+  -27.7 mm, spacing 42 mm and size 16 mm kept, handle moved 18.66 px, edit
+  count +1. Undo restored (31, 12) mm and (4.0, 1.5) mm; redo restored the
+  dragged values; undo depth 1 and 2, redo 0.
+- Layout: desktop scrollWidth 1440/1440, phone 390/390, no clipped text.
+
+### Browser check
+
+**152/152** checks pass in headless Chromium (SwiftShader); was 147/147. New
+checks: one ring handle per trim and buttonhole inside the canvas; buttonhole
+handle drag moves the centre by the pointer distance in millimetres with one
+edit; undo and redo restore the buttonhole centre; trim handle drag sets start
+and offset through `set_trim` with one edit; undo and redo restore trim start
+and offset.
+
+### Design system
+
+- `opencodepers-ui` did not exist yet when this release was prepared
+  (<https://github.com/opencodepers/opencodepers-ui> returned 404 on
+  2026-12-26), so this release does not adopt the new design system. Muslin
+  still uses Primer for the web page and egui 0.x defaults for the desktop app.
+
 ## [2.7.0-web.3] - 2026-12-26
 
 **Muslin Web: trim fabric material picker and kind-specific trim controls** at

@@ -56,6 +56,7 @@ const state = {
   buttonholes: [],
   attachments: null,
   attachmentDraw: null,
+  drag: null,
   wallMs: 0,
   view3d: null,
   view2d: null,
@@ -527,12 +528,13 @@ function allowanceLabel(pattern, piece) {
   return overrides ? `SA ${baseMm.toFixed(1)} mm + ${overrides} edge` : `SA ${baseMm.toFixed(1)} mm`;
 }
 
-function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summary) {
+function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summary, offset) {
   const verts = item.vertices || [];
   const tris = item.triangles || [];
   if (!verts.length || !tris.length) return;
-  const sx = (p) => ox + p[0] * scale;
-  const sy = (p) => oy - p[1] * scale;
+  const offsetMm = offset || [0, 0];
+  const sx = (p) => ox + (p[0] + offsetMm[0]) * scale;
+  const sy = (p) => oy - (p[1] + offsetMm[1]) * scale;
   ctx.save();
   ctx.beginPath();
   for (const tri of tris) {
@@ -576,6 +578,103 @@ function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summa
     probe,
   });
 }
+
+// ---------------------------------------------------------------------------
+// 2D drag handles for trims and buttonholes.
+//
+// Each trim has one handle at the centre of its core-built 2D mesh; its drag
+// maps the pointer onto the trim's attachment edge (start along the edge,
+// offset from the edge). Each buttonhole has one handle at its centre; its
+// drag moves the centre. Releases call muslin_core::edit::set_trim /
+// set_buttonhole once, so one drag is one undo step.
+// ---------------------------------------------------------------------------
+function polylineLength2d(pts) {
+  let total = 0;
+  for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return total;
+}
+
+/** Nearest point on a 2D polyline: arc length s, signed left offset and distance. */
+function projectOnPolyline(pts, x, y) {
+  let best = null;
+  let acc = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-9) continue;
+    const tx = dx / len, ty = dy / len;
+    const t = Math.max(0, Math.min(len, (x - a[0]) * tx + (y - a[1]) * ty));
+    const nx = a[0] + tx * t, ny = a[1] + ty * t;
+    // muslin_core::trims::left_normal(tangent) is (-ty, tx).
+    const side = (x - nx) * (-ty) + (y - ny) * tx;
+    const dist = Math.hypot(x - nx, y - ny);
+    if (!best || dist < best.dist) best = { s: acc + t, side, dist };
+    acc += len;
+  }
+  return best;
+}
+
+/** Flattened polyline of the seam or internal line a trim follows (same 10-step cubic sampling as flattenOutline). */
+function trimEdgePolyline2d(pattern, trim) {
+  const piece = (pattern.pieces || []).find((pc) => pc.id === trim.piece);
+  if (!piece) return null;
+  if (trim.attachment === "internal_line" || (trim.line && !trim.seam)) {
+    const line = (piece.internal_lines || []).find((ln) => ln.id === trim.line);
+    return line ? flattenOutline({ outline: line.path }) : null;
+  }
+  const seam = (piece.seam_lines || []).find((sm) => sm.id === trim.seam);
+  if (!seam || !piece.outline) return null;
+  const byId = new Map();
+  let cur = xy(piece.outline.start);
+  for (const seg of piece.outline.segments || []) {
+    byId.set(seg.id, { seg, start: cur });
+    cur = xy(seg.to);
+  }
+  const pts = [];
+  for (const id of seam.segment_ids || []) {
+    const item = byId.get(id);
+    if (!item) continue;
+    const { seg, start } = item;
+    if (seg.kind === "cubic") {
+      const c1 = xy(seg.c1), c2 = xy(seg.c2), to = xy(seg.to);
+      if (!pts.length) pts.push(start);
+      for (let i = 1; i <= 10; i++) {
+        const t = i / 10, mt = 1 - t;
+        pts.push([
+          mt * mt * mt * start[0] + 3 * mt * mt * t * c1[0] + 3 * mt * t * t * c2[0] + t * t * t * to[0],
+          mt * mt * mt * start[1] + 3 * mt * mt * t * c1[1] + 3 * mt * t * t * c2[1] + t * t * t * to[1],
+        ]);
+      }
+    } else if (seg.to) {
+      if (!pts.length) pts.push(start);
+      pts.push(xy(seg.to));
+    }
+  }
+  return pts.length >= 2 ? pts : null;
+}
+
+function attachmentHandles(pattern = state.pattern, att = state.attachments) {
+  const handles = [];
+  if (!pattern) return handles;
+  if (att) {
+    for (const item of att.trims || []) {
+      const trim = (pattern.trims || []).find((tr) => tr.id === item.id);
+      const verts = item.vertices || [];
+      if (!trim || !verts.length) continue;
+      let sx = 0, sy = 0;
+      for (const v of verts) { sx += v[0]; sy += v[1]; }
+      handles.push({ kind: "trim", id: trim.id, piece: trim.piece, x: sx / verts.length, y: sy / verts.length, subkind: trim.kind });
+    }
+  }
+  for (const hole of pattern.buttonholes || []) {
+    const at = xy(hole.at);
+    handles.push({ kind: "buttonhole", id: hole.id, piece: hole.piece, x: at[0], y: at[1], subkind: "buttonhole" });
+  }
+  return handles;
+}
+
+const round1 = (v) => Math.round(v * 10) / 10;
 
 function drawPattern() {
   const ctx = state.ctx2d;
@@ -650,15 +749,48 @@ function drawPattern() {
   // Trims and buttonholes: the core-built 2D meshes from tm_attachments.
   const att = state.attachments;
   const attDrawn = [];
+  const drag = state.drag;
+  const dragOffset = (kind, id) => (drag && drag.moved && drag.kind === kind && drag.id === id ? [drag.dxMm, drag.dyMm] : null);
   if (att) {
     const trimColor = (kind) => kind === "zipper" ? [0.20, 0.78, 1.0] : kind === "piping" ? [0.86, 0.32, 0.95] : [0.98, 0.82, 0.20];
-    for (const trim of att.trims || []) drawAttachment(ctx, trim, "trim", trim.kind, trimColor(trim.kind), ox, oy, scale, dpr, attDrawn);
-    for (const hole of att.buttonholes || []) drawAttachment(ctx, hole, "buttonhole", "buttonhole", [0.95, 0.25, 0.18], ox, oy, scale, dpr, attDrawn);
+    for (const trim of att.trims || []) drawAttachment(ctx, trim, "trim", trim.kind, trimColor(trim.kind), ox, oy, scale, dpr, attDrawn, dragOffset("trim", trim.id));
+    for (const hole of att.buttonholes || []) drawAttachment(ctx, hole, "buttonhole", "buttonhole", [0.95, 0.25, 0.18], ox, oy, scale, dpr, attDrawn, dragOffset("buttonhole", hole.id));
   }
   state.attachmentDraw = {
     trims: att && att.trims ? att.trims.length : 0,
     buttonholes: att && att.buttonholes ? att.buttonholes.length : 0,
     items: attDrawn,
+  };
+  // Attachment drag handles: one ring per trim and per buttonhole. While a
+  // handle is dragged the ring (and the preview mesh) follows the pointer.
+  const handles = attachmentHandles(pattern, att);
+  if (handles.length) {
+    for (const h of handles) {
+      let hx = h.x, hy = h.y;
+      const active = drag && drag.kind === h.kind && drag.id === h.id;
+      if (active && drag.moved) { hx += drag.dxMm; hy += drag.dyMm; }
+      const px = ox + hx * scale;
+      const py = oy - hy * scale;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(px, py, (active ? 7 : 5.5) * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(13, 17, 23, 0.78)";
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
+      ctx.strokeStyle = h.kind === "trim" ? "#d29922" : "#f85149";
+      ctx.stroke();
+      if (active) {
+        ctx.beginPath();
+        ctx.arc(px, py, 2.2 * dpr, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+  state.handleDraw = {
+    count: handles.length,
+    items: handles.map((h) => ({ kind: h.kind, id: h.id, piece: h.piece, subkind: h.subkind, x: h.x, y: h.y })),
   };
   // Highlight the point selected for editing.
   const sel = selectedEditablePoint();
@@ -755,7 +887,94 @@ function resetCamera() {
   state.camera.dist = 2.35;
 }
 
-// Click in the 2D pattern view selects the nearest editable outline point.
+// Drag a trim or buttonhole handle in the 2D pattern view. The handle is hit
+// before outline points so a trim on an edge is not blocked by the edge point.
+function startHandleDrag(ev, handle, t, dpr) {
+  const rect = canvas2d.getBoundingClientRect();
+  const mm = [((ev.clientX - rect.left) * dpr - t.ox) / t.scale, (t.oy - (ev.clientY - rect.top) * dpr) / t.scale];
+  const drag = {
+    kind: handle.kind, id: handle.id, piece: handle.piece, pointerId: ev.pointerId,
+    startMm: mm, pointerMm: mm, dxMm: 0, dyMm: 0, moved: false, polyLenMm: 0,
+  };
+  if (handle.kind === "trim") {
+    const trim = (state.pattern.trims || []).find((tr) => tr.id === handle.id);
+    if (!trim) return false;
+    const poly = trimEdgePolyline2d(state.pattern, trim);
+    drag.trim = { ...trim };
+    drag.polyLenMm = poly ? polylineLength2d(poly) : 0;
+    // Grab anchor: where the handle centre sits on the trim's edge at grab time.
+    drag.base = poly ? projectOnPolyline(poly, handle.x, handle.y) : null;
+  } else {
+    const hole = (state.pattern.buttonholes || []).find((bh) => bh.id === handle.id);
+    if (!hole) return false;
+    drag.hole = { ...hole };
+  }
+  state.drag = drag;
+  state.editSel[handle.kind] = handle.id;
+  if ((state.pattern.pieces || []).some((pc) => pc.id === handle.piece)) {
+    state.edit = { piece: handle.piece, point: state.edit.point || "start" };
+  }
+  if (state.panel === "pattern" || state.panel === "views") renderPanel();
+  try { canvas2d.setPointerCapture(ev.pointerId); } catch (e) {}
+  ev.preventDefault();
+  drawPattern();
+  return true;
+}
+
+function pointerMmOnCanvas(ev, t) {
+  const rect = canvas2d.getBoundingClientRect();
+  const dpr = t.dpr || 1;
+  return [((ev.clientX - rect.left) * dpr - t.ox) / t.scale, (t.oy - (ev.clientY - rect.top) * dpr) / t.scale];
+}
+
+function endHandleDrag(ev, cancelled) {
+  const drag = state.drag;
+  if (!drag) return;
+  state.drag = null;
+  try { canvas2d.releasePointerCapture(ev.pointerId); } catch (e) {}
+  if (cancelled || !drag.moved) {
+    drawPattern();
+    return;
+  }
+  if (drag.kind === "buttonhole") {
+    const hole = drag.hole;
+    const at = [round1(xy(hole.at)[0] + drag.dxMm), round1(xy(hole.at)[1] + drag.dyMm)];
+    const payload = {
+      op: "set_buttonhole", buttonhole: drag.id, piece: hole.piece, at,
+      angleDeg: hole.angle_deg, lengthMm: hole.length_mm, name: hole.name,
+    };
+    state.editSel.buttonhole = drag.id;
+    editAction(payload, `Dragged buttonhole ${drag.id} to (${at[0].toFixed(1)}, ${at[1].toFixed(1)}) mm`);
+    return;
+  }
+  const trim = drag.trim;
+  let startMm = Number(trim.start_mm) || 0;
+  let offsetMm = Number(trim.offset_mm) || 0;
+  if (drag.polyLenMm > 0 && drag.base) {
+    // Map the pointer onto the attachment edge: along-edge distance sets start,
+    // signed distance from the edge sets offset (left normal is positive).
+    const poly = trimEdgePolyline2d(state.pattern, trim);
+    const proj = poly ? projectOnPolyline(poly, drag.pointerMm[0], drag.pointerMm[1]) : null;
+    if (proj) {
+      startMm = Math.min(Math.max(startMm + (proj.s - drag.base.s), 0), drag.polyLenMm);
+      offsetMm = offsetMm + (proj.side - drag.base.side);
+    }
+  }
+  startMm = round1(startMm);
+  offsetMm = round1(offsetMm);
+  const payload = {
+    op: "set_trim", trim: trim.id, name: trim.name, kind: trim.kind,
+    attach: trim.attachment === "internal_line" ? "line" : "seam",
+    material: trim.material || "cotton_poplin",
+    spacingMm: trim.spacing_mm, sizeMm: trim.size_mm, offsetMm, startMm,
+  };
+  if (payload.attach === "line") payload.line = trim.line; else payload.seam = trim.seam;
+  if (trim.kind === "zipper") payload.openFraction = Number(trim.open_fraction) || 0;
+  state.editSel.trim = drag.id;
+  editAction(payload, `Dragged trim ${drag.id} to start ${startMm.toFixed(1)} mm, offset ${offsetMm.toFixed(1)} mm along its edge`);
+}
+
+// Pointer down: attachment handles first, then the nearest editable outline point.
 canvas2d.addEventListener("pointerdown", (ev) => {
   if (state.view !== "2d" || !state.pattern) return;
   const t = state.view2d;
@@ -764,6 +983,15 @@ canvas2d.addEventListener("pointerdown", (ev) => {
   const dpr = t.dpr || 1;
   const px = (ev.clientX - rect.left) * dpr;
   const py = (ev.clientY - rect.top) * dpr;
+  let handle = null;
+  let handleDist = (16 * dpr) * (16 * dpr);
+  for (const h of attachmentHandles()) {
+    const cx = t.ox + h.x * t.scale;
+    const cy = t.oy - h.y * t.scale;
+    const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+    if (d2 < handleDist) { handleDist = d2; handle = h; }
+  }
+  if (handle && startHandleDrag(ev, handle, t, dpr)) return;
   let best = null;
   let bestDist = 16 * dpr * 16 * dpr;
   for (const pt of editablePoints()) {
@@ -777,6 +1005,28 @@ canvas2d.addEventListener("pointerdown", (ev) => {
     if (state.panel === "pattern") renderPanel();
     drawPattern();
   }
+});
+
+canvas2d.addEventListener("pointermove", (ev) => {
+  const drag = state.drag;
+  const t = state.view2d;
+  if (!drag || !t || state.view !== "2d" || (drag.pointerId != null && ev.pointerId !== drag.pointerId)) return;
+  const mm = pointerMmOnCanvas(ev, t);
+  drag.pointerMm = mm;
+  drag.dxMm = mm[0] - drag.startMm[0];
+  drag.dyMm = mm[1] - drag.startMm[1];
+  drag.moved = Math.hypot(drag.dxMm, drag.dyMm) > 0.2;
+  drawPattern();
+});
+
+canvas2d.addEventListener("pointerup", (ev) => {
+  if (!state.drag || (state.drag.pointerId != null && ev.pointerId !== state.drag.pointerId)) return;
+  endHandleDrag(ev, false);
+});
+
+canvas2d.addEventListener("pointercancel", (ev) => {
+  if (!state.drag) return;
+  endHandleDrag(ev, true);
 });
 
 // ---------------------------------------------------------------------------
@@ -1671,7 +1921,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry; trim view colours by kind, not material) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; no rotation handle, spacing/size/angle/length stay numeric; 2D/3D trim and buttonhole geometry; trim view colours by kind, not material) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -2343,7 +2593,7 @@ function renderPanel() {
         </div>
         ${selTrim ? `
         <div class="tm-subhead">Edit selected trim</div>
-        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material in glTF/GLB export; the 2D and 3D views colour trims by kind.</p>
+        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material in glTF/GLB export; the 2D and 3D views colour trims by kind. In the 2D view, drag the trim's ring handle to move its start along the attached edge and its offset from the edge; drag a buttonhole's ring handle to move its centre.</p>
         <div class="tm-edit-row3">
           <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
           <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
@@ -2899,9 +3149,9 @@ function buildStatusBody() {
     <h3>What works</h3>
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
-      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
+      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits cannot be combined with decimation or remesh: the core refuses that combination with a clear error, and the page says so.</li>
-      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The 2D and 3D views still colour trims by kind (button, zipper, piping), not by material.</li>
+      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The 2D and 3D views still colour trims by kind (button, zipper, piping), not by material. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Share link (no backend):</strong> the Share button builds a versioned link (<code>#pattern=v1z...</code> or <code>v1p...</code>) in the URL fragment with the template id and the edit operations, compressed with deflate-raw and base64url where the browser supports it. Opening the link rebuilds the pattern by replaying the edits through <code>muslin_core::edit</code>. The whole URL must be at or under 8,000 characters; a longer link is refused before copy, with the length and cap shown. A link does not carry the simulated mesh/drape or manual UV edits, and an opened <code>.muslin</code> file has no share link.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
@@ -2912,7 +3162,7 @@ function buildStatusBody() {
     <h3>Missing against the desktop app</h3>
     <ul>
       <li>Multi-select editing of several trims, buttonholes, pins, tacks, seam allowances or pleats at once, and a share link that carries a .muslin file, the simulated mesh, manual UV edits or last simulation result.</li>
-      <li>Separately draggable trim and buttonhole handles on the 2D view, editing a line-target tack as a line (it becomes a point target on the same piece), trim material shading in the 2D/3D views (colours stay by kind), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
+      <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. There are no separate rotation handles, no multi-select drag, and no dragging in the 3D view. Still missing: editing a line-target tack as a line (it becomes a point target on the same piece), trim material shading in the 2D/3D views (colours stay by kind), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
       <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
@@ -3130,6 +3380,20 @@ window.__muslin = {
   overlayNow: () => readOverlayPixels(),
   attachments: () => state.attachments,
   attachmentDraw: () => state.attachmentDraw,
+  handleDraw: () => state.handleDraw || null,
+  // Screen positions (CSS pixels, client coordinates) of the 2D trim/buttonhole handles.
+  handlePositions: () => {
+    const t = state.view2d;
+    if (!t || !state.pattern || state.view !== "2d") return [];
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    return attachmentHandles().map((h) => ({
+      kind: h.kind, id: h.id, piece: h.piece, subkind: h.subkind,
+      x: h.x, y: h.y, dpr, scale: t.scale,
+      cssX: rect.left + (t.ox + h.x * t.scale) / dpr,
+      cssY: rect.top + (t.oy - h.y * t.scale) / dpr,
+    }));
+  },
   uvDetail: () => state.uv,
   shareLink: () => (state.patternOrigin === "template" ? buildShareLink(location.href.split("#")[0], state.template, state.editLog) : Promise.resolve(null)),
   runLinkFor: (ops, run) => buildShareLink(location.href.split("#")[0], state.template, ops, { run: run || currentRunSettings() }),
