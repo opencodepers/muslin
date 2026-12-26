@@ -17,10 +17,8 @@ Canvas 2D.
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build is
   1,743,710 bytes (1,703 KB), SHA-256
-  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`; the live Pages build
-  is recorded after deploy (2.5.0-web.1 live was 1,743,198 bytes, SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`;
-  2.6.0-web.1 changes only the web JS/HTML/CSS, so the wasm matches
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`; the live Pages build is 1,743,198 bytes (SHA-256
+  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`; 2.6.0-web.1 changes only the web JS/HTML/CSS, so the wasm matches
   2.5.0-web.1 and 2.4.0-web.1).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
@@ -222,9 +220,7 @@ software GL):
   (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
   (unchanged: no Rust changed in 2.5.0-web.1 or 2.6.0-web.1); the live Pages
-  build is recorded after deploy (2.5.0-web.1 live was 1,743,198 bytes,
-  SHA-256
-  `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`). WebGL 2 (WebGL 1 fallback
+  build is 1,743,198 bytes (SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`). WebGL 2 (WebGL 1 fallback
   passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   50 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
