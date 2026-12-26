@@ -356,15 +356,18 @@ function buildClothView() {
   // Trim and buttonhole geometry from the simulation result, drawn over the cloth.
   const overlays = [];
   for (const trim of state.trims || []) {
-    const color = trim.kind === "button" ? [1.0, 0.86, 0.22] : trim.kind === "zipper" ? [0.20, 0.78, 1.0] : [0.86, 0.32, 0.95];
+    // Fabric base colour from the core preset (linear RGB, the same factors glTF/GLB
+    // export writes as baseColorFactor). Kind colours are only a fallback if a trim
+    // record has no colour.
+    const color = Array.isArray(trim.color) ? trim.color : (trim.kind === "button" ? [1.0, 0.86, 0.22] : trim.kind === "zipper" ? [0.20, 0.78, 1.0] : [0.86, 0.32, 0.95]);
     const body = makeOverlayMesh(trim.vertices, trim.triangles, color, center, k);
     if (!body) continue;
     const thread = makeOverlayMesh(trim.vertices, trim.threadTriangles, [0.30, 0.22, 0.14], center, k);
-    overlays.push({ id: trim.id, kind: trim.kind, piece: trim.piece, body, thread });
+    overlays.push({ id: trim.id, kind: trim.kind, material: trim.material || null, color, piece: trim.piece, body, thread });
   }
   for (const hole of state.buttonholes || []) {
     const body = makeOverlayMesh(hole.vertices, hole.triangles, [1.0, 0.22, 0.16], center, k);
-    if (body) overlays.push({ id: hole.id, kind: "buttonhole", piece: hole.piece, body, thread: null });
+    if (body) overlays.push({ id: hole.id, kind: "buttonhole", piece: hole.piece, material: null, color: [1.0, 0.22, 0.16], body, thread: null });
   }
   state.view3d.overlays = overlays;
   state.view2d = { pieces: state.pattern ? state.pattern.pieces : [] };
@@ -437,7 +440,7 @@ function draw3d(onlyOverlays = false) {
     }
   }
   state.drawnOverlays = (mesh.overlays || []).map((o) => ({
-    id: o.id, kind: o.kind, piece: o.piece,
+    id: o.id, kind: o.kind, piece: o.piece, material: o.material || null, color: o.color || null,
     triangles: o.body ? o.body.count / 3 : 0,
     threadTriangles: o.thread ? o.thread.count / 3 : 0,
   }));
@@ -528,6 +531,16 @@ function allowanceLabel(pattern, piece) {
   return overrides ? `SA ${baseMm.toFixed(1)} mm + ${overrides} edge` : `SA ${baseMm.toFixed(1)} mm`;
 }
 
+// Linear RGB (core fabric base colour) to sRGB for the 2D canvas, the same way a glTF
+// viewer displays baseColorFactor.
+function linearToSrgbChannel(c) {
+  const v = Math.min(1, Math.max(0, c));
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+}
+function linearToSrgb(rgb) {
+  return [linearToSrgbChannel(rgb[0]), linearToSrgbChannel(rgb[1]), linearToSrgbChannel(rgb[2])];
+}
+
 function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summary, offset) {
   const verts = item.vertices || [];
   const tris = item.triangles || [];
@@ -574,6 +587,8 @@ function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summa
   }
   summary.push({
     id: item.id, kind, subkind, piece: item.piece,
+    material: item.material || null, colorLinear: Array.isArray(item.color) ? item.color : null,
+    rgb: rgb.map((v) => Math.round(v * 255)),
     vertices: verts.length, triangles: tris.length, threadTriangles: (item.threadTriangles || []).length,
     probe,
   });
@@ -752,8 +767,13 @@ function drawPattern() {
   const drag = state.drag;
   const dragOffset = (kind, id) => (drag && drag.moved && drag.kind === kind && drag.id === id ? [drag.dxMm, drag.dyMm] : null);
   if (att) {
-    const trimColor = (kind) => kind === "zipper" ? [0.20, 0.78, 1.0] : kind === "piping" ? [0.86, 0.32, 0.95] : [0.98, 0.82, 0.20];
-    for (const trim of att.trims || []) drawAttachment(ctx, trim, "trim", trim.kind, trimColor(trim.kind), ox, oy, scale, dpr, attDrawn, dragOffset("trim", trim.id));
+    // Trims are painted in the base colour of their chosen fabric preset (linear RGB from
+    // the core, shown as sRGB on the 2D canvas). The kind colour is only a fallback.
+    const kindFallback = (kind) => kind === "zipper" ? [0.20, 0.78, 1.0] : kind === "piping" ? [0.86, 0.32, 0.95] : [0.98, 0.82, 0.20];
+    for (const trim of att.trims || []) {
+      const rgb = Array.isArray(trim.color) ? linearToSrgb(trim.color) : kindFallback(trim.kind);
+      drawAttachment(ctx, trim, "trim", trim.kind, rgb, ox, oy, scale, dpr, attDrawn, dragOffset("trim", trim.id));
+    }
     for (const hole of att.buttonholes || []) drawAttachment(ctx, hole, "buttonhole", "buttonhole", [0.95, 0.25, 0.18], ox, oy, scale, dpr, attDrawn, dragOffset("buttonhole", hole.id));
   }
   state.attachmentDraw = {
@@ -1921,7 +1941,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; no rotation handle, spacing/size/angle/length stay numeric; 2D/3D trim and buttonhole geometry; trim view colours by kind, not material) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; no rotation handle, spacing/size/angle/length stay numeric; 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -2593,7 +2613,7 @@ function renderPanel() {
         </div>
         ${selTrim ? `
         <div class="tm-subhead">Edit selected trim</div>
-        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material in glTF/GLB export; the 2D and 3D views colour trims by kind. In the 2D view, drag the trim's ring handle to move its start along the attached edge and its offset from the edge; drag a buttonhole's ring handle to move its centre.</p>
+        <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material and its base colour in glTF/GLB export; the 2D and 3D views paint each trim in that base colour (2D sRGB, 3D lit with the cloth shader; no texture or sheen; very light presets can look near-white). In the 2D view, drag the trim's ring handle to move its start along the attached edge and its offset from the edge; drag a buttonhole's ring handle to move its centre.</p>
         <div class="tm-edit-row3">
           <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
           <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
@@ -3151,7 +3171,7 @@ function buildStatusBody() {
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
       <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits cannot be combined with decimation or remesh: the core refuses that combination with a clear error, and the page says so.</li>
-      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The 2D and 3D views still colour trims by kind (button, zipper, piping), not by material. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
+      <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The core reports each preset's base colour (linear RGB); the 2D view fills the trim mesh with its sRGB value and the 3D view uploads the linear value and lights it with the same shader as the cloth. Only the base colour is drawn: no texture, sheen or roughness, so very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle look close. No colour is invented: all 20 presets have a base colour in <code>muslin_core::fabric</code>. Buttonholes stay red and thread/teeth keep the accent colour. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Share link (no backend):</strong> the Share button builds a versioned link (<code>#pattern=v1z...</code> or <code>v1p...</code>) in the URL fragment with the template id and the edit operations, compressed with deflate-raw and base64url where the browser supports it. Opening the link rebuilds the pattern by replaying the edits through <code>muslin_core::edit</code>. The whole URL must be at or under 8,000 characters; a longer link is refused before copy, with the length and cap shown. A link does not carry the simulated mesh/drape or manual UV edits, and an opened <code>.muslin</code> file has no share link.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
@@ -3162,7 +3182,7 @@ function buildStatusBody() {
     <h3>Missing against the desktop app</h3>
     <ul>
       <li>Multi-select editing of several trims, buttonholes, pins, tacks, seam allowances or pleats at once, and a share link that carries a .muslin file, the simulated mesh, manual UV edits or last simulation result.</li>
-      <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. There are no separate rotation handles, no multi-select drag, and no dragging in the 3D view. Still missing: editing a line-target tack as a line (it becomes a point target on the same piece), trim material shading in the 2D/3D views (colours stay by kind), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
+      <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. There are no separate rotation handles, no multi-select drag, and no dragging in the 3D view. Trim colour limits: only the flat base colour of the fabric preset is drawn (no texture, sheen or roughness); light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle are close; buttonholes stay red and thread/teeth keep the accent. Still missing: editing a line-target tack as a line (it becomes a point target on the same piece), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
       <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
@@ -3306,7 +3326,7 @@ window.__muslin = {
       trims: (state.attachments.trims || []).map((t) => ({ id: t.id, kind: t.kind, piece: t.piece, vertices: t.vertices.length, triangles: t.triangles.length, threadTriangles: (t.threadTriangles || []).length })),
       buttonholes: (state.attachments.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length, triangles: h.triangles.length })),
     } : null,
-    simTrims: (state.trims || []).map((t) => ({ id: t.id, kind: t.kind, material: t.material || null, piece: t.piece, vertices: t.vertices.length / 3, triangles: t.triangles.length / 3, threadTriangles: (t.threadTriangles || []).length / 3 })),
+    simTrims: (state.trims || []).map((t) => ({ id: t.id, kind: t.kind, material: t.material || null, color: t.color || null, piece: t.piece, vertices: t.vertices.length / 3, triangles: t.triangles.length / 3, threadTriangles: (t.threadTriangles || []).length / 3 })),
     simButtonholes: (state.buttonholes || []).map((h) => ({ id: h.id, piece: h.piece, vertices: h.vertices.length / 3, triangles: h.triangles.length / 3 })),
     overlayDraw: state.overlayDraw || null,
     result: state.result ? {

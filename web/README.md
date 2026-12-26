@@ -16,10 +16,11 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.4 is 1,744,053 bytes (1,704 KB), SHA-256
-  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
-  (same as 2.7.0-web.3: web JS/CSS only; 2.7.0-web.2 was 1,743,710 bytes). The
-  live Pages build is 1,743,477 bytes, SHA-256
+  2.7.0-web.5 is 1,745,014 bytes (1,704 KB), SHA-256
+  `18d5e13bd8eb1764b441d6e1ff772f41eb19ca66a8b3b37960b3413cdc63c666b`
+  (2.7.0-web.4 was 1,744,053 bytes; +961 bytes for trim `material`/`color` in
+  `tm_attachments` and `color` in the simulated trim JSON). The live Pages
+  build is 1,743,477 bytes for 2.7.0-web.4, SHA-256
   `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
   Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
@@ -70,12 +71,18 @@ Canvas 2D.
   core, clears the stale result and the next **Run simulation** drapes the
   edited pattern. Piece labels in the 2D Pattern view show the seam allowance.
 - **Trims and buttonholes in the views:** the 2D pattern view draws every trim
-  (yellow button, cyan zipper, magenta piping) and buttonhole (red) from the
-  core's own 2D trim meshes (`tm_attachments`); the 3D drape view draws the
-  simulated trim and buttonhole meshes bound to the cloth at the final pose.
-  Trim colours are by kind, not by material: the chosen material is stored in
-  the pattern, saved in `.muslin`, reported in `status().pattern.trims` and
-  `status().simTrims`, and used as the trim material in glTF/GLB export.
+  and buttonhole (red) from the core's own 2D trim meshes (`tm_attachments`);
+  the 3D drape view draws the simulated trim and buttonhole meshes bound to
+  the cloth at the final pose. Each trim is painted in the flat base colour of
+  its chosen `muslin_core` fabric preset: the core sends the linear RGB in the
+  trim records; the 2D view fills with its sRGB value and the 3D view uploads
+  the linear value and lights it with the cloth shader. Texture, sheen,
+  roughness and metallic are not drawn. Very light presets (chiffon, organza,
+  tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza
+  and tulle are close. Buttonholes stay red; thread/teeth keep the accent. The
+  material is stored in the pattern, saved in `.muslin`, reported in
+  `status().pattern.trims` and `status().simTrims`, and its full PBR factors
+  are used for the trim material in glTF/GLB export.
 - **Project files:** **Save .muslin** downloads the current pattern document
   (including seam allowance rules and `Pattern::uv_edit`); **Open .muslin
   file** validates and loads one through `Pattern::from_json`. A saved edited
@@ -170,8 +177,9 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Still desktop-only in editing:** trim material shading in the 2D/3D views
-  (colours stay by kind), dragging trim/buttonhole handles in the 3D view,
+- **Still desktop-only in editing:** trimming texture/sheen/roughness shading
+  (only the flat fabric base colour is drawn), dragging trim/buttonhole handles
+  in the 3D view,
   changing trim spacing/size/angle or buttonhole angle/length by dragging (they
   stay numeric fields), rotation handles and multi-select drag, editing a
   line-target tack as a line (an edit stores a point target on the same piece),
@@ -188,8 +196,8 @@ Canvas 2D.
   takes while the page stays animated; the core allows up to 1,000 steps and
   5 mm spacing. Pattern and UV undo history and the last result are not saved
   in `.muslin`.
-- **What the browser build does not do:** no trim material shading in the
-  2D/3D views (colours stay by kind); trim and buttonhole handles drag only in
+- **What the browser build does not do:** no trim texture, sheen or roughness
+  (only the flat preset base colour is shown); trim and buttonhole handles drag only in
   the 2D view and only move a trim's start/offset or a buttonhole's centre
   (spacing, size, angle and length stay numeric; no rotation handles, no
   multi-select drag; on curved edges the released handle can sit slightly away
@@ -247,18 +255,28 @@ malformed/out-of-range/unsupported-version errors, over-cap refusal before
 copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
-views, every export, layout and a zero console-error count: **152/152 checks
-pass** (147/147 before 2.7.0-web.4). Screenshots and `report.json` are in
+views, every export, layout and a zero console-error count: **156/156 checks
+pass** (152/152 before 2.7.0-web.5). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,744,053 bytes
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,745,014 bytes
   (1,704 KB), SHA-256
-  `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
-  (unchanged from 2.7.0-web.3: no Rust change). WebGL 2 (WebGL 1 fallback
+  `18d5e13bd8eb1764b441d6e1ff772f41eb19ca66a8b3b37960b3413cdc63c666b`
+  (2.7.0-web.4 was 1,744,053 bytes; +961 bytes). WebGL 2 (WebGL 1 fallback
   passes too).
+- Trim colours (2.7.0-web.5): 2D attachment rgb = sRGB of the preset base
+  colour: denim (121, 147, 175), leather (132, 111, 97), silk (221, 149, 162),
+  nylon (111, 129, 144); canvas pixels within 24 of preset sRGB on the edited
+  test pattern: leather 65, denim 441, nylon 855; old kind colours within 20:
+  0, 0, 0. 3D simulated trim materials: denim, leather, silk, nylon (and
+  leather, nylon on added trims) with linear preset colours. glTF and GLB
+  `baseColorFactor`: leather [0.23, 0.16, 0.12, 1], nylon [0.16, 0.22, 0.28,
+  1], silk [0.72, 0.30, 0.36, 1], denim [0.19, 0.29, 0.43, 1], `trim_thread`
+  [0.86, 0.84, 0.76, 1]; `trim-1` body `fabric_leather`, `trim-2` body
+  `fabric_nylon`.
 - 2D drag handles (2.7.0-web.4): 11 handles (5 trims, 6 buttonholes).
   Buttonhole drag of 36, 24 px = 75.12, -50.08 mm at 0.4793 px/mm moved
   `buttonhole-1` from (31, 12) to (106.1, -38.1) mm (error 0.017, 0.022 mm),
@@ -289,8 +307,8 @@ software GL):
   fraction, Set zipper open) and neither for piping. `.muslin` save and reload
   restore `material: leather` and `material: nylon`; the reloaded drape GLB
   export lists materials `fabric_cotton_poplin, fabric_denim, trim_thread,
-  fabric_leather, fabric_silk, fabric_nylon`. The 2D and 3D views still colour
-  trims by kind, not by material.
+  fabric_leather, fabric_silk, fabric_nylon`. Since 2.7.0-web.5 the 2D and 3D
+  views paint trims in the preset base colour (see the trim colours bullet).
 - Share links (2.7.0-web.2, lengths at 2.7.0-web.3): test pattern `ensemble`
   with 7 edits (rename, grade, add seam, add buttonhole, add trim, add pin, add
   tack). Pattern link: payload 668 bytes → 300 bytes deflate-raw + base64url,
@@ -407,8 +425,8 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
   remesh: the core refuses that combination with a clear error, and the page
   states it in the limits line, UV note and Status dialog. Editing a
   line-target tack stores a point target on the same piece. The trim material
-  is stored, saved, reported and used in glTF/GLB trim materials, but the 2D
-  and 3D views colour trims by kind, not by material. Undo histories and
+  is stored, saved, reported, used in glTF/GLB trim materials and (base colour
+  only, no texture or sheen) painted in the 2D and 3D views. Undo histories and
   results are in memory; `.muslin` files keep the pattern and its `uv_edit`
   document across reloads.
 - Steps 10–300 and spacing 20–80 mm in the UI; single-threaded wasm solver in a

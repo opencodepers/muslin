@@ -2,6 +2,89 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.5] - 2026-12-26
+
+**Muslin Web: trims painted in their chosen fabric material colour in the 2D
+and 3D views** at <https://opencodepers.github.io/muslin/> (tag
+`web-v2.7.0-web.5`). Small `crates/muslin-web` change plus web JS; the wasm is
+rebuilt. `muslin-core` trims already stored `material` and glTF/GLB already
+used the preset colour for trim materials; this release exposes that colour to
+the page and paints it.
+
+### Added
+
+- **Core colour in the wasm output (`crates/muslin-web/src/lib.rs`):**
+  `tm_attachments` trim records now include `"material"` and `"color"` (the
+  linear RGB base colour from `FabricKind::material().base_color`), and
+  `tm_simulate` trim records include `"color"` next to `"material"`.
+- **2D pattern view (`web/src/app.js`):** each trim mesh is filled with the
+  sRGB form of its preset base colour (linear to sRGB, the same encoding a
+  glTF viewer uses for `baseColorFactor`), not the old per-kind colours
+  (yellow button, cyan zipper, magenta piping). `linearToSrgb` is used only
+  for the 2D canvas; the attachment summary records `material`, `colorLinear`
+  and `rgb` for checks. Buttonholes stay red.
+- **3D drape view:** each simulated trim body is uploaded in the linear preset
+  base colour and lit by the same cloth shader as before, instead of the kind
+  colour. The thread/teeth accent stays the dark brown and `trim_thread` in
+  glTF/GLB stays `[0.86, 0.84, 0.76]`. Buttonhole frames stay red.
+- **Status and docs text:** limits line, Pattern panel note, Status dialog,
+  `web/README.md`, `README.md` and `docs/ROADMAP.md` now say trims are painted
+  in the chosen fabric preset base colour in both views.
+- **Test (`crates/muslin-core/tests/v24_trim_material.rs`):** all 20 fabric
+  presets have a base colour in 0..1 and all 20 colours are distinct; glTF and
+  GLB export (JSON chunk) carry each trim preset's `baseColorFactor`, bind
+  `trim_<id>` body primitives to `fabric_<material>`, and keep `trim_thread`.
+
+### Honest limits
+
+- Only the flat base colour of the fabric preset is shown. Texture, sheen,
+  roughness and metallic are not drawn in the web views; the 3D view uses the
+  page's simple cloth lighting, not a PBR BRDF. glTF/GLB keep the full PBR
+  material factors for viewers.
+- No colour is invented: all 20 presets in `muslin_core::fabric` have a base
+  colour and the tests check all 20 are distinct. Some are close or very
+  light: organza (0.92, 0.88, 0.92) and tulle (0.90, 0.86, 0.92) differ by
+  about 0.02 per channel, and chiffon, organza, tulle, linen, canvas, fleece
+  and cotton poplin are pale neutrals that can look near-white, especially in
+  the 3D lit view and the light theme.
+- On the 2D canvas the 0.94 alpha fill and the dark triangle strokes change
+  pixels from the pure preset sRGB value; the check counts pixels within 24
+  of the preset colour. The narrow silk piping on the edited test pattern has
+  no counted pixels there (its fill is covered by triangle strokes at that
+  zoom), so silk is checked by its recorded rgb and the 3D colour, not by a
+  2D pixel count.
+- Buttonholes have no fabric material in the core; they stay red in both
+  views. Thread and zipper teeth keep the single accent colour.
+
+### Numbers
+
+- Local release wasm: **1,745,014 bytes** (1,704 KB), SHA-256
+  `18d5e13bd8eb1764b441d6e1ff772f41eb19ca66a8b3b37960b3413cdc63c666b`
+  (2.7.0-web.4: 1,744,053 bytes; **+961 bytes** for `material`/`color` in the
+  attachment JSON and `color` in the simulated trim JSON).
+- Browser check: **152/152 → 156/156** (4 new checks: 3D preset colours, 2D
+  preset colours and pixel counts, glTF colours, GLB colours). 2D pixels within
+  24 of preset sRGB on the edited test pattern: leather 65, denim 441, nylon
+  855; old kind colours within 20: 0, 0, 0. 3D simulated trim materials:
+  denim, leather, silk, nylon (plus leather and nylon on the added trims).
+  glTF and GLB `baseColorFactor`: leather `[0.23, 0.16, 0.12, 1]`, nylon
+  `[0.16, 0.22, 0.28, 1]`, silk `[0.72, 0.30, 0.36, 1]`, denim
+  `[0.19, 0.29, 0.43, 1]`, `trim_thread` `[0.86, 0.84, 0.76, 1]`; `trim-1`
+  body `fabric_leather`, `trim-2` body `fabric_nylon`.
+- Workspace tests: 269 → **271 passed, 0 failed** (2 new tests in
+  `v24_trim_material`). fmt and clippy pass.
+- Share links unchanged: 436 / 535 / 1,098 / 968 chars. Layout 1440/1440 and
+  390/390, no clipped text. Opening drape unchanged: 60 steps / 196 particles /
+  312 triangles.
+- Live Pages build: 1,743,477 → expected 1,744,438 bytes (same +961 shift on
+  the CI toolchain); deployed value, SHA-256 and live verification are recorded
+  in the follow-up docs PR after merge.
+
+### Design system
+
+- `opencodepers-ui` still did not exist (GitHub API 404 on 2026-12-26), so it
+  is not adopted here.
+
 ## [2.7.0-web.4] - 2026-12-26
 
 **Muslin Web: draggable trim and buttonhole handles in the 2D pattern view** at

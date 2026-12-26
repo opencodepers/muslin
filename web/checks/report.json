@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-26T18:08:51.574Z",
+  "generatedAt": "2026-12-26T18:51:00.093Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 152,
+  "passed": 156,
   "failed": 0,
-  "total": 152,
+  "total": 156,
   "numbers": {
     "boot": {
       "core": "2.4.0",
-      "wasmBytes": 1744053,
+      "wasmBytes": 1745014,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 30,
+      "wallMs": 49,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 22,
+      "wallMs": 63,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 16.4,
+      "mainThreadMs": 17.8,
       "mainThreadFrames": 0,
-      "workerMs": 21.2,
-      "workerFrames": 7,
+      "workerMs": 24.6,
+      "workerFrames": 8,
       "particles": 529,
       "triangles": 873
     },
@@ -251,6 +251,159 @@
         "editCountDelta": 1
       }
     },
+    "trimColours": {
+      "presetSrgb": {
+        "cotton_poplin": [
+          240,
+          234,
+          223
+        ],
+        "denim": [
+          121,
+          147,
+          175
+        ],
+        "silk": [
+          221,
+          149,
+          162
+        ],
+        "leather": [
+          132,
+          111,
+          97
+        ],
+        "nylon": [
+          111,
+          129,
+          144
+        ]
+      },
+      "trim3d": [
+        {
+          "id": "front-zipper",
+          "material": "denim",
+          "color": [
+            0.1899999976158142,
+            0.28999999165534973,
+            0.4300000071525574
+          ]
+        },
+        {
+          "id": "front-buttons",
+          "material": "leather",
+          "color": [
+            0.23000000417232513,
+            0.1599999964237213,
+            0.11999999731779099
+          ]
+        },
+        {
+          "id": "neck-piping",
+          "material": "silk",
+          "color": [
+            0.7200000286102295,
+            0.30000001192092896,
+            0.36000001430511475
+          ]
+        },
+        {
+          "id": "trim-1",
+          "material": "leather",
+          "color": [
+            0.23000000417232513,
+            0.1599999964237213,
+            0.11999999731779099
+          ]
+        },
+        {
+          "id": "trim-2",
+          "material": "nylon",
+          "color": [
+            0.1599999964237213,
+            0.2199999988079071,
+            0.2800000011920929
+          ]
+        }
+      ],
+      "trim2d": [
+        {
+          "id": "front-zipper",
+          "material": "denim",
+          "rgb": [
+            121,
+            147,
+            175
+          ]
+        },
+        {
+          "id": "front-buttons",
+          "material": "leather",
+          "rgb": [
+            132,
+            111,
+            97
+          ]
+        },
+        {
+          "id": "neck-piping",
+          "material": "silk",
+          "rgb": [
+            221,
+            149,
+            162
+          ]
+        },
+        {
+          "id": "trim-1",
+          "material": "leather",
+          "rgb": [
+            132,
+            111,
+            97
+          ]
+        },
+        {
+          "id": "trim-2",
+          "material": "nylon",
+          "rgb": [
+            111,
+            129,
+            144
+          ]
+        }
+      ],
+      "canvasPixels": {
+        "materials": {
+          "leather": 65,
+          "denim": 441,
+          "nylon": 855
+        },
+        "oldKind": {
+          "buttonYellow": 0,
+          "zipperCyan": 0,
+          "pipingMagenta": 0
+        }
+      },
+      "gltfColours": {
+        "leather": true,
+        "nylon": true,
+        "silk": true,
+        "denim": true,
+        "thread": true,
+        "trim1Body": true,
+        "trim2Body": true
+      },
+      "glbColours": {
+        "leather": true,
+        "nylon": true,
+        "silk": true,
+        "denim": true,
+        "thread": true,
+        "trim1Body": true,
+        "trim2Body": true
+      }
+    },
     "uv": {
       "file": "shirt-and-pleated-skirt.muslin",
       "bytes": 33930,
@@ -329,8 +482,8 @@
           "triangles": 48
         }
       ],
-      "overlayPixels": 927,
-      "brightPixels": 722,
+      "overlayPixels": 870,
+      "brightPixels": 155,
       "draws": 15
     },
     "attachments2d": {
@@ -346,9 +499,9 @@
             "x": 264,
             "y": 388,
             "rgba": [
-              54,
-              187,
-              236,
+              117,
+              139,
+              163,
               250
             ]
           }
@@ -410,9 +563,9 @@
             "x": 145,
             "y": 404,
             "rgba": [
-              55,
-              198,
-              251,
+              113,
+              130,
+              143,
               246
             ]
           }
@@ -523,8 +676,8 @@
       "payloadBytes": 668,
       "encodedBytes": 300,
       "edits": 7,
-      "rebuiltFreshMs": 19.5,
-      "rebuiltPasteMs": 15.899999999906868,
+      "rebuiltFreshMs": 24.199999999720603,
+      "rebuiltPasteMs": 16.600000000093132,
       "patternBootHasResult": false,
       "patternPasteHasResult": false,
       "runLinkLength": 535,
@@ -546,11 +699,11 @@
         "avatar": false,
         "selfCollision": true
       },
-      "runRebuildMs": 36.5,
+      "runRebuildMs": 19.399999999906868,
       "runAutoSteps": 40,
       "runAutoParticles": 1195,
       "runAutoTriangles": 2080,
-      "runAutoWallMs": 737,
+      "runAutoWallMs": 654.2000000001863,
       "runSimPath": "worker",
       "plainRunLinkLength": 1098,
       "plainRunMode": "p",
@@ -561,7 +714,7 @@
         "steps": 40,
         "particles": 1195,
         "triangles": 2080,
-        "wallMs": 542.9000000001397,
+        "wallMs": 470,
         "settings": {
           "steps": 40,
           "fabric": "denim",
@@ -580,7 +733,7 @@
         "steps": 40,
         "particles": 766,
         "triangles": 1284,
-        "wallMs": 257.10000000009313
+        "wallMs": 168.79999999981374
       },
       "legacyRunDefaults": {
         "spacingMm": 45,
@@ -728,13 +881,13 @@
         "warning": "Run link is 8,002 characters, 2 over the 8,000-character cap. Contributors: pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,683-character name) +7744 chars) adds 7,796 chars; fabric preset = cotton_poplin adds 11 chars; mesh spacing = 45 adds 6 chars; substeps = 1 adds 6 chars; constraint iterations = 4 adds 6 chars; wind speed = 0 adds 4 chars; avatar placement = on adds 4 chars; self-collision = off adds 4 chars; steps = 20 adds 3 chars. Setting costs are measured against that setting's cheapest tested value with the other settings as they are; the edit cost is measured against no edits. Copy is blocked; shorten the top contributor or save a .muslin file instead."
       }
     },
-    "wasmBytes": 1744053
+    "wasmBytes": 1745014
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.4.0, wasm 1703 KB, WebGL 2"
+      "detail": "core 2.4.0, wasm 1704 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -744,7 +897,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 30 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 49 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -754,7 +907,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 30 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
+      "detail": "Muslin core 2.4.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 49 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -814,7 +967,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 22 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 63 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -834,7 +987,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 9 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 25 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -904,7 +1057,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 16 ms with 0 animation frames (blocked); worker 21 ms with 7 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 18 ms with 0 animation frames (blocked); worker 25 ms with 8 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -1169,7 +1322,7 @@
     {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 94 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 218 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -1179,12 +1332,22 @@
     {
       "name": "3D drape view draws the simulated trim and buttonhole meshes over the cloth",
       "ok": true,
-      "detail": "5 trim mesh(es) and 6 buttonhole mesh(es): front-zipper:120 tri+1092 thread, front-buttons:416 tri+96 thread, neck-piping:320 tri, trim-1:1456 tri+336 thread, trim-2:84 tri+336 thread, placket-hole-1:48 tri, placket-hole-2:48 tri, placket-hole-3:48 tri, placket-hole-4:48 tri, placket-hole-5:48 tri, buttonhole-1:48 tri; overlay-only draw covers 927 px (722 bright), 15 GL draw(s), 4544 triangles"
+      "detail": "5 trim mesh(es) and 6 buttonhole mesh(es): front-zipper:120 tri+1092 thread, front-buttons:416 tri+96 thread, neck-piping:320 tri, trim-1:1456 tri+336 thread, trim-2:84 tri+336 thread, placket-hole-1:48 tri, placket-hole-2:48 tri, placket-hole-3:48 tri, placket-hole-4:48 tri, placket-hole-5:48 tri, buttonhole-1:48 tri; overlay-only draw covers 870 px (155 bright), 15 GL draw(s), 4544 triangles"
+    },
+    {
+      "name": "3D view uploads each trim's fabric preset base colour (linear RGB) as its body colour",
+      "ok": true,
+      "detail": "simulated trim materials denim, leather, nylon, silk: front-zipper=denim rgb(0.19,0.29,0.43); front-buttons=leather rgb(0.23,0.16,0.12); neck-piping=silk rgb(0.72,0.30,0.36); trim-1=leather rgb(0.23,0.16,0.12); trim-2=nylon rgb(0.16,0.22,0.28); buttonholes keep the red accent"
     },
     {
       "name": "2D pattern view draws trims and buttonholes from the core's own 2D geometry",
       "ok": true,
-      "detail": "5 trim(s), 6 buttonhole(s): front-zipper:120 tri, probe rgba(54,187,236,250); front-buttons:416 tri, probe rgba(12,16,21,255); neck-piping:320 tri, probe rgba(13,17,23,249); trim-1:1456 tri, probe rgba(11,16,22,255); trim-2:84 tri, probe rgba(55,198,251,246); placket-hole-1:48 tri, probe rgba(11,16,22,255); placket-hole-2:48 tri, probe rgba(7,10,17,255); placket-hole-3:48 tri, probe rgba(6,15,18,255); placket-hole-4:48 tri, probe rgba(10,12,20,255); placket-hole-5:48 tri, probe rgba(7,13,20,255); buttonhole-1:48 tri, probe rgba(14,20,27,244)"
+      "detail": "5 trim(s), 6 buttonhole(s): front-zipper:120 tri, probe rgba(117,139,163,250); front-buttons:416 tri, probe rgba(12,16,21,255); neck-piping:320 tri, probe rgba(13,17,23,249); trim-1:1456 tri, probe rgba(11,16,22,255); trim-2:84 tri, probe rgba(113,130,143,246); placket-hole-1:48 tri, probe rgba(11,16,22,255); placket-hole-2:48 tri, probe rgba(7,10,17,255); placket-hole-3:48 tri, probe rgba(6,15,18,255); placket-hole-4:48 tri, probe rgba(10,12,20,255); placket-hole-5:48 tri, probe rgba(7,13,20,255); buttonhole-1:48 tri, probe rgba(14,20,27,244)"
+    },
+    {
+      "name": "2D pattern view fills trims in their fabric preset base colours (sRGB), not the old kind colours",
+      "ok": true,
+      "detail": "trims: front-zipper=denim rgb(121,147,175); front-buttons=leather rgb(132,111,97); neck-piping=silk rgb(221,149,162); trim-1=leather rgb(132,111,97); trim-2=nylon rgb(111,129,144); canvas pixels within 24 of preset sRGB: leather 65, denim 441, nylon 855 (no silk pixel target on this edited pattern: the narrow piping is covered by its triangle strokes at this zoom); old kind colours (within 20): buttonYellow 0, zipperCyan 0, pipingMagenta 0"
     },
     {
       "name": "2D view places one ring handle per trim and per buttonhole inside the canvas",
@@ -1272,6 +1435,16 @@
       "detail": "materials: fabric_cotton_poplin, fabric_denim, trim_thread, fabric_leather, fabric_silk, fabric_nylon"
     },
     {
+      "name": "glTF export writes each trim preset's base colour as baseColorFactor and binds trim bodies to it",
+      "ok": true,
+      "detail": "fabric_leather [0.23000000417232513,0.1599999964237213,0.11999999731779099,1], fabric_nylon [0.1599999964237213,0.2199999988079071,0.2800000011920929,1], fabric_silk [0.7200000286102295,0.30000001192092896,0.36000001430511475,1], fabric_denim [0.1899999976158142,0.28999999165534973,0.4300000071525574,1], trim_thread [0.86,0.84,0.76,1]; trim-1 body fabric_leather, trim-2 body fabric_nylon"
+    },
+    {
+      "name": "GLB export writes each trim preset's base colour as baseColorFactor and binds trim bodies to it",
+      "ok": true,
+      "detail": "fabric_leather [0.23000000417232513,0.1599999964237213,0.11999999731779099,1], fabric_nylon [0.1599999964237213,0.2199999988079071,0.2800000011920929,1], fabric_silk [0.7200000286102295,0.30000001192092896,0.36000001430511475,1], fabric_denim [0.1899999976158142,0.28999999165534973,0.4300000071525574,1], trim_thread [0.86,0.84,0.76,1]; trim-1 body fabric_leather, trim-2 body fabric_nylon"
+    },
+    {
       "name": "desktop page has no console errors",
       "ok": true,
       "detail": ""
@@ -1344,7 +1517,7 @@
     {
       "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
       "ok": true,
-      "detail": "template ensemble, 7 edits replayed, rebuild 19.5 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+      "detail": "template ensemble, 7 edits replayed, rebuild 24.2 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
     },
     {
       "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
@@ -1354,12 +1527,12 @@
     {
       "name": "share: the link page shows a short success message and no console errors",
       "ok": true,
-      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 19.5 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 24.2 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
     },
     {
       "name": "share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
       "ok": true,
-      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 19.5 ms. The simulated mesh and manual UV edi\""
+      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 24.2 ms. The simulated mesh and manual UV edi\""
     },
     {
       "name": "share: a malformed link shows a clear error and keeps the current pattern",
@@ -1404,12 +1577,12 @@
     {
       "name": "share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
       "ok": true,
-      "detail": "rebuilt in 15.9 ms, view 3d, theme dark kept, hasResult false, ran false"
+      "detail": "rebuilt in 16.6 ms, view 3d, theme dark kept, hasResult false, ran false"
     },
     {
       "name": "share: opening a #run=v2 link in a fresh page rebuilds the pattern, restores every solver setting in the controls, starts the drape and shows the result",
       "ok": true,
-      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 36.5 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 737 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
+      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 19.4 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 654 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
     },
     {
       "name": "share: the plain fallback (#run=v2p) opens and runs with all settings without CompressionStream/DecompressionStream, and the browser builds the same plain link",
@@ -1419,7 +1592,7 @@
     {
       "name": "share: hand-set controls matching the run link give the same drape result as the auto-run link",
       "ok": true,
-      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 543 ms; run link: 40 steps, 1195 particles, 2080 triangles in 737 ms; counts equal true; errors none"
+      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 470 ms; run link: 40 steps, 1195 particles, 2080 triangles in 654 ms; counts equal true; errors none"
     },
     {
       "name": "share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
