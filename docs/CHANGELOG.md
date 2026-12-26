@@ -2,6 +2,44 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0-web.2] - 2026-12-26
+
+**Editable patterns in Muslin Web** at <https://opencodepers.github.io/muslin/>
+(tag `web-v2.1.0-web.2`). Desktop crate versions are unchanged and
+`muslin-core` is untouched: the edits go through its existing `edit` and
+`grading` modules.
+
+### Added
+
+- **`muslin-web` C ABI**: `tm_edit` (`set_point`, `grade`, `resize_pleat`,
+  `set_dart_intake`), `tm_undo` and `tm_redo`; `tm_simulate` now drapes the
+  current edited pattern (a fresh template is built only when no pattern
+  exists or `resetPattern: true` is passed); `tm_new` clears the edit stacks;
+  `tm_stats` reports `undoDepth` and `redoDepth`. Undo keeps 8 steps in memory.
+  `cargo test -p muslin-web` passes; local release wasm is 1,114,163 bytes,
+  SHA-256 `5f1f6e6230f34772d84bb96503e17db597bf0885c83021c8430fa813902a3f50`.
+- **Web Edit pattern panel**: pick a piece and an outline point (or click a
+  point in the 2D Pattern view), type X/Y millimetres and press **Apply point**
+  (`edit::set_outline_point`); grade the whole pattern from a base size to a
+  target size XS–XXL with the core's M-based size table
+  (`grading::grade_pattern`); **Undo** / **Redo** with stack depths. Every edit
+  is validated by the core, clears the stale result and the next **Run
+  simulation** drapes the edited pattern. `resize_pleat` and `set_dart_intake`
+  are accepted by `tm_edit` but have no UI controls yet.
+- **Browser check**: 41/41 checks, adding edited-pattern run, undo/redo depth,
+  grading and point-picking assertions; new screenshots
+  `desktop-edit-1440.png`, `desktop-edit-run-1440.png`,
+  `desktop-graded-pattern-1440.png`.
+- **Docs**: [web/README.md](../web/README.md) updated (local and live wasm
+  size, editing scope), `docs/releases/web-2.1.0-web.2.md`, roadmap updated.
+
+### Measured in the check
+
+- T-shirt on avatar, base area 0.76696 m²; moving Front body outline point
+  `bottom` from (0, 0) to (-40, -30) mm gives 0.77979 m², 490 particles /
+  799 triangles, 11 ms for 20 steps; grading M → L gives 0.86686 m²,
+  529 particles / 873 triangles, 11 ms for 20 steps.
+
 ## [2.1.0-web.1] - 2026-12-26
 
 First browser build: **Muslin Web**, live at <https://opencodepers.github.io/muslin/>

@@ -59,6 +59,22 @@ export async function loadEngine(url) {
       call(ex.tm_stats());
       return JSON.parse(outputText());
     },
+    /** Applies one edit to the current pattern through the core; returns the pattern JSON. */
+    edit(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_edit());
+      return JSON.parse(outputText());
+    },
+    undo() {
+      writeInput("");
+      call(ex.tm_undo());
+      return JSON.parse(outputText());
+    },
+    redo() {
+      writeInput("");
+      call(ex.tm_redo());
+      return JSON.parse(outputText());
+    },
     patternJson() {
       writeInput("");
       call(ex.tm_pattern_json());

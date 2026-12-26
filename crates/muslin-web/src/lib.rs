@@ -7,9 +7,12 @@
 //! and no wasm-bindgen. The browser build runs the real solver and reports the
 //! real step count and summary the core returns.
 
+use muslin_core::edit::{self, PointField};
 use muslin_core::export::{export_obj_string, render_preview_svg, PreviewOptions};
 use muslin_core::fabric::FabricKind;
 use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
+use muslin_core::grading::{self, GradeSize};
+use muslin_core::math::Vec2;
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::uv::UvMethod;
@@ -27,9 +30,14 @@ const TEMPLATES: [(&str, &str, bool); 6] = [
     ("ensemble", "Shirt and pleated skirt", true),
 ];
 
+/// Patterns kept for undo. Each edit stores the pattern before the change.
+const UNDO_DEPTH: usize = 8;
+
 struct State {
     pattern: Option<Pattern>,
     result: Option<SimulationResult>,
+    undo: Vec<Pattern>,
+    redo: Vec<Pattern>,
     input: Vec<u8>,
     output: Vec<u8>,
     message: String,
@@ -40,6 +48,8 @@ impl State {
         State {
             pattern: None,
             result: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
             input: Vec::new(),
             output: Vec::new(),
             message: String::new(),
@@ -65,6 +75,8 @@ impl State {
                 "coreVersion": muslin_core::VERSION,
                 "hasResult": false,
                 "hasPattern": self.pattern.is_some(),
+                "undoDepth": self.undo.len(),
+                "redoDepth": self.redo.len(),
                 "particles": 0,
                 "triangles": 0,
                 "pieces": 0,
@@ -196,6 +208,8 @@ pub extern "C" fn tm_new() -> u32 {
         let text = serde_json::to_string(&pattern).map_err(|e| e.to_string())?;
         s.pattern = Some(pattern);
         s.result = None;
+        s.undo.clear();
+        s.redo.clear();
         s.output = text.into_bytes();
         s.message = format!("Pattern '{}' from template '{}'", kind, kind);
         Ok(())
@@ -214,7 +228,17 @@ pub extern "C" fn tm_simulate() -> u32 {
         let input = parse_input(s)?;
         let kind = template_of(&input, "template")?;
         let name = input.get("name").and_then(Value::as_str);
-        let pattern = create_pattern(kind, name);
+        // Simulate the current pattern, including any edits made through
+        // `tm_edit`. A fresh pattern from the template is built only when no
+        // pattern is loaded yet or the caller asks for a reset.
+        let reset = input
+            .get("resetPattern")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let pattern = match (&s.pattern, reset) {
+            (Some(existing), false) => existing.clone(),
+            _ => create_pattern(kind, name),
+        };
         let mut config = SimConfig::default();
         let fabric_name = input
             .get("fabric")
@@ -280,7 +304,11 @@ pub extern "C" fn tm_simulate() -> u32 {
                 "windSpeedMS": config.wind_speed_m_s,
             },
         });
-        s.pattern = Some(pattern);
+        if reset || s.pattern.is_none() {
+            s.pattern = Some(pattern);
+            s.undo.clear();
+            s.redo.clear();
+        }
         s.result = Some(result);
         s.output = out.to_string().into_bytes();
         s.message = format!(
@@ -329,6 +357,172 @@ pub extern "C" fn tm_result_json() -> u32 {
         s.message = format!("Simulation result JSON ({} bytes)", s.output.len());
         Ok(())
     });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Apply one edit to the current pattern through the core's own edit and
+/// grading code. Input is a JSON object with an `op` field:
+///
+/// - `{"op":"set_point","piece":"front","segment":"top","field":"to","x":-250,"y":470}`
+///   moves one outline point (`field` is `start`, `to`, `c1` or `c2`).
+/// - `{"op":"grade","base":"m","target":"l"}` re-grades the pattern with
+///   `grading::grade_pattern` (same size table as the desktop Grading panel).
+/// - `{"op":"resize_pleat","pleat":"id","widthMm":40}` resizes a pleat.
+/// - `{"op":"set_dart_intake","piece":"id","line":"id","intakeMm":12}`
+///   sets the intake of a full dart.
+///
+/// The output is the new pattern JSON. Each accepted edit is undoable with
+/// `tm_undo`; a rejected edit leaves the pattern unchanged.
+#[no_mangle]
+pub extern "C" fn tm_edit() -> u32 {
+    let r = with_state(|s| {
+        let input = parse_input(s)?;
+        let op = input
+            .get("op")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "edit needs an 'op' field".to_string())?;
+        let current = s
+            .pattern
+            .clone()
+            .ok_or_else(|| "no pattern yet: build one first".to_string())?;
+        let mut candidate = current.clone();
+        match op {
+            "set_point" => {
+                let piece = input
+                    .get("piece")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "set_point needs 'piece'".to_string())?;
+                let segment = input.get("segment").and_then(Value::as_str);
+                let field = match input.get("field").and_then(Value::as_str).unwrap_or("to") {
+                    "start" => PointField::Start,
+                    "to" => PointField::To,
+                    "c1" => PointField::C1,
+                    "c2" => PointField::C2,
+                    other => return Err(format!("unknown point field '{other}'")),
+                };
+                let x = input
+                    .get("x")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "set_point needs a numeric 'x'".to_string())?;
+                let y = input
+                    .get("y")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "set_point needs a numeric 'y'".to_string())?;
+                let segment = if field == PointField::Start {
+                    None
+                } else {
+                    segment
+                };
+                edit::set_outline_point(&mut candidate, piece, segment, field, Vec2::new(x, y))
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "grade" => {
+                let base = input
+                    .get("base")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "grade needs 'base'".to_string())?;
+                let target = input
+                    .get("target")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "grade needs 'target'".to_string())?;
+                let base = GradeSize::from_str(base).map_err(|e| format!("grade error: {e}"))?;
+                let target =
+                    GradeSize::from_str(target).map_err(|e| format!("grade error: {e}"))?;
+                candidate = grading::grade_pattern(&candidate, base, target)
+                    .map_err(|e| format!("grade error: {e}"))?;
+            }
+            "resize_pleat" => {
+                let pleat = input
+                    .get("pleat")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "resize_pleat needs 'pleat'".to_string())?;
+                let width = input.get("widthMm").and_then(Value::as_f64);
+                let depth = input.get("depthMm").and_then(Value::as_f64);
+                edit::resize_pleat(&mut candidate, pleat, width, depth)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_dart_intake" => {
+                let piece = input
+                    .get("piece")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "set_dart_intake needs 'piece'".to_string())?;
+                let line = input
+                    .get("line")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "set_dart_intake needs 'line'".to_string())?;
+                let intake = input
+                    .get("intakeMm")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "set_dart_intake needs a numeric 'intakeMm'".to_string())?;
+                edit::set_dart_intake(&mut candidate, piece, line, intake)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            other => return Err(format!("unknown edit op '{other}'")),
+        }
+        let text = serde_json::to_string(&candidate).map_err(|e| e.to_string())?;
+        s.undo.push(current);
+        if s.undo.len() > UNDO_DEPTH {
+            s.undo.remove(0);
+        }
+        s.redo.clear();
+        s.pattern = Some(candidate);
+        s.result = None;
+        s.output = text.into_bytes();
+        s.message = format!("Pattern edited ({op}) and validated by muslin-core");
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+fn swap_pattern(s: &mut State, from_undo: bool) -> Result<(), String> {
+    let (from, to) = if from_undo {
+        (&mut s.undo, &mut s.redo)
+    } else {
+        (&mut s.redo, &mut s.undo)
+    };
+    let previous = from.pop().ok_or_else(|| {
+        if from_undo {
+            "nothing to undo".to_string()
+        } else {
+            "nothing to redo".to_string()
+        }
+    })?;
+    if let Some(current) = s.pattern.replace(previous) {
+        to.push(current);
+    }
+    s.result = None;
+    let pattern = s.pattern.as_ref().expect("pattern was just set");
+    let text = serde_json::to_string(pattern).map_err(|e| e.to_string())?;
+    s.output = text.into_bytes();
+    s.message = format!(
+        "Pattern {} (undo depth {}, redo depth {})",
+        if from_undo { "restored" } else { "reapplied" },
+        s.undo.len(),
+        s.redo.len()
+    );
+    Ok(())
+}
+
+/// Undo the last pattern edit; output is the restored pattern JSON.
+#[no_mangle]
+pub extern "C" fn tm_undo() -> u32 {
+    let r = with_state(|s| swap_pattern(s, true));
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Redo the last undone pattern edit; output is the restored pattern JSON.
+#[no_mangle]
+pub extern "C" fn tm_redo() -> u32 {
+    let r = with_state(|s| swap_pattern(s, false));
     match r {
         Some(()) => 0,
         None => 1,
@@ -411,6 +605,9 @@ pub extern "C" fn tm_stats() -> u32 {
 mod tests {
     use super::*;
 
+    // The engine state is one global, so tests must not interleave.
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     fn send(text: &str) {
         with_state(|s| {
             s.input = text.as_bytes().to_vec();
@@ -420,6 +617,7 @@ mod tests {
 
     #[test]
     fn simulate_tshirt_runs_real_solver_and_exports() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         send(
             r#"{"template":"drape","steps":12,"substeps":1,"iterations":4,"spacingMm":60,"fabric":"cotton_poplin","avatar":false}"#,
         );
@@ -477,5 +675,137 @@ mod tests {
                     .unwrap();
             assert!(!p["pieces"].as_array().unwrap().is_empty(), "template {id}");
         }
+    }
+
+    fn out_json() -> Value {
+        with_state(|s| serde_json::from_slice::<Value>(&s.output).map_err(|e| e.to_string()))
+            .unwrap()
+    }
+
+    #[test]
+    fn edit_changes_the_pattern_and_the_simulation_uses_the_edit() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Build the drape, then move the front panel's top-left corner.
+        send(r#"{"template":"drape"}"#);
+        assert_eq!(tm_new(), 0);
+        send(
+            r#"{"template":"drape","steps":8,"spacingMm":60,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let before = out_json();
+        let area_before = before["summary"]["total_area_m2"].as_f64().unwrap();
+
+        send(r#"{"op":"set_point","piece":"front","segment":"top","field":"to","x":-240,"y":470}"#);
+        assert_eq!(tm_edit(), 0);
+        let edited: Value = out_json();
+        let front = edited["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "front")
+            .unwrap();
+        let top = front["outline"]["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "top")
+            .unwrap();
+        assert_eq!(
+            top["to"],
+            serde_json::json!([-240.0, 470.0]),
+            "top was {} msg {:?}",
+            top,
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        // The edit clears the stale result and can be undone and redone.
+        assert_eq!(tm_stats(), 0);
+        assert_eq!(out_json()["hasResult"], false);
+        assert_eq!(tm_undo(), 0);
+        let restored: Value = out_json();
+        let top_restored = restored["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "front")
+            .unwrap()["outline"]["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == "top")
+            .unwrap()["to"]
+            .clone();
+        assert_eq!(top_restored, serde_json::json!([-300.0, 500.0]));
+        assert_eq!(tm_redo(), 0);
+        // A rejected edit leaves the pattern untouched and the message is set.
+        send(r#"{"op":"set_point","piece":"nope","segment":"top","field":"to","x":0,"y":0}"#);
+        assert_eq!(tm_edit(), 1);
+        assert!(tm_stats() == 0);
+        assert_eq!(
+            tm_undo(),
+            0,
+            "only the one accepted edit is on the undo stack"
+        );
+        assert_eq!(tm_redo(), 0);
+
+        // Simulating now runs on the edited pattern, not a fresh template.
+        send(
+            r#"{"template":"drape","steps":8,"spacingMm":60,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let after = out_json();
+        let area_after = after["summary"]["total_area_m2"].as_f64().unwrap();
+        assert!(
+            (area_after - area_before).abs() > 0.001,
+            "area should change: {area_before} -> {area_after}"
+        );
+
+        // Grading: a T-shirt graded M -> L gets bigger; invalid sizes fail.
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        send(r#"{"op":"grade","base":"m","target":"l"}"#);
+        assert_eq!(
+            tm_edit(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let graded: Value = out_json();
+        send(
+            r#"{"template":"tshirt","steps":4,"spacingMm":80,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(
+            tm_simulate(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let graded_area = out_json()["summary"]["total_area_m2"].as_f64().unwrap();
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        send(
+            r#"{"template":"tshirt","steps":4,"spacingMm":80,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(
+            tm_simulate(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let base_area = out_json()["summary"]["total_area_m2"].as_f64().unwrap();
+        assert!(
+            graded_area > base_area * 1.05,
+            "graded area {graded_area} should exceed base {base_area}"
+        );
+        assert!(!graded["pieces"].as_array().unwrap().is_empty());
+
+        // Grading again from M to XL on the same pattern is valid and undoable.
+        send(r#"{"op":"grade","base":"m","target":"xl"}"#);
+        assert_eq!(
+            tm_edit(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        assert_eq!(tm_undo(), 0);
     }
 }

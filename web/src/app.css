@@ -221,3 +221,9 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 .tm-canvas-wrap[data-view="2d"] { background: var(--color-canvas-subtle); }
 [hidden].tm-canvas { display: none !important; }
 .tm-view-note { margin: 0; padding: 0 10px 8px; font-size: 11px; color: var(--color-fg-muted); }
+
+/* Muslin: pattern edit controls */
+.tm-edit-xy, .tm-grade-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.tm-grade-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.tm-edit-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--color-fg-muted); }
+.tm-edit-field input, .tm-edit-field select { width: 100%; }

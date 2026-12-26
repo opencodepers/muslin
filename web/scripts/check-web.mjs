@@ -302,6 +302,92 @@ try {
   ok("PNG snapshot of the 3D viewport has real pixels", dlPng.name === "muslin-tshirt-3d.png" && pngInfo && pngInfo.width >= 600 && pngInfo.height >= 300,
     `${dlPng.name}, ${pngInfo ? pngInfo.width + "×" + pngInfo.height : "?"}, ${dlPng.buf.length} bytes`);
 
+  // ----------------------------------------------------- pattern editing
+  section("Pattern editing in the browser (core edit + grading + undo/redo)");
+  await page.click('.tm-view-tab[data-view="2d"]');
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+  await page.waitForTimeout(150);
+  const editBase = await page.evaluate(() => window.__muslin.status());
+  const pts = editBase.points;
+  const targetPt = pts.find((p) => p.point === "top") || pts[1];
+  await page.selectOption("#edit-piece", targetPt.piece);
+  await page.selectOption("#edit-point", targetPt.point);
+  await page.waitForTimeout(60);
+  const newX = Math.round(targetPt.x + (targetPt.piece.startsWith("front") ? -40 : 40));
+  const newY = Math.round(targetPt.y - 30);
+  await page.fill("#edit-x", String(newX));
+  await page.fill("#edit-y", String(newY));
+  await page.click("#btn-apply-point");
+  await waitStatus(page, () => !window.__muslin.status().hasResult && window.__muslin.status().undoDepth === 1);
+  const stEdit = await page.evaluate(() => window.__muslin.status());
+  const moved = stEdit.points.find((p) => p.piece === targetPt.piece && p.point === targetPt.point);
+  ok("moving an outline point goes through the core and clears the stale result", moved && Math.abs(moved.x - newX) < 0.01 && Math.abs(moved.y - newY) < 0.01 && !stEdit.hasResult && stEdit.undoDepth === 1,
+    `${targetPt.piece}.${targetPt.point} (${targetPt.x.toFixed(0)}, ${targetPt.y.toFixed(0)}) → (${moved.x.toFixed(0)}, ${moved.y.toFixed(0)}) mm, undo ${stEdit.undoDepth}`);
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: path.join(CHECKS, "desktop-edit-1440.png") });
+
+  await page.click("#btn-undo-edit");
+  await waitStatus(page, () => window.__muslin.status().undoDepth === 0 && window.__muslin.status().redoDepth === 1);
+  const stUndo = await page.evaluate(() => window.__muslin.status());
+  const back = stUndo.points.find((p) => p.piece === targetPt.piece && p.point === targetPt.point);
+  ok("undo restores the original point from the core's undo stack", Math.abs(back.x - targetPt.x) < 0.01 && Math.abs(back.y - targetPt.y) < 0.01,
+    `restored to (${back.x.toFixed(0)}, ${back.y.toFixed(0)}) mm`);
+  await page.click("#btn-redo-edit");
+  await waitStatus(page, () => window.__muslin.status().undoDepth === 1 && window.__muslin.status().redoDepth === 0);
+  const stRedo = await page.evaluate(() => window.__muslin.status());
+  const redone = stRedo.points.find((p) => p.piece === targetPt.piece && p.point === targetPt.point);
+  ok("redo puts the edit back", Math.abs(redone.x - newX) < 0.01 && Math.abs(redone.y - newY) < 0.01);
+
+  await page.click('.tm-view-tab[data-view="3d"]');
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+  await page.selectOption("#sim-template", "tshirt");
+  await waitStatus(page, () => window.__muslin.status().template === "tshirt" && window.__muslin.status().pattern && !window.__muslin.status().hasResult);
+  await setNumber(page, "sim-steps", 20);
+  await page.click("#btn-run-panel");
+  const stBase = await waitStatus(page, () => { const s = window.__muslin.status(); return s.hasResult && s.template === "tshirt" && s.result && s.result.steps === 20; }, 180000);
+  const baseArea = stBase.result.summary.total_area_m2;
+  // Edit the tshirt front outline: shrink its top segment end.
+  const tPts = stBase.points;
+  const tPt = tPts.find((p) => p.point === "top") || tPts[1];
+  await page.selectOption("#edit-piece", tPt.piece);
+  await page.selectOption("#edit-point", tPt.point);
+  await page.waitForTimeout(60);
+  const tNewX = Math.round(tPt.x + 35);
+  const tNewY = Math.round(tPt.y - 25);
+  await page.fill("#edit-x", String(tNewX));
+  await page.fill("#edit-y", String(tNewY));
+  await page.click("#btn-apply-point");
+  await waitStatus(page, () => !window.__muslin.status().hasResult && window.__muslin.status().undoDepth === 1);
+  await page.click("#btn-run-panel");
+  const stEdited = await waitStatus(page, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps === 20; }, 180000);
+  const editArea = stEdited.result.summary.total_area_m2;
+  ok("the simulation runs on the edited pattern, not the template", Math.abs(editArea - baseArea) > 0.001,
+    `tshirt area ${baseArea.toFixed(4)} m² → ${editArea.toFixed(4)} m² (${stEdited.result.particles} particles, ${stEdited.result.triangles} triangles)`);
+  await page.screenshot({ path: path.join(CHECKS, "desktop-edit-run-1440.png") });
+
+  // Grade the edited tshirt M -> L and run again.
+  await page.selectOption("#grade-base", "m");
+  await page.selectOption("#grade-target", "l");
+  await page.click("#btn-grade");
+  await waitStatus(page, () => !window.__muslin.status().hasResult && window.__muslin.status().undoDepth === 2);
+  await page.click("#btn-run-panel");
+  const stGraded = await waitStatus(page, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps === 20; }, 180000);
+  const gradedArea = stGraded.result.summary.total_area_m2;
+  ok("grading M → L through muslin-core grows the pattern and the next run", gradedArea > editArea * 1.05,
+    `area ${editArea.toFixed(4)} → ${gradedArea.toFixed(4)} m² (${((gradedArea / editArea - 1) * 100).toFixed(1)}%)`);
+  numbers.edit = {
+    drapePoint: { piece: targetPt.piece, point: targetPt.point, from: [targetPt.x, targetPt.y], to: [newX, newY] },
+    tshirtAreaBase: baseArea, tshirtAreaEdited: editArea, tshirtAreaGraded: gradedArea,
+    gradedParticles: stGraded.result.particles, gradedTriangles: stGraded.result.triangles,
+  };
+  await page.click('.tm-view-tab[data-view="2d"]');
+  await page.waitForTimeout(200);
+  const pxGraded2d = await page.evaluate(() => window.__muslin.renderNow());
+  await page.screenshot({ path: path.join(CHECKS, "desktop-graded-pattern-1440.png") });
+  ok("2D view draws the edited, graded pattern", pxGraded2d.drawn > 2000, `${pxGraded2d.drawn} drawn pixels`);
+  await page.click('.tm-view-tab[data-view="3d"]');
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+
   // theme back to dark for the rest
   await setTheme(page, "dark");
   await page.waitForTimeout(100);

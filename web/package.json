@@ -1,6 +1,6 @@
 {
   "name": "muslin-web",
-  "version": "2.1.0-web.1",
+  "version": "2.1.0-web.2",
   "private": true,
   "type": "module",
   "description": "Browser app for Muslin: the repo's pattern templates, particle cloth solver and exporters in WebAssembly, a WebGL drape viewport, a 2D pattern view and the Primer workspace.",

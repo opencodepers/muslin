@@ -29,6 +29,9 @@ const state = {
   windSpeedMS: 0,
   selfCollision: false,
   pattern: null,
+  edit: { piece: null, point: "start" },
+  undoDepth: 0,
+  redoDepth: 0,
   result: null,
   positions: null,
   triangles: null,
@@ -408,6 +411,7 @@ function drawPattern() {
   const ox = (w - spanX * scale) / 2 - minX * scale;
   const oy = (h - spanY * scale) / 2 + maxY * scale;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  state.view2d = { ox, oy, scale, w, h, dpr, left: minX, bottom: maxY };
   ctx.lineWidth = Math.max(1.4, 1.5 * dpr);
   ctx.font = `${Math.max(11, 12 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
   ctx.textAlign = "center";
@@ -451,6 +455,26 @@ function drawPattern() {
     ctx.fillText(`${pts.length} pts · layer ${piece.layer ?? 0}`, tx, ty + 8 * dpr);
     ctx.restore();
   });
+  // Highlight the point selected for editing.
+  const sel = selectedEditablePoint();
+  if (sel) {
+    const px = ox + sel.x * scale;
+    const py = oy - sel.y * scale;
+    const r = 7 * dpr;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(px, py, r + 2 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(154, 107, 47, 0.35)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(px, py, r - 2 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = "#e6b34a";
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
+    ctx.strokeStyle = fg;
+    ctx.stroke();
+    ctx.restore();
+  }
   // Bounds caption.
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
@@ -526,6 +550,30 @@ function resetCamera() {
   state.camera.dist = 2.35;
 }
 
+// Click in the 2D pattern view selects the nearest editable outline point.
+canvas2d.addEventListener("pointerdown", (ev) => {
+  if (state.view !== "2d" || !state.pattern) return;
+  const t = state.view2d;
+  if (!t) return;
+  const rect = canvas2d.getBoundingClientRect();
+  const dpr = t.dpr || 1;
+  const px = (ev.clientX - rect.left) * dpr;
+  const py = (ev.clientY - rect.top) * dpr;
+  let best = null;
+  let bestDist = 16 * dpr * 16 * dpr;
+  for (const pt of editablePoints()) {
+    const cx = t.ox + pt.x * t.scale;
+    const cy = t.oy - pt.y * t.scale;
+    const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+    if (d2 < bestDist) { bestDist = d2; best = pt; }
+  }
+  if (best) {
+    state.edit = { piece: best.piece, point: best.point };
+    if (state.panel === "pattern") renderPanel();
+    drawPattern();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Core calls
 // ---------------------------------------------------------------------------
@@ -548,29 +596,117 @@ function currentTemplateInfo() {
   return state.templates.find((t) => t.id === state.template) || { id: state.template, name: state.template, avatar: false };
 }
 
+function editablePoints(pattern = state.pattern) {
+  const points = [];
+  if (!pattern) return points;
+  for (const piece of pattern.pieces) {
+    points.push({ piece: piece.id, point: "start", field: "start", label: `${piece.name}: start`, x: xy(piece.outline.start)[0], y: xy(piece.outline.start)[1] });
+    (piece.outline.segments || []).forEach((seg, idx) => {
+      points.push({
+        piece: piece.id, point: seg.id, field: "to", index: idx + 1,
+        label: `${piece.name}: ${seg.id} (${seg.kind})`, kind: seg.kind,
+        x: xy(seg.to)[0], y: xy(seg.to)[1],
+      });
+    });
+  }
+  return points;
+}
+
+function selectedEditablePoint() {
+  if (!state.pattern) return null;
+  const found = editablePoints().find((pt) => pt.piece === state.edit.piece && pt.point === state.edit.point);
+  return found || null;
+}
+
+function ensureEditSelection() {
+  if (selectedEditablePoint()) return;
+  const first = editablePoints()[0];
+  if (first) state.edit = { piece: first.piece, point: first.point };
+}
+
+/** Applies a new pattern JSON returned by the core and refreshes the views. */
+function applyPattern(pattern, message) {
+  state.pattern = pattern;
+  state.result = null;
+  state.positions = null;
+  state.triangles = null;
+  state.wallMs = 0;
+  ensureEditSelection();
+  try {
+    const st = state.engine.stats();
+    state.undoDepth = st.undoDepth || 0;
+    state.redoDepth = st.redoDepth || 0;
+  } catch (e) {}
+  buildClothView();
+  if (state.view === "2d") {
+    $("canvas-msg").hidden = true;
+    drawPattern();
+  } else {
+    draw3d();
+    $("canvas-msg").textContent = "Pattern changed. Press Run simulation to drape the edited pattern.";
+    $("canvas-msg").hidden = false;
+  }
+  updateStatus();
+  updateReadout();
+  if (state.panel === "pattern" || state.panel === "views" || state.panel === "results" || state.panel === "export") renderPanel();
+  if (message) setMessage(message);
+}
+
+/** Reads the X/Y fields, calls the core edit, and keeps the edit on error. */
+function applyPointEdit() {
+  const sel = selectedEditablePoint();
+  if (!sel) { setMessage("Select a pattern point first.", true); return; }
+  const x = Number($("edit-x").value);
+  const y = Number($("edit-y").value);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) { setMessage("X and Y must be numbers in millimetres.", true); return; }
+  try {
+    const payload = { op: "set_point", piece: sel.piece, field: sel.field, x, y };
+    if (sel.point !== "start") payload.segment = sel.point;
+    const pattern = state.engine.edit(payload);
+    applyPattern(pattern, `Moved ${sel.label} to (${x.toFixed(1)}, ${y.toFixed(1)}) mm through muslin-core::edit::set_outline_point. Press Run simulation to drape the edited pattern.`);
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    ensureEditSelection();
+    if (state.panel === "pattern") renderPanel();
+  }
+}
+
+function applyGrade() {
+  const base = $("grade-base").value;
+  const target = $("grade-target").value;
+  if (base === target) { setMessage("Base and target size are the same; nothing to grade.", true); return; }
+  try {
+    const pattern = state.engine.edit({ op: "grade", base, target });
+    applyPattern(pattern, `Graded the pattern ${base.toUpperCase()} → ${target.toUpperCase()} through muslin-core::grading::grade_pattern. Press Run simulation to drape the graded pattern.`);
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+  }
+}
+
+function doUndoRedo(dir) {
+  try {
+    const pattern = dir === "undo" ? state.engine.undo() : state.engine.redo();
+    applyPattern(pattern, dir === "undo" ? "Undid the last pattern edit (muslin-core). Press Run simulation to drape the restored pattern." : "Redid the pattern edit (muslin-core). Press Run simulation to drape the edited pattern.");
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+  }
+}
+
 async function loadPattern() {
   setBusy("Building pattern…");
   await new Promise((r) => setTimeout(r, 20));
   try {
     const t0 = performance.now();
     const pattern = state.engine.newPattern({ template: state.template });
-    state.pattern = pattern;
-    state.result = null;
-    state.positions = null;
-    state.triangles = null;
-    state.wallMs = 0;
     const ms = performance.now() - t0;
-    buildClothView();
-    if (state.view === "2d") drawPattern(); else draw3d();
+    state.edit = { piece: null, point: "start" };
+    state.undoDepth = 0;
+    state.redoDepth = 0;
+    applyPattern(pattern);
     if (state.view === "3d" && !state.view3d) {
       $("canvas-msg").textContent = `Pattern "${pattern.name}" built from the ${state.template} template in ${ms.toFixed(1)} ms. Press Run simulation to drape it.`;
       $("canvas-msg").hidden = false;
-    } else {
-      $("canvas-msg").hidden = true;
     }
-    updateStatus();
-    updateReadout();
-    if (state.panel === "results" || state.panel === "export" || state.panel === "views") renderPanel();
     setMessage(`Pattern "${pattern.name}": ${pattern.pieces.length} pieces, ${pattern.sewing ? pattern.sewing.length : 0} sewing relations (built by muslin-core in ${ms.toFixed(1)} ms)`);
   } catch (err) {
     setMessage(String(err.message || err), true);
@@ -581,8 +717,8 @@ async function loadPattern() {
 
 async function runSimulation(overrides) {
   if (overrides) Object.assign(state, overrides);
-  if (!state.pattern || state.pattern.template !== state.template) {
-    // make sure the pattern matches the selected template
+  if (!state.pattern) {
+    // make sure there is a pattern to drape
     try { state.pattern = state.engine.newPattern({ template: state.template }); } catch (e) {}
   }
   setBusy(`Running the muslin-core cloth solver: ${state.steps} steps…`);
@@ -646,7 +782,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · steps 10–300 in the UI (core allows 1,000) · no pattern editing, UV editor, avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · outline-point moves and M-based grading with an 8-step undo · steps 10–300 in the UI (core allows 1,000) · no UV editor, avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -712,6 +848,27 @@ function renderPanel() {
         <p class="tm-section-note">${info.name}: ${info.avatar ? "built for avatar placement; the mannequin collides with the cloth." : "built for flat simulation on the ground."}</p>
       </div>
       <div class="tm-section">
+        <div class="tm-section-title"><span data-icon="zap"></span> Edit pattern</div>
+        <p class="tm-section-note">Edits go through the core's own <code>muslin_core::edit</code> and <code>grading</code> code: each accepted edit is validated, can be undone (8 steps), and the next simulation runs on the edited pattern. Click a point in the 2D Pattern view to select it.</p>
+        ${rowSelect("edit-piece", "Piece", state.edit.piece || (state.pattern && state.pattern.pieces[0] ? state.pattern.pieces[0].id : ""), (state.pattern ? state.pattern.pieces : []).map((pc) => [pc.id, `${pc.name} (${pc.id})`]))}
+        ${rowSelect("edit-point", "Outline point", state.edit.point || "start", editablePoints().filter((pt) => pt.piece === (state.edit.piece || (state.pattern && state.pattern.pieces[0] ? state.pattern.pieces[0].id : ""))).map((pt) => [pt.point, `${pt.point}${pt.kind ? " (" + pt.kind + ")" : ""} · ${pt.x.toFixed(0)}, ${pt.y.toFixed(0)} mm`]))}
+        <div class="tm-edit-xy">
+          <label class="tm-edit-field"><span>X (mm)</span><input class="form-control input-sm" type="number" id="edit-x" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().x.toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Y (mm)</span><input class="form-control input-sm" type="number" id="edit-y" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().y.toFixed(1) : "0"}"></label>
+        </div>
+        <div class="tm-btn-row">
+          <button class="btn btn-primary btn-sm" id="btn-apply-point" type="button">Apply point</button>
+          <button class="btn btn-sm" id="btn-undo-edit" type="button"${state.undoDepth ? "" : " disabled"}>Undo (${state.undoDepth})</button>
+          <button class="btn btn-sm" id="btn-redo-edit" type="button"${state.redoDepth ? "" : " disabled"}>Redo (${state.redoDepth})</button>
+        </div>
+        <div class="tm-grade-row">
+          <label class="tm-edit-field"><span>Grade from</span><select class="form-select form-select-sm" id="grade-base">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "m" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>to size</span><select class="form-select form-select-sm" id="grade-target">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "l" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
+          <button class="btn btn-sm" id="btn-grade" type="button">Grade</button>
+        </div>
+        <p class="tm-section-note">Grading uses the core's size table (bust, waist, hip, shoulder, back length). Changing the template resets edits.</p>
+      </div>
+      <div class="tm-section">
         <div class="tm-section-title"><span data-icon="gear"></span> Solver settings</div>
         ${rowRange("sim-steps", "Steps", state.steps, 10, 300, 10, "time steps")}
         ${rowRange("sim-spacing", "Mesh spacing (mm)", state.spacingMm, 20, 80, 5, "target particle spacing")}
@@ -739,6 +896,23 @@ function renderPanel() {
     bindRange("sim-iterations", state, "iterations");
     bindRange("sim-wind", state, "windSpeedMS");
     $("btn-run-panel").addEventListener("click", () => runSimulation());
+    $("edit-piece").addEventListener("change", (ev) => {
+      state.edit = { piece: ev.target.value, point: "start" };
+      ensureEditSelection();
+      renderPanel();
+      if (state.view === "2d") drawPattern();
+    });
+    $("edit-point").addEventListener("change", (ev) => {
+      state.edit = { piece: state.edit.piece, point: ev.target.value };
+      renderPanel();
+      if (state.view === "2d") drawPattern();
+    });
+    $("btn-apply-point").addEventListener("click", () => applyPointEdit());
+    $("edit-x").addEventListener("keydown", (ev) => { if (ev.key === "Enter") applyPointEdit(); });
+    $("edit-y").addEventListener("keydown", (ev) => { if (ev.key === "Enter") applyPointEdit(); });
+    $("btn-undo-edit").addEventListener("click", () => doUndoRedo("undo"));
+    $("btn-redo-edit").addEventListener("click", () => doUndoRedo("redo"));
+    $("btn-grade").addEventListener("click", () => applyGrade());
     return;
   }
 
@@ -802,6 +976,7 @@ function renderPanel() {
         <dl class="tm-kv">
           <dt>Template</dt><dd>${esc(state.template)}</dd>
           <dt>Pieces</dt><dd>${state.pattern ? state.pattern.pieces.length : "—"}</dd>
+          <dt>Pattern edits</dt><dd>undo ${state.undoDepth} · redo ${state.redoDepth}</dd>
           <dt>Sewing relations</dt><dd>${state.pattern && state.pattern.sewing ? state.pattern.sewing.length : "—"}</dd>
           <dt>Pins</dt><dd>${state.pattern && state.pattern.pins ? state.pattern.pins.length : "—"}</dd>
           <dt>Trims</dt><dd>${state.pattern && state.pattern.trims ? state.pattern.trims.length : "—"}</dd>
@@ -843,7 +1018,7 @@ function renderPanel() {
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="alert"></span> Not in the browser build</div>
-        <p class="tm-section-note">FBX, textured OBJ with fabric paint maps, animated morph targets, rig export, avatar OBJ/glTF import, pattern editing and the UV seam/packing editor, validation reports, library save, and the desktop wgpu studio renderer.</p>
+        <p class="tm-section-note">FBX, textured OBJ with fabric paint maps, animated morph targets, rig export, avatar OBJ/glTF import, pattern editing beyond outline points and grading (pieces, darts, pleats, notches, seam allowance, sewing), the UV seam/packing editor, validation reports, library save, and the desktop wgpu studio renderer.</p>
       </div>`;
     $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
     $("btn-export-gltf").addEventListener("click", () => exportFormat("gltf"));
@@ -967,21 +1142,23 @@ function buildStatusBody() {
     <h3>What works</h3>
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
+      <li><strong>Pattern editing:</strong> move any outline point by clicking it in the 2D Pattern view and typing millimetre coordinates, or grade the pattern with the core's M-based size table (XS–XXL), all through <code>muslin_core::edit</code> and <code>grading</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>Simulation:</strong> the real particle cloth solver (<code>sim::simulate</code>, PBD constraints, stitch constraints, ground plane, optional avatar mannequin collision, wind, self-collision) compiled to wasm. You choose template, fabric preset, steps, mesh spacing, substeps, iterations, wind and self-collision. The step count, simulated time, particle and triangle counts, stretch error, stitch gap and wall time are real numbers measured around the call.</li>
       <li><strong>Views:</strong> 3D drape of the final cloth positions in WebGL 2 (with a WebGL 1 fallback via <code>?gl=1</code>) with orbit and zoom; 2D pattern view drawn from the core's pattern JSON (outlines, internal lines, labels, bounds).</li>
       <li><strong>Export:</strong> OBJ, glTF and GLB of the last result, an SVG preview, the full simulation JSON (<code>SimulationResult</code>) and the pattern JSON (<code>Pattern</code>), plus PNG snapshots of either view.</li>
     </ul>
     <h3>Missing against the desktop app</h3>
     <ul>
-      <li>Pattern editing: moving points, adding pieces, darts, pleats, notches, seam allowance, sewing edits, the UV seam and packing editor, and undo/redo. This page loads the built-in templates read-only.</li>
+      <li>Pattern editing beyond outline points and grading: adding or removing pieces, darts, pleats, notches, seam allowance and sewing edits, and the UV seam and packing editor. The built-in templates are the only starting point; there is no .muslin open here.</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
-      <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, grading, library save/load and the AI prompt/spec/sketch workflows.</li>
+      <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop app's project files (<code>.muslin</code> pattern documents still export as JSON, but there is no open/import here), MCP server and CLI.</li>
     </ul>
     <h3>Not tested</h3>
     <ul>
       <li>A hardware GPU, Firefox, Safari, iOS or a physical phone. The browser check runs in headless Chromium with SwiftShader (software GL).</li>
       <li>Large garments: the UI caps steps at 300 and mesh spacing at 20 mm so a run stays interactive in single-threaded WebAssembly. The core itself allows up to 1,000 steps and 5 mm spacing.</li>
+      <li>Pattern edits and undo history live in memory only; reloading the page starts from the template again.</li>
     </ul>`;
 }
 
@@ -1089,6 +1266,10 @@ window.__muslin = {
       pieces: state.pattern.pieces.length,
       sewing: state.pattern.sewing ? state.pattern.sewing.length : 0,
     } : null,
+    edit: { ...state.edit },
+    undoDepth: state.undoDepth,
+    redoDepth: state.redoDepth,
+    points: editablePoints().map((p) => ({ piece: p.piece, point: p.point, x: p.x, y: p.y })).slice(0, 40),
     message: state.message,
     lastError: state.lastError,
     camera: { ...state.camera },

@@ -10,11 +10,12 @@ Canvas 2D.
 
 - **Solver:** `crates/muslin-web` is a small `cdylib` for
   `wasm32-unknown-unknown` around `muslin-core`
-  (`templates::create_pattern`, `sim::simulate`, OBJ, glTF, GLB, SVG preview,
-  simulation JSON and pattern JSON). It exposes a plain C ABI (`tm_templates`,
-  `tm_new`, `tm_simulate`, `tm_stats`, `tm_export`, `tm_result_json`,
+  (`templates::create_pattern`, `edit`, `grading`, `sim::simulate`, OBJ,
+  glTF, GLB, SVG preview, simulation JSON and pattern JSON). It exposes a plain
+  C ABI (`tm_templates`, `tm_new`, `tm_edit`, `tm_undo`, `tm_redo`,
+  `tm_simulate`, `tm_stats`, `tm_export`, `tm_result_json`,
   `tm_pattern_json`) and needs no wasm-bindgen. The local release build is
-  1,086,334 bytes (1,061 KB).
+  1,114,163 bytes (1,088 KB); the live Pages build is LIVE_MUSLIN_BYTES bytes.
 - **Renderer:** `web/src/app.js` is plain ES modules. The 3D Drape view draws
   the final cloth positions from the solver as a two-sided shaded triangle mesh
   in WebGL 2 with an orbit camera and a wireframe overlay, with a WebGL 1
@@ -34,6 +35,14 @@ Canvas 2D.
   relations, pins, pleats, trims, notches and seam allowances. Changing the
   template rebuilds the pattern through the core; avatar placement turns on
   automatically for the T-shirt, layered outfit and ensemble templates.
+- **Pattern editing:** move any outline point by clicking it in the 2D Pattern
+  view or picking it from the list and typing millimetre coordinates
+  (`muslin_core::edit::set_outline_point`), grade the pattern from a base size
+  to a target size XS–XXL with the core's M-based size table
+  (`muslin_core::grading::grade_pattern`), and undo/redo (8 steps). Each edit
+  is validated by the core, clears the stale result and the next **Run
+  simulation** drapes the edited pattern. The ABI (`tm_edit`) also accepts
+  `resize_pleat` and `set_dart_intake`; the page has no controls for those yet.
 - **Simulation:** the real particle cloth solver (`sim::simulate`, PBD
   constraints, stitch constraints, ground plane, optional avatar mannequin
   collision, wind, self-collision) with a choice of 20 fabric presets and
@@ -57,9 +66,10 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Pattern editing:** moving points, adding pieces, darts, pleats, notches,
-  seam allowance, sewing edits, the UV seam and packing editor, grading, and
-  undo/redo. This page loads the built-in templates read-only.
+- **Pattern editing beyond outline points and grading:** adding or removing
+  pieces, darts, pleats, notches, seam allowance, sewing edits, and the UV seam
+  and packing editor. The built-in templates are the only starting point; the
+  page has no `.muslin` open/save and edits live in memory only.
 - The wgpu studio renderer, textures and fabric paint, fabric swatches on the
   3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
   animation clips, rigs, body motion and timeline playback.
@@ -100,16 +110,17 @@ node web/scripts/check-web.mjs
 `check-web.mjs` serves `web/dist` and drives headless Chromium with real
 pointer, keyboard, select and download events at 1440×900 and 390×844 in dark
 and light, plus the WebGL 1 fallback. It asserts the templates, the real solver
-run (step count, particles, triangles, measured wall time, summary values), the
+run (step count, particles, triangles, measured wall time, summary values),
+outline-point edits, undo/redo, an edited-pattern simulation, grading, the
 3D drape and 2D pattern views, every export, layout and a zero console-error
-count: **35/35 checks pass**. Screenshots and `report.json` are in
+count: **41/41 checks pass**. Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.1.0 in WebAssembly, 1,086,334 bytes; WebGL 2 (WebGL 1
-  fallback passes too).
+- Core `muslin-core` 2.1.0 in WebAssembly, local release 1,114,163 bytes / live
+  Pages LIVE_MUSLIN_BYTES bytes; WebGL 2 (WebGL 1 fallback passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
   38 ms wall, 0.500 s simulated, stretch error max 0.0147, stitch gap max
   0.00 mm, cloth area 0.300 m², fabric mass 0.045 kg.
@@ -118,6 +129,9 @@ software GL):
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
 - A 10-step T-shirt run reports exactly 10 steps in the UI and in the exported
   simulation JSON.
+- Pattern editing on the T-shirt (base area 0.76696 m²): Front body point
+  `bottom` moved from (0, 0) to (-40, -30) mm gives 0.77979 m²; grading M → L
+  gives 0.86686 m² (529 particles, 873 triangles, 11 ms for 20 steps).
 - Exports: OBJ 68,502 bytes; glTF 45,931 bytes (1 mesh); GLB 35,064 bytes
   (glTF v2); SVG 114,389 bytes; simulation JSON 111,152 bytes; pattern JSON
   15,173 bytes.
@@ -126,8 +140,9 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 
 ## Limits stated in the app
 
-- Six built-in templates, read-only; no pattern editing or UV/avatar/animation
-  tools in the browser.
+- Six built-in templates as the starting point; outline-point moves and M-based
+  grading with an 8-step undo. No piece/dart/pleat/notch/seam/UV editing, no
+  avatar import or animation, and no `.muslin` open/save in the browser.
 - Steps 10–300 and spacing 20–80 mm in the UI; single-threaded WebAssembly.
 - No persistent storage between page loads.
 - Not tested on a hardware GPU, Firefox, Safari, iOS or a physical phone.
