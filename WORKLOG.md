@@ -23,6 +23,15 @@ Short notes from the Freebuff Muslin chats. Newest first.
   pixels (leather 65, denim 441, nylon 855 within 24; old kind colours 0),
   glTF and GLB `baseColorFactor` and trim body material binding. Workspace
   tests 269 -> 271.
+- Shipped: PR #3 merged `e1b320a`, tag `web-v2.7.0-web.5`, branch deleted,
+  only main on the remote. Live Pages 2.7.0-web.5 at `e1b320a`: wasm 1,744,438
+  bytes (+961 on the CI toolchain, as predicted), SHA-256
+  4346b24ff9c51feea714cb17d2e902da4d30fe09408b0dcf544b76acf1193a95. Live
+  check at 1440 and 390 px: header `2.7.0-web.5 · e1b320a`, dialog and limits
+  text updated, 2D trims denim (121, 147, 175) / leather (132, 111, 97) / silk
+  (221, 149, 162), pixels within 24 desktop 705/100/244, phone 461/6/166, old
+  kind colours 0, 3D bodies denim/leather/silk with linear preset colours,
+  buttonholes red, no sideways scroll, 0 console errors.
 - Next candidate: dragging trim and buttonhole handles in the 3D view, or
   rotation handles / multi-select drag in 2D. `opencodepers-ui` still 404.
 

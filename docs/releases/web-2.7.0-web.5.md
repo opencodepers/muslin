@@ -66,9 +66,30 @@
   clippy pass.
 - Share links unchanged: 436 / 535 / 1,098 / 968 chars. Layout 1440/1440 and
   390/390, no clipped text. Drape 60 steps / 196 particles / 312 triangles.
-- Live Pages build: expected 1,744,438 bytes (1,743,477 + 961 on the CI
-  toolchain). Deployed bytes, SHA-256 and the live check at 1440 and 390 px
-  are recorded in the follow-up docs PR.
+- Live Pages build: **1,744,438 bytes** (1,743,477 + 961 on the CI toolchain,
+  as predicted), SHA-256
+  `4346b24ff9c51feea714cb17d2e902da4d30fe09408b0dcf544b76acf1193a95`,
+  commit `e1b320a`, tag `web-v2.7.0-web.5`; Pages workflow success.
+
+## Live verification
+
+Headless Chromium with SwiftShader on <https://opencodepers.github.io/muslin/>,
+1440×900 and 390×844 at 2× DPR, WebGL 2, 0 console errors, no sideways scroll
+(1440/1440 and 390/390, body widths equal):
+
+- `build.json`, header pill `2.7.0-web.5 · e1b320a` and wasm bytes/SHA-256 match
+  the tag.
+- Status dialog has the new colour text and limits (base colour only, no
+  texture/sheen/roughness, light presets, organza and tulle close, no invented
+  colours, all 20 presets have a colour, buttonholes red) and no old "by kind"
+  text; the limits line names trims painted in the base colour of the 20
+  presets.
+- Ensemble 2D: 8 ring handles (3 trims, 5 buttonholes); trim rgb denim
+  (121, 147, 175), leather (132, 111, 97), silk (221, 149, 162); canvas pixels
+  within 24: desktop denim 705, leather 100, silk 244; phone denim 461, leather
+  6, silk 166; old kind colours 0 at both widths.
+- Ensemble drape 3D: trim bodies denim, leather, silk with the linear preset
+  colours; buttonholes red.
 
 ## Design system
 
