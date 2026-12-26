@@ -71,8 +71,8 @@ pub fn export_diagnostics(
     result.validate()?;
     options.process.validate()?;
     let shelf = shelf_uv_layout(result)?;
-    let selected = compute_uv_layout(result, options.uv_method)?;
-    let processed = process_mesh(result, &selected.uvs, &options.process)?;
+    let selected = export_uv_layout(result, options)?;
+    let processed = processed_for_layout(result, &selected, options, options.uv_edit.is_some())?;
     Ok(ExportDiagnostics {
         uv_shelf: UvLayoutSummary::from(&shelf),
         uv: UvLayoutSummary::from(&selected),
@@ -87,6 +87,25 @@ pub struct ObjOptions {
     pub uv_method: UvMethod,
     /// Optional decimation and uniform remesh applied to the exported mesh.
     pub process: MeshProcessOptions,
+    /// Optional manual UV edit (`Pattern::uv_edit`). When set, exports use the edited layout.
+    pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
+}
+
+/// Select the UV layout for an OBJ/FBX export: the manual `Pattern::uv_edit` layout when
+/// present, otherwise the automatic layout for `options.uv_method`. A manual edit is bound to
+/// the source mesh, so it cannot be combined with decimation or remesh.
+fn export_uv_layout(result: &SimulationResult, options: &ObjOptions) -> Result<UvLayout> {
+    match &options.uv_edit {
+        Some(edit) => {
+            if !options.process.is_identity() {
+                return Err(MuslinError::Export(
+                    "manual UV edit cannot be combined with decimation or remesh".to_owned(),
+                ));
+            }
+            edit.exported_layout(result)
+        }
+        None => compute_uv_layout(result, options.uv_method),
+    }
 }
 
 /// Options for the software SVG preview.
@@ -119,6 +138,22 @@ impl PreviewOptions {
     }
 }
 
+/// Process the export mesh for a selected layout. A manual UV edit with seam cuts splits
+/// vertices where the layout has per-corner UVs; automatic layouts go through normal mesh
+/// processing.
+fn processed_for_layout(
+    result: &SimulationResult,
+    layout: &UvLayout,
+    options: &ObjOptions,
+    manual: bool,
+) -> Result<crate::decimate::ProcessedMesh> {
+    if manual {
+        Ok(crate::decimate::expand_layout_vertices(result, layout)?.0)
+    } else {
+        process_mesh(result, &layout.uvs, &options.process)
+    }
+}
+
 /// Build a Wavefront OBJ string from a simulation result with seam-aware UVs and fabric
 /// materials.
 ///
@@ -132,11 +167,12 @@ pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
 pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) -> Result<String> {
     result.validate()?;
     options.process.validate()?;
-    let layout = compute_uv_layout(result, options.uv_method)?;
-    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let manual_uv = options.uv_edit.is_some();
+    let layout = export_uv_layout(result, options)?;
+    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
     crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
-    write_obj_document(result, &doc, options.uv_method, None)
+    write_obj_document(result, &doc, options.uv_method, None, manual_uv)
 }
 
 fn write_obj_document(
@@ -144,6 +180,7 @@ fn write_obj_document(
     doc: &MeshDocument,
     uv_method: UvMethod,
     frame_note: Option<&str>,
+    manual_uv: bool,
 ) -> Result<String> {
     doc.validate()?;
     let mut out = String::new();
@@ -154,6 +191,9 @@ fn write_obj_document(
     }
     let _ = writeln!(out, "# units: metres, Y up");
     let _ = writeln!(out, "# uv method: {uv_method}");
+    if manual_uv {
+        let _ = writeln!(out, "# uv source: manual UV edit (Pattern::uv_edit)");
+    }
     let _ = writeln!(out, "# vertices: {}", doc.positions_m.len());
     let _ = writeln!(out, "# triangles: {}", doc.triangles.len());
     let _ = writeln!(out, "o muslin_cloth");
@@ -277,7 +317,7 @@ fn export_obj_positions_string(
         true,
     );
     crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
-    write_obj_document(result, &doc, uv_method, frame_note)
+    write_obj_document(result, &doc, uv_method, frame_note, false)
 }
 
 /// Build an ASCII FBX string for a simulation result with seam-aware UVs, fabric materials, and
@@ -285,8 +325,9 @@ fn export_obj_positions_string(
 pub fn export_fbx_with_options(result: &SimulationResult, options: &ObjOptions) -> Result<String> {
     result.validate()?;
     options.process.validate()?;
-    let layout = compute_uv_layout(result, options.uv_method)?;
-    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let manual_uv = options.uv_edit.is_some();
+    let layout = export_uv_layout(result, options)?;
+    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
     crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
     export_fbx_string(&doc, &result.muslin_version)
@@ -649,9 +690,10 @@ fn build_textured_obj_text(
 ) -> Result<TexturedObj> {
     result.validate()?;
     options.process.validate()?;
-    let layout = compute_uv_layout(result, options.uv_method)?;
+    let manual_uv = options.uv_edit.is_some();
+    let layout = export_uv_layout(result, options)?;
     let texture = crate::texture::bake_fabric_texture(result, &layout, paint)?;
-    let processed = process_mesh(result, &layout.uvs, &options.process)?;
+    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -661,6 +703,9 @@ fn build_textured_obj_text(
     let _ = writeln!(out, "# pattern: {}", result.pattern_name);
     let _ = writeln!(out, "# units: metres, Y up, UV atlas: 0..1");
     let _ = writeln!(out, "# uv method: {}", options.uv_method);
+    if options.uv_edit.is_some() {
+        let _ = writeln!(out, "# uv source: manual UV edit (Pattern::uv_edit)");
+    }
     let _ = writeln!(
         out,
         "# texture: {} ({}x{})",

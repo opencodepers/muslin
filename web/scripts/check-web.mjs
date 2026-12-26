@@ -144,7 +144,7 @@ try {
     steps: st0.result.steps, particles: st0.result.particles, triangles: st0.result.triangles,
     wallMs: Math.round(st0.lastMs), simulatedTimeS: st0.result.simulatedTimeS, summary: st0.result.summary,
   };
-  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.2.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
+  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.3.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
     `core ${st0.coreVersion}, wasm ${(st0.wasmBytes / 1024).toFixed(0)} KB, ${st0.backend}`);
   ok("opening drape pattern comes from the core template", st0.template === "drape" && st0.pattern && st0.pattern.pieces >= 2 && st0.pattern.sewing >= 1,
     `${st0.pattern.pieces} pieces, ${st0.pattern.sewing} sewing relations`);
@@ -152,7 +152,7 @@ try {
     `${st0.result.steps} steps, ${st0.result.particles} particles, ${st0.result.triangles} triangles, ${st0.lastMs.toFixed(0)} ms, ${st0.result.simulatedTimeS.toFixed(3)} s simulated`);
   ok("summary is populated by the core (stretch, stitch gap, area, mass)", Number.isFinite(st0.result.summary.stretch_error_max_ratio) && Number.isFinite(st0.result.summary.stitch_gap_max_mm) && st0.result.summary.total_area_m2 > 0 && st0.result.summary.fabric_mass_kg > 0,
     `area ${st0.result.summary.total_area_m2.toFixed(3)} m², mass ${st0.result.summary.fabric_mass_kg.toFixed(3)} kg, stretch max ${st0.result.summary.stretch_error_max_ratio.toFixed(4)}, stitch gap max ${st0.result.summary.stitch_gap_max_mm.toFixed(2)} mm`);
-  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.2\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
+  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.3\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
     statusLine.replace(/\s+/g, " ").slice(0, 200));
   ok("3D drape viewport renders real cloth triangles", px0 && px0.mode === "3d" && px0.mean > 10 && px0.bright > 50 && px0.warm > 50,
     `mean ${px0.mean.toFixed(2)}, bright ${px0.bright}, warm fabric ${px0.warm} of ${Math.round(px0.width * px0.height / Math.max(1, Math.floor((px0.width * px0.height) / 20000)))} samples`);
@@ -290,7 +290,7 @@ try {
   const dlRes = await grabDownload(page, () => page.click("#btn-export-result"));
   let resJson = null;
   try { resJson = JSON.parse(dlRes.buf.toString("utf8")); } catch (e) {}
-  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.2.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
+  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.3.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
     `${dlRes.name}, ${dlRes.buf.length} bytes, steps ${resJson && resJson.summary ? resJson.summary.step_count : "?"}, muslin_version ${resJson && resJson.muslin_version}`);
   const dlPat = await grabDownload(page, () => page.click("#btn-export-pattern"));
   let patJson = null;
@@ -702,6 +702,166 @@ try {
   ok("add_blank_piece draws a new rectangle piece from scratch", piecesBeforeBlank > 0 && blankIdx >= 0 && st.pattern.pieces === piecesBeforeBlank + 1 && st.pattern.segmentCounts[blankIdx] === 4 && st.pattern.pieceNames[blankIdx] === "Pocket" && undoStepped(st, undo),
     `piece pocket: ${st.pattern.segmentCounts[blankIdx]} segments, name "${st.pattern.pieceNames[blankIdx]}", pieces ${piecesBeforeBlank} → ${st.pattern.pieces}, undo ${st.undoDepth}`);
   undo = st.undoDepth;
+
+  // Buttonhole: add one at the piece centre and keep it for the .muslin file.
+  const holesBefore = st.pattern.buttonholes.length;
+  await page.fill("#btn-hole-angle", "0");
+  await page.fill("#btn-hole-length", "18");
+  await page.click("#btn-add-buttonhole");
+  st = await wait150();
+  const newHole = st.pattern.buttonholes[st.pattern.buttonholes.length - 1];
+  ok("add_buttonhole adds a buttonhole to the selected piece", st.pattern.buttonholes.length === holesBefore + 1 && newHole && newHole.piece === pieceId && Math.abs(Number(newHole.length_mm) - 18) < 1e-9 && undoStepped(st, undo),
+    `buttonhole ${newHole ? newHole.id : "?"} on ${newHole ? newHole.piece : "?"} at (${newHole ? newHole.at.map((v) => v.toFixed(0)).join(", ") : "?"}) mm, length ${newHole ? newHole.length_mm : "?"} mm, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Trim: add a button on a seam, fasten it through the buttonhole, then unfasten it.
+  const trimsBefore = st.pattern.trims.length;
+  const trimSeam = await page.evaluate(() => {
+    const el = document.getElementById("trim-seam");
+    return el && el.options.length ? el.options[0].value : "";
+  });
+  await page.selectOption("#trim-kind", "button");
+  await page.selectOption("#trim-attach", "seam");
+  await page.selectOption("#trim-seam", trimSeam);
+  await page.fill("#trim-spacing", "60");
+  await page.fill("#trim-size", "18");
+  await page.fill("#trim-offset", "0");
+  await page.fill("#trim-start", "0");
+  await page.click("#btn-add-trim");
+  st = await wait150();
+  const buttonTrim = st.pattern.trims[st.pattern.trims.length - 1];
+  ok("add_trim places a button trim on a seam line", st.pattern.trims.length === trimsBefore + 1 && buttonTrim && buttonTrim.kind === "button" && buttonTrim.piece === pieceId && buttonTrim.attachment === "seam" && buttonTrim.seam === trimSeam && Math.abs(Number(buttonTrim.size_mm) - 18) < 1e-9 && undoStepped(st, undo),
+    `trim ${buttonTrim ? buttonTrim.id : "?"} ${buttonTrim ? buttonTrim.kind : "?"} on ${buttonTrim ? buttonTrim.piece + "/" + buttonTrim.seam : "?"}, size ${buttonTrim ? buttonTrim.size_mm : "?"} mm, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-trim", buttonTrim.id);
+  await page.waitForTimeout(150);
+  await page.selectOption("#trim-buttonhole", newHole.id);
+  await page.click("#btn-fasten-button");
+  st = await wait150();
+  const trimFastened = st.pattern.trims.find((tr) => tr.id === buttonTrim.id);
+  ok("fasten_button fastens the button through the buttonhole", trimFastened && trimFastened.buttonhole === newHole.id && trimFastened.fastened === true && undoStepped(st, undo),
+    `trim ${buttonTrim.id}: buttonhole ${trimFastened ? trimFastened.buttonhole : "?"}, fastened ${trimFastened ? trimFastened.fastened : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.click("#btn-unfasten-button");
+  st = await wait150();
+  const trimUnfastened = st.pattern.trims.find((tr) => tr.id === buttonTrim.id);
+  ok("fasten_button unfastens the button and keeps the buttonhole link", trimUnfastened && trimUnfastened.buttonhole === newHole.id && trimUnfastened.fastened === false && undoStepped(st, undo),
+    `trim ${buttonTrim.id}: buttonhole ${trimUnfastened ? trimUnfastened.buttonhole : "?"}, fastened ${trimUnfastened ? trimUnfastened.fastened : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Zipper trim: add one and open it halfway.
+  await page.selectOption("#trim-kind", "zipper");
+  await page.selectOption("#trim-attach", "seam");
+  await page.selectOption("#trim-seam", trimSeam);
+  await page.fill("#trim-spacing", "20");
+  await page.fill("#trim-size", "20");
+  await page.click("#btn-add-trim");
+  st = await wait150();
+  const zipperTrim = st.pattern.trims[st.pattern.trims.length - 1];
+  ok("add_trim places a zipper trim on a seam line", st.pattern.trims.length === trimsBefore + 2 && zipperTrim && zipperTrim.kind === "zipper" && undoStepped(st, undo),
+    `trim ${zipperTrim ? zipperTrim.id : "?"} ${zipperTrim ? zipperTrim.kind : "?"} on ${zipperTrim ? zipperTrim.piece : "?"}, ${st.pattern.trims.length} trims, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-trim", zipperTrim.id);
+  await page.waitForTimeout(150);
+  await page.fill("#trim-open", "0.5");
+  await page.click("#btn-set-zipper");
+  st = await wait150();
+  const zipperOpen = st.pattern.trims.find((tr) => tr.id === zipperTrim.id);
+  ok("set_zipper_open sets the zipper open fraction", zipperOpen && Math.abs(Number(zipperOpen.open_fraction) - 0.5) < 1e-9 && undoStepped(st, undo),
+    `trim ${zipperTrim.id}: open_fraction ${zipperOpen ? zipperOpen.open_fraction : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Piping trim on an internal line, then remove it again.
+  const trimLine = await page.evaluate(() => {
+    const el = document.getElementById("trim-line");
+    return el && el.options.length ? el.options[0].value : "";
+  });
+  await page.selectOption("#trim-kind", "piping");
+  await page.selectOption("#trim-attach", "line");
+  await page.selectOption("#trim-line", trimLine);
+  await page.fill("#trim-size", "10");
+  await page.click("#btn-add-trim");
+  st = await wait150();
+  const pipingTrim = st.pattern.trims[st.pattern.trims.length - 1];
+  ok("add_trim places a piping trim on an internal line", st.pattern.trims.length === trimsBefore + 3 && pipingTrim && pipingTrim.kind === "piping" && pipingTrim.attachment === "internal_line" && pipingTrim.line === trimLine && undoStepped(st, undo),
+    `trim ${pipingTrim ? pipingTrim.id : "?"} ${pipingTrim ? pipingTrim.kind : "?"} on line ${pipingTrim ? pipingTrim.line : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-trim", pipingTrim.id);
+  await page.waitForTimeout(150);
+  await page.click("#btn-remove-trim");
+  st = await wait150();
+  ok("remove_trim removes the selected trim", st.pattern.trims.length === trimsBefore + 2 && !st.pattern.trims.some((tr) => tr.id === pipingTrim.id) && undoStepped(st, undo),
+    `${st.pattern.trims.length} trim(s), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Pins: add a seam pin and a point pin, remove the point pin, keep the seam pin.
+  const pinSeam = await page.evaluate(() => {
+    const el = document.getElementById("pin-seam");
+    return el && el.options.length ? el.options[0].value : "";
+  });
+  const pinsBefore = st.pattern.pins.length;
+  await page.selectOption("#pin-target", "seam");
+  await page.selectOption("#pin-seam", pinSeam);
+  await page.fill("#pin-release", "5");
+  await page.click("#btn-add-pin");
+  st = await wait150();
+  const seamPin = st.pattern.pins[st.pattern.pins.length - 1];
+  ok("add_pin adds a seam pin group with a release step", st.pattern.pins.length === pinsBefore + 1 && seamPin && seamPin.piece === pieceId && seamPin.target.kind === "seam" && seamPin.target.seam === pinSeam && seamPin.release_step === 5 && undoStepped(st, undo),
+    `pin ${seamPin ? seamPin.id : "?"} on ${seamPin ? seamPin.piece + "/" + seamPin.target.seam : "?"}, release ${seamPin ? seamPin.release_step : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#pin-target", "point");
+  await page.fill("#pin-x", "-10");
+  await page.fill("#pin-y", "20");
+  await page.fill("#pin-release", "");
+  await page.click("#btn-add-pin");
+  st = await wait150();
+  const pointPin = st.pattern.pins[st.pattern.pins.length - 1];
+  ok("add_pin adds a point pin group", st.pattern.pins.length === pinsBefore + 2 && pointPin && pointPin.target.kind === "point" && Math.abs(pointPin.target.at[0] + 10) < 1e-9 && Math.abs(pointPin.target.at[1] - 20) < 1e-9 && pointPin.release_step == null && undoStepped(st, undo),
+    `pin ${pointPin ? pointPin.id : "?"} at (${pointPin ? pointPin.target.at.map((v) => v.toFixed(0)).join(", ") : "?"}) mm, release ${pointPin ? pointPin.release_step : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-pin", pointPin.id);
+  await page.waitForTimeout(150);
+  await page.click("#btn-remove-pin");
+  st = await wait150();
+  ok("remove_pin removes the selected pin group", st.pattern.pins.length === pinsBefore + 1 && !st.pattern.pins.some((pin) => pin.id === pointPin.id) && undoStepped(st, undo),
+    `${st.pattern.pins.length} pin group(s), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  // Tacks: add one, remove it, then add one with a release step and keep it.
+  const tackTargetPiece = await page.evaluate(() => {
+    const el = document.getElementById("tack-piece");
+    return el && el.options.length ? el.options[0].value : "";
+  });
+  const tacksBefore = st.pattern.tacks.length;
+  await page.fill("#tack-x", "0");
+  await page.fill("#tack-y", "0");
+  await page.fill("#tack-release", "");
+  await page.click("#btn-add-tack");
+  st = await wait150();
+  const tackFirst = st.pattern.tacks[st.pattern.tacks.length - 1];
+  ok("add_tack adds a tack from the current piece to another piece", st.pattern.tacks.length === tacksBefore + 1 && tackFirst && tackFirst.pieceA === pieceId && tackFirst.target.kind === "point" && tackFirst.target.piece === tackTargetPiece && undoStepped(st, undo),
+    `tack ${tackFirst ? tackFirst.id : "?"}: ${tackFirst ? tackFirst.pieceA : "?"} → ${tackFirst ? tackFirst.target.piece : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.selectOption("#edit-tack", tackFirst.id);
+  await page.waitForTimeout(150);
+  await page.click("#btn-remove-tack");
+  st = await wait150();
+  ok("remove_tack removes the selected tack", st.pattern.tacks.length === tacksBefore && !st.pattern.tacks.some((tk) => tk.id === tackFirst.id) && undoStepped(st, undo),
+    `${st.pattern.tacks.length} tack(s), undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+  await page.fill("#tack-x", "15");
+  await page.fill("#tack-y", "-10");
+  await page.fill("#tack-release", "6");
+  await page.click("#btn-add-tack");
+  st = await wait150();
+  const tackKeep = st.pattern.tacks[st.pattern.tacks.length - 1];
+  ok("a tack with a release step is kept for the .muslin file", st.pattern.tacks.length === tacksBefore + 1 && tackKeep && tackKeep.release_step === 6 && undoStepped(st, undo),
+    `tack ${tackKeep ? tackKeep.id : "?"}, release ${tackKeep ? tackKeep.release_step : "?"}, undo ${st.undoDepth}`);
+  undo = st.undoDepth;
+
+  await page.locator("text=Trims (button, zipper, piping)").first().scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(CHECKS, "desktop-editor-attachments-1440.png") });
   await page.selectOption("#edit-piece", pieceId);
   await page.waitForTimeout(150);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-structure-1440.png") });
@@ -716,6 +876,9 @@ try {
     dartRotateMouthMm: Number(rotMouth.toFixed(2)), dartMoveDxMm: Number(moveDx.toFixed(2)), dartTransferDxMm: Number(transDx.toFixed(2)),
     pleatAdded: addedPleat ? { id: addedPleat.id, kind: addedPleat.kind, width: Number(addedPleat.width_mm), depth: Number(addedPleat.depth_mm) } : null,
     sewingAdded: sewingAdded ? sewingAdded.id : null, blankPiece: "pocket",
+    buttonhole: newHole ? newHole.id : null, trims: [buttonTrim ? buttonTrim.id + ":" + buttonTrim.kind : null, zipperTrim ? zipperTrim.id + ":" + zipperTrim.kind : null].filter(Boolean),
+    buttonFastened: trimUnfastened ? trimUnfastened.fastened : null, zipperOpen: zipperOpen ? zipperOpen.open_fraction : null,
+    pinAdded: seamPin ? seamPin.id : null, tackAdded: tackKeep ? tackKeep.id : null,
     undoDepth: st.undoDepth,
   };
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-1440.png") });
@@ -727,8 +890,16 @@ try {
   const savedNames = savedMuslin && Array.isArray(savedMuslin.pieces) ? savedMuslin.pieces.map((pc) => pc.name) : [];
   const savedRules = savedMuslin && Array.isArray(savedMuslin.seam_allowances) ? savedMuslin.seam_allowances : [];
   const savedBlank = savedMuslin && savedMuslin.pieces ? savedMuslin.pieces.find((pc) => pc.id === "pocket") : null;
+  const savedTrims = savedMuslin && Array.isArray(savedMuslin.trims) ? savedMuslin.trims : [];
+  const savedHoles = savedMuslin && Array.isArray(savedMuslin.buttonholes) ? savedMuslin.buttonholes : [];
+  const savedPins = savedMuslin && Array.isArray(savedMuslin.pins) ? savedMuslin.pins : [];
+  const savedTacks = savedMuslin && Array.isArray(savedMuslin.tacks) ? savedMuslin.tacks : [];
+  const savedButton = savedTrims.find((tr) => tr.id === (buttonTrim ? buttonTrim.id : ""));
+  const savedZipper = savedTrims.find((tr) => tr.id === (zipperTrim ? zipperTrim.id : ""));
   ok("Save .muslin writes the edited pattern document from the core", dlMuslin.name.endsWith(".muslin") && savedMuslin !== null && Array.isArray(savedMuslin.pieces) && savedMuslin.pieces.length === st.pattern.pieceIds.length && savedNames.includes("Front edited") && savedBlank && (savedBlank.outline.segments || []).length === 4 && savedRules.length === 2,
     `${dlMuslin.name}, ${dlMuslin.buf.length} bytes, ${savedMuslin ? savedMuslin.pieces.length : 0} pieces (page has ${st.pattern.pieceIds.length}), names ${savedNames.join(", ")}, ${savedRules.length} seam allowance rule(s), blank pocket ${savedBlank ? (savedBlank.outline.segments || []).length + " segments" : "missing"}`);
+  ok("Save .muslin keeps trims, buttonholes, pins and tacks", savedTrims.length === st.pattern.trims.length && savedButton && savedButton.buttonhole === (newHole ? newHole.id : "") && savedButton.fastened === false && savedButton.seam === trimSeam && savedZipper && savedZipper.kind === "zipper" && Math.abs(Number(savedZipper.open_fraction) - 0.5) < 1e-9 && savedHoles.some((h) => h.id === (newHole ? newHole.id : "")) && savedPins.some((pin) => pin.id === (seamPin ? seamPin.id : "") && pin.target.kind === "seam" && pin.release_step === 5) && savedTacks.some((tk) => tk.id === (tackKeep ? tackKeep.id : "") && tk.release_step === 6),
+    `trims ${savedTrims.map((tr) => tr.id + ":" + tr.kind + (tr.buttonhole ? "→" + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : "") + (tr.kind === "zipper" ? " open " + tr.open_fraction : "")).join(", ")}, buttonholes ${savedHoles.map((h) => h.id).join(", ")}, pins ${savedPins.map((pin) => pin.id + (pin.release_step != null ? "@" + pin.release_step : "")).join(", ")}, tacks ${savedTacks.map((tk) => tk.id + (tk.release_step != null ? "@" + tk.release_step : "")).join(", ")}`);
   await page.reload({ waitUntil: "load" });
   await page.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
   await page.setInputFiles("#file-muslin", dlMuslin.path);
@@ -744,11 +915,20 @@ try {
   const rSaPiece = stReloaded.pattern.seamAllowances.find((r) => r.piece === pieceId && r.segment == null);
   const rSaEdge = stReloaded.pattern.seamAllowances.find((r) => r.piece === pieceId && r.segment === saEdge);
   const rPocket = stReloaded.pattern.pieceIds.includes("pocket");
+  const rTrims = stReloaded.pattern.trims || [];
+  const rButton = rTrims.find((tr) => tr.id === (buttonTrim ? buttonTrim.id : ""));
+  const rZipper = rTrims.find((tr) => tr.id === (zipperTrim ? zipperTrim.id : ""));
+  const rHole = (stReloaded.pattern.buttonholes || []).find((h) => h.id === (newHole ? newHole.id : ""));
+  const rPin = (stReloaded.pattern.pins || []).find((pin) => pin.id === (seamPin ? seamPin.id : ""));
+  const rTack = (stReloaded.pattern.tacks || []).find((tk) => tk.id === (tackKeep ? tackKeep.id : ""));
   ok(".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name, seam allowance, blank piece)",
     rPleat && Math.abs(Number(rPleat.width_mm) - newWidth) < 1e-6 && rDart && Math.abs(rDart.intakeMm - 18.5) < 0.4 && rNotch && rNotch.kind === "double"
       && stReloaded.pattern.pieceNames[0] === "Front edited" && rSaPiece && Math.abs(Number(rSaPiece.allow_mm) - 12) < 1e-9
       && rSaEdge && Math.abs(Number(rSaEdge.allow_mm) - 8) < 1e-9 && rPocket && stReloaded.undoDepth === 0,
     `pleat ${rPleat ? rPleat.width_mm : "?"} mm, dart intake ${rDart ? rDart.intakeMm.toFixed(1) : "?"} mm, notch ${rNotch ? rNotch.id + " " + rNotch.kind : "?"}, piece "${stReloaded.pattern.pieceNames[0]}", allowance piece ${rSaPiece ? rSaPiece.allow_mm : "?"} mm / edge ${saEdge} ${rSaEdge ? rSaEdge.allow_mm : "?"} mm, blank pocket ${rPocket}, undo ${stReloaded.undoDepth}`);
+  ok(".muslin open after a page reload restores trims, buttonhole, button fastening, pin and tack",
+    rButton && rButton.kind === "button" && rButton.buttonhole === (newHole ? newHole.id : "") && rButton.fastened === false && rZipper && rZipper.kind === "zipper" && Math.abs(Number(rZipper.open_fraction) - 0.5) < 1e-9 && rHole && rHole.piece === pieceId && rPin && rPin.piece === pieceId && rPin.target.kind === "seam" && rPin.target.seam === pinSeam && rPin.release_step === 5 && rTack && rTack.pieceA === pieceId && rTack.target.piece === tackTargetPiece && Math.abs(rTack.target.at[0] - 15) < 1e-9 && Math.abs(rTack.target.at[1] + 10) < 1e-9 && rTack.release_step === 6,
+    `trims ${rTrims.map((tr) => tr.id + ":" + tr.kind + (tr.buttonhole ? "→" + tr.buttonhole : "") + (tr.fastened === false ? " unfastened" : "") + (tr.kind === "zipper" ? " open " + tr.open_fraction : "")).join(", ")}, buttonhole ${rHole ? rHole.id : "missing"}, pin ${rPin ? rPin.id + " on " + rPin.target.seam + " release " + rPin.release_step : "missing"}, tack ${rTack ? rTack.id + " " + rTack.pieceA + "→" + rTack.target.piece + " release " + rTack.release_step : "missing"}`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-reloaded-1440.png") });
   await page.click('.tm-rail-btn[data-panel="pattern"]');
   await setNumber(page, "sim-steps", 20);
@@ -831,6 +1011,91 @@ try {
   ok("the saved UV edit restores from the opened .muslin after reload and a new simulation", uvRestored.uv && uvRestored.uv.manualSeams === 1 && uvRestored.uv.transforms === 1 && uvRestored.uv.undoDepth === 4 && Number.isFinite(Number(uvRestored.uv.stretchMax)) && uvRestored.pattern.hasUvEdit,
     `manual seams ${uvRestored.uv.manualSeams}, transforms ${uvRestored.uv.transforms}, islands ${uvRestored.uv.islands}, stretch max ${Number(uvRestored.uv.stretchMax).toFixed(3)}, overlap-free ${uvRestored.uv.overlapFree}, UV undo ${uvRestored.uv.undoDepth}`);
   await page.screenshot({ path: path.join(CHECKS, "desktop-editor-uv-restored-1440.png") });
+
+  // Manual UV edit carried into OBJ, glTF and GLB exports.
+  const uvDetailNow = await page.evaluate(() => window.__muslin.uvDetail());
+  const expectedUvPairs = [];
+  for (let ti = 0; ti < uvDetailNow.triangles.length; ti++) {
+    const corner = uvDetailNow.cornerUvs && uvDetailNow.cornerUvs[ti] ? uvDetailNow.cornerUvs[ti] : uvDetailNow.triangles[ti];
+    for (const slot of corner) {
+      const uv = uvDetailNow.uvs[slot];
+      expectedUvPairs.push([Math.round(uv[0] * 1e5), Math.round(uv[1] * 1e5)]);
+    }
+  }
+  expectedUvPairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const sortUvPairs = (list) => list.map((uv) => [Math.round(uv[0] * 1e5), Math.round(uv[1] * 1e5)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const sameUvPairs = (got, want) => {
+    if (got.length !== want.length) return false;
+    for (let i = 0; i < got.length; i++) {
+      if (Math.abs(got[i][0] - want[i][0]) > 1 || Math.abs(got[i][1] - want[i][1]) > 1) return false;
+    }
+    return true;
+  };
+  const objCornerUvs = (text) => {
+    const vts = [];
+    for (const line of text.split("\n")) {
+      if (line.startsWith("vt ")) {
+        const parts = line.trim().split(/\s+/);
+        vts.push([Number(parts[1]), Number(parts[2])]);
+      }
+    }
+    const out = [];
+    let group = "";
+    for (const line of text.split("\n")) {
+      if (line.startsWith("g ")) group = line.trim().slice(2);
+      if (line.startsWith("f ") && !group.startsWith("trim_") && !group.startsWith("buttonhole_") && group !== "muslin_cloth") {
+        for (const corner of line.trim().split(/\s+/).slice(1)) {
+          const vt = Number(corner.split("/")[1]) - 1;
+          out.push(vts[vt]);
+        }
+      }
+    }
+    return out;
+  };
+  const readGltfUvs = (doc, bin) => {
+    const out = [];
+    for (const prim of doc.meshes[0].primitives) {
+      const acc = doc.accessors[prim.attributes.TEXCOORD_0];
+      const view = doc.bufferViews[acc.bufferView];
+      const offset = view.byteOffset || 0;
+      const uvs = [];
+      for (let i = 0; i < acc.count; i++) {
+        const base = offset + i * 8;
+        uvs.push([bin.readFloatLE(base), bin.readFloatLE(base + 4)]);
+      }
+      const idxAcc = doc.accessors[prim.indices];
+      const idxView = doc.bufferViews[idxAcc.bufferView];
+      const idxOffset = idxView.byteOffset || 0;
+      for (let i = 0; i < idxAcc.count; i++) {
+        const value = idxAcc.componentType === 5123 ? bin.readUInt16LE(idxOffset + i * 2) : bin.readUInt32LE(idxOffset + i * 4);
+        out.push(uvs[value]);
+      }
+    }
+    return out;
+  };
+  await page.click('.tm-rail-btn[data-panel="export"]');
+  const dlUvObj = await grabDownload(page, () => page.click("#btn-export-obj"));
+  const uvObjText = dlUvObj.buf.toString("utf8");
+  const dlUvGltf = await grabDownload(page, () => page.click("#btn-export-gltf"));
+  const uvGltfDoc = JSON.parse(dlUvGltf.buf.toString("utf8"));
+  const uvGltfBin = Buffer.from(uvGltfDoc.buffers[0].uri.split(",")[1], "base64");
+  const dlUvGlb = await grabDownload(page, () => page.click("#btn-export-glb"));
+  const glbBuf = dlUvGlb.buf;
+  const glbJsonLen = glbBuf.readUInt32LE(12);
+  const glbDoc = JSON.parse(glbBuf.subarray(20, 20 + glbJsonLen).toString("utf8"));
+  const glbBinStart = 20 + glbJsonLen + 8;
+  const glbBin = glbBuf.subarray(glbBinStart, glbBinStart + glbBuf.readUInt32LE(20 + glbJsonLen));
+  const uvObjPairs = sortUvPairs(objCornerUvs(uvObjText));
+  const uvGltfPairs = sortUvPairs(readGltfUvs(uvGltfDoc, uvGltfBin));
+  const uvGlbPairs = sortUvPairs(readGltfUvs(glbDoc, glbBin));
+  ok("OBJ export carries the manual UV edit (per-corner seams and island transforms)", uvObjText.includes("# uv source: manual UV edit (Pattern::uv_edit)") && sameUvPairs(uvObjPairs, expectedUvPairs),
+    `${dlUvObj.name}: ${uvObjPairs.length} face-corner UVs match the UV document; earlier no-edit OBJ export had no manual marker`);
+  ok("glTF export carries the manual UV edit in TEXCOORD_0", sameUvPairs(uvGltfPairs, expectedUvPairs),
+    `${dlUvGltf.name}, ${dlUvGltf.buf.length} bytes: ${uvGltfPairs.length} triangle-corner UVs match the UV document`);
+  ok("GLB export carries the manual UV edit in TEXCOORD_0", sameUvPairs(uvGlbPairs, expectedUvPairs) && glbDoc.asset.version === "2.0",
+    `${dlUvGlb.name}, ${dlUvGlb.buf.length} bytes: ${uvGlbPairs.length} triangle-corner UVs match the UV document`);
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+  await page.waitForTimeout(150);
   numbers.uv = {
     file: dlUv.name, bytes: dlUv.buf.length, islands: uvRestored.uv.islands, manualSeams: uvRestored.uv.manualSeams,
     transforms: uvRestored.uv.transforms, seamCutEdges: uvRestored.uv.seamCutEdges, stretchMax: uvRestored.uv.stretchMax,

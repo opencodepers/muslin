@@ -128,6 +128,7 @@ fn run() -> Result<()> {
                 obj_options: muslin_core::ObjOptions {
                     uv_method,
                     process: process.clone(),
+                    uv_edit: None,
                 },
                 gltf_options: muslin_core::GltfOptions {
                     include_uvs: true,
@@ -136,6 +137,7 @@ fn run() -> Result<()> {
                     include_materials: true,
                     uv_method,
                     process,
+                    uv_edit: None,
                 },
                 obj_frames: args.obj_frames.clone(),
                 animation_cache: args.animation_cache.clone(),
@@ -169,6 +171,7 @@ fn run() -> Result<()> {
                 obj_options: muslin_core::ObjOptions {
                     uv_method,
                     process: process.clone(),
+                    uv_edit: None,
                 },
                 gltf_options: muslin_core::GltfOptions {
                     include_uvs: !args.no_uvs,
@@ -177,6 +180,7 @@ fn run() -> Result<()> {
                     include_materials: !args.no_materials,
                     uv_method,
                     process,
+                    uv_edit: None,
                 },
             };
             let outcome = ops::export_result_file_with(&args.input, &request)?;

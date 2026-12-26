@@ -2197,6 +2197,7 @@ impl McpServer {
                 let obj_options = ObjOptions {
                     uv_method,
                     process: process.clone(),
+                    uv_edit: None,
                 };
                 let options = GltfOptions {
                     include_uvs: args.include_uvs.unwrap_or(true),
@@ -2205,6 +2206,7 @@ impl McpServer {
                     include_materials: args.include_materials.unwrap_or(true),
                     uv_method,
                     process,
+                    uv_edit: None,
                 };
                 let diagnostics = muslin_core::export_diagnostics(result, &obj_options)
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
@@ -2948,6 +2950,7 @@ impl McpServer {
                 let obj_options = ObjOptions {
                     uv_method,
                     process: MeshProcessOptions::default(),
+                    uv_edit: None,
                 };
                 match format.as_str() {
                     "obj" => {

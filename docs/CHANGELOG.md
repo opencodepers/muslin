@@ -2,6 +2,57 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.3.0-web.1] - 2026-12-26
+
+**Muslin Web: manual UV edits in OBJ/glTF/GLB exports, trim/buttonhole editing
+and pin/tack editing** at <https://opencodepers.github.io/muslin/> (tag
+`web-v2.3.0-web.1`).
+
+### Added
+
+- **`muslin-core` 2.3.0:** `ObjOptions::uv_edit` and `GltfOptions::uv_edit`
+  (Option<UvEditDocument>) carry `Pattern::uv_edit` into exports through
+  `UvEditDocument::exported_layout`; `decimate::expand_layout_vertices` splits
+  vertices at manual seam cuts so per-vertex formats keep per-corner UVs;
+  `edit::add_pin` and `edit::remove_pin` with a unit test. Core test
+  `crates/muslin-core/tests/v23_uv_export.rs` checks OBJ `vt`, glTF/GLB
+  `TEXCOORD_0`, difference from the automatic layout, and rejection with
+  decimation/remesh.
+- **`muslin-web` ABI** (`tm_edit`): `add_trim`, `remove_trim`,
+  `fasten_button`, `set_zipper_open`, `add_buttonhole`, `remove_buttonhole`,
+  `add_pin`, `remove_pin`, `add_tack`, `remove_tack`; `tm_export` applies
+  `Pattern::uv_edit` to OBJ, glTF and GLB when it is present.
+- **Editor UI:** trims (button/zipper/piping), buttonholes, fasten/unfasten,
+  zipper open fraction, pin groups (seam or point, release step) and tacks
+  (point target, release step); every edit is core-validated and adds one undo
+  step.
+- **Browser check:** 98/98 checks, adding every trim/buttonhole/pin/tack
+  control, `.muslin` save/reload/open with those items and manual UV exports
+  parsed and compared with `UvEditDocument`. New screenshot
+  `desktop-editor-attachments-1440.png`.
+- Local release wasm: 1,711,815 bytes, SHA-256
+  `dee65ae4149977e23ccab21ff965b385563d3ab9fe3f2dd84802d9193d8d3854`.
+  Live Pages build size: recorded after deploy.
+- Docs: [web/README.md](../web/README.md),
+  `docs/releases/web-2.3.0-web.1.md`, roadmap updated.
+
+### Measured in the check
+
+- `.muslin` with trims, buttonhole, unfastened button, zipper open 0.5, pin
+  (release 5) and tack (release 6): 32,420 bytes; restored after reload and
+  drapes in 20 steps; UV `.muslin` 33,903 bytes.
+- UV export: 3,573 cloth triangle-corner UVs match the UV document in OBJ,
+  glTF (224,452 bytes) and GLB (171,832 bytes).
+- Worker: T-shirt 40 steps, 529 particles / 873 triangles: main thread 16.1 ms
+  / 0 frames vs worker 20.0 ms / 7 frames, identical result.
+
+### Limits
+
+- Manual UV edit is dropped by pattern edits and cannot be combined with
+  decimation/remesh in core; `export_obj_frame_string` still uses the automatic
+  layout; trims and buttonholes are not drawn in the 2D/3D views; existing
+  trim/pin/tack parameters cannot be edited after creation from the page.
+
 ## [2.2.0-web.1] - 2026-12-26
 
 **Muslin Web: seam allowance, sewing, pleat add/remove, dart edits, blank piece

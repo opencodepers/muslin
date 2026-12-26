@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-26T04:13:50.834Z",
+  "generatedAt": "2026-12-26T05:45:40.738Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 79,
+  "passed": 98,
   "failed": 0,
-  "total": 79,
+  "total": 98,
   "numbers": {
     "boot": {
-      "core": "2.2.0",
-      "wasmBytes": 1681224,
+      "core": "2.3.0",
+      "wasmBytes": 1711815,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 53,
+      "wallMs": 32,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 30,
+      "wallMs": 28,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 32.5,
+      "mainThreadMs": 16.1,
       "mainThreadFrames": 0,
       "workerMs": 20,
-      "workerFrames": 6,
+      "workerFrames": 7,
       "particles": 529,
       "triangles": 873
     },
@@ -148,34 +148,43 @@
       },
       "sewingAdded": "seam_1",
       "blankPiece": "pocket",
+      "buttonhole": "buttonhole-1",
+      "trims": [
+        "trim-1:button",
+        "trim-2:zipper"
+      ],
+      "buttonFastened": false,
+      "zipperOpen": 0.5,
+      "pinAdded": "pin-1",
+      "tackAdded": "tack-1",
       "undoDepth": 8
     },
     "uv": {
       "file": "shirt-and-pleated-skirt.muslin",
-      "bytes": 32472,
+      "bytes": 33903,
       "islands": 6,
       "manualSeams": 1,
       "transforms": 1,
       "seamCutEdges": 221,
-      "stretchMax": 3.095432000511194,
+      "stretchMax": 1.9171879909445646,
       "overlapFree": true,
       "restoreSteps": 20
     },
     "muslinRoundTrip": {
       "file": "shirt-and-pleated-skirt.muslin",
-      "bytes": 30989,
+      "bytes": 32420,
       "restoredPleatWidth": 144,
       "restoredDartIntake": 18.5,
       "restoredNotch": "double",
       "workerSteps": 20
     },
-    "wasmBytes": 1681224
+    "wasmBytes": 1711815
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.2.0, wasm 1642 KB, WebGL 2"
+      "detail": "core 2.3.0, wasm 1672 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -185,7 +194,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 53 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 32 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -195,7 +204,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.2.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 53 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
+      "detail": "Muslin core 2.3.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 32 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor (points, grading, pieces"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -255,7 +264,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 30 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 28 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -275,7 +284,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 13 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 10 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -300,7 +309,7 @@
     {
       "name": "simulation JSON is the core's SimulationResult with the real steps",
       "ok": true,
-      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.2.0"
+      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.3.0"
     },
     {
       "name": "pattern JSON is the core's Pattern with pieces and sewing",
@@ -345,7 +354,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 33 ms with 0 animation frames (blocked); worker 20 ms with 6 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 16 ms with 0 animation frames (blocked); worker 20 ms with 7 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -473,9 +482,84 @@
       "detail": "piece pocket: 4 segments, name \"Pocket\", pieces 5 → 6, undo 8"
     },
     {
+      "name": "add_buttonhole adds a buttonhole to the selected piece",
+      "ok": true,
+      "detail": "buttonhole buttonhole-1 on shirt_front at (-255, 189) mm, length 18 mm, undo 8"
+    },
+    {
+      "name": "add_trim places a button trim on a seam line",
+      "ok": true,
+      "detail": "trim trim-1 button on shirt_front/hem, size 18 mm, undo 8"
+    },
+    {
+      "name": "fasten_button fastens the button through the buttonhole",
+      "ok": true,
+      "detail": "trim trim-1: buttonhole buttonhole-1, fastened true, undo 8"
+    },
+    {
+      "name": "fasten_button unfastens the button and keeps the buttonhole link",
+      "ok": true,
+      "detail": "trim trim-1: buttonhole buttonhole-1, fastened false, undo 8"
+    },
+    {
+      "name": "add_trim places a zipper trim on a seam line",
+      "ok": true,
+      "detail": "trim trim-2 zipper on shirt_front, 5 trims, undo 8"
+    },
+    {
+      "name": "set_zipper_open sets the zipper open fraction",
+      "ok": true,
+      "detail": "trim trim-2: open_fraction 0.5, undo 8"
+    },
+    {
+      "name": "add_trim places a piping trim on an internal line",
+      "ok": true,
+      "detail": "trim trim-3 piping on line waist_dart_1, undo 8"
+    },
+    {
+      "name": "remove_trim removes the selected trim",
+      "ok": true,
+      "detail": "5 trim(s), undo 8"
+    },
+    {
+      "name": "add_pin adds a seam pin group with a release step",
+      "ok": true,
+      "detail": "pin pin-1 on shirt_front/hem, release 5, undo 8"
+    },
+    {
+      "name": "add_pin adds a point pin group",
+      "ok": true,
+      "detail": "pin pin-2 at (-10, 20) mm, release null, undo 8"
+    },
+    {
+      "name": "remove_pin removes the selected pin group",
+      "ok": true,
+      "detail": "1 pin group(s), undo 8"
+    },
+    {
+      "name": "add_tack adds a tack from the current piece to another piece",
+      "ok": true,
+      "detail": "tack tack-1: shirt_front → shirt_back, undo 8"
+    },
+    {
+      "name": "remove_tack removes the selected tack",
+      "ok": true,
+      "detail": "2 tack(s), undo 8"
+    },
+    {
+      "name": "a tack with a release step is kept for the .muslin file",
+      "ok": true,
+      "detail": "tack tack-1, release 6, undo 8"
+    },
+    {
       "name": "Save .muslin writes the edited pattern document from the core",
       "ok": true,
-      "detail": "shirt-and-pleated-skirt.muslin, 30989 bytes, 6 pieces (page has 6), names Front edited, Shirt back, Skirt front, Skirt back, Shirt sleeve, Pocket, 2 seam allowance rule(s), blank pocket 4 segments"
+      "detail": "shirt-and-pleated-skirt.muslin, 32420 bytes, 6 pieces (page has 6), names Front edited, Shirt back, Skirt front, Skirt back, Shirt sleeve, Pocket, 2 seam allowance rule(s), blank pocket 4 segments"
+    },
+    {
+      "name": "Save .muslin keeps trims, buttonholes, pins and tacks",
+      "ok": true,
+      "detail": "trims front-zipper:zipper open 0, front-buttons:button→placket-hole-1 fastened, neck-piping:piping, trim-1:button→buttonhole-1 unfastened, trim-2:zipper open 0.5, buttonholes placket-hole-1, placket-hole-2, placket-hole-3, placket-hole-4, placket-hole-5, buttonhole-1, pins pin-1@5, tacks skirt-front-waist, skirt-back-waist, tack-1@6"
     },
     {
       "name": ".muslin open after a page reload restores the edits (pleat width, dart intake, notch, piece name, seam allowance, blank piece)",
@@ -483,9 +567,14 @@
       "detail": "pleat 144 mm, dart intake 18.5 mm, notch notch-1 double, piece \"Front edited\", allowance piece 12 mm / edge hem 8 mm, blank pocket true, undo 0"
     },
     {
+      "name": ".muslin open after a page reload restores trims, buttonhole, button fastening, pin and tack",
+      "ok": true,
+      "detail": "trims front-zipper:zipper open 0, front-buttons:button→placket-hole-1, neck-piping:piping, trim-1:button→buttonhole-1 unfastened, trim-2:zipper open 0.5, buttonhole buttonhole-1, pin pin-1 on hem release 5, tack tack-1 shirt_front→shirt_back release 6"
+    },
+    {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 45 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 79 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -495,7 +584,7 @@
     {
       "name": "UV editor builds a seam-aware layout from the last simulation",
       "ok": true,
-      "detail": "6 island(s), seam-cut edges 221, stretch max 3.095, overlap-free true"
+      "detail": "6 island(s), seam-cut edges 221, stretch max 1.917, overlap-free true"
     },
     {
       "name": "UV layout carries real UVs and triangles from muslin-core",
@@ -525,12 +614,27 @@
     {
       "name": "Save .muslin stores the UV edit document in Pattern::uv_edit",
       "ok": true,
-      "detail": "shirt-and-pleated-skirt.muslin, 32472 bytes, manual seams 1, transforms 1, undo 4"
+      "detail": "shirt-and-pleated-skirt.muslin, 33903 bytes, manual seams 1, transforms 1, undo 4"
     },
     {
       "name": "the saved UV edit restores from the opened .muslin after reload and a new simulation",
       "ok": true,
-      "detail": "manual seams 1, transforms 1, islands 6, stretch max 3.095, overlap-free true, UV undo 4"
+      "detail": "manual seams 1, transforms 1, islands 6, stretch max 1.917, overlap-free true, UV undo 4"
+    },
+    {
+      "name": "OBJ export carries the manual UV edit (per-corner seams and island transforms)",
+      "ok": true,
+      "detail": "muslin-drape.obj: 3573 face-corner UVs match the UV document; earlier no-edit OBJ export had no manual marker"
+    },
+    {
+      "name": "glTF export carries the manual UV edit in TEXCOORD_0",
+      "ok": true,
+      "detail": "muslin-drape.gltf, 224452 bytes: 3573 triangle-corner UVs match the UV document"
+    },
+    {
+      "name": "GLB export carries the manual UV edit in TEXCOORD_0",
+      "ok": true,
+      "detail": "muslin-drape.glb, 171832 bytes: 3573 triangle-corner UVs match the UV document"
     },
     {
       "name": "desktop page has no console errors",

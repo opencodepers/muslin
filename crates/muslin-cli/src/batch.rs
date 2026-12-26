@@ -625,6 +625,7 @@ impl BatchState {
             obj_options: ObjOptions {
                 uv_method,
                 process: process.clone(),
+                uv_edit: None,
             },
             gltf_options: GltfOptions {
                 include_uvs: true,
@@ -633,6 +634,7 @@ impl BatchState {
                 include_materials: true,
                 uv_method,
                 process,
+                uv_edit: None,
             },
             obj_frames: take_path(options, "obj_frames")?,
             animation_cache: take_path(options, "animation_cache")?,
@@ -701,6 +703,7 @@ impl BatchState {
             include_materials: materials,
             uv_method,
             process: process.clone(),
+            uv_edit: None,
         };
         let mut request = ExportRequest {
             retopo_quads: None,
@@ -713,7 +716,11 @@ impl BatchState {
             frame_prefix: "cloth".to_owned(),
             animation_cache: None,
             mesh_report: take_path(options, "mesh_report")?,
-            obj_options: ObjOptions { uv_method, process },
+            obj_options: ObjOptions {
+                uv_method,
+                process,
+                uv_edit: None,
+            },
             gltf_options,
         };
         match format.as_str() {

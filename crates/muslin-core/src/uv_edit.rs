@@ -477,6 +477,14 @@ impl UvEditDocument {
         Ok((layout, overlap))
     }
 
+    /// Apply the manual seams and island transforms and return the UV layout without
+    /// changing this document. Exporters use this to honour `Pattern::uv_edit`.
+    pub fn exported_layout(&self, result: &SimulationResult) -> Result<UvLayout> {
+        let mut copy = self.clone();
+        let (layout, _) = copy.apply(result)?;
+        Ok(layout)
+    }
+
     /// JSON text of this document.
     pub fn to_json(&self) -> Result<String> {
         Ok(serde_json::to_string_pretty(self)?)

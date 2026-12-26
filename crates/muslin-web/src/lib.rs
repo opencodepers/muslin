@@ -8,13 +8,18 @@
 //! real step count and summary the core returns.
 
 use muslin_core::edit::{self, PointField};
-use muslin_core::export::{export_obj_string, render_preview_svg, PreviewOptions};
+use muslin_core::export::{
+    export_obj_with_options, render_preview_svg, ObjOptions, PreviewOptions,
+};
 use muslin_core::fabric::FabricKind;
 use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
 use muslin_core::grading::{self, GradeSize};
 use muslin_core::markings;
 use muslin_core::math::Vec2;
-use muslin_core::pattern::{NotchKind, Pleat, PleatKind};
+use muslin_core::pattern::{
+    Buttonhole, NotchKind, PinGroup, PinTarget, Pleat, PleatKind, Tack, TackTarget, Trim,
+    TrimAttachment, TrimKind,
+};
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::uv::{triangle_uvs, uv_island_uv_slots, UvLayout, UvMethod};
@@ -120,6 +125,27 @@ fn f64_of(v: &Value, key: &str, default: f64) -> f64 {
 
 fn usize_of(v: &Value, key: &str, default: usize) -> usize {
     f64_of(v, key, default as f64).round().max(0.0) as usize
+}
+
+fn next_free_id(prefix: &str, used: &[String]) -> String {
+    let mut n = 1;
+    loop {
+        let id = format!("{prefix}-{n}");
+        if !used.iter().any(|u| u == &id) {
+            return id;
+        }
+        n += 1;
+    }
+}
+
+fn optional_release(input: &Value, op: &str) -> Result<Option<usize>, String> {
+    match input.get("releaseStep") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(|n| Some(n as usize))
+            .ok_or_else(|| format!("{op} releaseStep must be a whole number of steps")),
+    }
 }
 
 fn str_field<'a>(v: &'a Value, key: &str, op: &str) -> Result<&'a str, String> {
@@ -422,6 +448,17 @@ pub extern "C" fn tm_result_json() -> u32 {
 ///   "depthMm":10}`, and `{"op":"remove_pleat","pleat":"id"}`.
 /// - `{"op":"add_blank_piece","id":"id","name":"Pocket","points":[[x,y],...]}`
 ///   adds a polygon piece drawn from scratch.
+/// - `{"op":"add_trim","piece":"id","kind":"button|zipper|piping","attach":"seam|line",
+///   "seam":"id"}` adds a trim through `edit::add_trim`; `remove_trim`,
+///   `fasten_button` (`trim`, `buttonhole`, `fastened`) and `set_zipper_open`
+///   (`trim`, `openFraction`) wrap the matching `muslin_core::edit` calls.
+/// - `{"op":"add_buttonhole","piece":"id","at":[x,y],"angleDeg":0,"lengthMm":18}`
+///   adds a buttonhole; `remove_buttonhole` removes one.
+/// - `{"op":"add_pin","piece":"id","seam":"id"}` or `"point":[x,y]` adds a
+///   pin group (`edit::add_pin`); `remove_pin` removes one.
+/// - `{"op":"add_tack","pieceA":"a","atA":[x,y],"targetPiece":"b",
+///   "targetAt":[x,y]}` (or `lineStart`/`lineEnd`) adds a tack (`edit::add_tack`);
+///   `remove_tack` removes one.
 ///
 /// The output is the new pattern JSON. Each accepted edit is undoable with
 /// `tm_undo`; a rejected edit leaves the pattern unchanged.
@@ -783,6 +820,191 @@ pub extern "C" fn tm_edit() -> u32 {
                 let layer = input.get("layer").and_then(Value::as_i64).unwrap_or(0) as i32;
                 edit::add_blank_piece(&mut candidate, id, name, &points, layer)
                     .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_trim" => {
+                let piece = str_field(&input, "piece", "add_trim")?;
+                let kind_text = input
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .unwrap_or("button");
+                let kind = kind_text
+                    .parse::<TrimKind>()
+                    .map_err(|e| format!("edit error: {e}"))?;
+                let attach = input
+                    .get("attach")
+                    .and_then(Value::as_str)
+                    .unwrap_or("seam");
+                let attachment = if attach == "line" {
+                    TrimAttachment::InternalLine {
+                        line: str_field(&input, "line", "add_trim")?.to_owned(),
+                    }
+                } else {
+                    TrimAttachment::Seam {
+                        seam: str_field(&input, "seam", "add_trim")?.to_owned(),
+                    }
+                };
+                let used: Vec<String> = candidate.trims.iter().map(|t| t.id.clone()).collect();
+                let id = match input.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_owned(),
+                    _ => next_free_id("trim", &used),
+                };
+                let material = match input.get("material").and_then(Value::as_str) {
+                    Some(text) => text
+                        .parse::<FabricKind>()
+                        .map_err(|e| format!("edit error: {e}"))?,
+                    None => FabricKind::default(),
+                };
+                let default_size = match kind {
+                    TrimKind::Button => 18.0,
+                    TrimKind::Zipper => 20.0,
+                    TrimKind::Piping => 10.0,
+                };
+                let trim = Trim {
+                    name: input
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("{} {}", kind.as_str(), id)),
+                    id,
+                    piece: piece.to_owned(),
+                    kind,
+                    attachment,
+                    spacing_mm: f64_of(&input, "spacingMm", 60.0),
+                    size_mm: f64_of(&input, "sizeMm", default_size),
+                    offset_mm: f64_of(&input, "offsetMm", 0.0),
+                    start_mm: f64_of(&input, "startMm", 0.0),
+                    material,
+                    buttonhole: None,
+                    fastened: true,
+                    open_fraction: 0.0,
+                };
+                edit::add_trim(&mut candidate, trim).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_trim" => {
+                let trim = str_field(&input, "trim", "remove_trim")?;
+                edit::remove_trim(&mut candidate, trim).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "fasten_button" => {
+                let trim = str_field(&input, "trim", "fasten_button")?;
+                let hole = input.get("buttonhole").and_then(Value::as_str);
+                let fastened = input
+                    .get("fastened")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                edit::fasten_button(&mut candidate, trim, hole, fastened)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "set_zipper_open" => {
+                let trim = str_field(&input, "trim", "set_zipper_open")?;
+                let open = input
+                    .get("openFraction")
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| "set_zipper_open needs a numeric 'openFraction'".to_string())?;
+                edit::set_zipper_open(&mut candidate, trim, open)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_buttonhole" => {
+                let piece = str_field(&input, "piece", "add_buttonhole")?;
+                let at = vec2_field(&input, "at", "add_buttonhole")?;
+                let used: Vec<String> =
+                    candidate.buttonholes.iter().map(|h| h.id.clone()).collect();
+                let id = match input.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_owned(),
+                    _ => next_free_id("buttonhole", &used),
+                };
+                let hole = Buttonhole {
+                    name: input
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Buttonhole {id}")),
+                    id,
+                    piece: piece.to_owned(),
+                    at,
+                    angle_deg: f64_of(&input, "angleDeg", 0.0),
+                    length_mm: f64_of(&input, "lengthMm", 18.0),
+                };
+                edit::add_buttonhole(&mut candidate, hole)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_buttonhole" => {
+                let hole = str_field(&input, "buttonhole", "remove_buttonhole")?;
+                edit::remove_buttonhole(&mut candidate, hole)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_pin" => {
+                let piece = str_field(&input, "piece", "add_pin")?;
+                let target = if let Some(seam) = input
+                    .get("seam")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    PinTarget::Seam {
+                        seam: seam.to_owned(),
+                    }
+                } else {
+                    PinTarget::Point {
+                        at: vec2_field(&input, "point", "add_pin")?,
+                    }
+                };
+                let used: Vec<String> = candidate.pins.iter().map(|p| p.id.clone()).collect();
+                let id = match input.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_owned(),
+                    _ => next_free_id("pin", &used),
+                };
+                let pin = PinGroup {
+                    id,
+                    piece: piece.to_owned(),
+                    target,
+                    release_step: optional_release(&input, "add_pin")?,
+                };
+                edit::add_pin(&mut candidate, pin).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_pin" => {
+                let pin = str_field(&input, "pin", "remove_pin")?;
+                edit::remove_pin(&mut candidate, pin).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "add_tack" => {
+                let piece_a = str_field(&input, "pieceA", "add_tack")?;
+                let at_a = vec2_field(&input, "atA", "add_tack")?;
+                let target_piece = str_field(&input, "targetPiece", "add_tack")?;
+                let target = if input.get("targetAt").is_some() {
+                    TackTarget::Point {
+                        piece: target_piece.to_owned(),
+                        at: vec2_field(&input, "targetAt", "add_tack")?,
+                    }
+                } else {
+                    TackTarget::Line {
+                        piece: target_piece.to_owned(),
+                        start: vec2_field(&input, "lineStart", "add_tack")?,
+                        end: vec2_field(&input, "lineEnd", "add_tack")?,
+                    }
+                };
+                let used: Vec<String> = candidate.tacks.iter().map(|t| t.id.clone()).collect();
+                let id = match input.get("id").and_then(Value::as_str) {
+                    Some(id) if !id.trim().is_empty() => id.to_owned(),
+                    _ => next_free_id("tack", &used),
+                };
+                let tack = Tack {
+                    name: input
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Tack {id}")),
+                    id,
+                    piece_a: piece_a.to_owned(),
+                    at_a,
+                    target,
+                    release_step: optional_release(&input, "add_tack")?,
+                };
+                edit::add_tack(&mut candidate, tack).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "remove_tack" => {
+                let tack = str_field(&input, "tack", "remove_tack")?;
+                edit::remove_tack(&mut candidate, tack).map_err(|e| format!("edit error: {e}"))?;
             }
             other => return Err(format!("unknown edit op '{other}'")),
         }
@@ -1184,6 +1406,8 @@ pub extern "C" fn tm_export() -> u32 {
             .result
             .as_ref()
             .ok_or_else(|| "no simulation result yet: run the simulation first".to_string())?;
+        // A saved manual UV edit on the pattern is carried into OBJ, glTF and GLB.
+        let manual = s.pattern.as_ref().and_then(|p| p.uv_edit.clone());
         let options = GltfOptions {
             include_uvs: true,
             include_animation: false,
@@ -1191,12 +1415,20 @@ pub extern "C" fn tm_export() -> u32 {
             include_materials: true,
             uv_method: UvMethod::SeamAware,
             process: Default::default(),
+            uv_edit: manual.clone(),
         };
         let (bytes, label): (Vec<u8>, &str) = match format.as_str() {
             "obj" => (
-                export_obj_string(result)
-                    .map_err(|e| format!("OBJ export failed: {e}"))?
-                    .into_bytes(),
+                export_obj_with_options(
+                    result,
+                    &ObjOptions {
+                        uv_method: UvMethod::SeamAware,
+                        process: Default::default(),
+                        uv_edit: manual,
+                    },
+                )
+                .map_err(|e| format!("OBJ export failed: {e}"))?
+                .into_bytes(),
                 "OBJ",
             ),
             "gltf" => (
@@ -1228,7 +1460,20 @@ pub extern "C" fn tm_export() -> u32 {
                 ))
             }
         };
-        s.message = format!("{label} exported ({} bytes)", bytes.len());
+        s.message = format!(
+            "{label} exported ({} bytes){}",
+            bytes.len(),
+            if label == "SVG preview"
+                || s.pattern
+                    .as_ref()
+                    .and_then(|p| p.uv_edit.as_ref())
+                    .is_none()
+            {
+                ""
+            } else {
+                " with the manual UV edit"
+            }
+        );
         s.output = bytes;
         Ok(())
     });

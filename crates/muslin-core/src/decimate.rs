@@ -14,7 +14,7 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec3;
 use crate::sim::SimulationResult;
-use crate::uv::measure_uv_distortion;
+use crate::uv::{measure_uv_distortion, UvLayout};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
@@ -1273,6 +1273,116 @@ pub fn process_mesh(
         "qem_decimate",
         options.decimate_triangles,
         None,
+    ))
+}
+
+/// Split vertices where a UV layout's per-corner mapping uses different UV entries, so a
+/// manual UV edit with seam cuts has exactly one UV per vertex for OBJ/FBX/glTF/GLB export.
+///
+/// Returns the processed mesh and a map from each new vertex to its source vertex index.
+/// The layout must come from the same simulation result. When the layout has no per-corner
+/// mapping, the vertices and triangles are unchanged and the layout UVs are used directly.
+pub fn expand_layout_vertices(
+    result: &SimulationResult,
+    layout: &UvLayout,
+) -> Result<(ProcessedMesh, Vec<usize>)> {
+    result.validate()?;
+    let source_positions = &result.positions_m;
+    let source_triangles = &result.triangles;
+    let dummy = vec![[0.0, 0.0]; source_positions.len()];
+    let base = process_mesh(result, &dummy, &MeshProcessOptions::default())?;
+    let Some(corners) = &layout.corner_uvs else {
+        if layout.uvs.len() != source_positions.len() {
+            return Err(MuslinError::Export(format!(
+                "UV layout has {} UVs for {} vertices",
+                layout.uvs.len(),
+                source_positions.len()
+            )));
+        }
+        let mut mesh = base;
+        mesh.uvs = layout.uvs.clone();
+        let after = mesh_stats(
+            &mesh.positions_m,
+            &mesh.triangles,
+            &mesh.uvs,
+            &BTreeSet::new(),
+        );
+        mesh.report.output_vertices = mesh.positions_m.len();
+        mesh.report.after = after.clone();
+        mesh.report.source_vertices = source_positions.len();
+        let map: Vec<usize> = (0..source_positions.len()).collect();
+        return Ok((mesh, map));
+    };
+    let source_pieces = base.vertex_pieces.clone();
+    let triangle_pieces = base.triangle_pieces.clone();
+    let mut slot_to_new: Vec<Option<u32>> = vec![None; layout.uvs.len()];
+    let mut positions: Vec<Vec3> = Vec::new();
+    let mut uvs: Vec<[f64; 2]> = Vec::new();
+    let mut vertex_pieces: Vec<usize> = Vec::new();
+    let mut source_map: Vec<usize> = Vec::new();
+    let mut triangles: Vec<[u32; 3]> = Vec::with_capacity(source_triangles.len());
+    for (ti, tri) in source_triangles.iter().enumerate() {
+        let corner = corners.get(ti).copied().unwrap_or(*tri);
+        let mut new_tri = [0u32; 3];
+        for (k, corner_index) in corner.iter().enumerate() {
+            let slot = *corner_index as usize;
+            if let Some(index) = slot_to_new.get(slot).copied().flatten() {
+                new_tri[k] = index;
+                continue;
+            }
+            let src = tri[k] as usize;
+            let uv = layout.uvs.get(slot).copied().ok_or_else(|| {
+                MuslinError::Export(format!(
+                    "UV layout corner references UV slot {slot} outside the layout"
+                ))
+            })?;
+            let index = positions.len() as u32;
+            positions.push(source_positions[src]);
+            uvs.push(uv);
+            vertex_pieces.push(source_pieces.get(src).copied().unwrap_or(0));
+            source_map.push(src);
+            if let Some(entry) = slot_to_new.get_mut(slot) {
+                *entry = Some(index);
+            }
+            new_tri[k] = index;
+        }
+        triangles.push(new_tri);
+    }
+    let normals = compute_normals(&positions, &triangles);
+    let before = mesh_stats(
+        source_positions,
+        source_triangles,
+        &dummy,
+        &seam_edges_from_result(result),
+    );
+    let after = mesh_stats(&positions, &triangles, &uvs, &BTreeSet::new());
+    let report = MeshProcessReport {
+        method: "manual_uv_split".to_owned(),
+        target_triangles: None,
+        target_edge_m: None,
+        source_triangles: before.triangles,
+        output_triangles: after.triangles,
+        source_vertices: before.vertices,
+        output_vertices: after.vertices,
+        before: before.clone(),
+        after,
+        normal_deviation_deg_mean: 0.0,
+        normal_deviation_deg_p95: 0.0,
+        area_ratio: 1.0,
+        seam_preserved: true,
+        boundary_preserved: true,
+    };
+    Ok((
+        ProcessedMesh {
+            positions_m: positions,
+            normals,
+            uvs,
+            triangles,
+            triangle_pieces,
+            vertex_pieces,
+            report,
+        },
+        source_map,
     ))
 }
 

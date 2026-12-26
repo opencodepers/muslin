@@ -40,6 +40,8 @@ pub struct GltfOptions {
     pub uv_method: UvMethod,
     /// Optional decimation and uniform remesh applied to the exported mesh.
     pub process: MeshProcessOptions,
+    /// Optional manual UV edit (`Pattern::uv_edit`). When set, exports use the edited layout.
+    pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
 }
 
 impl Default for GltfOptions {
@@ -51,6 +53,7 @@ impl Default for GltfOptions {
             include_materials: true,
             uv_method: UvMethod::SeamAware,
             process: MeshProcessOptions::default(),
+            uv_edit: None,
         }
     }
 }
@@ -239,10 +242,21 @@ fn build_document_with_texture(
     result.validate()?;
     options.process.validate()?;
     let source_vertex_count = result.positions_m.len();
-    let layout = if (options.include_uvs || texture_paint.is_some())
-        && !result.pattern_positions_mm.is_empty()
-    {
-        Some(compute_uv_layout(result, options.uv_method)?)
+    let layout = if options.include_uvs || texture_paint.is_some() {
+        match &options.uv_edit {
+            Some(edit) => {
+                if !options.process.is_identity() {
+                    return Err(MuslinError::Export(
+                        "manual UV edit cannot be combined with decimation or remesh".to_owned(),
+                    ));
+                }
+                Some(edit.exported_layout(result)?)
+            }
+            None if !result.pattern_positions_mm.is_empty() => {
+                Some(compute_uv_layout(result, options.uv_method)?)
+            }
+            None => None,
+        }
     } else {
         None
     };
@@ -257,35 +271,63 @@ fn build_document_with_texture(
         }
         (None, _) => None,
     };
-    let layout_uvs = layout.as_ref().map(|layout| layout.uvs.clone());
-    let process_uvs = layout_uvs
-        .clone()
-        .unwrap_or_else(|| vec![[0.0, 0.0]; source_vertex_count]);
-    let processed = process_mesh(result, &process_uvs, &options.process)?;
+    let manual = options.uv_edit.is_some() && layout.is_some();
+    let (processed, source_map) = if manual {
+        let (mesh, map) =
+            crate::decimate::expand_layout_vertices(result, layout.as_ref().expect("layout"))?;
+        (mesh, Some(map))
+    } else {
+        let process_uvs = layout
+            .as_ref()
+            .map(|layout| layout.uvs.clone())
+            .unwrap_or_else(|| vec![[0.0, 0.0]; source_vertex_count]);
+        (process_mesh(result, &process_uvs, &options.process)?, None)
+    };
     let positions = processed.positions_m;
     let normals = processed.normals;
     let triangles = processed.triangles;
     let triangle_pieces = processed.triangle_pieces;
     let vertex_pieces = processed.vertex_pieces;
-    let uvs = layout_uvs.map(|_| processed.uvs);
+    let uvs = layout.as_ref().map(|_| processed.uvs);
     let vertex_count = positions.len();
+    let base_positions = positions.clone();
     let usage = u32::try_from(vertex_count)
         .map_err(|_| MuslinError::Export("too many vertices for glTF indices".to_owned()))?;
 
     // Decimation/remesh changes vertex positions and topology, so baked frame deltas no longer
-    // match; processed exports are static.
-    let frames = if options.include_animation && options.process.is_identity() {
-        &result.frames[..]
-    } else {
-        &[][..]
-    };
-    for frame in frames {
-        if frame.positions_m.len() != vertex_count {
-            return Err(MuslinError::Export(
-                "cannot export animation: frame vertex count does not match the mesh".to_owned(),
-            ));
-        }
-    }
+    // match; processed exports are static. A manual UV edit with seam cuts duplicates vertices:
+    // animation frames are remapped through the source-vertex map.
+    let frames: Vec<(f64, Vec<crate::math::Vec3>)> =
+        if options.include_animation && options.process.is_identity() {
+            result
+                .frames
+                .iter()
+                .map(|frame| {
+                    let positions = if let Some(map) = &source_map {
+                        if frame.positions_m.len() < result.positions_m.len() {
+                            return Err(MuslinError::Export(
+                            "cannot export animation: frame vertex count does not match the mesh"
+                                .to_owned(),
+                        ));
+                        }
+                        map.iter()
+                            .map(|&src| frame.positions_m[src])
+                            .collect::<Vec<_>>()
+                    } else {
+                        if frame.positions_m.len() != vertex_count {
+                            return Err(MuslinError::Export(
+                            "cannot export animation: frame vertex count does not match the mesh"
+                                .to_owned(),
+                        ));
+                        }
+                        frame.positions_m.clone()
+                    };
+                    Ok((frame.simulated_time_s, positions))
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            Vec::new()
+        };
 
     // Fabric materials, one per fabric kind used by the pieces.
     let mut materials: Vec<Value> = Vec::new();
@@ -437,11 +479,10 @@ fn build_document_with_texture(
     let target_count = frames.len();
     let mut target_accessors: Vec<usize> = Vec::with_capacity(target_count);
     if target_count > 0 {
-        for frame in frames {
-            let displacement: Vec<Vec3> = frame
-                .positions_m
+        for (_, frame_positions) in &frames {
+            let displacement: Vec<Vec3> = frame_positions
                 .iter()
-                .zip(&result.positions_m)
+                .zip(&base_positions)
                 .map(|(p, base)| *p - *base)
                 .collect();
             target_accessors.push(builder.push_vec3(&displacement, None));
@@ -796,8 +837,8 @@ fn build_document_with_texture(
         let mut times_data = Vec::with_capacity(frames.len() * 4);
         let mut min_time = f32::INFINITY;
         let mut max_time = f32::NEG_INFINITY;
-        for frame in frames {
-            let t = frame.simulated_time_s as f32;
+        for (time_s, _) in &frames {
+            let t = *time_s as f32;
             min_time = min_time.min(t);
             max_time = max_time.max(t);
             times_data.extend_from_slice(&t.to_le_bytes());

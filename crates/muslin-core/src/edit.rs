@@ -7,7 +7,7 @@ use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
     BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
-    PatternPiece, Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim, TrimKind,
+    PatternPiece, PinGroup, Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim, TrimKind,
 };
 
 /// Which point of an outline path to move.
@@ -952,6 +952,41 @@ pub fn set_pin_release(
     })
 }
 
+/// Add a pin group to a piece. `PinGroup` targets a seam line on the piece or a point in the
+/// piece's pattern millimetres; the pattern validation checks the piece, seam and point.
+pub fn add_pin(pattern: &mut Pattern, pin: PinGroup) -> Result<PinGroup> {
+    if pin.id.trim().is_empty() {
+        return Err(edit_error("pin group id must not be empty"));
+    }
+    if pin.release_step == Some(0) {
+        return Err(edit_error("pin release_step must be at least 1"));
+    }
+    apply_edit(pattern, |candidate| {
+        if candidate.pins.iter().any(|existing| existing.id == pin.id) {
+            return Err(edit_error(format!(
+                "a pin group with id '{}' already exists",
+                pin.id
+            )));
+        }
+        candidate.pins.push(pin.clone());
+        Ok(())
+    })?;
+    Ok(pin)
+}
+
+/// Remove a pin group by identifier.
+pub fn remove_pin(pattern: &mut Pattern, pin_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let position = candidate
+            .pins
+            .iter()
+            .position(|pin| pin.id == pin_id)
+            .ok_or_else(|| edit_error(format!("pin group '{pin_id}' not found")))?;
+        candidate.pins.remove(position);
+        Ok(())
+    })
+}
+
 /// Set or clear the release step of a tack.
 pub fn set_tack_release(
     pattern: &mut Pattern,
@@ -1736,6 +1771,61 @@ mod tests {
         let mut invalid_tack = layered.clone();
         invalid_tack.tacks[0].release_step = Some(0);
         assert!(invalid_tack.validate().is_err());
+    }
+
+    #[test]
+    fn pin_groups_are_added_removed_and_validated() {
+        use crate::pattern::PinTarget;
+        let mut pattern = create_pattern(TemplateKind::Drape, None);
+        let before = pattern.pins.len();
+        let pin = PinGroup {
+            id: "pin-extra".to_owned(),
+            piece: "front".to_owned(),
+            target: PinTarget::Point {
+                at: Vec2::new(0.0, 0.0),
+            },
+            release_step: Some(3),
+        };
+        add_pin(&mut pattern, pin).unwrap();
+        assert_eq!(pattern.pins.len(), before + 1);
+        assert_eq!(pattern.pins.last().unwrap().release_step, Some(3));
+        assert!(add_pin(
+            &mut pattern,
+            PinGroup {
+                id: "pin-extra".to_owned(),
+                piece: "front".to_owned(),
+                target: PinTarget::Point {
+                    at: Vec2::new(0.0, 0.0),
+                },
+                release_step: None,
+            }
+        )
+        .is_err());
+        let bad = PinGroup {
+            id: "pin-bad".to_owned(),
+            piece: "missing".to_owned(),
+            target: PinTarget::Point {
+                at: Vec2::new(0.0, 0.0),
+            },
+            release_step: None,
+        };
+        assert!(add_pin(&mut pattern, bad).is_err());
+        assert!(pattern.pins.iter().all(|p| p.id != "pin-bad"));
+        let bad_release = PinGroup {
+            id: "pin-zero".to_owned(),
+            piece: "front".to_owned(),
+            target: PinTarget::Point {
+                at: Vec2::new(0.0, 0.0),
+            },
+            release_step: Some(0),
+        };
+        assert!(add_pin(&mut pattern, bad_release).is_err());
+        let json = pattern.to_json().unwrap();
+        let back = Pattern::from_json(&json).unwrap();
+        assert_eq!(back.pins.len(), before + 1);
+        remove_pin(&mut pattern, "pin-extra").unwrap();
+        assert_eq!(pattern.pins.len(), before);
+        assert!(remove_pin(&mut pattern, "pin-extra").is_err());
     }
 
     #[test]
