@@ -2,6 +2,64 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.1] - 2026-12-26
+
+**Muslin Web: run links carry every solver setting** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.7.0-web.1`). Web-only
+change on `muslin-core` 2.4.0: the wasm is unchanged from 2.6.0-web.1.
+
+### Changed
+
+- **Run link v2 (`web/src/share.js`, `web/src/app.js`):** a run link is now
+  `#run=v2z.<base64url>` (deflate-raw) or `#run=v2p.<base64url>` (plain
+  fallback), same 8,000-character whole-URL cap. The payload is
+  `{"v":2,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>","spacingMm":<20..80>,"substeps":<1..4>,"iterations":<1..12>,"windSpeedMS":<0..10>,"avatar":<true|false>,"selfCollision":<true|false>}}`.
+  Before, only steps and fabric were carried, so two people could get
+  different cloth from the same link. Every setting the page passes to the
+  solver is now in the link.
+- **Restored on open:** opening a `#run=v2...` link (fresh page or pasted)
+  rebuilds the pattern, restores all eight settings in state and in the
+  controls, starts the drape in the Web Worker and shows the result. Check:
+  auto-run and the same controls set by hand and **Run** both give 40 steps,
+  1,195 particles, 2,080 triangles.
+- **Legacy v1 run links still open:** `#run=v1...` links with only steps and
+  fabric run with page/template defaults for the new fields (spacing 45 mm,
+  1 substep, 4 iterations, 0 m/s wind, avatar = template default,
+  self-collision off). Pattern links `#pattern=v1...` are unchanged.
+- **Panel statement:** the Share panel lists exactly what a run link carries
+  (steps, fabric preset, mesh spacing, substeps, constraint iterations, wind
+  speed, avatar placement, self-collision) and what it cannot carry (the
+  simulated mesh/drape — the mesh is computed, not carried — manual UV edits,
+  view/camera/theme/panel state, and patterns opened from a `.muslin` file).
+- **Cap:** both encodings work with the full setting set; over the cap (long
+  edit) the Copy button is disabled before copy and the warning gives length
+  and how far over, with no truncation. None of the added settings is a
+  free-text string.
+- **Errors:** out-of-range or wrong-type settings in a v2 link (spacing,
+  substeps, iterations, wind, avatar, self-collision), `#run=v3...` and
+  `#pattern=v2...` are refused with a clear message and the pattern is kept.
+
+### Sizes
+
+- Local release wasm: 1,743,710 bytes (1,703 KB), SHA-256
+  `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
+  (unchanged: no Rust changed in this release).
+- Live Pages build: recorded after deploy (2.5.0-web.1 live was 1,743,198
+  bytes, SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`).
+
+### Browser check
+
+**136/136** (up from 133). New checks: v2 run link 512 / 8,000 chars, payload
+772 → 360 bytes, all settings in link and identical on rebuild; panel lists
+every carried setting; fresh `#run=v2` page restores all state and control
+values and runs 40 steps / 1,195 particles / 2,080 triangles in 1,338 ms in
+the worker; hand-set controls give the same counts (834 ms); plain `#run=v2p`
+1,062 chars opens and runs with all settings; legacy `#run=v1p` 932 chars
+opens and runs with defaults (45 mm / 1 / 4 / 0 / avatar on / self off,
+766 particles); six out-of-range or wrong-type v2 settings refused; `#run=v3`
+refused; over-cap full-settings run link 12,615 chars (4,615 over) blocked
+before copy; undo restores the 512-char run link.
+
 ## [2.6.0-web.1] - 2026-12-26
 
 **Muslin Web: share links that open straight into a run** at

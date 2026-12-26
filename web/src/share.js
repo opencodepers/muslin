@@ -1,30 +1,53 @@
 // Share links for Muslin Web: compact, versioned links in the URL fragment,
 // with no backend. The fragment never leaves the browser.
 //
-// Format (version 1):
+// Format:
 //   #pattern=v1<mode>.<base64url payload>   pattern link
-//   #run=v1<mode>.<base64url payload>       pattern + run settings link
+//   #run=v2<mode>.<base64url payload>       pattern + full run-settings link
 //   mode "z": payload bytes are deflate-raw compressed (CompressionStream)
 //   mode "p": payload bytes are plain (no CompressionStream, or compression
 //             did not make the payload smaller)
 //   pattern payload: UTF-8 JSON {"v":1,"t":"<template id>","e":[<edit ops>]}
-//   run payload:     UTF-8 JSON {"v":1,"t":"<template id>","e":[<edit ops>],
-//                                "r":{"steps":<1..1000>,"fabric":"<preset id>"}}
+//   run payload:     UTF-8 JSON {"v":2,"t":"<template id>","e":[<edit ops>],
+//                     "r":{"steps":<1..1000>,"fabric":"<preset id>",
+//                          "spacingMm":<20..80>,"substeps":<1..4>,
+//                          "iterations":<1..12>,"windSpeedMS":<0..10>,
+//                          "avatar":<bool>,"selfCollision":<bool>}}
+//   Legacy run links written by 2.6.0-web.1 are still read:
+//   #run=v1<mode>.<base64url payload> with "r":{"steps":..,"fabric":..}; the
+//   missing settings take the page defaults (spacingMm 45, substeps 1,
+//   iterations 4, windSpeedMS 0, avatar = the template default,
+//   selfCollision false).
 // The payload carries the template id, the edit operations accepted by
-// muslin-core and (for a run link) the run settings, not the pattern mesh,
-// not the simulated mesh/drape and not manual UV edits. Replaying the ops on
-// the template rebuilds the pattern; the receiving browser computes the mesh
-// itself. A run link also opens straight into a run: the page restores the
-// steps and fabric preset and starts the drape on load.
+// muslin-core and (for a run link) every setting passed to the solver, not the
+// pattern mesh, not the simulated mesh/drape and not manual UV edits. Replaying
+// the ops on the template rebuilds the pattern; the receiving browser computes
+// the mesh itself. A run link also opens straight into a run: the page restores
+// all carried settings and starts the drape on load.
 //
 // Cap: the whole shared URL must be SHARE_LINK_MAX characters or fewer.
 
 export const SHARE_VERSION = 1;
+export const RUN_VERSION = 2;
 export const SHARE_LINK_MAX = 8000;
 export const SHARE_HASH_PREFIX = "#pattern=";
 export const RUN_HASH_PREFIX = "#run=";
 export const RUN_MIN_STEPS = 1;
 export const RUN_MAX_STEPS = 1000;
+export const RUN_LIMITS = {
+  spacingMm: [20, 80],
+  substeps: [1, 4],
+  iterations: [1, 12],
+  windSpeedMS: [0, 10],
+};
+export const RUN_DEFAULTS = {
+  spacingMm: 45,
+  substeps: 1,
+  iterations: 4,
+  windSpeedMS: 0,
+  avatar: null, // null: use the template's default (legacy v1 links)
+  selfCollision: false,
+};
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -65,20 +88,39 @@ async function inflateRaw(bytes) {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+function numberInRange(value, lo, hi) {
+  return typeof value === "number" && Number.isFinite(value) && value >= lo && value <= hi;
+}
+
 /**
  * Builds a share link for the template id and the list of applied edit ops.
- * Pass `options.run = { steps, fabric }` to build a run link that also carries
- * the run settings; without it the link is the pattern-only format (unchanged).
+ * Pass `options.run` with the run settings to build a run link; without it the
+ * link is the pattern-only format (unchanged).
  */
 export async function buildShareLink(baseUrl, template, ops, options = {}) {
   const cleanBase = String(baseUrl || "").split("#")[0];
   const kind = options && options.run ? "run" : "pattern";
-  const payload = { v: SHARE_VERSION, t: String(template || ""), e: ops || [] };
+  const version = kind === "run" ? RUN_VERSION : SHARE_VERSION;
+  const payload = { v: version, t: String(template || ""), e: ops || [] };
   let run = null;
   if (kind === "run") {
-    const steps = Number(options.run.steps);
-    const fabric = String(options.run.fabric || "");
-    run = { steps, fabric };
+    const src = options.run;
+    const spacingMm = src.spacingMm === undefined ? RUN_DEFAULTS.spacingMm : Number(src.spacingMm);
+    const substeps = src.substeps === undefined ? RUN_DEFAULTS.substeps : Number(src.substeps);
+    const iterations = src.iterations === undefined ? RUN_DEFAULTS.iterations : Number(src.iterations);
+    const windSpeedMS = src.windSpeedMS === undefined ? RUN_DEFAULTS.windSpeedMS : Number(src.windSpeedMS);
+    const avatar = src.avatar === undefined || src.avatar === null ? true : Boolean(src.avatar);
+    const selfCollision = Boolean(src.selfCollision);
+    run = {
+      steps: Number(src.steps),
+      fabric: String(src.fabric || ""),
+      spacingMm,
+      substeps,
+      iterations,
+      windSpeedMS,
+      avatar,
+      selfCollision,
+    };
     payload.r = run;
   }
   const jsonBytes = encoder.encode(JSON.stringify(payload));
@@ -89,13 +131,13 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
     mode = "z";
     body = deflated;
   }
-  const token = `v${SHARE_VERSION}${mode}.${bytesToB64u(body)}`;
+  const token = `v${version}${mode}.${bytesToB64u(body)}`;
   const prefix = kind === "run" ? RUN_HASH_PREFIX : SHARE_HASH_PREFIX;
   const hash = prefix + token;
   const link = cleanBase + hash;
   return {
     kind,
-    version: SHARE_VERSION,
+    version,
     template: payload.t,
     edits: payload.e.length,
     run,
@@ -148,13 +190,17 @@ export async function decodeShareLink(input) {
     throw new Error("malformed share link: the URL has no #pattern= or #run= fragment");
   }
   const token = hash.slice(prefixLen);
+  const maxVersion = kind === "run" ? RUN_VERSION : SHARE_VERSION;
   const match = /^v(\d+)([zp])\.([A-Za-z0-9_-]+)$/.exec(token);
   if (!match) {
-    throw new Error(`malformed share link: expected #${kind}=v1z.<data> or #${kind}=v1p.<data>`);
+    const expected = kind === "run" ? `#run=v${maxVersion}z.<data> or #run=v${maxVersion}p.<data>` : `#pattern=v1z.<data> or #pattern=v1p.<data>`;
+    throw new Error(`malformed share link: expected ${expected}`);
   }
   const version = Number(match[1]);
-  if (version !== SHARE_VERSION) {
-    throw new Error(`unsupported share link version v${version}; this build reads v${SHARE_VERSION}`);
+  const allowedVersions = kind === "run" ? [1, RUN_VERSION] : [SHARE_VERSION];
+  if (!allowedVersions.includes(version)) {
+    const reads = kind === "run" ? `v1 and v${RUN_VERSION}` : `v${SHARE_VERSION}`;
+    throw new Error(`unsupported share link version v${version}; this build reads ${reads} for ${kind} links`);
   }
   const mode = match[2];
   let body;
@@ -180,8 +226,8 @@ export async function decodeShareLink(input) {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("malformed share link: the payload is not an object");
   }
-  if (payload.v !== SHARE_VERSION) {
-    throw new Error(`unsupported share link version ${JSON.stringify(payload.v)}; this build reads v${SHARE_VERSION}`);
+  if (payload.v !== version) {
+    throw new Error(`unsupported share link version ${JSON.stringify(payload.v)}; token says v${version}`);
   }
   if (typeof payload.t !== "string" || !payload.t) {
     throw new Error("malformed share link: the template id is missing");
@@ -207,7 +253,40 @@ export async function decodeShareLink(input) {
     if (typeof r.fabric !== "string" || !r.fabric) {
       throw new Error("malformed share link: the run fabric preset is missing");
     }
-    run = { steps, fabric: r.fabric };
+    if (version === 1) {
+      // Legacy run link (2.6.0-web.1): only steps and fabric, rest default.
+      run = { steps, fabric: r.fabric, ...RUN_DEFAULTS, legacy: true };
+    } else {
+      if (!numberInRange(r.spacingMm, ...RUN_LIMITS.spacingMm)) {
+        throw new Error(`malformed share link: run spacingMm must be a number from ${RUN_LIMITS.spacingMm[0]} to ${RUN_LIMITS.spacingMm[1]}`);
+      }
+      if (!Number.isInteger(r.substeps) || r.substeps < RUN_LIMITS.substeps[0] || r.substeps > RUN_LIMITS.substeps[1]) {
+        throw new Error(`malformed share link: run substeps must be an integer from ${RUN_LIMITS.substeps[0]} to ${RUN_LIMITS.substeps[1]}`);
+      }
+      if (!Number.isInteger(r.iterations) || r.iterations < RUN_LIMITS.iterations[0] || r.iterations > RUN_LIMITS.iterations[1]) {
+        throw new Error(`malformed share link: run iterations must be an integer from ${RUN_LIMITS.iterations[0]} to ${RUN_LIMITS.iterations[1]}`);
+      }
+      if (!numberInRange(r.windSpeedMS, ...RUN_LIMITS.windSpeedMS)) {
+        throw new Error(`malformed share link: run windSpeedMS must be a number from ${RUN_LIMITS.windSpeedMS[0]} to ${RUN_LIMITS.windSpeedMS[1]}`);
+      }
+      if (typeof r.avatar !== "boolean") {
+        throw new Error("malformed share link: run avatar must be true or false");
+      }
+      if (typeof r.selfCollision !== "boolean") {
+        throw new Error("malformed share link: run selfCollision must be true or false");
+      }
+      run = {
+        steps,
+        fabric: r.fabric,
+        spacingMm: r.spacingMm,
+        substeps: r.substeps,
+        iterations: r.iterations,
+        windSpeedMS: r.windSpeedMS,
+        avatar: r.avatar,
+        selfCollision: r.selfCollision,
+        legacy: false,
+      };
+    }
   }
   return {
     kind,

@@ -1338,28 +1338,35 @@ try {
     /8,000 characters/.test(shareNoteText) && /does not carry the simulated mesh\/drape or manual UV edits/.test(shareNoteText) && /7000|8000/.test(shareNoteText.replace(/,/g, "")),
     shareStateLine.replace(/\s+/g, " ").slice(0, 180));
 
-  // Run link: pattern + run settings (steps, fabric preset), opens straight into a run.
+  // Run link: pattern + every solver setting, opens straight into a run.
   await sh.click('.tm-rail-btn[data-panel="pattern"]');
   await sh.waitForTimeout(150);
   await sh.selectOption("#sim-fabric", "denim");
-  await sh.fill("#sim-steps-n", "80");
-  await sh.locator("#sim-steps-n").dispatchEvent("change");
-  await waitSh(() => { const s = window.__muslin.status(); return s.fabric === "denim" && s.stepsSetting === 80; });
+  await setNumber(sh, "sim-steps", 40);
+  await setNumber(sh, "sim-spacing", 35);
+  await setNumber(sh, "sim-substeps", 2);
+  await setNumber(sh, "sim-iterations", 6);
+  await setNumber(sh, "sim-wind", 3.5);
+  if (await sh.isChecked("#sim-avatar")) await sh.uncheck("#sim-avatar");
+  if (!(await sh.isChecked("#sim-self"))) await sh.check("#sim-self");
+  await waitSh(() => { const s = window.__muslin.status(); return s.fabric === "denim" && s.stepsSetting === 40 && s.spacingMm === 35 && s.substeps === 2 && s.iterations === 6 && s.windSpeedMS === 3.5 && s.avatar === false && s.selfCollision === true; });
+  const handSettings = { steps: 40, fabric: "denim", spacingMm: 35, substeps: 2, iterations: 6, windSpeedMS: 3.5, avatar: false, selfCollision: true };
   await sh.click('#btn-share');
   const shRunOpen = await waitSh(() => { const s = window.__muslin.status(); return Boolean(s.shareRun) && document.getElementById("share-run-link") && document.getElementById("share-run-link").value.startsWith("http"); });
   const runLink = await sh.inputValue("#share-run-link");
   const runHash = runLink.slice(runLink.indexOf("#"));
   const runToken = runHash.slice("#run=".length);
-  const runFmt = /^v1([zp])\.([A-Za-z0-9_-]+)$/.exec(runToken);
+  const runFmt = /^v(\d+)([zp])\.([A-Za-z0-9_-]+)$/.exec(runToken);
   const runCopyEnabled = await sh.evaluate(() => !document.getElementById("btn-share-run-copy").disabled);
-  ok("share: Share panel builds a versioned #run= link with the pattern and run settings under the cap",
-    Boolean(runFmt) && runHash.startsWith("#run=") && shRunOpen.shareRun.version === 1 && shRunOpen.shareRun.kind === "run" && shRunOpen.shareRun.run && shRunOpen.shareRun.run.steps === 80 && shRunOpen.shareRun.run.fabric === "denim" && shRunOpen.shareRun.edits === 7 && shRunOpen.shareRun.cap === 8000 && shRunOpen.shareRun.overCap === false && runLink.length === shRunOpen.shareRun.length && runLink.length <= 8000 && runCopyEnabled && runLink.length > shareLink.length,
-    `format v1${runFmt ? runFmt[1] : "?"}, ${runLink.length} / 8000 chars (pattern-only link ${shareLink.length}), payload ${shRunOpen.shareRun.payloadBytes} bytes → ${shRunOpen.shareRun.encodedBytes} bytes (${shRunOpen.shareRun.compressed ? "deflate-raw" : "plain"} + base64url), run ${shRunOpen.shareRun.run.steps} steps / ${shRunOpen.shareRun.run.fabric}, copy enabled`);
+  const runVals = shRunOpen.shareRun.run || {};
+  ok("share: Share panel builds a versioned #run= v2 link with the pattern and all run settings under the cap",
+    Boolean(runFmt) && runFmt[1] === "2" && runHash.startsWith("#run=") && shRunOpen.shareRun.version === 2 && shRunOpen.shareRun.kind === "run" && runVals.steps === 40 && runVals.fabric === "denim" && runVals.spacingMm === 35 && runVals.substeps === 2 && runVals.iterations === 6 && runVals.windSpeedMS === 3.5 && runVals.avatar === false && runVals.selfCollision === true && shRunOpen.shareRun.edits === 7 && shRunOpen.shareRun.cap === 8000 && shRunOpen.shareRun.overCap === false && runLink.length === shRunOpen.shareRun.length && runLink.length <= 8000 && runCopyEnabled && runLink.length > shareLink.length,
+    `format v${runFmt ? runFmt[1] + runFmt[2] : "?"}, ${runLink.length} / 8000 chars (pattern-only link ${shareLink.length}), payload ${shRunOpen.shareRun.payloadBytes} bytes → ${shRunOpen.shareRun.encodedBytes} bytes (${shRunOpen.shareRun.compressed ? "deflate-raw" : "plain"} + base64url), run ${runVals.steps} steps / ${runVals.fabric} / ${runVals.spacingMm} mm / ${runVals.substeps} substeps / ${runVals.iterations} iterations / ${runVals.windSpeedMS} m/s wind / avatar ${runVals.avatar} / self-collision ${runVals.selfCollision}, copy enabled`);
   const runStateLine = (await sh.locator("#share-run-state").textContent()).replace(/\s+/g, " ");
   const runNoteText = (await sh.locator("#panel-body").textContent()).replace(/\s+/g, " ");
-  ok("share: the Run link UI states steps and fabric preset, the mesh is computed not carried, and manual UV is not carried",
-    /computed here, not carried/.test(runNoteText) && /steps and fabric preset/.test(runNoteText) && /cannot carry manual UV edits/.test(runNoteText) && /8,000 characters/.test(runNoteText) && /run 80 steps \/ denim fabric/.test(runStateLine),
-    runStateLine.slice(0, 180));
+  ok("share: the Run link UI lists every carried setting, says the mesh is computed not carried, and that manual UV and non-solver state are not carried",
+    /computed here, not carried/.test(runNoteText) && /steps, fabric preset, mesh spacing \(mm\), substeps, constraint iterations, wind speed \(m\/s\), avatar placement and self-collision/.test(runNoteText) && /older #run=v1\.\.\. links still open with page defaults/.test(runNoteText) && /cannot carry manual UV edits/.test(runNoteText) && /view, camera, theme and panel state are not in it/.test(runNoteText) && /8,000 characters/.test(runNoteText) && /run 40 steps, denim fabric, 35 mm spacing, 2 substeps, 6 iterations, 3\.5 m\/s wind, avatar off, self-collision on/.test(runStateLine),
+    runStateLine.slice(0, 220));
   await sh.locator("#share-run-link").scrollIntoViewIfNeeded();
   await sh.screenshot({ path: path.join(CHECKS, "desktop-share-run-1440.png") });
   await sh.click("#btn-share-refresh");
@@ -1403,7 +1410,7 @@ try {
     shBad.st.message.includes("malformed share link") && shareSnap(shBad.st) === keepBefore && /Not opened: malformed share link/.test(shBad.msg),
     shBad.msg.slice(0, 140));
   const shOld = await tryPaste("#pattern=v2z.AAAA");
-  ok("share: an unsupported-version link shows a clear error and keeps the current pattern",
+  ok("share: an unsupported-version pattern link shows a clear error and keeps the current pattern",
     shOld.st.message.includes("unsupported share link version v2") && shareSnap(shOld.st) === keepBefore && /Not opened: unsupported share link version v2/.test(shOld.msg),
     shOld.msg.slice(0, 140));
   const shNoHash = await tryPaste("https://example.test/muslin/");
@@ -1414,9 +1421,9 @@ try {
   ok("share: a malformed run link shows a clear error and keeps the current pattern",
     shRunBad.st.message.includes("malformed share link") && shareSnap(shRunBad.st) === keepBefore && /Not opened: malformed share link/.test(shRunBad.msg),
     shRunBad.msg.slice(0, 140));
-  const shRunOld = await tryPaste("#run=v2z.AAAA");
+  const shRunOld = await tryPaste("#run=v3z.AAAA");
   ok("share: an unsupported-version run link shows a clear error and keeps the current pattern",
-    shRunOld.st.message.includes("unsupported share link version v2") && shareSnap(shRunOld.st) === keepBefore,
+    shRunOld.st.message.includes("unsupported share link version v3") && /reads v1 and v2 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
     shRunOld.msg.slice(0, 140));
   const badRunJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: "many", fabric: "denim" } })).toString("base64url");
   const shRunBadSteps = await tryPaste(`#run=v1p.${badRunJson}`);
@@ -1425,9 +1432,27 @@ try {
     shRunBadSteps.msg.slice(0, 140));
   const badFabricJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: 60, fabric: "unobtainium" } })).toString("base64url");
   const shRunBadFabric = await tryPaste(`#run=v1p.${badFabricJson}`);
-  ok("share: a run link with an unknown fabric preset is refused and keeps the current pattern",
+  ok("share: a legacy v1 run link with an unknown fabric preset is refused and keeps the current pattern",
     shRunBadFabric.st.message.includes('unsupported fabric "unobtainium" in run link') && shareSnap(shRunBadFabric.st) === keepBefore && /Not opened: unsupported fabric/.test(shRunBadFabric.msg),
     shRunBadFabric.msg.slice(0, 140));
+  const v2Run = (r) => Buffer.from(JSON.stringify({ v: 2, t: "ensemble", e: [], r })).toString("base64url");
+  const goodRun = { steps: 40, fabric: "denim", spacingMm: 35, substeps: 2, iterations: 6, windSpeedMS: 3.5, avatar: false, selfCollision: true };
+  const badSettingCases = [
+    ["spacingMm", { ...goodRun, spacingMm: 99 }, "run spacingMm must be a number from 20 to 80"],
+    ["substeps", { ...goodRun, substeps: 9 }, "run substeps must be an integer from 1 to 4"],
+    ["iterations", { ...goodRun, iterations: 0 }, "run iterations must be an integer from 1 to 12"],
+    ["windSpeedMS", { ...goodRun, windSpeedMS: -1 }, "run windSpeedMS must be a number from 0 to 10"],
+    ["avatar", { ...goodRun, avatar: "yes" }, "run avatar must be true or false"],
+    ["selfCollision", { ...goodRun, selfCollision: 1 }, "run selfCollision must be true or false"],
+  ];
+  const badSettingRes = [];
+  for (const [field, r, want] of badSettingCases) {
+    const res = await tryPaste(`#run=v2p.${v2Run(r)}`);
+    badSettingRes.push({ field, want, ok: res.st.message.includes(want) && shareSnap(res.st) === keepBefore && /Not opened: malformed share link/.test(res.msg), msg: res.msg });
+  }
+  ok("share: a v2 run link with an out-of-range or wrong-type setting is refused as malformed and keeps the current pattern",
+    badSettingRes.every((b) => b.ok),
+    badSettingRes.map((b) => `${b.field}: ${b.ok ? "refused" : "WRONG: " + b.msg}`).join("; "));
   // Pasted-link opening rebuilds a different state back to the shared pattern.
   await shareFresh.click('.tm-rail-btn[data-panel="pattern"]');
   await shareFresh.selectOption("#sim-template", "drape");
@@ -1456,21 +1481,30 @@ try {
     statWall: document.getElementById("stat-wall").textContent,
     statSim: document.getElementById("status-sim").textContent,
     stepsInput: document.getElementById("sim-steps-n") ? document.getElementById("sim-steps-n").value : null,
+    spacingInput: document.getElementById("sim-spacing-n") ? document.getElementById("sim-spacing-n").value : null,
+    substepsInput: document.getElementById("sim-substeps-n") ? document.getElementById("sim-substeps-n").value : null,
+    iterationsInput: document.getElementById("sim-iterations-n") ? document.getElementById("sim-iterations-n").value : null,
+    windInput: document.getElementById("sim-wind-n") ? document.getElementById("sim-wind-n").value : null,
+    avatarChecked: document.getElementById("sim-avatar") ? document.getElementById("sim-avatar").checked : null,
+    selfChecked: document.getElementById("sim-self") ? document.getElementById("sim-self").checked : null,
     fabricSelect: document.getElementById("sim-fabric") ? document.getElementById("sim-fabric").value : null,
     simPath: window.__muslin.status().simPath,
   }));
-  ok("share: opening a #run link in a fresh page rebuilds the pattern, restores steps and fabric, starts the drape and shows the result",
-    runBootSt.shareBoot && runBootSt.shareBoot.ok === true && runBootSt.shareBoot.kind === "run" && runBootSt.shareBoot.ran === true && runBootSt.shareBoot.run && runBootSt.shareBoot.run.steps === 80 && runBootSt.shareBoot.run.fabric === "denim" && runBootSt.template === "ensemble" && runBootSt.editCount === 7 && runBootSnap === editedSnap && runBootSt.stepsSetting === 80 && runBootSt.fabric === "denim" && runBootSt.hasResult === true && runBootSt.result && runBootSt.result.steps === 80 && runBootSt.result.particles > 0 && runBootSt.result.triangles > 0 && runBootSt.shareBoot.runResult && runBootSt.shareBoot.runResult.particles === runBootSt.result.particles && runBootUi.msgHidden === true && runBootUi.statSteps === "80" && runBootUi.statParticles !== "–" && runBootUi.simPath === "worker" && runBootUi.stepsInput === "80" && runBootUi.fabricSelect === "denim" && /Opened shared #run link/.test(runBootSt.message) && /computed here, not carried/.test(runBootSt.message) && runFreshErrors.length === 0,
-    `template ${runBootSt.template}, ${runBootSt.editCount} edits, pattern match ${runBootSnap === editedSnap}, rebuilt in ${runBootSt.shareBoot ? runBootSt.shareBoot.ms.toFixed(1) : "?"} ms; drape ${runBootSt.result ? runBootSt.result.steps : 0} steps, ${runBootSt.result ? runBootSt.result.particles.toLocaleString("en-US") : 0} particles, ${runBootSt.result ? runBootSt.result.triangles.toLocaleString("en-US") : 0} triangles in ${runBootSt.lastMs ? runBootSt.lastMs.toFixed(0) : "?"} ms (${runBootUi.simPath}); steps input ${runBootUi.stepsInput}, fabric ${runBootUi.fabricSelect}, canvas message hidden ${runBootUi.msgHidden}; errors ${runFreshErrors.join(" | ") || "none"}`);
+  const runRestored = runBootSt.stepsSetting === 40 && runBootSt.fabric === "denim" && runBootSt.spacingMm === 35 && runBootSt.substeps === 2 && runBootSt.iterations === 6 && runBootSt.windSpeedMS === 3.5 && runBootSt.avatar === false && runBootSt.selfCollision === true;
+  const runUiRestored = runBootUi.stepsInput === "40" && runBootUi.fabricSelect === "denim" && runBootUi.spacingInput === "35" && runBootUi.substepsInput === "2" && runBootUi.iterationsInput === "6" && runBootUi.windInput === "3.5" && runBootUi.avatarChecked === false && runBootUi.selfChecked === true;
+  ok("share: opening a #run=v2 link in a fresh page rebuilds the pattern, restores every solver setting in the controls, starts the drape and shows the result",
+    runBootSt.shareBoot && runBootSt.shareBoot.ok === true && runBootSt.shareBoot.kind === "run" && runBootSt.shareBoot.version === 2 && runBootSt.shareBoot.ran === true && runBootSt.shareBoot.run && runBootSt.shareBoot.run.steps === 40 && runBootSt.shareBoot.run.fabric === "denim" && runBootSt.template === "ensemble" && runBootSt.editCount === 7 && runBootSnap === editedSnap && runRestored && runUiRestored && runBootSt.hasResult === true && runBootSt.result && runBootSt.result.steps === 40 && runBootSt.result.particles > 0 && runBootSt.result.triangles > 0 && runBootSt.shareBoot.runResult && runBootSt.shareBoot.runResult.particles === runBootSt.result.particles && runBootUi.msgHidden === true && runBootUi.statSteps === "40" && runBootUi.statParticles !== "–" && runBootUi.simPath === "worker" && /Opened shared #run link/.test(runBootSt.message) && /computed here, not carried/.test(runBootSt.message) && runFreshErrors.length === 0,
+    `template ${runBootSt.template}, ${runBootSt.editCount} edits, pattern match ${runBootSnap === editedSnap}, rebuilt in ${runBootSt.shareBoot ? runBootSt.shareBoot.ms.toFixed(1) : "?"} ms; drape ${runBootSt.result ? runBootSt.result.steps : 0} steps, ${runBootSt.result ? runBootSt.result.particles.toLocaleString("en-US") : 0} particles, ${runBootSt.result ? runBootSt.result.triangles.toLocaleString("en-US") : 0} triangles in ${runBootSt.lastMs ? runBootSt.lastMs.toFixed(0) : "?"} ms (${runBootUi.simPath}); restored settings steps ${runBootSt.stepsSetting}, fabric ${runBootSt.fabric}, spacing ${runBootSt.spacingMm}, substeps ${runBootSt.substeps}, iterations ${runBootSt.iterations}, wind ${runBootSt.windSpeedMS}, avatar ${runBootSt.avatar}, self ${runBootSt.selfCollision}; controls steps ${runBootUi.stepsInput}, spacing ${runBootUi.spacingInput}, substeps ${runBootUi.substepsInput}, iterations ${runBootUi.iterationsInput}, wind ${runBootUi.windInput}, avatar ${runBootUi.avatarChecked}, self ${runBootUi.selfChecked}; canvas message hidden ${runBootUi.msgHidden}; errors ${runFreshErrors.join(" | ") || "none"}`);
   await runFresh.click('#btn-share');
   await runFresh.waitForFunction(() => document.getElementById("share-run-link") && document.getElementById("share-run-link").value.startsWith("http"));
   await runFresh.screenshot({ path: path.join(CHECKS, "desktop-share-run-opened-1440.png") });
 
-  // Plain fallback (#run=v1p) in a browser with no CompressionStream/DecompressionStream.
+  // Plain fallback (#run=v2p) in a browser with no CompressionStream/DecompressionStream.
   const plainBase = runLink.slice(0, runLink.indexOf("#"));
-  const runBody = Buffer.from(runFmt[2].replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (runFmt[2].length % 4)) % 4), "base64");
-  const runJsonBytes = runFmt[1] === "z" ? zlib.inflateRawSync(runBody) : runBody;
-  const plainRunLink = plainBase + "#run=v1p." + runJsonBytes.toString("base64url");
+  const runBody = Buffer.from(runFmt[3].replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (runFmt[3].length % 4)) % 4), "base64");
+  const runJsonBytes = runFmt[2] === "z" ? zlib.inflateRawSync(runBody) : runBody;
+  const runPayload = JSON.parse(runJsonBytes.toString("utf8"));
+  const plainRunLink = plainBase + "#run=v2p." + runJsonBytes.toString("base64url");
   const plainErrors = [];
   const plainCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const plainPage = await plainCtx.newPage();
@@ -1486,10 +1520,47 @@ try {
   await plainPage.click('#btn-share');
   await plainPage.waitForFunction(() => document.getElementById("share-run-link") && document.getElementById("share-run-link").value.length > 0);
   const plainUi = await plainPage.evaluate(() => ({ runLink: document.getElementById("share-run-link").value, shareRun: window.__muslin.status().shareRun }));
-  ok("share: the plain fallback (#run=v1p) opens and runs without CompressionStream/DecompressionStream, and the browser builds the same plain link",
-    plainSt.shareBoot && plainSt.shareBoot.ok === true && plainSt.shareBoot.mode === "p" && plainSt.shareBoot.ran === true && plainSt.template === "ensemble" && plainSt.editCount === 7 && plainSnap === editedSnap && plainSt.stepsSetting === 80 && plainSt.fabric === "denim" && plainSt.hasResult === true && plainSt.result.steps === 80 && plainUi.runLink === plainRunLink && plainUi.shareRun && plainUi.shareRun.mode === "p" && plainUi.shareRun.compressed === false && plainErrors.length === 0,
-    `mode ${plainSt.shareBoot ? plainSt.shareBoot.mode : "?"}, link ${plainRunLink.length} chars, payload ${plainSt.shareBoot ? plainSt.shareBoot.payloadBytes : 0} bytes, drape ${plainSt.result ? plainSt.result.steps : 0} steps / ${plainSt.result ? plainSt.result.particles : 0} particles, rebuilt link identical ${plainUi.runLink === plainRunLink}; errors ${plainErrors.join(" | ") || "none"}`);
+  ok("share: the plain fallback (#run=v2p) opens and runs with all settings without CompressionStream/DecompressionStream, and the browser builds the same plain link",
+    plainSt.shareBoot && plainSt.shareBoot.ok === true && plainSt.shareBoot.mode === "p" && plainSt.shareBoot.version === 2 && plainSt.shareBoot.ran === true && plainSt.template === "ensemble" && plainSt.editCount === 7 && plainSnap === editedSnap && plainSt.stepsSetting === 40 && plainSt.fabric === "denim" && plainSt.spacingMm === 35 && plainSt.substeps === 2 && plainSt.iterations === 6 && plainSt.windSpeedMS === 3.5 && plainSt.avatar === false && plainSt.selfCollision === true && plainSt.hasResult === true && plainSt.result.steps === 40 && plainUi.runLink === plainRunLink && plainUi.shareRun && plainUi.shareRun.mode === "p" && plainUi.shareRun.compressed === false && plainErrors.length === 0,
+    `mode ${plainSt.shareBoot ? plainSt.shareBoot.mode : "?"}, link ${plainRunLink.length} chars, payload ${plainSt.shareBoot ? plainSt.shareBoot.payloadBytes : 0} bytes, drape ${plainSt.result ? plainSt.result.steps : 0} steps / ${plainSt.result ? plainSt.result.particles : 0} particles, settings restored in plain mode, rebuilt link identical ${plainUi.runLink === plainRunLink}; errors ${plainErrors.join(" | ") || "none"}`);
   await plainCtx.close();
+
+  // Hand-set comparison: pattern link page, set the same controls by hand, press Run; the result must match the run link.
+  const handErrors = [];
+  const { context: handCtx, page: hand } = await boot(browser, shareLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, handErrors);
+  await hand.selectOption("#sim-fabric", "denim");
+  await setNumber(hand, "sim-steps", 40);
+  await setNumber(hand, "sim-spacing", 35);
+  await setNumber(hand, "sim-substeps", 2);
+  await setNumber(hand, "sim-iterations", 6);
+  await setNumber(hand, "sim-wind", 3.5);
+  if (await hand.isChecked("#sim-avatar")) await hand.uncheck("#sim-avatar");
+  if (!(await hand.isChecked("#sim-self"))) await hand.check("#sim-self");
+  await hand.click("#btn-run-panel");
+  const handSt = await waitStatus(hand, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps === 40 && !/Running/.test(document.getElementById("busy-msg").hidden ? "" : "Running"); }, 180000);
+  ok("share: hand-set controls matching the run link give the same drape result as the auto-run link",
+    handSt.result && runBootSt.result && handSt.result.steps === runBootSt.result.steps && handSt.result.particles === runBootSt.result.particles && handSt.result.triangles === runBootSt.result.triangles && handSt.stepsSetting === 40 && handSt.fabric === "denim" && handSt.spacingMm === 35 && handSt.substeps === 2 && handSt.iterations === 6 && handSt.windSpeedMS === 3.5 && handSt.avatar === false && handSt.selfCollision === true && handErrors.length === 0,
+    `hand-set: ${handSt.result ? handSt.result.steps : 0} steps, ${handSt.result ? handSt.result.particles : 0} particles, ${handSt.result ? handSt.result.triangles : 0} triangles in ${handSt.lastMs ? handSt.lastMs.toFixed(0) : "?"} ms; run link: ${runBootSt.result ? runBootSt.result.steps : 0} steps, ${runBootSt.result ? runBootSt.result.particles : 0} particles, ${runBootSt.result ? runBootSt.result.triangles : 0} triangles in ${runBootSt.lastMs ? runBootSt.lastMs.toFixed(0) : "?"} ms; counts equal ${Boolean(handSt.result && runBootSt.result && handSt.result.steps === runBootSt.result.steps && handSt.result.particles === runBootSt.result.particles && handSt.result.triangles === runBootSt.result.triangles)}; errors ${handErrors.join(" | ") || "none"}`);
+  await handCtx.close();
+
+  // Legacy v1 run link (2.6.0-web.1 shape: only steps and fabric) still opens and runs with defaults for the new settings.
+  const legacyPayload = { v: 1, t: runPayload.t, e: runPayload.e, r: { steps: runPayload.r.steps, fabric: runPayload.r.fabric } };
+  const legacyRunLink = plainBase + "#run=v1p." + Buffer.from(JSON.stringify(legacyPayload)).toString("base64url");
+  const legacyErrors = [];
+  const { context: legacyCtx, page: legacy } = await boot(browser, legacyRunLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, legacyErrors);
+  const legacySt = await legacy.evaluate(() => window.__muslin.status());
+  const legacyUi = await legacy.evaluate(() => ({
+    spacing: document.getElementById("sim-spacing-n") ? document.getElementById("sim-spacing-n").value : null,
+    substeps: document.getElementById("sim-substeps-n") ? document.getElementById("sim-substeps-n").value : null,
+    iterations: document.getElementById("sim-iterations-n") ? document.getElementById("sim-iterations-n").value : null,
+    wind: document.getElementById("sim-wind-n") ? document.getElementById("sim-wind-n").value : null,
+    avatar: document.getElementById("sim-avatar") ? document.getElementById("sim-avatar").checked : null,
+    self: document.getElementById("sim-self") ? document.getElementById("sim-self").checked : null,
+  }));
+  ok("share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
+    legacySt.shareBoot && legacySt.shareBoot.ok === true && legacySt.shareBoot.kind === "run" && legacySt.shareBoot.version === 1 && legacySt.shareBoot.ran === true && legacySt.shareBoot.run && legacySt.shareBoot.run.legacy === true && legacySt.shareBoot.run.steps === 40 && legacySt.shareBoot.run.fabric === "denim" && legacySt.stepsSetting === 40 && legacySt.fabric === "denim" && legacySt.spacingMm === 45 && legacySt.substeps === 1 && legacySt.iterations === 4 && legacySt.windSpeedMS === 0 && legacySt.selfCollision === false && legacySt.avatar === true && legacyUi.spacing === "45" && legacyUi.substeps === "1" && legacyUi.iterations === "4" && legacyUi.wind === "0" && legacyUi.avatar === true && legacyUi.self === false && legacySt.hasResult === true && legacySt.result && legacySt.result.steps === 40 && legacyErrors.length === 0,
+    `legacy link ${legacyRunLink.length} chars, version ${legacySt.shareBoot ? legacySt.shareBoot.version : "?"}, legacy flag ${legacySt.shareBoot && legacySt.shareBoot.run ? legacySt.shareBoot.run.legacy : "?"}, ran ${legacySt.shareBoot ? legacySt.shareBoot.ran : "?"}; defaults spacing ${legacySt.spacingMm} (${legacyUi.spacing}), substeps ${legacySt.substeps} (${legacyUi.substeps}), iterations ${legacySt.iterations} (${legacyUi.iterations}), wind ${legacySt.windSpeedMS} (${legacyUi.wind}), avatar ${legacySt.avatar} (${legacyUi.avatar}), self-collision ${legacySt.selfCollision} (${legacyUi.self}); ${legacySt.result ? legacySt.result.steps : 0} steps, ${legacySt.result ? legacySt.result.particles : 0} particles; errors ${legacyErrors.join(" | ") || "none"}`);
+  await legacyCtx.close();
 
   // Over-cap: a long edit produces a link over 8,000 characters; the UI says so before any click and blocks copy.
   await sh.click('.tm-rail-btn[data-panel="pattern"]');
@@ -1518,7 +1589,7 @@ try {
   const overRunLink = await sh.inputValue("#share-run-link");
   const overRunCopyDisabled = await sh.evaluate(() => document.getElementById("btn-share-run-copy").disabled);
   ok("share: an over-cap run link is refused before copy, with the length and cap shown and no truncation",
-    shOver.shareRun.overCap === true && shOver.shareRun.length > 8000 && overRunLink.length === shOver.shareRun.length && overRunCopyDisabled === true && /Run link is .* over the 8,000-character cap/.test(runOverWarn) && shOver.shareRun.run.steps === 80 && shOver.shareRun.run.fabric === "denim",
+    shOver.shareRun.overCap === true && shOver.shareRun.length > 8000 && overRunLink.length === shOver.shareRun.length && overRunCopyDisabled === true && /Run link is .* over the 8,000-character cap/.test(runOverWarn) && shOver.shareRun.run.steps === 40 && shOver.shareRun.run.fabric === "denim" && shOver.shareRun.run.spacingMm === 35 && shOver.shareRun.run.substeps === 2 && shOver.shareRun.run.iterations === 6 && shOver.shareRun.run.windSpeedMS === 3.5 && shOver.shareRun.run.avatar === false && shOver.shareRun.run.selfCollision === true,
     `run link ${shOver.shareRun.length} chars (${shOver.shareRun.overBy} over 8,000), payload ${shOver.shareRun.payloadBytes} bytes, copy disabled ${overRunCopyDisabled}, warning "${runOverWarn.slice(0, 110)}"`);
   await sh.evaluate(() => { const b = document.getElementById("btn-share-run-copy"); if (b) b.click(); });
   await sh.waitForTimeout(150);
@@ -1549,12 +1620,19 @@ try {
     runLinkLength: runLink.length, runCap: shRunOpen.shareRun.cap, runFragment: runHash.slice(0, 10) + "…", runMode: shRunOpen.shareRun.mode,
     runSteps: shRunOpen.shareRun.run.steps, runFabric: shRunOpen.shareRun.run.fabric,
     runPayloadBytes: shRunOpen.shareRun.payloadBytes, runEncodedBytes: shRunOpen.shareRun.encodedBytes,
+    runVersion: shRunOpen.shareRun.version, runSettings: { ...runVals },
     runRebuildMs: runBootSt.shareBoot ? runBootSt.shareBoot.ms : null,
     runAutoSteps: runBootSt.result ? runBootSt.result.steps : null, runAutoParticles: runBootSt.result ? runBootSt.result.particles : null,
     runAutoTriangles: runBootSt.result ? runBootSt.result.triangles : null, runAutoWallMs: runBootSt.lastMs || null, runSimPath: runBootUi.simPath,
     plainRunLinkLength: plainRunLink.length, plainRunMode: plainSt.shareBoot ? plainSt.shareBoot.mode : null,
     plainRunPayloadBytes: plainSt.shareBoot ? plainSt.shareBoot.payloadBytes : null,
     plainRunSteps: plainSt.result ? plainSt.result.steps : null, plainRunParticles: plainSt.result ? plainSt.result.particles : null,
+    handSet: { steps: handSt.result ? handSt.result.steps : null, particles: handSt.result ? handSt.result.particles : null, triangles: handSt.result ? handSt.result.triangles : null, wallMs: handSt.lastMs || null, settings: { steps: handSt.stepsSetting, fabric: handSt.fabric, spacingMm: handSt.spacingMm, substeps: handSt.substeps, iterations: handSt.iterations, windSpeedMS: handSt.windSpeedMS, avatar: handSt.avatar, selfCollision: handSt.selfCollision } },
+    autoRunMatchesHandSet: Boolean(handSt.result && runBootSt.result && handSt.result.steps === runBootSt.result.steps && handSt.result.particles === runBootSt.result.particles && handSt.result.triangles === runBootSt.result.triangles),
+    legacyRunLinkLength: legacyRunLink.length, legacyRunVersion: legacySt.shareBoot ? legacySt.shareBoot.version : null,
+    legacyRunResult: { steps: legacySt.result ? legacySt.result.steps : null, particles: legacySt.result ? legacySt.result.particles : null, triangles: legacySt.result ? legacySt.result.triangles : null, wallMs: legacySt.lastMs || null },
+    legacyRunDefaults: { spacingMm: legacySt.spacingMm, substeps: legacySt.substeps, iterations: legacySt.iterations, windSpeedMS: legacySt.windSpeedMS, avatar: legacySt.avatar, selfCollision: legacySt.selfCollision },
+    badSettingErrors: badSettingRes.map((b) => ({ field: b.field, ok: b.ok, msg: b.msg })),
     overCapLength: shOver.share.length, overCapOverBy: shOver.share.overBy, overCapPayloadBytes: shOver.share.payloadBytes,
     overCapRunLinkLength: shOver.shareRun.length, overCapRunOverBy: shOver.shareRun.overBy, overCapRunPayloadBytes: shOver.shareRun.payloadBytes,
     malformedError: shBad.st.message, unsupportedError: shOld.st.message,

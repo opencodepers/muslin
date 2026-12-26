@@ -1656,7 +1656,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern or pattern + run settings; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims, buttonholes, pins, tacks; edit and remove existing ones; 2D/3D trim and buttonhole geometry) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1671,13 +1671,45 @@ function restoreEngineFromJson(json) {
   } catch (e) {}
 }
 
+/** Every page setting passed to the solver for a run (kept in run links). */
+function currentRunSettings() {
+  return {
+    steps: state.steps,
+    fabric: state.fabric,
+    spacingMm: state.spacingMm,
+    substeps: state.substeps,
+    iterations: state.iterations,
+    windSpeedMS: state.windSpeedMS,
+    avatar: state.avatar,
+    selfCollision: state.selfCollision,
+  };
+}
+
+function describeRunSettings(run) {
+  return `${run.steps} steps, ${run.fabric} fabric, ${run.spacingMm} mm spacing, ${run.substeps} substep${run.substeps === 1 ? "" : "s"}, ${run.iterations} iteration${run.iterations === 1 ? "" : "s"}, ${run.windSpeedMS} m/s wind, avatar ${run.avatar ? "on" : "off"}, self-collision ${run.selfCollision ? "on" : "off"}`;
+}
+
+/** Restores the run-settings controls in the panel from state. */
 function syncRunInputs() {
   const fab = $("sim-fabric");
   if (fab && Array.from(fab.options).some((o) => o.value === state.fabric)) fab.value = state.fabric;
-  for (const id of ["sim-steps", "sim-steps-n"]) {
-    const el = $(id);
-    if (el) el.value = String(state.steps);
+  const numbers = [
+    ["sim-steps", "steps"],
+    ["sim-spacing", "spacingMm"],
+    ["sim-substeps", "substeps"],
+    ["sim-iterations", "iterations"],
+    ["sim-wind", "windSpeedMS"],
+  ];
+  for (const [id, key] of numbers) {
+    for (const elId of [id, id + "-n"]) {
+      const el = $(elId);
+      if (el) el.value = String(state[key]);
+    }
   }
+  const self = $("sim-self");
+  if (self) self.checked = Boolean(state.selfCollision);
+  const av = $("sim-avatar");
+  if (av) av.checked = Boolean(state.avatar);
 }
 
 /**
@@ -1717,14 +1749,20 @@ async function applyShareLink(raw, options = {}) {
     state.uv = null;
     state.uvIsland = 0;
     if (parsed.kind === "run") {
-      state.fabric = parsed.run.fabric;
       state.steps = parsed.run.steps;
+      state.fabric = parsed.run.fabric;
+      state.spacingMm = parsed.run.spacingMm;
+      state.substeps = parsed.run.substeps;
+      state.iterations = parsed.run.iterations;
+      state.windSpeedMS = parsed.run.windSpeedMS;
+      state.selfCollision = parsed.run.selfCollision;
+      if (parsed.run.avatar !== null && parsed.run.avatar !== undefined) state.avatar = parsed.run.avatar;
       syncRunInputs();
     }
     const modeWord = parsed.mode === "z" ? "deflate-raw" : "plain";
     const editsWord = `${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"}`;
     const msg = parsed.kind === "run"
-      ? `Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${parsed.run.steps} steps, ${parsed.run.fabric} fabric). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
+      ? `Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${describeRunSettings(state)}). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
       : `Opened shared link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload). The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`;
     applyPattern(pattern, msg);
     const record = {
@@ -1733,11 +1771,11 @@ async function applyShareLink(raw, options = {}) {
       run: parsed.run ? { ...parsed.run } : null, ran: false,
     };
     if (parsed.kind === "run" && autoRun) {
-      const data = await runSimulation({ steps: parsed.run.steps, fabric: parsed.run.fabric });
+      const data = await runSimulation(currentRunSettings());
       if (data) {
         record.ran = true;
         record.runResult = { steps: data.steps, particles: data.particles, triangles: data.triangles, wallMs: state.wallMs, simulatedTimeS: data.simulatedTimeS };
-        setMessage(`Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} and ran the drape (${parsed.run.steps} steps, ${parsed.run.fabric} fabric): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+        setMessage(`Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} and ran the drape (${describeRunSettings(state)}): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
       } else {
         record.ok = false;
         record.error = "the drape run failed";
@@ -1789,13 +1827,13 @@ async function refreshShareLink() {
   }
   const base = location.href.split("#")[0];
   const res = await buildShareLink(base, state.template, state.editLog);
-  const runRes = await buildShareLink(base, state.template, state.editLog, { run: { steps: state.steps, fabric: state.fabric } });
+  const runRes = await buildShareLink(base, state.template, state.editLog, { run: currentRunSettings() });
   state.share = res;
   state.shareRun = runRes;
   const show = (r, textEl, warnEl, boxEl, btn, label) => {
     if (state.panel !== "share" || !boxEl) return;
     boxEl.value = r.link;
-    textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${r.run.steps} steps / ${r.run.fabric} fabric` : ""}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
+    textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${describeRunSettings(r.run)}` : ""}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
     if (r.overCap) {
       warnEl.hidden = false;
       warnEl.textContent = `${label} is ${r.length.toLocaleString("en-US")} characters, ${r.overBy.toLocaleString("en-US")} over the ${r.cap.toLocaleString("en-US")}-character cap. Copy is blocked; remove edits or save a .muslin file instead.`;
@@ -1846,7 +1884,7 @@ async function copyShareLink(which = "pattern") {
     } catch (e) {}
   }
   if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters.` : "Clipboard is not available; the link is selected in the box above.";
-  setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${res.run.steps} steps, ${res.run.fabric} fabric` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
+  setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
   return copied;
 }
 
@@ -2485,7 +2523,7 @@ function renderPanel() {
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="play"></span> Run link (opens straight into a run)</div>
-        <p class="tm-section-note">A run link (<code>#run=v1...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap) carries the pattern and the run settings: steps and fabric preset. Opening it rebuilds the pattern, applies those settings and starts the drape on load. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser.</p>
+        <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision. Opening it rebuilds the pattern, restores all of those controls and starts the drape on load; two people with the same link get the same cloth because the same settings are applied. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser.</p>
         <p class="tm-section-note" id="share-run-state">Building the run link…</p>
         <div class="tm-btn-row">
           <button class="btn btn-primary btn-sm" id="btn-share-run-copy" type="button" disabled>Copy run link</button>
@@ -2499,7 +2537,7 @@ function renderPanel() {
         <textarea class="form-control input-sm tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
         <div class="tm-btn-row"><button class="btn btn-sm" id="btn-share-open" type="button">Open link</button></div>
         <p class="tm-section-note" id="share-open-msg"></p>
-        <p class="tm-section-note">A link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). It also cannot rebuild a pattern opened from a .muslin file; save or send that file instead.</p>
+        <p class="tm-section-note">A link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). A run link carries only the solver settings listed above; view, camera, theme and panel state are not in it. It also cannot rebuild a pattern opened from a .muslin file; save or send that file instead.</p>
       </div>`;
     $("btn-share-copy").addEventListener("click", () => copyShareLink());
     $("btn-share-run-copy").addEventListener("click", () => copyShareLink("run"));
@@ -2766,7 +2804,7 @@ async function boot() {
         if (state.result) {
           state.shareBoot.ran = true;
           state.shareBoot.runResult = { steps: state.result.steps, particles: state.result.particles, triangles: state.result.triangles, wallMs: state.wallMs, simulatedTimeS: state.result.simulatedTimeS };
-          setMessage(`Opened shared #run link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} and ran the drape (${state.shareBoot.run.steps} steps, ${state.shareBoot.run.fabric} fabric): ${Number(state.result.particles).toLocaleString("en-US")} particles, ${Number(state.result.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+          setMessage(`Opened shared #run link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} and ran the drape (${describeRunSettings(state.shareBoot.run)}): ${Number(state.result.particles).toLocaleString("en-US")} particles, ${Number(state.result.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
         } else {
           state.shareBoot.ok = false;
           state.shareBoot.error = "the drape run failed";
@@ -2799,6 +2837,11 @@ window.__muslin = {
     shareLast: state.shareLast ? { ...state.shareLast } : null,
     fabric: state.fabric,
     stepsSetting: state.steps,
+    spacingMm: state.spacingMm,
+    substeps: state.substeps,
+    iterations: state.iterations,
+    windSpeedMS: state.windSpeedMS,
+    selfCollision: state.selfCollision,
     avatar: state.avatar,
     steps: state.result ? state.steps : 0,
     lastMs: state.wallMs,

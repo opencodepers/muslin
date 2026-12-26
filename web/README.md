@@ -80,15 +80,20 @@ Canvas 2D.
     `{"v":1,"t":"<template id>","e":[<edit ops>]}`: template id plus edits
     accepted by `muslin-core`, not the mesh. Opening it rebuilds the pattern
     and does **not** start a drape (the canvas shows "Press Run simulation").
-  - **Run link** `#run=v1z.<data>` or `#run=v1p.<data>` (same encodings). The
-    payload is JSON
-    `{"v":1,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>"}}`:
-    the pattern plus the run settings (steps and fabric preset). Opening a
+  - **Run link** `#run=v2z.<data>` or `#run=v2p.<data>` (same encodings,
+    same 8,000-character cap). The payload is JSON
+    `{"v":2,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>","spacingMm":<20..80>,"substeps":<1..4>,"iterations":<1..12>,"windSpeedMS":<0..10>,"avatar":<true|false>,"selfCollision":<true|false>}}`:
+    the pattern plus every setting the page passes to the solver. Opening a
     run link in a fresh page, or pasting one into the panel and pressing
-    **Open link**, rebuilds the pattern, applies the steps and fabric preset,
-    starts the drape automatically in the Web Worker and shows the result
-    (steps, particles, triangles, wall time, the 3D drape and the readout).
-    A run link does not start the opening drape again.
+    **Open link**, rebuilds the pattern, restores all eight settings in the
+    controls, starts the drape automatically in the Web Worker and shows the
+    result (steps, particles, triangles, wall time, the 3D drape and the
+    readout). The same pattern and settings give the same cloth as setting
+    the controls by hand and pressing Run. A run link does not start the
+    opening drape again. Older `#run=v1...` links (2.6.0-web.1: steps and
+    fabric only) still open and run; the missing settings take page/template
+    defaults: spacing 45 mm, 1 substep, 4 iterations, 0 m/s wind, avatar =
+    the template default, self-collision off.
   - **The mesh is computed, not carried:** neither link holds the simulated
     mesh or drape state; the receiving browser rebuilds the pattern and runs
     its own drape with the carried settings. Links are deterministic in the
@@ -100,11 +105,16 @@ Canvas 2D.
   Over the cap, that link's Copy button is disabled and a warning gives the
   length and how far it is over; the link is never truncated. Malformed,
   over-cap, unknown-template, invalid-run-settings and unsupported-version
-  (`v2...`) links show a clear error and keep the current pattern. **Not in a
-  link:** the simulated mesh/drape state, manual UV edits (UV layout needs the
-  simulated mesh) and a pattern opened from a `.muslin` file (it has no share
-  link; use the file). The mesh of a run link is computed locally, so the
-  result is whatever this browser computes for the carried settings.
+  (`v2...` pattern / `v3...` run) links show a clear error and keep the
+  current pattern. **What a run link carries:** the template id, the edits
+  and the solver settings (steps, fabric preset, mesh spacing, substeps,
+  constraint iterations, wind speed, avatar placement, self-collision).
+  **Not in a link:** the simulated mesh/drape state (the mesh is computed
+  here, not carried), manual UV edits (UV layout needs the simulated mesh),
+  view, camera, theme and panel state, and a pattern opened from a `.muslin`
+  file (it has no share link; use the file). The mesh of a run link is
+  computed locally, so the result is whatever this browser computes for the
+  carried settings.
 - **UV editor:** after a simulation, **Build UV layout** runs
   `muslin_core::uv_edit::UvEditDocument` on the simulated mesh and draws the
   atlas. Click near a triangle edge to mark or unmark a manual UV seam; choose
@@ -206,11 +216,13 @@ tacks), undo/redo, an edited-pattern simulation, grading, the
 worker-vs-main-thread measurement, `.muslin` save/reload/open/drape, the UV
 editor and its save/restore round trip, manual-UV OBJ/glTF/GLB exports
 compared with the UV document, 2D and 3D trim/buttonhole drawing from core
-geometry, share links (pattern and run links, fresh-page and pasted rebuild, run-link
-auto-run with steps and fabric preset, plain fallback, malformed/unsupported
-version errors, over-cap refusal before copy for both links, undo restoring the
-links), the 3D drape and 2D pattern views, every export, layout and a zero
-console-error count: **133/133 checks pass**. Screenshots and `report.json` are in
+geometry, share links (pattern and v2 run links, fresh-page and pasted
+rebuild, run-link auto-run with all eight solver settings restored, hand-set
+versus link-result match, legacy v1 run link with defaults, plain fallback,
+malformed/out-of-range/unsupported-version errors, over-cap refusal before
+copy for both links, undo restoring the links), the 3D drape and 2D pattern
+views, every export, layout and a zero console-error count: **136/136 checks
+pass**. Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
@@ -219,7 +231,7 @@ software GL):
 - Core `muslin-core` 2.4.0 in WebAssembly, local release 1,743,710 bytes
   (1,703 KB), SHA-256
   `73e1a7c876900a7c15b10e0682af2c173405ca534c46a97f3d936812feac1e9a`
-  (unchanged: no Rust changed in 2.5.0-web.1 or 2.6.0-web.1); the live Pages
+  (unchanged: no Rust changed in 2.5.0-web.1, 2.6.0-web.1 or 2.7.0-web.1); the live Pages
   build is 1,743,198 bytes (SHA-256 `0baa53f315568046d97d44b551ec8ae782f046f306d03c446356503e97f19fd7`). WebGL 2 (WebGL 1 fallback
   passes too).
 - Opening drape (two panels, 196 particles, 312 triangles), 60 steps:
@@ -228,24 +240,34 @@ software GL):
 - T-shirt on avatar (4 pieces, 482 particles, 785 triangles), 40 steps at
   45 mm spacing and 4 iterations: 41 ms wall, 0.333 s simulated, stretch error
   max 1.291, stitch gap max 1.66 mm, cloth area 0.767 m², fabric mass 0.115 kg.
-- Share links (2.6.0-web.1): test pattern `ensemble` with 7 edits (rename,
+- Share links (2.7.0-web.1): test pattern `ensemble` with 7 edits (rename,
   grade, add seam, add buttonhole, add trim, add pin, add tack). Pattern link:
   payload 641 bytes → 284 bytes deflate-raw + base64url, 415 / 8,000 characters
-  (`#pattern=v1z.…`); fresh-page open rebuilt the same pattern in 22.6 ms and
-  does not auto-run (no result); pasted-link open rebuilt it in 13.7 ms with
-  view and theme kept and no auto-run. Run link with steps 80 and fabric
-  `denim`: payload 675 bytes → 304 bytes deflate-raw + base64url, 438 / 8,000
-  characters (`#run=v1z.…`); fresh-page open rebuilt the pattern in 22.7 ms,
-  restored 80 steps and denim, ran the drape in the Web Worker: 80 steps, 766
-  particles, 1,284 triangles in 265 ms, result shown. Plain fallback
-  (`#run=v1p.…`, no CompressionStream/DecompressionStream) opens and runs the
-  same 80-step drape; plain run link 932 characters (payload 675 bytes) and
-  the browser builds the same plain link. Over-cap case: 12,000-character
-  pseudo-random rename gives a 12,486-character pattern link (4,486 over) and
-  a 12,522-character run link (4,522 over); both Copy buttons disabled with
-  the length and cap shown, no truncation; undo restores the 415-character
-  pattern link and the 438-character run link. Malformed, `v2`, invalid run
-  settings and unknown fabric links are refused with the pattern kept.
+  (`#pattern=v1z.…`); fresh-page open rebuilt the same pattern in 36.9 ms and
+  does not auto-run (no result); pasted-link open rebuilt it in 15.9 ms with
+  view and theme kept and no auto-run. Run link v2 with steps 40, fabric
+  `denim`, spacing 35 mm, 2 substeps, 6 iterations, 3.5 m/s wind, avatar off
+  and self-collision on: payload 772 bytes → 360 bytes deflate-raw + base64url,
+  512 / 8,000 characters (`#run=v2z.…`); fresh-page open rebuilt the pattern
+  in 56.7 ms, restored all eight settings in state and controls, and ran the
+  drape in the Web Worker: 40 steps, 1,195 particles, 2,080 triangles in
+  1,338 ms, result shown. Hand-set comparison: the same pattern with the same
+  controls set by hand and Run simulation gave 40 steps, 1,195 particles,
+  2,080 triangles in 834 ms (equal counts). Plain fallback (`#run=v2p.…`, no
+  CompressionStream/DecompressionStream) opens and runs with all settings;
+  plain link 1,062 characters (payload 772 bytes) and the browser builds the
+  same plain link. Legacy `#run=v1p` link (steps 40, `denim` only) still opens
+  and runs: 40 steps, 766 particles, 1,284 triangles, with defaults spacing
+  45 mm, 1 substep, 4 iterations, 0 m/s wind, avatar on (template default),
+  self-collision off. Over-cap case: 12,000-character pseudo-random rename
+  gives a 12,486-character pattern link (4,486 over) and a 12,615-character
+  full-settings run link (4,615 over); both Copy buttons disabled with the
+  length and cap shown, no truncation; undo restores the 415-character
+  pattern link and the 512-character run link. Malformed, `v2` pattern /
+  `v3` run versions, legacy invalid run settings, unknown fabric and six
+  out-of-range or wrong-type v2 settings (spacing 99, substeps 9, iterations
+  0, wind −1, avatar `"yes"`, self-collision `1`) are refused with the pattern
+  kept.
 - Worker before/after, T-shirt graded M → L, 40 steps, 529 particles /
   873 triangles: main thread 17.7 ms with 0 animation frames (blocked); Web
   Worker 21.3 ms with 6 animation frames; identical result. The worker adds a
