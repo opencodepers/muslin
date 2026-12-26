@@ -43,8 +43,13 @@ rebuilt.
 - Local release wasm: **1,744,053 bytes** (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08` (was
   1,743,710 bytes at 2.7.0-web.2; **+343 bytes**).
-- Live Pages build: see the follow-up docs commit that records the deployed
-  wasm size and SHA-256.
+- Live Pages build: **1,743,477 bytes** (1,703 KB), SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
+  Pages toolchain; 576 bytes smaller than the local release build, same
+  source; was 1,743,198 bytes at 2.7.0-web.2). Verified live: header
+  `2.7.0-web.3 · 7f8f5fb`, WebGL 2, opening drape 60 steps / 196 particles /
+  312 triangles, no sideways scroll at 1440 and 390 px, material picker and
+  kind-specific controls work, zero console errors.
 
 ### Browser check
 

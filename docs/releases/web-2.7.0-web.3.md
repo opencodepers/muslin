@@ -31,9 +31,10 @@
 - Local release wasm: **1,744,053 bytes** (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
   (2.7.0-web.2: 1,743,710 bytes; **+343 bytes**).
-- Live Pages build: 1,744,053 bytes when the Pages workflow builds the same
-  wasm; the deployed value and SHA-256 are recorded in the follow-up docs
-  commit.
+- Live Pages build: **1,743,477 bytes** (1,703 KB), SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
+  Pages toolchain, same source; 576 bytes smaller than the local release
+  build; 2.7.0-web.2 live was 1,743,198 bytes, +279 bytes).
 
 ## Limits
 
@@ -94,8 +95,24 @@ the main-thread counts.
 
 ## Verification on the live page
 
-After deploy, the live page was opened in headless Chromium at 1440 x 900 and
-390 x 844, dark and light: the header shows `2.7.0-web.3`, the opening drape
-finishes, the trim material picker and kind-specific controls work in the
-Status dialog's stated limits, and neither width scrolls sideways. Details and
-live wasm bytes are in the follow-up docs commit and `WORKLOG.md`.
+After deploy (commit `7f8f5fb`, tag `web-v2.7.0-web.3`), the live page
+<https://opencodepers.github.io/muslin/> was opened in headless Chromium
+(SwiftShader) at 1440 x 900 and 390 x 844:
+
+- `build.json` and the header report `2.7.0-web.3 · 7f8f5fb`, `muslin-core`
+  2.4.0, wasm 1,743,477 bytes (SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6`).
+- Opening drape: WebGL 2, 60 steps, 196 particles, 312 triangles (55 ms at
+  1440 px, 52 ms at 390 px).
+- Status dialog states the trim material picker of 20 core presets, the
+  kind-specific controls, and the limit that the 2D/3D views colour trims by
+  kind, not by material.
+- Live edit on `ensemble`: Material picker has 20 options for every kind; the
+  zipper open field is visible only for zipper; adding a button trim with
+  material `wool` (`trim-1` on `shirt_front`) works; the edit form for that
+  button shows Buttonhole and Fasten and no zipper controls; editing its
+  material to `denim` works (`size 17 mm` kept).
+- No sideways scroll: `scrollWidth` 1440 / 1440 and 390 / 390 (body the same),
+  zero console errors at both widths.
+
+Not tested live: a hardware GPU, Firefox, Safari, iOS or a physical phone.

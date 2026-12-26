@@ -19,8 +19,10 @@ Canvas 2D.
   2.7.0-web.3 is 1,744,053 bytes (1,704 KB), SHA-256
   `a4493ed2a0c159798ddcde55a4d83368016da1590867958537c277b9a3db3f08`
   (2.7.0-web.2 was 1,743,710 bytes; +343 bytes for the `add_trim` open fraction
-  and trim `material` in the simulate output). The live Pages build is recorded
-  in `docs/releases/web-2.7.0-web.3.md`.
+  and trim `material` in the simulate output). The live Pages build is
+  1,743,477 bytes, SHA-256
+  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
+  Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.

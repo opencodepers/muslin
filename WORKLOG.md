@@ -13,8 +13,13 @@ Short notes from the Freebuff Muslin chats. Newest first.
   on `add_trim`), piping (common fields only).
 - `crates/muslin-web`: `add_trim` reads `openFraction`; `tm_simulate` trim
   records include `material`. Local wasm 1,743,710 -> 1,744,053 bytes.
-- Checks: fmt 0, clippy 0 (warnings denied), workspace tests, browser check
+- Checks: fmt 0, clippy 0 (warnings denied), workspace tests 269 passed / 0
+  failed (needs lavapipe software Vulkan for the render-3d test), browser check
   142/142 -> 147/147.
+- Shipped: commit `7f8f5fb`, tag `web-v2.7.0-web.3`, live Pages wasm
+  1,743,477 bytes. Live page verified at 1440 and 390 px: header
+  `2.7.0-web.3 · 7f8f5fb`, WebGL 2, 60 steps / 196 particles / 312 triangles,
+  trim material add/edit works, no sideways scroll, no console errors.
 - Honest limit kept: 2D and 3D views colour trims by kind, not material.
 - Next candidate: separately draggable trim/buttonhole handles in the 2D view,
   or validation reports in the browser.
