@@ -46,6 +46,13 @@ fs.mkdirSync(DIST, { recursive: true });
 
 fs.cpSync(path.join(WEB, "index.html"), path.join(DIST, "index.html"));
 fs.cpSync(path.join(WEB, "src"), path.join(DIST, "src"), { recursive: true });
+const uiWebSrc = path.join(WEB, "node_modules/@opencodepers/ui-web/packages/web/src");
+if (!fs.existsSync(uiWebSrc)) throw new Error("Missing @opencodepers/ui-web. Run npm ci in web/ first.");
+fs.cpSync(
+  uiWebSrc,
+  path.join(DIST, "node_modules/@opencodepers/ui-web/packages/web/src"),
+  { recursive: true }
+);
 fs.cpSync(path.join(WEB, "vendor"), path.join(DIST, "vendor"), { recursive: true });
 fs.cpSync(path.join(WEB, "assets"), path.join(DIST, "assets"), { recursive: true });
 fs.copyFileSync(wasmPath, path.join(DIST, "muslin_web.wasm"));
