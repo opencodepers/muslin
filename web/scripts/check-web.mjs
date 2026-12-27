@@ -2013,6 +2013,441 @@ try {
   await shareFreshCtx.close();
   await shCtx.close();
 
+  // ------------------------------------------------------------------ multi-select and rotation
+  section("2D multi-select, rotation handles, move, delete and undo");
+  {
+    const mErrors = [];
+    const mCtx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const mp = await mCtx.newPage();
+    mp.setDefaultTimeout(120000);
+    mp.on("console", (m) => { if (m.type() === "error") mErrors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 200)); });
+    mp.on("pageerror", (e) => mErrors.push("pageerror: " + String(e.message).slice(0, 200)));
+    await mp.goto(base, { waitUntil: "load" });
+    await mp.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    await mp.selectOption("#sim-template", "ensemble");
+    await mp.waitForFunction(() => { const s = window.__muslin.status(); return s.template === "ensemble" && s.pattern && !s.hasResult; }, null, { timeout: 60000 });
+    await mp.click('.tm-view-tab[data-view="2d"]');
+    await mp.waitForTimeout(300);
+    // Add a blank piece (its outline point can be deleted) and a dart (a rigid selection item).
+    await mp.click("#btn-add-blank-piece");
+    await mp.waitForFunction(() => { const s = window.__muslin.status(); return s.undoDepth === 1 && s.pattern && s.pattern.pieceIds.includes("pocket"); }, null, { timeout: 30000 });
+    await mp.waitForTimeout(120);
+    const dartPiece = await mp.evaluate(() => { const s = window.__muslin.status(); return s.pattern.pieceIds.includes(s.edit.piece) ? s.edit.piece : s.pattern.pieceIds[0]; });
+    await mp.click("#btn-add-dart");
+    await mp.waitForFunction(() => { const s = window.__muslin.status(); return s.undoDepth === 2 && s.pattern && s.pattern.darts.length > 0; }, null, { timeout: 30000 });
+    await mp.waitForTimeout(150);
+    await mp.evaluate(() => window.__muslin.renderNow());
+    const baseUndo = 2;
+    const rotMm = (p, pivot, deg) => {
+      const a = (deg * Math.PI) / 180, sin = Math.sin(a), cos = Math.cos(a);
+      const rx = p[0] - pivot[0], ry = p[1] - pivot[1];
+      return [pivot[0] + rx * cos - ry * sin, pivot[1] + rx * sin + ry * cos];
+    };
+    const nearXy = (a, b, tol = 0.08) => a && b && Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1] - b[1]) <= tol;
+    const readSelState = () => mp.evaluate(() => {
+      const s = window.__muslin.status();
+      return { undo: s.undoDepth, redo: s.redoDepth, message: s.message, trims: s.pattern.trims, holes: s.pattern.buttonholes, pieceIds: s.pattern.pieceIds };
+    });
+    // Pick four click spots: a trim and a buttonhole on the shirt, the blank piece's edge point,
+    // and an interior spot of the skirt piece, each clear of the handles and points around it.
+    const picks = await mp.evaluate(() => {
+      const hs = window.__muslin.handlePositions();
+      const pts = window.__muslin.editablePointPositions();
+      const darts = window.__muslin.dartPositions();
+      const polys = window.__muslin.piecePolygons();
+      const dartSpots = darts.flatMap((d) => [d.apexCss, d.mouthCss]).filter(Boolean).map((p) => ({ cssX: p.x, cssY: p.y }));
+      const avoid = [
+        ...hs.map((h) => ({ cssX: h.cssX, cssY: h.cssY })),
+        ...pts.map((p) => ({ cssX: p.cssX, cssY: p.cssY })),
+        ...dartSpots,
+      ];
+      const far = (x, y, list) => list.length ? Math.min(...list.map((h) => Math.hypot(h.cssX - x, h.cssY - y))) : 1e9;
+      const trimH = hs.filter((h) => h.kind === "trim")
+        .map((h) => ({ ...h, d: far(h.cssX, h.cssY, [...pts, ...dartSpots]) })).sort((a, b) => b.d - a.d)[0];
+      const holeH = hs.filter((h) => h.kind === "buttonhole")
+        .map((h) => ({ ...h, d: far(h.cssX, h.cssY, [...pts, ...dartSpots]) })).sort((a, b) => b.d - a.d)[0];
+      // A removable (segment end) point on the blank piece, clear of the handles.
+      const pt = pts.filter((p) => p.piece === "pocket" && p.field === "to" && p.point === "edge_1")
+        .map((p) => ({ ...p, d: far(p.cssX, p.cssY, [...hs, ...dartSpots]) })).sort((a, b) => b.d - a.d)[0];
+      const inside = (ring, x, y) => {
+        let hit = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const xi = ring[i].x, yi = ring[i].y, xj = ring[j].x, yj = ring[j].y;
+          if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+        }
+        return hit;
+      };
+      // An interior spot of the skirt piece far from every handle, point and dart on screen.
+      const ring = polys.find((p) => p.piece === "skirt_front").pts;
+      const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+      let pieceSpot = null;
+      for (let gx = 1; gx < 20; gx++) {
+        for (let gy = 1; gy < 20; gy++) {
+          const x = minX + ((maxX - minX) * gx) / 20, y = minY + ((maxY - minY) * gy) / 20;
+          if (!inside(ring, x, y)) continue;
+          const d = far(x, y, avoid);
+          // Stay well outside the 16 px pick radius around the trim/buttonhole handles, points and darts.
+          if (d <= 20) continue;
+          if (!pieceSpot || d > pieceSpot.d) pieceSpot = { piece: "skirt_front", cssX: x, cssY: y, d };
+        }
+      }
+      return { pc: pieceSpot, trimH, holeH, pt };
+    });
+    const dragHandle = async (sh, dxPx, dyPx) => {
+      await mp.mouse.move(sh.centreCss.x, sh.centreCss.y);
+      await mp.mouse.down();
+      await mp.mouse.move(sh.centreCss.x + dxPx, sh.centreCss.y + dyPx, { steps: 6 });
+      await mp.mouse.up();
+      await mp.waitForTimeout(180);
+    };
+    // ---- Delete: trim, buttonhole, outline point and piece together in one edit and one undo step.
+    if (!picks.trimH || !picks.holeH || !picks.pt || !picks.pc) throw new Error("multi-select picks incomplete: " + JSON.stringify({ trim: !!picks.trimH, hole: !!picks.holeH, pt: !!picks.pt, pc: !!picks.pc }));
+    await mp.keyboard.down("Shift");
+    for (const spot of [picks.trimH, picks.holeH, picks.pt, picks.pc]) {
+      await mp.mouse.click(spot.cssX, spot.cssY);
+      await mp.waitForTimeout(70);
+    }
+    await mp.keyboard.up("Shift");
+    await mp.waitForTimeout(120);
+    const delSel = await mp.evaluate(() => window.__muslin.selection());
+    const delDraw = await mp.evaluate(() => window.__muslin.selectionDraw());
+    const stSel = await mp.evaluate(() => window.__muslin.status());
+    const selTypes = delSel.map((it) => it.type).sort();
+    ok("shift+click selects a trim, a buttonhole, an outline point and a piece together without an edit",
+      delSel.length === 4 && ["buttonhole", "piece", "point", "trim"].every((t) => selTypes.includes(t)) && stSel.undoDepth === baseUndo
+        && delDraw && delDraw.count === 4 && delDraw.knobPx && Number.isFinite(delDraw.knobPx.x) && delDraw.centrePx && Number.isFinite(delDraw.centrePx.y),
+      `${delSel.length} selected: ${delSel.map((it) => it.key).join(", ")}; undo ${stSel.undoDepth}; centre (${delDraw ? delDraw.centre.map((v) => v.toFixed(1)).join(", ") : "?"}) mm`);
+    await mp.screenshot({ path: path.join(CHECKS, "desktop-multiselect-2d-1440.png") });
+    const beforeDel = await mp.evaluate(() => { const s = window.__muslin.status(); return { trims: s.pattern.trims.length, holes: s.pattern.buttonholes.length, pieces: s.pattern.pieces }; });
+    await mp.keyboard.press("Delete");
+    await mp.waitForTimeout(220);
+    const afterDel = await mp.evaluate(() => { const s = window.__muslin.status(); return { undo: s.undoDepth, message: s.message, trims: s.pattern.trims.length, holes: s.pattern.buttonholes.length, pieces: s.pattern.pieces, selection: window.__muslin.selection().length }; });
+    ok("Delete removes all 4 selected items (trim, buttonhole, point and piece) as one edit and one undo step",
+      afterDel.undo === baseUndo + 1 && /Deleted 4 selected items in one edit/.test(afterDel.message)
+        && afterDel.trims === beforeDel.trims - 1 && afterDel.holes === beforeDel.holes - 1 && afterDel.pieces === beforeDel.pieces - 1 && afterDel.selection === 0,
+      `undo ${afterDel.undo}; trims ${beforeDel.trims} → ${afterDel.trims}, buttonholes ${beforeDel.holes} → ${afterDel.holes}, pieces ${beforeDel.pieces} → ${afterDel.pieces}, selection ${afterDel.selection}; ${afterDel.message}`);
+    await mp.click("#btn-undo-edit");
+    await mp.waitForTimeout(200);
+    const undoDel = await mp.evaluate(() => { const s = window.__muslin.status(); return { undo: s.undoDepth, redo: s.redoDepth, trims: s.pattern.trims.length, holes: s.pattern.buttonholes.length, pieces: s.pattern.pieces, segs: window.__muslin.pieceSegmentCount("pocket") }; });
+    ok("undo restores the deleted trim, buttonhole, point and piece in one step",
+      undoDel.undo === baseUndo && undoDel.redo === 1 && undoDel.trims === beforeDel.trims && undoDel.holes === beforeDel.holes && undoDel.pieces === beforeDel.pieces && undoDel.segs === 4,
+      `undo ${undoDel.undo}, redo ${undoDel.redo}; trims ${undoDel.trims}, buttonholes ${undoDel.holes}, pieces ${undoDel.pieces}, pocket segments ${undoDel.segs}`);
+    // ---- Rotate and move: trim, buttonhole, dart and the (restored) skirt piece.
+    await mp.evaluate(() => window.__muslin.renderNow());
+    const picks2 = await mp.evaluate((dartPiece) => {
+      const s = window.__muslin.status();
+      const hs = window.__muslin.handlePositions();
+      const pts = window.__muslin.editablePointPositions();
+      const darts = window.__muslin.dartPositions();
+      const polys = window.__muslin.piecePolygons();
+      const dartSpots = darts.flatMap((d) => [d.apexCss, d.mouthCss]).filter(Boolean).map((p) => ({ cssX: p.x, cssY: p.y }));
+      const far = (x, y, list) => list.length ? Math.min(...list.map((h) => Math.hypot(h.cssX - x, h.cssY - y))) : 1e9;
+      // The dart just added on dartPiece: click its apex through dartGeometry so rotation moves it rigidly.
+      const dlist = s.pattern.darts.filter((d) => d.piece === dartPiece);
+      const dl = dlist[dlist.length - 1];
+      const g = window.__muslin.dartGeometry(dl.piece, dl.line);
+      const apexXy = window.__muslin.mmToCss(g.apex[0], g.apex[1]);
+      const apexSpot = { cssX: apexXy.x, cssY: apexXy.y };
+      // Trim and buttonhole nearest the dart apex, so rotating about the selection centre keeps the
+      // trim offset inside the core's [-200, 200] mm limit.
+      const trimH = hs.filter((h) => h.kind === "trim").map((h) => ({ ...h, d: Math.hypot(h.cssX - apexSpot.cssX, h.cssY - apexSpot.cssY) })).sort((a, b) => a.d - b.d)[0];
+      const holeH = hs.filter((h) => h.kind === "buttonhole" && h.id !== trimH.id).map((h) => ({ ...h, d: Math.hypot(h.cssX - apexSpot.cssX, h.cssY - apexSpot.cssY) })).sort((a, b) => a.d - b.d)[0];
+      const inside = (ring, x, y) => {
+        let hit = false;
+        for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+          const xi = ring[i].x, yi = ring[i].y, xj = ring[j].x, yj = ring[j].y;
+          if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+        }
+        return hit;
+      };
+      // An interior spot of the blank pocket piece (used later for a single-piece rotation), clear of
+      // every handle, point and dart on screen.
+      const avoid = [...hs.map((h) => ({ cssX: h.cssX, cssY: h.cssY })), ...pts.map((p) => ({ cssX: p.cssX, cssY: p.cssY })), ...dartSpots];
+      const ring = polys.find((p) => p.piece === "pocket").pts;
+      const xs = ring.map((p) => p.x), ys = ring.map((p) => p.y);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+      let pocketSpot = null;
+      for (let gx = 1; gx < 20; gx++) {
+        for (let gy = 1; gy < 20; gy++) {
+          const x = minX + ((maxX - minX) * gx) / 20, y = minY + ((maxY - minY) * gy) / 20;
+          if (!inside(ring, x, y)) continue;
+          const d = far(x, y, avoid);
+          if (d <= 18) continue;
+          if (!pocketSpot || d > pocketSpot.d) pocketSpot = { piece: "pocket", cssX: x, cssY: y, d };
+        }
+      }
+      return { pc: pocketSpot, trimH, holeH, apexSpot, dart: { piece: dl.piece, line: dl.line, geometry: g } };
+    }, dartPiece);
+    if (!picks2.trimH || !picks2.holeH || !picks2.apexSpot || !picks2.pc) throw new Error("multi-select picks2 incomplete: " + JSON.stringify({ trim: !!picks2.trimH, hole: !!picks2.holeH, apex: !!picks2.apexSpot, pc: !!picks2.pc }));
+    await mp.keyboard.down("Shift");
+    for (const spot of [picks2.trimH, picks2.holeH, picks2.apexSpot]) {
+      await mp.mouse.click(spot.cssX, spot.cssY);
+      await mp.waitForTimeout(70);
+    }
+    await mp.keyboard.up("Shift");
+    await mp.waitForTimeout(130);
+    const sel2 = await mp.evaluate(() => window.__muslin.selection());
+    const undoAfterSel2 = await mp.evaluate(() => window.__muslin.status().undoDepth);
+    ok("shift+click selects a trim, a buttonhole and a dart together without an edit",
+      sel2.length === 3 && ["trim", "buttonhole", "dart"].every((t) => sel2.map((it) => it.type).includes(t)) && undoAfterSel2 === baseUndo,
+      `${sel2.length} selected: ${sel2.map((it) => it.key).join(", ")}; undo ${undoAfterSel2}`);
+    const trimItem = sel2.find((it) => it.type === "trim");
+    const holeItem = sel2.find((it) => it.type === "buttonhole");
+    const readItems = (dart) => mp.evaluate(({ trimItem, holeItem, dart }) => {
+      const s = window.__muslin.status();
+      return {
+        dart: window.__muslin.dartGeometry(dart.piece, dart.line),
+        trim: s.pattern.trims.find((t) => t.id === trimItem.trim),
+        hole: s.pattern.buttonholes.find((h) => h.id === holeItem.buttonhole),
+      };
+    }, { trimItem, holeItem, dart });
+    const before = await readItems(picks2.dart);
+    // Drag the rotation handle 40 degrees around the selection centre (screen clockwise).
+    const sh1 = await mp.evaluate(() => window.__muslin.selectionHandles());
+    const pivot = [sh1.centre.x, sh1.centre.y];
+    {
+      const cx = sh1.centreCss.x, cy = sh1.centreCss.y, kx = sh1.knobCss.x, ky = sh1.knobCss.y;
+      const a0 = Math.atan2(ky - cy, kx - cx), r = Math.hypot(kx - cx, ky - cy);
+      const a1 = a0 + (40 * Math.PI) / 180;
+      await mp.mouse.move(kx, ky);
+      await mp.mouse.down();
+      await mp.mouse.move(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, { steps: 8 });
+      var duringRot = await mp.evaluate(() => window.__muslin.selectionDraw());
+      await mp.mouse.up();
+      await mp.waitForTimeout(180);
+    }
+    const afterRot = await readSelState();
+    const afterRotItems = await readItems(picks2.dart);
+    const deg = -40; // screen clockwise 40 deg is -40 deg in pattern space (y up)
+    const wantHole = rotMm(before.hole.at, pivot, deg);
+    const wantApex = rotMm(before.dart.apex, pivot, deg);
+    const rotOk = afterRot.undo === baseUndo + 1 && /Rotated 3 selected items by -40\.00 deg/.test(afterRot.message)
+      && duringRot && duringRot.mode === "rotate" && duringRot.moved && Math.abs(duringRot.angleDeg + 40) < 0.5
+      && nearXy(afterRotItems.hole.at, wantHole) && Math.abs(afterRotItems.hole.angle_deg - (before.hole.angle_deg + deg)) < 0.06
+      && nearXy(afterRotItems.dart.apex, wantApex)
+      && (Math.abs(afterRotItems.trim.start_mm - before.trim.start_mm) > 0.1 || Math.abs(afterRotItems.trim.offset_mm - before.trim.offset_mm) > 0.1);
+    ok("dragging the rotation handle rotates the 3 selected items around the selection centre as one edit and one undo step",
+      rotOk,
+      `undo ${afterRot.undo}, ${afterRot.message}; pivot (${pivot.map((v) => v.toFixed(1)).join(", ")}) mm, drag angle ${duringRot ? duringRot.angleDeg.toFixed(2) : "?"} deg; buttonhole (${before.hole.at.map((v) => v.toFixed(1)).join(", ")}) → (${afterRotItems.hole.at.map((v) => v.toFixed(1)).join(", ")}) want (${wantHole.map((v) => v.toFixed(1)).join(", ")}); dart apex → (${afterRotItems.dart.apex.map((v) => v.toFixed(1)).join(", ")}) want (${wantApex.map((v) => v.toFixed(1)).join(", ")}); trim start ${before.trim.start_mm.toFixed(1)} → ${afterRotItems.trim.start_mm.toFixed(1)} mm, offset ${before.trim.offset_mm.toFixed(1)} → ${afterRotItems.trim.offset_mm.toFixed(1)} mm`);
+    // Drag the centre handle: +40 px x and +25 px y moves the selection by a measured millimetre offset.
+    const sh2 = await mp.evaluate(() => window.__muslin.selectionHandles());
+    const beforeMoveItems = afterRotItems;
+    await dragHandle(sh2, 40, 25);
+    const afterMove = await readSelState();
+    const afterMoveItems = await readItems(picks2.dart);
+    const tx = (40 * sh2.dpr) / sh2.scale, ty = (-25 * sh2.dpr) / sh2.scale;
+    const moveOk = afterMove.undo === baseUndo + 2 && /Moved 3 selected items by \(/.test(afterMove.message)
+      && nearXy(afterMoveItems.hole.at, [beforeMoveItems.hole.at[0] + tx, beforeMoveItems.hole.at[1] + ty])
+      && nearXy(afterMoveItems.dart.apex, [beforeMoveItems.dart.apex[0] + tx, beforeMoveItems.dart.apex[1] + ty])
+      && Math.abs(afterMoveItems.hole.angle_deg - beforeMoveItems.hole.angle_deg) < 1e-9
+      && (Math.abs(afterMoveItems.trim.start_mm - beforeMoveItems.trim.start_mm) > 0.1 || Math.abs(afterMoveItems.trim.offset_mm - beforeMoveItems.trim.offset_mm) > 0.1);
+    ok("dragging the centre handle moves the 3 selected items by the measured offset as one edit and one undo step",
+      moveOk,
+      `undo ${afterMove.undo}, ${afterMove.message}; offset (${tx.toFixed(2)}, ${ty.toFixed(2)}) mm; buttonhole (${beforeMoveItems.hole.at.map((v) => v.toFixed(1)).join(", ")}) → (${afterMoveItems.hole.at.map((v) => v.toFixed(1)).join(", ")}); dart apex → (${afterMoveItems.dart.apex.map((v) => v.toFixed(1)).join(", ")}); trim start ${beforeMoveItems.trim.start_mm.toFixed(1)} → ${afterMoveItems.trim.start_mm.toFixed(1)} mm`);
+    await mp.click("#btn-undo-edit");
+    await mp.waitForTimeout(200);
+    const undoMoveItems = await readItems(picks2.dart);
+    const undoMoveState = await readSelState();
+    const undoMoveSel = await mp.evaluate(() => window.__muslin.selection().length);
+    ok("undo reverses the selection move in one step and restores the selection",
+      undoMoveState.undo === baseUndo + 1 && undoMoveState.redo === 1 && nearXy(undoMoveItems.hole.at, afterRotItems.hole.at, 0.001)
+        && nearXy(undoMoveItems.dart.apex, afterRotItems.dart.apex, 0.001)
+        && undoMoveSel === 3,
+      `undo ${undoMoveState.undo}, redo ${undoMoveState.redo}; buttonhole (${undoMoveItems.hole.at.map((v) => v.toFixed(2)).join(", ")}) vs (${afterRotItems.hole.at.map((v) => v.toFixed(2)).join(", ")}) mm; selection ${undoMoveSel}`);
+    await mp.click("#btn-redo-edit");
+    await mp.waitForTimeout(180);
+    const redoMoveState = await readSelState();
+    const redoMoveItems = await readItems(picks2.dart);
+    ok("redo re-applies the selection move in one step", redoMoveState.undo === baseUndo + 2 && redoMoveState.redo === 0 && /Redid the pattern edit/.test(redoMoveState.message)
+        && nearXy(redoMoveItems.hole.at, afterMoveItems.hole.at, 0.001) && nearXy(redoMoveItems.dart.apex, afterMoveItems.dart.apex, 0.001),
+      `undo ${redoMoveState.undo}, redo ${redoMoveState.redo}; buttonhole (${redoMoveItems.hole.at.map((v) => v.toFixed(2)).join(", ")}) vs moved (${afterMoveItems.hole.at.map((v) => v.toFixed(2)).join(", ")}) mm; ${redoMoveState.message}`);
+    // ---- A single piece rotates rigidly around its own centre: the blank pocket piece.
+    await mp.click("#btn-sel-clear");
+    await mp.waitForTimeout(120);
+    await mp.keyboard.down("Shift");
+    await mp.mouse.click(picks2.pc.cssX, picks2.pc.cssY);
+    await mp.keyboard.up("Shift");
+    await mp.waitForTimeout(120);
+    const pieceSel = await mp.evaluate(() => window.__muslin.selection());
+    const pieceBefore = await mp.evaluate(() => { const s = window.__muslin.status(); return { start: window.__muslin.pieceStart("pocket"), undo: s.undoDepth }; });
+    const sh3 = await mp.evaluate(() => window.__muslin.selectionHandles());
+    const piecePivot = [sh3.centre.x, sh3.centre.y];
+    {
+      const cx = sh3.centreCss.x, cy = sh3.centreCss.y, kx = sh3.knobCss.x, ky = sh3.knobCss.y;
+      const a0 = Math.atan2(ky - cy, kx - cx), r = Math.hypot(kx - cx, ky - cy);
+      const a1 = a0 + (45 * Math.PI) / 180;
+      await mp.mouse.move(kx, ky);
+      await mp.mouse.down();
+      await mp.mouse.move(cx + Math.cos(a1) * r, cy + Math.sin(a1) * r, { steps: 8 });
+      await mp.mouse.up();
+      await mp.waitForTimeout(180);
+    }
+    const pieceAfter = await mp.evaluate(() => { const s = window.__muslin.status(); return { start: window.__muslin.pieceStart("pocket"), undo: s.undoDepth, message: s.message }; });
+    const wantPieceStart = rotMm(pieceBefore.start, piecePivot, -45);
+    ok("dragging the rotation handle rotates a selected piece rigidly around its own centre as one undo step",
+      pieceSel.length === 1 && pieceSel[0].type === "piece" && pieceSel[0].piece === "pocket"
+        && pieceAfter.undo === pieceBefore.undo + 1 && /Rotated 1 selected item by -45\.00 deg/.test(pieceAfter.message)
+        && nearXy(pieceAfter.start, wantPieceStart, 0.08),
+      `selection ${pieceSel.map((it) => it.key).join(", ")}; pivot (${piecePivot.map((v) => v.toFixed(1)).join(", ")}) mm; piece start (${pieceBefore.start.map((v) => v.toFixed(1)).join(", ")}) → (${pieceAfter.start.map((v) => v.toFixed(1)).join(", ")}) want (${wantPieceStart.map((v) => v.toFixed(1)).join(", ")}); undo ${pieceBefore.undo} → ${pieceAfter.undo}`);
+    await mp.click("#btn-undo-edit");
+    await mp.waitForTimeout(180);
+    const pieceUndo = await mp.evaluate(() => ({ start: window.__muslin.pieceStart("pocket"), undo: window.__muslin.status().undoDepth }));
+    ok("undo restores the rotated piece outline", pieceUndo.undo === pieceBefore.undo && nearXy(pieceUndo.start, pieceBefore.start, 0.001),
+      `undo ${pieceUndo.undo}; piece start (${pieceUndo.start.map((v) => v.toFixed(2)).join(", ")}) vs (${pieceBefore.start.map((v) => v.toFixed(2)).join(", ")}) mm`);
+    // ---- Dart rotation through the panel's Rotate 90 deg button, one undo step.
+    const dartNow = await mp.evaluate((d) => {
+      const g = window.__muslin.dartGeometry(d.piece, d.line);
+      const spot = window.__muslin.mmToCss(g.apex[0], g.apex[1]);
+      const xs = [g.apex[0], g.mouth[0], g.legA[0], g.legB[0]], ys = [g.apex[1], g.mouth[1], g.legA[1], g.legB[1]];
+      const pivot = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+      return { piece: d.piece, line: d.line, geometry: g, spot, pivot, beforeUndo: window.__muslin.status().undoDepth };
+    }, picks2.dart);
+    await mp.click("#btn-sel-clear");
+    await mp.waitForTimeout(120);
+    await mp.keyboard.down("Shift");
+    await mp.mouse.click(dartNow.spot.x, dartNow.spot.y);
+    await mp.keyboard.up("Shift");
+    await mp.waitForTimeout(120);
+    const dartSel = await mp.evaluate(() => window.__muslin.selection());
+    await mp.click("#btn-sel-rotate");
+    await mp.waitForFunction((u) => window.__muslin.status().undoDepth === u + 1, dartNow.beforeUndo, { timeout: 30000 });
+    await mp.waitForTimeout(120);
+    const dartAfter = await mp.evaluate((d) => ({ g: window.__muslin.dartGeometry(d.piece, d.line), message: window.__muslin.status().message, undo: window.__muslin.status().undoDepth }), dartNow);
+    const wantDartApex = rotMm(dartNow.geometry.apex, dartNow.pivot, 90);
+    const dartOkCheck = dartSel.length === 1 && dartSel[0].type === "dart"
+      && /Rotated 1 selected item by 90 deg/.test(dartAfter.message)
+      && nearXy(dartAfter.g.apex, wantDartApex, 0.06);
+    ok("a dart can be selected with shift+click and rotated 90 deg around the selection centre as one undo step",
+      dartOkCheck,
+      `selection ${dartSel.map((it) => it.key).join(", ")}; apex (${dartNow.geometry.apex.map((v) => v.toFixed(1)).join(", ")}) → (${dartAfter.g.apex.map((v) => v.toFixed(1)).join(", ")}) want (${wantDartApex.map((v) => v.toFixed(1)).join(", ")}) mm; undo ${dartAfter.undo}`);
+    await mp.click("#btn-undo-edit");
+    await mp.waitForTimeout(150);
+    const dartUndo = await mp.evaluate((d) => window.__muslin.dartGeometry(d.piece, d.line), dartNow);
+    ok("undo restores the rotated dart apex", nearXy(dartUndo.apex, dartNow.geometry.apex, 0.01),
+      `apex (${dartUndo.apex.map((v) => v.toFixed(2)).join(", ")}) vs (${dartNow.geometry.apex.map((v) => v.toFixed(2)).join(", ")}) mm`);
+    // ---- Save .muslin, reload the page, open it, make one selection move and undo it.
+    const dlSelMuslin = await grabDownload(mp, () => mp.click("#btn-save-muslin"));
+    await mp.reload({ waitUntil: "load" });
+    await mp.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    await mp.setInputFiles("#file-muslin", dlSelMuslin.path);
+    await mp.waitForFunction(() => { const s = window.__muslin.status(); return s.patternOrigin === "file" && s.undoDepth === 0 && s.pattern; }, null, { timeout: 30000 });
+    await mp.click('.tm-view-tab[data-view="2d"]');
+    await mp.waitForTimeout(300);
+    await mp.evaluate(() => window.__muslin.renderNow());
+    const reloadPointSpot = await mp.evaluate(() => window.__muslin.editablePointPositions().find((p) => p.field === "to"));
+    await mp.keyboard.down("Shift");
+    await mp.mouse.click(reloadPointSpot.cssX, reloadPointSpot.cssY);
+    await mp.keyboard.up("Shift");
+    await mp.waitForTimeout(120);
+    const reloadSel = await mp.evaluate(() => window.__muslin.selection());
+    const reloadBefore = await mp.evaluate((spot) => window.__muslin.editablePoint(spot.piece, spot.point), reloadPointSpot);
+    const shReload = await mp.evaluate(() => window.__muslin.selectionHandles());
+    await dragHandle(shReload, 30, 0);
+    const reloadAfter = await mp.evaluate((spot) => ({ p: window.__muslin.editablePoint(spot.piece, spot.point), undo: window.__muslin.status().undoDepth, redo: window.__muslin.status().redoDepth, msg: window.__muslin.status().message }), reloadPointSpot);
+    await mp.click("#btn-undo-edit");
+    await mp.waitForTimeout(180);
+    const reloadUndo = await mp.evaluate((spot) => ({ p: window.__muslin.editablePoint(spot.piece, spot.point), undo: window.__muslin.status().undoDepth, redo: window.__muslin.status().redoDepth, origin: window.__muslin.status().patternOrigin }), reloadPointSpot);
+    ok("after opening a saved .muslin, a selection move is one edit and undo restores the loaded point",
+      dlSelMuslin.name.endsWith(".muslin") && reloadSel.length === 1 && reloadSel[0].type === "point" && reloadSel[0].piece === reloadPointSpot.piece
+        && reloadAfter.undo === 1 && Math.abs(reloadAfter.p.x - reloadBefore.x) > 0.5
+        && reloadUndo.undo === 0 && reloadUndo.redo === 1 && reloadUndo.origin === "file"
+        && Math.abs(reloadUndo.p.x - reloadBefore.x) < 1e-9 && Math.abs(reloadUndo.p.y - reloadBefore.y) < 1e-9,
+      `${dlSelMuslin.name} (${dlSelMuslin.buf.length} bytes); point ${reloadPointSpot.piece}.${reloadPointSpot.point} (${reloadBefore.x.toFixed(2)}, ${reloadBefore.y.toFixed(2)}) → (${reloadAfter.p.x.toFixed(2)}, ${reloadAfter.p.y.toFixed(2)}) mm, undo ${reloadAfter.undo} → undo ${reloadUndo.undo}/redo ${reloadUndo.redo}, restored (${reloadUndo.p.x.toFixed(2)}, ${reloadUndo.p.y.toFixed(2)}) mm, origin ${reloadUndo.origin}`);
+    ok("multi-select check: page has no console errors", mErrors.length === 0, mErrors.join(" | "));
+    numbers.multiSelect = {
+      selected: sel2.map((it) => it.key),
+      deleteSelected: delSel.map((it) => it.key),
+      delete: { undo: afterDel.undo, message: afterDel.message, removed: { trims: beforeDel.trims - afterDel.trims, holes: beforeDel.holes - afterDel.holes, pieces: beforeDel.pieces - afterDel.pieces } },
+      rotate: { pivot, requestedDeg: deg, undo: afterRot.undo, holeBefore: before.hole.at, holeAfter: afterRotItems.hole.at, dartApexBefore: before.dart.apex, dartApexAfter: afterRotItems.dart.apex },
+      pieceRotate: { pivot: piecePivot, before: pieceBefore.start, after: pieceAfter.start, undo: pieceAfter.undo },
+      move: { offsetMm: [tx, ty], undo: afterMove.undo, holeAfter: afterMoveItems.hole.at, undoMoveUndo: undoMoveState.undo },
+      dart: { apexBefore: dartNow.geometry.apex, apexAfter: dartAfter.g.apex, undo: dartAfter.undo },
+      reloadUndo: { file: dlSelMuslin.name, bytes: dlSelMuslin.buf.length, point: reloadPointSpot, before: reloadBefore, after: reloadAfter.p, restored: reloadUndo.p },
+    };
+    await mCtx.close();
+  }
+
+  // ------------------------------------------------------------------ seam allowance in 3D and glTF/GLB
+  section("Seam allowance in the 3D drape and the glTF/GLB export");
+  {
+    const aErrors = [];
+    const aCtx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const ap = await aCtx.newPage();
+    ap.setDefaultTimeout(120000);
+    ap.on("console", (m) => { if (m.type() === "error") aErrors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 200)); });
+    ap.on("pageerror", (e) => aErrors.push("pageerror: " + String(e.message).slice(0, 200)));
+    await ap.goto(base, { waitUntil: "load" });
+    await ap.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    const baseA = await waitStatus(ap, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    const gltfCounts = (buf) => {
+      const doc = JSON.parse(buf.toString("utf8"));
+      return doc.meshes[0].primitives.map((p) => doc.accessors[p.attributes.POSITION].count);
+    };
+    const glbJson = (buf) => {
+      const len = buf.readUInt32LE(12);
+      return JSON.parse(buf.subarray(20, 20 + len).toString("utf8"));
+    };
+    const glbCounts = (buf) => {
+      const doc = glbJson(buf);
+      return { doc, counts: doc.meshes[0].primitives.map((p) => doc.accessors[p.attributes.POSITION].count) };
+    };
+    await ap.click('.tm-rail-btn[data-panel="export"]');
+    await ap.waitForTimeout(150);
+    const saBaseGltf = await grabDownload(ap, () => ap.click("#btn-export-gltf"));
+    const saBaseGlb = await grabDownload(ap, () => ap.click("#btn-export-glb"));
+    const saBaseGltfCounts = gltfCounts(saBaseGltf.buf);
+    const saBaseGlbResult = glbCounts(saBaseGlb.buf);
+    ok("baseline glTF and GLB of the flat drape export the panel cloth vertices",
+      saBaseGltfCounts.length === baseA.pattern.pieceIds.length && saBaseGltfCounts.every((n) => n > 0)
+        && JSON.stringify(saBaseGlbResult.counts) === JSON.stringify(saBaseGltfCounts),
+      `pieces ${baseA.pattern.pieceIds.join(", ")}; glTF vertices per piece [${saBaseGltfCounts.join(", ")}], GLB [${saBaseGlbResult.counts.join(", ")}]; glTF ${saBaseGltf.buf.length} bytes, GLB ${saBaseGlb.buf.length} bytes`);
+    // Give both panels a 15 mm seam allowance through the Pattern panel.
+    await ap.click('.tm-rail-btn[data-panel="pattern"]');
+    await ap.waitForTimeout(150);
+    const saPanels = baseA.pattern.pieceIds.slice(0, 2);
+    for (const id of saPanels) {
+      await ap.selectOption("#edit-piece", id);
+      await ap.waitForTimeout(150);
+      await ap.fill("#sa-piece-mm", "15");
+      await ap.click("#btn-set-piece-allowance");
+      await ap.waitForFunction((pid) => { const s = window.__muslin.status(); return s.pattern.seamAllowances.some((r) => r.piece === pid && r.segment == null && Math.abs(Number(r.allow_mm) - 15) < 1e-9); }, id, { timeout: 30000 });
+    }
+    const saSet = await ap.evaluate(() => { const s = window.__muslin.status(); return { rules: s.pattern.seamAllowances, undo: s.undoDepth }; });
+    // Run the solver again on the widened panels.
+    await ap.click("#btn-run");
+    const saAfter = await waitStatus(ap, (prev) => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0 && s.result.triangles > prev; }, 180000);
+    await ap.click('.tm-view-tab[data-view="3d"]');
+    await ap.waitForTimeout(300);
+    const saPixels = await ap.evaluate(() => window.__muslin.renderNow());
+    await ap.click('.tm-rail-btn[data-panel="export"]');
+    await ap.waitForTimeout(150);
+    const saNewGltf = await grabDownload(ap, () => ap.click("#btn-export-gltf"));
+    const saNewGlb = await grabDownload(ap, () => ap.click("#btn-export-glb"));
+    const saNewGltfCounts = gltfCounts(saNewGltf.buf);
+    const saNewGlbResult = glbCounts(saNewGlb.buf);
+    const saGrew = saNewGltfCounts.length === saBaseGltfCounts.length
+      && saNewGltfCounts.every((n, i) => n > saBaseGltfCounts[i])
+      && JSON.stringify(saNewGlbResult.counts) === JSON.stringify(saNewGltfCounts);
+    const saOk = saSet.rules.length >= 2 && saAfter.result.triangles > baseA.result.triangles
+      && saAfter.result.particles > baseA.result.particles && saGrew
+      && saNewGltf.buf.length > saBaseGltf.buf.length && saNewGlb.buf.length > saBaseGlb.buf.length;
+    ok("a 15 mm seam allowance adds panel geometry to the 3D drape and to the exported glTF and GLB",
+      saOk,
+      `rules ${saSet.rules.length}; particles ${baseA.result.particles} → ${saAfter.result.particles}, triangles ${baseA.result.triangles} → ${saAfter.result.triangles}; glTF vertices per piece [${saBaseGltfCounts.join(", ")}] → [${saNewGltfCounts.join(", ")}], glTF ${saBaseGltf.buf.length} → ${saNewGltf.buf.length} bytes, GLB ${saBaseGlb.buf.length} → ${saNewGlb.buf.length} bytes; 3D mean ${saPixels ? saPixels.mean.toFixed(2) : "?"}`);
+    ok("seam allowance check: page has no console errors", aErrors.length === 0, aErrors.join(" | "));
+    numbers.seamAllowance3d = {
+      pieces: saPanels,
+      rulesMm: saSet.rules.map((r) => ({ piece: r.piece, allow_mm: r.allow_mm })),
+      particles: [baseA.result.particles, saAfter.result.particles],
+      triangles: [baseA.result.triangles, saAfter.result.triangles],
+      gltfVertices: [saBaseGltfCounts, saNewGltfCounts],
+      gltfBytes: [saBaseGltf.buf.length, saNewGltf.buf.length],
+      glbBytes: [saBaseGlb.buf.length, saNewGlb.buf.length],
+    };
+    await aCtx.close();
+  }
+
   numbers.wasmBytes = st0.wasmBytes;
   const report = {
     generatedAt: new Date().toISOString(),

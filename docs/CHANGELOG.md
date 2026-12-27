@@ -2,6 +2,93 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0-web.6] - 2026-12-27
+
+**2D multi-select, rotation handles, move and delete as one edit; seam
+allowance proven in the 3D drape and glTF/GLB export** at
+<https://opencodepers.github.io/muslin/> (tag `web-v2.7.0-web.6`). Core + wasm
++ web JS/checks. Desktop workspace version stays `2.4.0` (no desktop UI change).
+
+### Added
+
+- **Core selection edits (`crates/muslin-core/src/edit.rs`):** `SelectionItem`
+  (`Point`, `Piece`, `Dart`, `Trim`, `Buttonhole`), `SelectionTransform`
+  (`rotate` around a pivot or `translate` by an offset), `transform_selection`
+  and `delete_selection`, each one validated edit (all or nothing) exported
+  from `muslin_core::edit`. `delete_selection` removes points, darts, trims,
+  buttonholes and pieces, skips points/darts on pieces that are also deleted,
+  clears button-trim links when a buttonhole goes, and refuses a point whose
+  segment a seam line uses. `remove_point` keeps a closed outline's start in
+  sync when the first segment is removed.
+- **Wasm (`crates/muslin-web/src/lib.rs`):** `tm_edit` ops
+  `transform_selection` and `delete_selection` with a `selection` array
+  (`point`, `piece`, `dart`, `trim`, `buttonhole`).
+- **2D view (`web/src/app.js`):** shift+click toggles a point, dart, trim,
+  buttonhole or the piece under the pointer; the selection draws a centre
+  handle (drag = move) and a rotation knob 44 CSS px above the centre (drag =
+  rotate around the selection bounding-box centre); Delete/Backspace and the
+  panel buttons delete all or rotate 90°. One action = one core edit = one undo
+  step; undo/redo keep a valid selection; `.muslin` save, reload and reopen
+  then move + undo works (`origin: file`).
+- **Seam allowance in 3D and export:** verified, no geometry change needed:
+  the cloth mesh is built from the offset panel outline. New test
+  `crates/muslin-core/tests/v25_seam_allowance_export.rs`: 15 mm allowance on
+  a panel, particles 99 → 103, triangles 160 → 164, pattern width 300 → 330 mm,
+  glTF vertices 99 → 103, GLB 8,472 → 8,712 bytes. New browser check on the
+  panel template: particles 196 → 212, triangles 312 → 340, glTF vertices
+  [196, 196] → [212, 212], glTF 19,554 → 21,043 bytes, GLB 15,152 → 16,276
+  bytes.
+- **Tests:** `crates/muslin-core/tests/v25_selection.rs` (3 tests). Workspace
+  tests 271 → 275. Browser check 156 → 173 checks in `web/scripts/check-web.mjs`
+  (2D multi-select section + seam allowance in 3D/export section).
+
+### Fixed
+
+- `edit::remove_point` left a closed outline's `start` stale when the first
+  segment was removed; it now syncs `start` and the last segment end.
+
+### Design system
+
+- `opencodepers-ui` now exists at <https://github.com/opencodepers/opencodepers-ui>.
+  Tag `v0.1.0` is commit `7e8cac6fc7a433adb739ce981c0d655e93c001e4` ("OpenCodePers
+  design system for egui desktop apps"). What the repo contains at that tag:
+  one crate `opencodepers-ui` with `tokens.rs`, `theme.rs`, `fonts.rs`,
+  `primitives.rs`, `components/` (button, dropdown, icon_button, number_input,
+  section, slider, tabs, text_input, toggle, tooltip), a showcase crate, and
+  docs `theming.md`, `components.md`, `next-batch.md`, `typography.md`,
+  `ux.md`. It already carries a `MUSLIN` accent role and `Theme::new(...,
+  Mode, Density::Compact)` plus `install(&ctx, &theme)`. `docs/next-batch.md`
+  lists ten items as **not started**: splitters, toolbar, tree view, context
+  menu, popover, dialog, property inspector, vector input, seed control,
+  command palette.
+- **Not adopted in this release.** It requires **egui 0.38** ("Your app must
+  use egui 0.38. Two egui versions cannot share widgets"). Muslin's desktop app
+  uses eframe/egui 0.31.1 and wgpu 24 (`crates/muslin-app`, `crates/muslin-render`);
+  eframe 0.38.1 needs wgpu ^30. Pin-and-map alone cannot compile against
+  0.31, so adoption needs an egui 0.31 → 0.38 and wgpu 24 → 30 migration of the
+  desktop app and renderer first. That migration was not done in this turn;
+  the desktop app keeps its egui defaults.
+
+### Measured (local release build, this machine)
+
+- Local wasm 1,745,014 → **1,766,579 bytes** (+21,565), SHA-256
+  `112cfd8290542ed086f9b88f532aa37bf72041d6f0ac8f21da09bfa85ca88e9f`.
+  Live Pages wasm size for 2.7.0-web.6: recorded in `README.md` after deploy.
+- Browser check 173/173 in headless Chromium with SwiftShader (1440 and 390 px,
+  dark and light, WebGL 1); `cargo fmt`, clippy `-D warnings` and
+  `cargo test --workspace --locked` (275 passed) clean.
+
+### Limits
+
+- Multi-select: points, pieces, darts, trims, buttonholes only (no pins,
+  tacks, seam allowances or pleats). Rotation pivot is the selection
+  bounding-box centre only. A rotated trim's offset must stay within
+  [−200, 200] mm or the core refuses the edit. Deleting a point used by a seam
+  line is refused.
+- No 3D drag handles; desktop has no multi-select/rotation UI; desktop undo
+  covers only existing handles. Hardware GPU, Firefox, Safari, iOS and a
+  physical phone are untested.
+
 ## [2.7.0-web.5] - 2026-12-26
 
 **Muslin Web: trims painted in their chosen fabric material colour in the 2D

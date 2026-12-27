@@ -1746,11 +1746,12 @@ pub fn transform_selection(
                             let segment_id = segment.as_deref().ok_or_else(|| {
                                 edit_error("a segment id is required for a segment end point")
                             })?;
-                            let segment_index = outline.segment_index(segment_id).ok_or_else(|| {
-                                edit_error(format!(
-                                    "piece '{piece}' has no outline segment '{segment_id}'"
-                                ))
-                            })?;
+                            let segment_index =
+                                outline.segment_index(segment_id).ok_or_else(|| {
+                                    edit_error(format!(
+                                        "piece '{piece}' has no outline segment '{segment_id}'"
+                                    ))
+                                })?;
                             let is_last = segment_index + 1 == outline.segments.len();
                             let to = &mut outline.segments[segment_index].geometry;
                             match to {
@@ -1766,11 +1767,12 @@ pub fn transform_selection(
                             let segment_id = segment.as_deref().ok_or_else(|| {
                                 edit_error("a segment id is required for a control point")
                             })?;
-                            let segment_index = outline.segment_index(segment_id).ok_or_else(|| {
-                                edit_error(format!(
-                                    "piece '{piece}' has no outline segment '{segment_id}'"
-                                ))
-                            })?;
+                            let segment_index =
+                                outline.segment_index(segment_id).ok_or_else(|| {
+                                    edit_error(format!(
+                                        "piece '{piece}' has no outline segment '{segment_id}'"
+                                    ))
+                                })?;
                             match &mut outline.segments[segment_index].geometry {
                                 SegmentGeometry::Cubic { c1, c2, .. } => {
                                     if *field == PointField::C1 {
@@ -1997,9 +1999,7 @@ pub fn delete_selection(pattern: &mut Pattern, items: &[SelectionItem]) -> Resul
                     .buttonholes
                     .iter()
                     .position(|existing| existing.id == *buttonhole)
-                    .ok_or_else(|| {
-                        edit_error(format!("buttonhole '{buttonhole}' not found"))
-                    })?;
+                    .ok_or_else(|| edit_error(format!("buttonhole '{buttonhole}' not found")))?;
                 let hole = candidate.buttonholes.remove(position);
                 for trim in &mut candidate.trims {
                     if trim.buttonhole.as_deref() == Some(hole.id.as_str()) {

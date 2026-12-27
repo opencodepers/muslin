@@ -2,6 +2,27 @@
 
 Short notes from the Freebuff Muslin chats. Newest first.
 
+## 2026-12-27 - core selection + web 2.7.0-web.6
+
+- `crates/muslin-core/src/edit.rs`: `SelectionItem`, `SelectionTransform`,
+  `transform_selection`, `delete_selection` (one validated edit each);
+  `remove_point` start sync fix. `crates/muslin-web`: `tm_edit` ops
+  `transform_selection`/`delete_selection`.
+- `web/src/app.js`: shift+click multi-select (points, pieces, darts, trims,
+  buttonholes), centre handle move, rotation knob 44 px above centre (rotate
+  around bbox centre), Delete/Backspace + panel buttons, prune on apply,
+  status/limits/About text updated. `web/scripts/check-web.mjs`: new section
+  for multi-select/move/delete/undo/reload and new section for seam allowance
+  in 3D + glTF/GLB.
+- Seam allowance in 3D/export already in `mesh.rs`/`offset_piece_outline`;
+  proven by `v25_seam_allowance_export.rs` and the browser check.
+- `opencodepers-ui` v0.1.0 exists (commit 7e8cac6); needs egui 0.38 while
+  Muslin desktop is on eframe/egui 0.31.1 + wgpu 24 -> not adopted; migration
+  needed first. `docs/next-batch.md` items not started.
+- Local wasm 1,745,014 -> 1,766,579 bytes (+21,565). Workspace tests 271 -> 275.
+- Not done: 3D drag handles, desktop halves of multi-select/rotation/undo,
+  opencodepers-ui adoption.
+
 ## 2026-12-26 - web 2.7.0-web.5
 
 - Picked the next open browser editing gap: trims painted in their chosen

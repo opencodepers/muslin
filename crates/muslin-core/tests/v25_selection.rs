@@ -41,11 +41,7 @@ fn transform_selection_moves_points_pieces_buttonholes_and_trims_as_one_edit() {
         .clone();
     let point_before = point_of(&pattern, &point_piece, PointField::To);
     let second_piece = pattern.pieces[1].id.clone();
-    let second_start_before = pattern
-        .piece(&second_piece)
-        .unwrap()
-        .outline
-        .start;
+    let second_start_before = pattern.piece(&second_piece).unwrap().outline.start;
     let second_hole = pattern
         .buttonholes
         .iter()
@@ -94,7 +90,10 @@ fn transform_selection_moves_points_pieces_buttonholes_and_trims_as_one_edit() {
 
     let point_after = point_of(&pattern, &point_piece, PointField::To);
     let want = expect_mapped(point_before, &transform);
-    assert!(point_after.distance(want) < 1e-9, "point {point_after:?} vs {want:?}");
+    assert!(
+        point_after.distance(want) < 1e-9,
+        "point {point_after:?} vs {want:?}"
+    );
     let second_start_after = pattern.piece(&second_piece).unwrap().outline.start;
     let want_start = expect_mapped(second_start_before, &transform);
     assert!(second_start_after.distance(want_start) < 1e-9);
@@ -103,7 +102,12 @@ fn transform_selection_moves_points_pieces_buttonholes_and_trims_as_one_edit() {
         .iter()
         .find(|hole| hole.id == hole_before.id)
         .unwrap();
-    assert!(hole_after.at.distance(expect_mapped(hole_before.at, &transform)) < 1e-9);
+    assert!(
+        hole_after
+            .at
+            .distance(expect_mapped(hole_before.at, &transform))
+            < 1e-9
+    );
     assert!((hole_after.angle_deg - (hole_before.angle_deg + 35.0)).abs() < 1e-9);
     // The trim is on a selected piece, so it follows that piece unchanged.
     let trim_after = pattern.trims.iter().find(|t| t.id == trim.id).unwrap();
@@ -190,8 +194,16 @@ fn transform_selection_moves_a_trim_alone_along_its_edge_and_rotates_a_dart() {
         .unwrap();
     let dart = dart_after.dart.expect("dart kept");
     assert!(dart.apex.distance(expect_mapped(dart_before.apex, &rotate)) < 1e-9);
-    assert!(dart.leg_a.distance(expect_mapped(dart_before.leg_a, &rotate)) < 1e-9);
-    assert!(dart.leg_b.distance(expect_mapped(dart_before.leg_b, &rotate)) < 1e-9);
+    assert!(
+        dart.leg_a
+            .distance(expect_mapped(dart_before.leg_a, &rotate))
+            < 1e-9
+    );
+    assert!(
+        dart.leg_b
+            .distance(expect_mapped(dart_before.leg_b, &rotate))
+            < 1e-9
+    );
     assert!((dart.intake_mm() - dart_before.intake_mm()).abs() < 1e-6);
     assert!(dart_after.path.start.distance(dart.apex) < 1e-9);
 }
@@ -280,8 +292,13 @@ fn delete_selection_removes_points_darts_trims_buttonholes_and_pieces_together()
         .count();
     let victim_trims = pattern.trims.iter().filter(|t| t.piece == victim).count();
     let pieces_before = pattern.pieces.len();
-    delete_selection(&mut pattern, &[SelectionItem::Piece { piece: victim.clone() }])
-        .expect("piece delete");
+    delete_selection(
+        &mut pattern,
+        &[SelectionItem::Piece {
+            piece: victim.clone(),
+        }],
+    )
+    .expect("piece delete");
     pattern.validate().expect("pattern stays valid");
     assert_eq!(pattern.pieces.len(), pieces_before - 1);
     assert!(pattern.piece(&victim).is_none());
