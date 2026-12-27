@@ -15636,5 +15636,57 @@ mod tests {
             restored.positions_m, baseline.positions_m,
             "particles after undo match the baseline exactly (0.0 m tolerance)"
         );
+
+        // Reload survival: a saved .muslin opens with a fresh history; a 3D drag on it undoes to the loaded pattern.
+        let path = std::env::temp_dir().join(format!(
+            "muslin-desktop-3d-drag-{}.muslin",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        app.pattern.save(&path).unwrap();
+        let loaded = Pattern::load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut reloaded = selection_test_app(TemplateKind::Panel);
+        reloaded.replace_pattern(loaded.clone(), false);
+        assert_eq!(reloaded.history.len(), 1, "reload starts a fresh history");
+        let reloaded_base =
+            muslin_core::simulate(&reloaded.pattern, &config).expect("reloaded simulate");
+        reloaded.selected_piece = Some(piece_index);
+        reloaded.result = Some(reloaded_base);
+        reloaded.mode = ViewMode::View3d;
+        reloaded.camera = Camera::default();
+        reloaded.canvas_rect = rect;
+        let r_handle = reloaded
+            .drag3d_handle_screen(rect)
+            .expect("handle after reload");
+        let r_anchor = reloaded
+            .piece_region_mean(&piece_id)
+            .expect("mean after reload");
+        let r_basis = reloaded
+            .drag3d_basis(rect, r_anchor)
+            .expect("basis after reload");
+        let r_to = Pos2::new(
+            r_handle.x + (r_basis[0][0] * 0.03) as f32,
+            r_handle.y + (r_basis[1][0] * 0.03) as f32,
+        );
+        assert!(reloaded.begin_drag3d(rect, r_handle));
+        reloaded.update_drag3d(r_to);
+        reloaded.finish_drag3d();
+        assert_eq!(
+            reloaded.history.len(),
+            2,
+            "reloaded 3D drag is one undo step"
+        );
+        reloaded.undo();
+        assert_eq!(
+            reloaded.pattern, loaded,
+            "undo restores the reloaded pattern"
+        );
+        let r_restored =
+            muslin_core::simulate(&reloaded.pattern, &config).expect("reloaded undo simulate");
+        assert_eq!(
+            r_restored.positions_m, baseline.positions_m,
+            "reloaded undo particles match the baseline exactly (0.0 m tolerance)"
+        );
     }
 }

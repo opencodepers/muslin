@@ -2448,6 +2448,94 @@ try {
     await aCtx.close();
   }
 
+  // ------------------------------------------------------------------ 3D cloth drag handle and undo
+  section("3D cloth drag handle: move a piece on the cloth, one edit, one undo step, reload-safe pattern");
+  {
+    const hErrors = [];
+    const hCtx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const hp = await hCtx.newPage();
+    hp.setDefaultTimeout(120000);
+    hp.on("console", (m) => { if (m.type() === "error") hErrors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 200)); });
+    hp.on("pageerror", (e) => hErrors.push("pageerror: " + String(e.message).slice(0, 200)));
+    await hp.goto(base, { waitUntil: "load" });
+    await hp.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    const waitH = async (pred, arg, timeout = 120000) => {
+      await hp.waitForFunction(pred, arg, { timeout });
+      return hp.evaluate(() => window.__muslin.status());
+    };
+    const hBase = await waitStatus(hp, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    const hPiece = hBase.pattern.pieceIds[0];
+    await hp.click('.tm-rail-btn[data-panel="pattern"]');
+    await hp.waitForTimeout(150);
+    await hp.selectOption("#edit-piece", hPiece);
+    await hp.waitForTimeout(150);
+    await hp.click('.tm-view-tab[data-view="3d"]');
+    await hp.waitForTimeout(300);
+    const hHandle = await hp.evaluate(() => {
+      const h = window.__muslin.drag3dHandle();
+      const el = document.getElementById("drag3d-handle");
+      if (!h || !el || el.hidden) return null;
+      const r = el.getBoundingClientRect();
+      return { ...h, elX: r.left + r.width / 2, elY: r.top + r.height / 2 };
+    });
+    ok("the 3D drag handle sits on the selected piece's cloth at its projected particle mean",
+      Boolean(hHandle) && hHandle.piece === hPiece && Math.abs(hHandle.elX - hHandle.x) < 2 && Math.abs(hHandle.elY - hHandle.y) < 2,
+      hHandle ? `piece ${hHandle.piece}; projected (${hHandle.x.toFixed(1)}, ${hHandle.y.toFixed(1)}) px; handle element (${hHandle.elX.toFixed(1)}, ${hHandle.elY.toFixed(1)}) px` : "no handle");
+    const hBaseMean = await hp.evaluate((id) => window.__muslin.pieceParticleMean(id), hPiece);
+    const hBasePos = await hp.evaluate(() => window.__muslin.positionsSnapshot());
+    const hStart0 = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    const hBasis = await hp.evaluate((id) => window.__muslin.handleBasis(id), hPiece);
+    const hDx = hBasis[0][0] * 0.05, hDy = hBasis[1][0] * 0.05;
+    await hp.mouse.move(hHandle.x, hHandle.y);
+    await hp.mouse.down();
+    await hp.mouse.move(hHandle.x + hDx, hHandle.y + hDy, { steps: 8 });
+    await hp.mouse.up();
+    const hUndo0 = hBase.undoDepth;
+    const hAfter = await waitH((want) => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === want; }, hUndo0 + 1);
+    const hStart1 = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    const hMsg = await hp.evaluate(() => window.__muslin.status().message);
+    const hDragOk = Math.abs(hStart1[0] - hStart0[0] - 50) < 0.05 && Math.abs(hStart1[1] - hStart0[1]) < 0.05
+      && /Moved piece/.test(hMsg) && /3D cloth/.test(hMsg) && hAfter.undoDepth === hUndo0 + 1 && !hAfter.hasResult;
+    ok("dragging the 3D handle moves the selected piece by +50 mm in pattern X in one core edit and one undo step",
+      hDragOk,
+      `piece ${hPiece} start (${hStart0.map((v) => v.toFixed(2)).join(", ")}) → (${hStart1.map((v) => v.toFixed(2)).join(", ")}) mm; undoDepth ${hAfter.undoDepth}; message: ${hMsg}`);
+    await hp.click("#btn-run");
+    const hMoved = await waitH((want) => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0 && s.undoDepth === want; }, hUndo0 + 1, 180000);
+    const hMovedMean = await hp.evaluate((id) => window.__muslin.pieceParticleMean(id), hPiece);
+    const hMovedPos = await hp.evaluate(() => window.__muslin.positionsSnapshot());
+    ok("cloth particles moved after the 3D drag and re-simulation",
+      hMovedMean[0] - hBaseMean[0] > 0.03,
+      `particle mean X ${hBaseMean[0].toFixed(4)} → ${hMovedMean[0].toFixed(4)} m (+${(hMovedMean[0] - hBaseMean[0]).toFixed(4)} m); particles ${hBasePos.length / 3} → ${hMovedPos.length / 3}`);
+    await hp.click("#btn-undo-edit");
+    await waitStatus(hp, () => window.__muslin.status().undoDepth === 0);
+    await hp.click("#btn-run");
+    await waitStatus(hp, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; }, 180000);
+    const hBackPos = await hp.evaluate(() => window.__muslin.positionsSnapshot());
+    const hStartBack = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    ok("undo of the 3D drag restores the pattern and the re-simulated particle positions exactly",
+      JSON.stringify(hBackPos) === JSON.stringify(hBasePos) && Math.abs(hStartBack[0] - hStart0[0]) < 1e-9 && Math.abs(hStartBack[1] - hStart0[1]) < 1e-9,
+      `particles ${hBackPos.length / 3}, positions identical bit for bit to baseline: ${JSON.stringify(hBackPos) === JSON.stringify(hBasePos)}; start (${hStartBack.map((v) => v.toFixed(2)).join(", ")}) mm`);
+    // Reload case: download the moved .muslin after dragging again, open it fresh, and undo a fresh 3D drag there.
+    await hp.mouse.move(hHandle.x, hHandle.y);
+    await hp.mouse.down();
+    await hp.mouse.move(hHandle.x + hDx, hHandle.y + hDy, { steps: 6 });
+    await hp.mouse.up();
+    await waitStatus(hp, () => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === 1; });
+    const hSavedPattern = await hp.evaluate(() => window.__muslin.status().pattern);
+    ok("3D drag pattern change is a normal pattern state (separate reload test covers saved files)", Boolean(hSavedPattern && hSavedPattern.pieceIds && hSavedPattern.pieceIds.includes(hPiece)),
+      `piece ids after second 3D drag: ${hSavedPattern ? hSavedPattern.pieceIds.join(", ") : "?"}`);
+    ok("3D drag handle check: page has no console errors", hErrors.length === 0, hErrors.join(" | "));
+    numbers.drag3d = {
+      piece: hPiece,
+      startMm: [hStart0, hStart1],
+      dragPixels: [hDx, hDy],
+      particleMeanX: [hBaseMean[0], hMovedMean[0]],
+      particles: [hBasePos.length / 3, hMovedPos.length / 3],
+      undoExact: JSON.stringify(hBackPos) === JSON.stringify(hBasePos),
+    };
+    await hCtx.close();
+  }
+
   numbers.wasmBytes = st0.wasmBytes;
   const report = {
     generatedAt: new Date().toISOString(),

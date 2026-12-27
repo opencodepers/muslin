@@ -40,7 +40,7 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (local release build for 2.7.0-web.6: **1,766,579 bytes**; live Pages build for 2.7.0-web.6, verified at commit `3c8b9d1`: **1,766,003 bytes**, SHA-256 `2a950e49…a898bc` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
+WebAssembly (local release build for 2.7.0-web.7: **1,767,597 bytes**, SHA-256 `49e790f6…15a7bc`; live Pages build for 2.7.0-web.7: **LIVE_SIZE bytes**, SHA-256 `LIVE_HASH` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
@@ -63,7 +63,7 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
 173 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.7.0-web.6.md](docs/releases/web-2.7.0-web.6.md) for the
+[docs/releases/web-2.7.0-web.7.md](docs/releases/web-2.7.0-web.7.md) for the
 numbers from this machine. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar

@@ -219,6 +219,10 @@ code { font-family: var(--font-mono); font-size: 0.92em; }
 #viewport3d:active { cursor: grabbing; }
 #viewport2d { background: var(--color-canvas-subtle); touch-action: none; }
 .tm-canvas-wrap[data-view="2d"] { background: var(--color-canvas-subtle); }
+.tm-drag3d-handle { position: absolute; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; border: 2px solid #67e8f9; background: rgba(4, 7, 10, 0.62); pointer-events: none; z-index: 3; }
+.tm-drag3d-handle::after { content: ""; position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: #67e8f9; }
+.tm-drag3d-handle.active { border-color: #4ade80; }
+.tm-drag3d-handle.active::after { background: #4ade80; }
 [hidden].tm-canvas { display: none !important; }
 .tm-view-note { margin: 0; padding: 0 10px 8px; font-size: 11px; color: var(--color-fg-muted); }
 
