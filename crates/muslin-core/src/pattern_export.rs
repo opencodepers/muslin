@@ -210,6 +210,7 @@ fn pattern_bounds(pattern: &Pattern) -> (f64, f64, f64, f64) {
                 include(*start);
                 include(*end);
             }
+            crate::pattern::TackTarget::Edge { .. } => {}
         }
     }
     if !min_x.is_finite() || !min_y.is_finite() || !max_x.is_finite() || !max_y.is_finite() {
@@ -693,6 +694,7 @@ pub(crate) fn scale_pattern_geometry(pattern: &mut Pattern, factor: f64) {
                 scale_point(start);
                 scale_point(end);
             }
+            crate::pattern::TackTarget::Edge { .. } => {}
         }
     }
     for trim in &mut pattern.trims {

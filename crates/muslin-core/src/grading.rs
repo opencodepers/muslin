@@ -393,6 +393,8 @@ pub fn grade_in_place(pattern: &mut Pattern, rule: &GradingRule) -> Result<()> {
                 transform_point(start, center, scale_x, scale_y);
                 transform_point(end, center, scale_x, scale_y);
             }
+            // An edge or seam target belongs to a piece and scales with that piece.
+            TackTarget::Edge { .. } => {}
         }
     }
 
@@ -489,6 +491,8 @@ fn translate_pattern_in_place(pattern: &mut Pattern, dx: f64, dy: f64) {
                 end.x += dx;
                 end.y += dy;
             }
+            // An edge or seam target moves with its piece through its id.
+            TackTarget::Edge { .. } => {}
         }
     }
     for pleat in &mut pattern.pleats {
@@ -573,7 +577,9 @@ pub fn grade_nest(
             tack.name = format!("{} [{}]", tack.name, size.label());
             tack.piece_a = format!("{}{suffix}", tack.piece_a);
             match &mut tack.target {
-                TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => {
+                TackTarget::Point { piece, .. }
+                | TackTarget::Line { piece, .. }
+                | TackTarget::Edge { piece, .. } => {
                     *piece = format!("{}{suffix}", piece);
                 }
             }

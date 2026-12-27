@@ -48,6 +48,37 @@ async function grabDownload(page, trigger, timeout = 180000) {
   return { name, path: dest, buf: fs.readFileSync(dest) };
 }
 
+async function grabDownloads(page, count, trigger, timeout = 60000) {
+  const list = [];
+  const handler = async (download) => {
+    try {
+      const dest = path.join(TMP, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${download.suggestedFilename()}`);
+      await download.saveAs(dest);
+      list.push({ name: download.suggestedFilename(), path: dest, buf: fs.readFileSync(dest) });
+    } catch (e) {}
+  };
+  page.on("download", handler);
+  try {
+    await trigger();
+    const start = Date.now();
+    while (list.length < count && Date.now() - start < timeout) await page.waitForTimeout(50);
+  } finally {
+    page.off("download", handler);
+  }
+  return list;
+}
+
+async function openFreshPage(browser, url, errors) {
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  page.setDefaultTimeout(120000);
+  page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 200)); });
+  page.on("pageerror", (e) => errors.push("pageerror: " + String(e.message).slice(0, 200)));
+  await page.goto(url, { waitUntil: "load" });
+  await page.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+  return { context, page };
+}
+
 async function boot(browser, url, contextOptions, errors) {
   const context = await browser.newContext({ acceptDownloads: true, ...contextOptions });
   const page = await context.newPage();
@@ -2768,6 +2799,552 @@ try {
       drapedGltfBytes: drapedGltfDl.buf.length,
     };
     await rCtx.close();
+  }
+
+  // ------------------------------------------------------------------ 3D item handles
+  section("3D drag handles for an individual point and trim (not only the piece ring)");
+  {
+    const eErrors = [];
+    const { context: eCtx, page: ep } = await openFreshPage(browser, base, eErrors);
+    await ep.selectOption("#sim-template", "ensemble");
+    await ep.waitForFunction(() => { const s = window.__muslin.status(); return s.template === "ensemble" && s.pattern && !s.hasResult; }, null, { timeout: 60000 });
+    await ep.click("#btn-run");
+    await ep.waitForFunction(() => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; }, null, { timeout: 180000 });
+    await ep.click('.tm-view-tab[data-view="2d"]');
+    await ep.waitForTimeout(250);
+    await ep.evaluate(() => window.__muslin.renderNow());
+    const picks3 = await ep.evaluate(() => {
+      const hs = window.__muslin.handlePositions();
+      const pts = window.__muslin.editablePointPositions();
+      const marks = window.__muslin.markerPositions();
+      const far = (list, x, y) => (list.length ? Math.min(...list.map((q) => Math.hypot(q.cssX - x, q.cssY - y))) : 1e9);
+      const avoidH = [...pts.map((p) => ({ cssX: p.cssX, cssY: p.cssY })), ...marks.map((m) => ({ cssX: m.cssX, cssY: m.cssY }))];
+      const trimH = hs.filter((h) => h.kind === "trim").map((h) => ({ ...h, d: far(avoidH, h.cssX, h.cssY) })).sort((a, b) => b.d - a.d)[0];
+      const avoidP = [...hs.map((h) => ({ cssX: h.cssX, cssY: h.cssY })), ...marks.map((m) => ({ cssX: m.cssX, cssY: m.cssY }))];
+      const pt = pts.filter((p) => p.field === "to").map((p) => ({ ...p, d: far(avoidP, p.cssX, p.cssY) })).sort((a, b) => b.d - a.d)[0];
+      return { trimH, pt };
+    });
+    if (!picks3.trimH || !picks3.pt) throw new Error("3D item pick incomplete");
+    await ep.keyboard.down("Shift");
+    await ep.mouse.click(picks3.trimH.cssX, picks3.trimH.cssY);
+    await ep.waitForTimeout(80);
+    await ep.mouse.click(picks3.pt.cssX, picks3.pt.cssY);
+    await ep.keyboard.up("Shift");
+    await ep.waitForTimeout(120);
+    const sel3 = await ep.evaluate(() => window.__muslin.selection());
+    ok("shift+click selects one trim and one outline point for 3D item handles",
+      sel3.length === 2 && sel3.some((it) => it.type === "trim") && sel3.some((it) => it.type === "point"),
+      `selected: ${sel3.map((it) => it.key).join(", ")}`);
+    await ep.click('.tm-view-tab[data-view="3d"]');
+    await ep.waitForTimeout(350);
+    const itemHs = await ep.evaluate(() => window.__muslin.drag3dItemHandles());
+    const domItems = await ep.evaluate(() => document.querySelectorAll("#drag3d-items .tm-drag3d-item").length);
+    ok("the 3D view draws one drag handle for the selected point and one for the selected trim",
+      itemHs.length === 2 && domItems === 2 && itemHs.some((h) => h.type === "trim") && itemHs.some((h) => h.type === "point") && itemHs.every((h) => Number.isFinite(h.x) && Number.isFinite(h.y)),
+      itemHs.map((h) => `${h.type} ${h.key} at (${h.x.toFixed(1)}, ${h.y.toFixed(1)}) px, anchor (${h.mm.map((v) => v.toFixed(1)).join(", ")}) mm`).join("; "));
+    const snapE = () => ep.evaluate(() => {
+      const s = window.__muslin.status();
+      const sel = window.__muslin.selection();
+      const ptItem = sel.find((it) => it.type === "point");
+      const trimItem = sel.find((it) => it.type === "trim");
+      const tr = trimItem ? s.pattern.trims.find((t) => t.id === trimItem.trim) : null;
+      const pt = ptItem ? window.__muslin.editablePoint(ptItem.piece, ptItem.field === "start" ? "start" : ptItem.segment) : null;
+      return { undo: s.undoDepth, hasResult: s.hasResult, message: s.message, trim: tr ? { start: Number(tr.start_mm), offset: Number(tr.offset_mm) } : null, point: pt ? [pt.x, pt.y] : null };
+    });
+    const baseE = await snapE();
+    const dragItem = async (h, mmx, mmy) => {
+      const b = await ep.evaluate((w) => window.__muslin.basisAt(w), h.world);
+      const dwx = mmx / 1000, dwz = -mmy / 1000;
+      const dx = b[0][0] * dwx + b[0][1] * dwz;
+      const dy = b[1][0] * dwx + b[1][1] * dwz;
+      await ep.mouse.move(h.x, h.y);
+      await ep.mouse.down();
+      await ep.mouse.move(h.x + dx, h.y + dy, { steps: 8 });
+      await ep.mouse.up();
+      await ep.waitForTimeout(280);
+      return { b, dx, dy };
+    };
+    const trimH3 = itemHs.find((h) => h.type === "trim");
+    const pointH3 = itemHs.find((h) => h.type === "point");
+    await dragItem(trimH3, 30, 0);
+    const afterTrimDrag = await snapE();
+    const staleText = await ep.evaluate(() => document.getElementById("canvas-msg").textContent);
+    ok("dragging the trim's 3D handle moves only that trim in the pattern plane as one edit and one undo step",
+      afterTrimDrag.undo === baseE.undo + 1 && afterTrimDrag.hasResult === false && /Pattern changed/.test(staleText)
+        && afterTrimDrag.trim && baseE.trim && (Math.abs(afterTrimDrag.trim.start - baseE.trim.start) > 0.1 || Math.abs(afterTrimDrag.trim.offset - baseE.trim.offset) > 0.1)
+        && afterTrimDrag.point && baseE.point && Math.abs(afterTrimDrag.point[0] - baseE.point[0]) < 1e-9 && Math.abs(afterTrimDrag.point[1] - baseE.point[1]) < 1e-9
+        && /Moved trim /.test(afterTrimDrag.message) && /on the 3D cloth/.test(afterTrimDrag.message) && /in one edit/.test(afterTrimDrag.message),
+      `trim start/offset (${baseE.trim.start.toFixed(2)}, ${baseE.trim.offset.toFixed(2)}) → (${afterTrimDrag.trim.start.toFixed(2)}, ${afterTrimDrag.trim.offset.toFixed(2)}) mm; point unchanged ${Math.abs(afterTrimDrag.point[0] - baseE.point[0]) < 1e-9}; undo ${baseE.undo} → ${afterTrimDrag.undo}; stale text \"${staleText.slice(0, 60)}\"; message: ${afterTrimDrag.message}`);
+    await ep.click("#btn-undo-edit");
+    await ep.waitForFunction((want) => window.__muslin.status().undoDepth === want, baseE.undo, { timeout: 30000 });
+    const undoTrim = await snapE();
+    ok("undo of the 3D trim drag restores the trim start and offset exactly",
+      Math.abs(undoTrim.trim.start - baseE.trim.start) < 1e-9 && Math.abs(undoTrim.trim.offset - baseE.trim.offset) < 1e-9,
+      `trim start/offset (${undoTrim.trim.start.toFixed(3)}, ${undoTrim.trim.offset.toFixed(3)}) mm vs (${baseE.trim.start.toFixed(3)}, ${baseE.trim.offset.toFixed(3)}) mm`);
+    // Undo leaves the result stale (the cloth for the old pattern is gone), so run the drape again
+    // before dragging the point handle; the selection survives the re-run.
+    await ep.click("#btn-run");
+    await ep.waitForFunction((want) => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0 && s.undoDepth === want; }, baseE.undo, { timeout: 180000 });
+    await ep.waitForTimeout(300);
+    const itemHs2 = await ep.evaluate(() => window.__muslin.drag3dItemHandles());
+    const pointH3b = itemHs2.find((h) => h.type === "point") || pointH3;
+    await dragItem(pointH3b, 30, 0);
+    const afterPointDrag = await snapE();
+    ok("dragging the point's 3D handle moves only that outline point by the asked 30 mm in one edit and one undo step",
+      afterPointDrag.undo === baseE.undo + 1 && afterPointDrag.hasResult === false
+        && Math.abs(afterPointDrag.point[0] - baseE.point[0] - 30) < 0.05 && Math.abs(afterPointDrag.point[1] - baseE.point[1]) < 0.05
+        && afterPointDrag.trim && Math.abs(afterPointDrag.trim.start - baseE.trim.start) < 1e-9 && Math.abs(afterPointDrag.trim.offset - baseE.trim.offset) < 1e-9
+        && /Moved point /.test(afterPointDrag.message) && /on the 3D cloth/.test(afterPointDrag.message),
+      `point (${baseE.point.map((v) => v.toFixed(2)).join(", ")}) → (${afterPointDrag.point.map((v) => v.toFixed(2)).join(", ")}) mm; trim unchanged ${Math.abs(afterPointDrag.trim.start - baseE.trim.start) < 1e-9}; undo ${afterPointDrag.undo}; message: ${afterPointDrag.message}`);
+    await ep.click("#btn-undo-edit");
+    await ep.waitForFunction((want) => window.__muslin.status().undoDepth === want, baseE.undo, { timeout: 30000 });
+    const undoPoint = await snapE();
+    ok("undo of the 3D point drag restores the point exactly",
+      Math.abs(undoPoint.point[0] - baseE.point[0]) < 1e-9 && Math.abs(undoPoint.point[1] - baseE.point[1]) < 1e-9,
+      `point (${undoPoint.point.map((v) => v.toFixed(3)).join(", ")}) mm vs (${baseE.point.map((v) => v.toFixed(3)).join(", ")}) mm`);
+    ok("3D item handle check: page has no console errors", eErrors.length === 0, eErrors.join(" | "));
+    numbers.drag3dItems = {
+      trim: { before: baseE.trim, after: afterTrimDrag.trim },
+      point: { before: baseE.point, after: afterPointDrag.point },
+    };
+    await eCtx.close();
+  }
+
+  // ------------------------------------------------------------------ multi-select pins/tacks/pleats/seam allowance + drag-select
+  section("Multi-select of pins, tacks, pleats and seam allowances with rubber-band drag-select, group move and delete");
+  {
+    const bErrors = [];
+    const { context: bCtx, page: bp } = await openFreshPage(browser, base, bErrors);
+    await bp.selectOption("#sim-template", "ensemble");
+    await bp.waitForFunction(() => { const s = window.__muslin.status(); return s.template === "ensemble" && s.pattern && !s.hasResult; }, null, { timeout: 60000 });
+    await bp.click('.tm-view-tab[data-view="2d"]');
+    await bp.waitForTimeout(250);
+    const editPieceB = await bp.evaluate(() => { const s = window.__muslin.status(); return s.edit.piece || s.pattern.pieceIds[0]; });
+    const bndB = await bp.evaluate((id) => window.__muslin.pieceBounds(id), editPieceB);
+    const bBaseUndo = await bp.evaluate(() => window.__muslin.status().undoDepth);
+    await bp.selectOption("#pin-target", "point");
+    await bp.fill("#pin-x", String(Math.round((bndB.minX + 15) * 10) / 10));
+    await bp.fill("#pin-y", String(Math.round((bndB.maxY - 15) * 10) / 10));
+    await bp.click("#btn-add-pin");
+    await bp.waitForFunction((want) => { const s = window.__muslin.status(); return s.undoDepth === want && s.pattern.pins.length >= 1; }, bBaseUndo + 1, { timeout: 30000 });
+    await bp.fill("#sa-piece-mm", "10");
+    await bp.click("#btn-set-piece-allowance");
+    await bp.waitForFunction((want) => { const s = window.__muslin.status(); return s.undoDepth === want && s.pattern.seamAllowances.some((r) => r.segment == null && Math.abs(Number(r.allow_mm) - 10) < 1e-9); }, bBaseUndo + 2, { timeout: 30000 });
+    await bp.waitForTimeout(150);
+    await bp.evaluate(() => window.__muslin.renderNow());
+    const marksB = await bp.evaluate(() => window.__muslin.markerPositions());
+    const byTypeB = (t) => marksB.filter((m) => m.type === t);
+    const pinM = byTypeB("pin")[0], tackM = byTypeB("tack")[0], pleatM = byTypeB("pleat")[0], saM = byTypeB("seam_allowance")[0];
+    const fourM = [pinM, tackM, pleatM, saM];
+    ok("the 2D view draws draggable markers for pins, tacks, pleats and seam allowances from the core anchors",
+      fourM.every(Boolean) && fourM.every((m) => Number.isFinite(m.cssX) && Number.isFinite(m.cssY) && Number.isFinite(m.x) && Number.isFinite(m.y)),
+      marksB.map((m) => `${m.type} ${m.id} (${m.x.toFixed(1)}, ${m.y.toFixed(1)}) mm`).join("; "));
+    if (!fourM.every(Boolean)) throw new Error("marker picks incomplete: " + JSON.stringify(marksB.map((m) => m.type)));
+    const bUndoMarks = await bp.evaluate(() => window.__muslin.status().undoDepth);
+    await bp.keyboard.down("Shift");
+    for (const m of fourM) {
+      await bp.mouse.click(m.cssX, m.cssY);
+      await bp.waitForTimeout(80);
+    }
+    await bp.keyboard.up("Shift");
+    await bp.waitForTimeout(120);
+    const selB = await bp.evaluate(() => window.__muslin.selection());
+    const selDrawB = await bp.evaluate(() => window.__muslin.selectionDraw());
+    const selTypesB = selB.map((it) => it.type);
+    ok("shift+click selects a pin, a tack, a pleat and a piece seam allowance together without an edit",
+      ["pin", "tack", "pleat", "seam_allowance"].every((t) => selTypesB.includes(t)) && selB.length === 4 && selDrawB && selDrawB.count === 4
+        && (await bp.evaluate(() => window.__muslin.status().undoDepth)) === bUndoMarks,
+      `${selB.length} selected: ${selB.map((it) => it.key).join(", ")}; undo ${bUndoMarks}; selectionDraw count ${selDrawB ? selDrawB.count : "?"}`);
+    await bp.click("#btn-sel-clear");
+    await bp.waitForTimeout(120);
+    // Rubber-band drag-select from an empty canvas corner across the pleat marker.
+    const bRect = await bp.evaluate(() => { const r = document.getElementById("viewport2d").getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height }; });
+    const bandStart = [bRect.left + 10, bRect.top + 10];
+    const bandEnd = [pleatM.cssX + 2, pleatM.cssY + 2];
+    await bp.mouse.move(bandStart[0], bandStart[1]);
+    await bp.mouse.down();
+    await bp.mouse.move(bandEnd[0], bandEnd[1], { steps: 10 });
+    const bandMid = await bp.evaluate(() => ({ band: window.__muslin.bandDraw(), last: window.__muslin.bandLast() }));
+    await bp.mouse.up();
+    await bp.waitForTimeout(180);
+    const bandAfter = await bp.evaluate(() => ({ sel: window.__muslin.selection(), last: window.__muslin.bandLast(), undo: window.__muslin.status().undoDepth }));
+    ok("rubber-band drag-select selects the items whose anchors fall inside the band (including the pleat) without an edit",
+      bandMid.band && bandMid.band.active && bandAfter.last && bandAfter.last.picked.includes(`pleat:${pleatM.id}`) && bandAfter.sel.some((it) => it.key === `pleat:${pleatM.id}`)
+        && bandAfter.undo === bUndoMarks && bandAfter.last.rectMm[0] <= bandAfter.last.rectMm[2] && bandAfter.last.rectMm[1] <= bandAfter.last.rectMm[3],
+      `band ${bandAfter.last ? bandAfter.last.rectMm.map((v) => v.toFixed(1)).join(", ") : "?"} mm; picked [${bandAfter.last ? bandAfter.last.picked.join(", ") : ""}]; selected [${bandAfter.sel.map((it) => it.key).join(", ")}]; undo ${bandAfter.undo}`);
+    // Select exactly the pin, tack and pleat with shift+click, then drag the selection centre handle.
+    const pinKey = `pin:${pinM.id}`, tackKey = `tack:${tackM.id}`, pleatKey = `pleat:${pleatM.id}`, saKey = `sa:${saM.id}`;
+    await bp.click("#btn-sel-clear");
+    await bp.waitForTimeout(100);
+    await bp.keyboard.down("Shift");
+    for (const m of [pinM, tackM, pleatM]) {
+      await bp.mouse.click(m.cssX, m.cssY);
+      await bp.waitForTimeout(80);
+    }
+    await bp.keyboard.up("Shift");
+    await bp.waitForTimeout(120);
+    const selBeforeMove = await bp.evaluate(() => window.__muslin.selection());
+    const marksBefore = await bp.evaluate(() => window.__muslin.markerPositions());
+    const shB = await bp.evaluate(() => window.__muslin.selectionHandles());
+    const wantMm = (20 * shB.dpr) / shB.scale;
+    const moveUndo0 = await bp.evaluate(() => window.__muslin.status().undoDepth);
+    await bp.mouse.move(shB.centreCss.x, shB.centreCss.y);
+    await bp.mouse.down();
+    await bp.mouse.move(shB.centreCss.x + 20, shB.centreCss.y, { steps: 8 });
+    await bp.mouse.up();
+    await bp.waitForFunction((want) => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === want; }, moveUndo0 + 1, { timeout: 30000 });
+    await bp.waitForTimeout(120);
+    await bp.evaluate(() => window.__muslin.renderNow());
+    const marksAfter = await bp.evaluate(() => window.__muslin.markerPositions());
+    const movedMsg = await bp.evaluate(() => window.__muslin.status().message);
+    const findM = (list, type, id) => list.find((m) => m.type === type && m.id === id);
+    const pin0 = findM(marksBefore, "pin", pinM.id), pin1 = findM(marksAfter, "pin", pinM.id);
+    const tack0 = findM(marksBefore, "tack", tackM.id), tack1 = findM(marksAfter, "tack", tackM.id);
+    const pleat0 = findM(marksBefore, "pleat", pleatM.id), pleat1 = findM(marksAfter, "pleat", pleatM.id);
+    const near = (a, b, tol = 0.25) => Math.abs(a - b) <= tol;
+    ok("dragging the selection centre moves the pin, tack and pleat group by the asked distance in one edit and one undo step",
+      [pinKey, tackKey, pleatKey].every((k) => selBeforeMove.some((it) => it.key === k)) && pin0 && pin1 && tack0 && tack1 && pleat0 && pleat1
+        && near(pin1.x - pin0.x, wantMm) && near(pin1.y - pin0.y, 0) && near(tack1.x - tack0.x, wantMm) && near(tack1.y - tack0.y, 0)
+        && near(pleat1.start[0] - pleat0.start[0], wantMm) && near(pleat1.end[0] - pleat0.end[0], wantMm) && near(pleat1.start[1] - pleat0.start[1], 0)
+        && /Moved 3 selected items/.test(movedMsg),
+      `selection [${selBeforeMove.map((it) => it.key).join(", ")}]; asked ${wantMm.toFixed(2)} mm; pin Δ (${pin1 && pin0 ? (pin1.x - pin0.x).toFixed(2) : "?"}, ${pin1 && pin0 ? (pin1.y - pin0.y).toFixed(2) : "?"}), tack Δ (${tack1 && tack0 ? (tack1.x - tack0.x).toFixed(2) : "?"}, ${tack1 && tack0 ? (tack1.y - tack0.y).toFixed(2) : "?"}), pleat start Δ (${pleat1 && pleat0 ? (pleat1.start[0] - pleat0.start[0]).toFixed(2) : "?"}, ${pleat1 && pleat0 ? (pleat1.start[1] - pleat0.start[1]).toFixed(2) : "?"}) mm; message: ${movedMsg}`);
+    await bp.click("#btn-undo-edit");
+    await bp.waitForFunction((want) => window.__muslin.status().undoDepth === want, moveUndo0, { timeout: 30000 });
+    await bp.waitForTimeout(120);
+    await bp.evaluate(() => window.__muslin.renderNow());
+    const marksBack = await bp.evaluate(() => window.__muslin.markerPositions());
+    const pinB = findM(marksBack, "pin", pinM.id), tackB = findM(marksBack, "tack", tackM.id), pleatB = findM(marksBack, "pleat", pleatM.id);
+    ok("undo of the group move restores the pin, tack and pleat positions exactly",
+      pinB && tackB && pleatB && near(pinB.x, pin0.x, 1e-6) && near(pinB.y, pin0.y, 1e-6) && near(tackB.x, tack0.x, 1e-6) && near(tackB.y, tack0.y, 1e-6)
+        && near(pleatB.start[0], pleat0.start[0], 1e-6) && near(pleatB.end[1], pleat0.end[1], 1e-6),
+      `pin (${pinB ? pinB.x.toFixed(3) : "?"}, ${pinB ? pinB.y.toFixed(3) : "?"}) mm vs (${pin0.x.toFixed(3)}, ${pin0.y.toFixed(3)}); pleat start ${pleatB ? pleatB.start.map((v) => v.toFixed(3)).join(", ") : "?"}`);
+    // Group delete: pin + tack + pleat + seam allowance in one edit.
+    await bp.keyboard.down("Shift");
+    await bp.mouse.click(saM.cssX, saM.cssY);
+    await bp.keyboard.up("Shift");
+    await bp.waitForTimeout(120);
+    const selDelB = await bp.evaluate(() => window.__muslin.selection());
+    const beforeDelB = await bp.evaluate(() => { const s = window.__muslin.status(); return { undo: s.undoDepth, pins: s.pattern.pins.length, tacks: s.pattern.tacks.length, pleats: s.pattern.pleats.length, sa: s.pattern.seamAllowances.filter((r) => r.piece === window.__muslin.status().edit.piece).length }; });
+    await bp.click("#btn-sel-delete");
+    await bp.waitForFunction((want) => window.__muslin.status().undoDepth === want, beforeDelB.undo + 1, { timeout: 30000 });
+    await bp.waitForTimeout(120);
+    const afterDelB = await bp.evaluate((pieceId) => { const s = window.__muslin.status(); return { undo: s.undoDepth, message: s.message, pins: s.pattern.pins.length, tacks: s.pattern.tacks.length, pleats: s.pattern.pleats.length, sa: s.pattern.seamAllowances.filter((r) => r.piece === pieceId).length, sel: window.__muslin.selection().length }; }, editPieceB);
+    ok("Delete removes the selected pin, tack, pleat and seam allowance as one edit and one undo step",
+      selDelB.length === 4 && [pinKey, tackKey, pleatKey, saKey].every((k) => selDelB.some((it) => it.key === k))
+        && afterDelB.undo === beforeDelB.undo + 1 && /Deleted 4 selected items in one edit/.test(afterDelB.message)
+        && afterDelB.pins === beforeDelB.pins - 1 && afterDelB.tacks === beforeDelB.tacks - 1 && afterDelB.pleats === beforeDelB.pleats - 1 && afterDelB.sa === 0 && afterDelB.sel === 0,
+      `selection [${selDelB.map((it) => it.key).join(", ")}]; pins ${beforeDelB.pins} → ${afterDelB.pins}, tacks ${beforeDelB.tacks} → ${afterDelB.tacks}, pleats ${beforeDelB.pleats} → ${afterDelB.pleats}, seam-allowance rules on ${editPieceB} ${beforeDelB.sa} → ${afterDelB.sa}; undo ${afterDelB.undo}; ${afterDelB.message}`);
+    await bp.click("#btn-undo-edit");
+    await bp.waitForFunction((want) => window.__muslin.status().undoDepth === want, beforeDelB.undo, { timeout: 30000 });
+    await bp.waitForTimeout(120);
+    const undoDelB = await bp.evaluate((pieceId) => { const s = window.__muslin.status(); return { pins: s.pattern.pins.length, tacks: s.pattern.tacks.length, pleats: s.pattern.pleats.length, sa: s.pattern.seamAllowances.filter((r) => r.piece === pieceId).length }; }, editPieceB);
+    ok("undo restores the deleted pin, tack, pleat and seam allowance in one step",
+      undoDelB.pins === beforeDelB.pins && undoDelB.tacks === beforeDelB.tacks && undoDelB.pleats === beforeDelB.pleats && undoDelB.sa === beforeDelB.sa,
+      `pins ${undoDelB.pins}, tacks ${undoDelB.tacks}, pleats ${undoDelB.pleats}, seam-allowance rules ${undoDelB.sa}`);
+    ok("pin/tack/pleat/seam-allowance multi-select check: page has no console errors", bErrors.length === 0, bErrors.join(" | "));
+    numbers.markerMultiSelect = {
+      markers: { pin: pinM.id, tack: tackM.id, pleat: pleatM.id, seamAllowance: saM.piece },
+      band: bandAfter.last ? { rectMm: bandAfter.last.rectMm, picked: bandAfter.last.picked } : null,
+      askedMm: wantMm,
+      pinDelta: pin1 && pin0 ? [pin1.x - pin0.x, pin1.y - pin0.y] : null,
+      tackDelta: tack1 && tack0 ? [tack1.x - tack0.x, tack1.y - tack0.y] : null,
+      pleatDelta: pleat1 && pleat0 ? [pleat1.start[0] - pleat0.start[0], pleat1.start[1] - pleat0.start[1]] : null,
+    };
+    await bCtx.close();
+  }
+
+  // ------------------------------------------------------------------ line/edge targeted tacks
+  section("Tack targeting a line, a whole outline edge and a whole seam line");
+  {
+    const cErrors = [];
+    const { context: cCtx, page: cp } = await openFreshPage(browser, base, cErrors);
+    await cp.selectOption("#sim-template", "ensemble");
+    await cp.waitForFunction(() => { const s = window.__muslin.status(); return s.template === "ensemble" && s.pattern && !s.hasResult; }, null, { timeout: 60000 });
+    await cp.click('.tm-view-tab[data-view="2d"]');
+    await cp.waitForTimeout(200);
+    const cBefore = await cp.evaluate(() => window.__muslin.status());
+    const cUndo0 = cBefore.undoDepth;
+    await cp.selectOption("#tack-target-kind", "line");
+    const lineHidden = await cp.evaluate(() => document.getElementById("tack-line-fields").hidden === false && document.getElementById("tack-point-fields").hidden === true);
+    await cp.fill("#tack-line-x1", "0");
+    await cp.fill("#tack-line-y1", "0");
+    await cp.fill("#tack-line-x2", "100");
+    await cp.fill("#tack-line-y2", "50");
+    await cp.click("#btn-add-tack");
+    await cp.waitForFunction((want) => { const s = window.__muslin.status(); return s.undoDepth === want && s.pattern.tacks.length > 0; }, cUndo0 + 1, { timeout: 30000 });
+    const tacksAdd = await cp.evaluate(() => window.__muslin.status().pattern.tacks);
+    const newTack = tacksAdd[tacksAdd.length - 1];
+    ok("Add tack with target kind line creates a line-target tack (start + end) in one edit and one undo step",
+      lineHidden && newTack && newTack.target.kind === "line" && newTack.target.start[0] === 0 && newTack.target.start[1] === 0 && newTack.target.end[0] === 100 && newTack.target.end[1] === 50,
+      `kind select shows line fields ${lineHidden}; tack ${newTack ? newTack.id : "?"} target ${JSON.stringify(newTack ? newTack.target : null)}; undo ${cUndo0 + 1}`);
+    await cp.selectOption("#edit-tack", newTack.id);
+    await cp.waitForTimeout(200);
+    const editKind0 = await cp.evaluate(() => ({ kind: document.getElementById("tack-edit-target-kind").value, lineHidden: document.getElementById("tack-edit-line-fields").hidden, pointHidden: document.getElementById("tack-edit-point-fields").hidden, editFields: document.getElementById("tack-edit-line-fields") !== null }));
+    await cp.fill("#tack-edit-lx2", "140");
+    await cp.fill("#tack-edit-ly2", "60");
+    await cp.click("#btn-update-tack");
+    await cp.waitForFunction((want) => window.__muslin.status().undoDepth === want, cUndo0 + 2, { timeout: 30000 });
+    const tackLineEdited = await cp.evaluate((id) => window.__muslin.status().pattern.tacks.find((t) => t.id === id), newTack.id);
+    ok("editing a line-target tack keeps it a line with the new endpoints in one edit and one undo step",
+      editKind0.editFields && editKind0.kind === "line" && editKind0.lineHidden === false && editKind0.pointHidden === true
+        && tackLineEdited.target.kind === "line" && tackLineEdited.target.end[0] === 140 && tackLineEdited.target.end[1] === 60,
+      `edit form kind ${editKind0.kind} (line fields hidden ${editKind0.lineHidden}); target ${JSON.stringify(tackLineEdited.target)}`);
+    const edgeOpts = await cp.evaluate(() => Array.from(document.querySelectorAll("#tack-edit-edge-id option")).map((o) => o.value));
+    const pieceAC = tackLineEdited.piece_a;
+    const segChoice = edgeOpts.find((v) => v.startsWith(`segment|${pieceAC}|`)) || edgeOpts.find((v) => v.startsWith("segment|"));
+    const seamChoice = edgeOpts.find((v) => v.startsWith("seam|"));
+    if (!segChoice || !seamChoice) throw new Error("no edge/seam choices for tack target");
+    await cp.selectOption("#tack-edit-target-kind", "edge_segment");
+    const segHidden = await cp.evaluate(() => ({ seg: document.getElementById("tack-edit-edge-fields").hidden, line: document.getElementById("tack-edit-line-fields").hidden }));
+    await cp.selectOption("#tack-edit-edge-id", segChoice);
+    await cp.click("#btn-update-tack");
+    await cp.waitForFunction((want) => window.__muslin.status().undoDepth === want, cUndo0 + 3, { timeout: 30000 });
+    const tackSeg = await cp.evaluate((id) => window.__muslin.status().pattern.tacks.find((t) => t.id === id), newTack.id);
+    const segParts = segChoice.split("|");
+    const msgSeg = await cp.evaluate(() => window.__muslin.status().message);
+    ok("converting the tack to a whole outline edge stores TackTarget::Edge with segment on the target piece in one edit",
+      segHidden.seg === false && segHidden.line === true && tackSeg.target.kind === "edge" && tackSeg.target.segment === segParts[2] && !tackSeg.target.seam && tackSeg.target.piece === segParts[1]
+        && /edge target on edge/.test(msgSeg),
+      `target ${JSON.stringify(tackSeg.target)}; message: ${msgSeg}`);
+    await cp.evaluate(() => window.__muslin.renderNow());
+    const marksSeg = await cp.evaluate(() => window.__muslin.markerPositions());
+    const tackMarkSeg = marksSeg.find((m) => m.type === "tack" && m.id === newTack.id);
+    const expectedSeg = await cp.evaluate(({ pieceId, segId }) => {
+      const o = window.__muslin.pieceOutline(pieceId);
+      if (!o) return null;
+      const idx = o.segments.findIndex((sg) => sg.id === segId);
+      if (idx < 0) return null;
+      const start = idx === 0 ? o.start : o.segments[idx - 1].to;
+      return [start, o.segments[idx].to];
+    }, { pieceId: segParts[1], segId: segParts[2] });
+    ok("the 2D view draws the edge-target tack line from the core helper endpoints (outline segment start to end)",
+      tackMarkSeg && tackMarkSeg.targetKind === "edge" && tackMarkSeg.targetLine && expectedSeg
+        && Math.abs(tackMarkSeg.targetLine[0][0] - expectedSeg[0][0]) < 1e-6 && Math.abs(tackMarkSeg.targetLine[0][1] - expectedSeg[0][1]) < 1e-6
+        && Math.abs(tackMarkSeg.targetLine[1][0] - expectedSeg[1][0]) < 1e-6 && Math.abs(tackMarkSeg.targetLine[1][1] - expectedSeg[1][1]) < 1e-6
+        && tackMarkSeg.targetLineCss && tackMarkSeg.targetLineCss.length === 2,
+      `drawn line ${tackMarkSeg && tackMarkSeg.targetLine ? JSON.stringify(tackMarkSeg.targetLine.map((p) => p.map((v) => Number(v.toFixed(3))))) : "?"} mm vs segment start/end ${expectedSeg ? JSON.stringify(expectedSeg.map((p) => p.map((v) => Number(v.toFixed(3))))) : "?"}`);
+    await cp.selectOption("#tack-edit-target-kind", "edge_seam");
+    await cp.selectOption("#tack-edit-edge-id", seamChoice);
+    await cp.click("#btn-update-tack");
+    await cp.waitForFunction((want) => window.__muslin.status().undoDepth === want, cUndo0 + 4, { timeout: 30000 });
+    const tackSeam = await cp.evaluate((id) => window.__muslin.status().pattern.tacks.find((t) => t.id === id), newTack.id);
+    const seamParts = seamChoice.split("|");
+    const msgSeam = await cp.evaluate(() => window.__muslin.status().message);
+    ok("converting the tack to a whole seam line stores TackTarget::Edge with seam on the target piece in one edit",
+      tackSeam.target.kind === "edge" && tackSeam.target.seam === seamParts[2] && !tackSeam.target.segment && tackSeam.target.piece === seamParts[1]
+        && /edge target on seam/.test(msgSeam),
+      `target ${JSON.stringify(tackSeam.target)}; message: ${msgSeam}`);
+    await cp.evaluate(() => window.__muslin.renderNow());
+    const marksSeam = await cp.evaluate(() => window.__muslin.markerPositions());
+    const tackMarkSeam = marksSeam.find((m) => m.type === "tack" && m.id === newTack.id);
+    const expectedSeam = await cp.evaluate(({ pieceId, seamId }) => {
+      const o = window.__muslin.pieceOutline(pieceId);
+      if (!o) return null;
+      const seam = o.seams.find((sm) => sm.id === seamId);
+      if (!seam || !seam.segment_ids.length) return null;
+      const firstIdx = o.segments.findIndex((sg) => sg.id === seam.segment_ids[0]);
+      const lastIdx = o.segments.findIndex((sg) => sg.id === seam.segment_ids[seam.segment_ids.length - 1]);
+      if (firstIdx < 0 || lastIdx < 0) return null;
+      const start = firstIdx === 0 ? o.start : o.segments[firstIdx - 1].to;
+      return [start, o.segments[lastIdx].to];
+    }, { pieceId: seamParts[1], seamId: seamParts[2] });
+    ok("the 2D view draws the whole-seam tack line from the core helper endpoints (first segment start to last segment end)",
+      tackMarkSeam && tackMarkSeam.targetKind === "edge" && tackMarkSeam.targetLine && expectedSeam
+        && Math.abs(tackMarkSeam.targetLine[0][0] - expectedSeam[0][0]) < 1e-6 && Math.abs(tackMarkSeam.targetLine[0][1] - expectedSeam[0][1]) < 1e-6
+        && Math.abs(tackMarkSeam.targetLine[1][0] - expectedSeam[1][0]) < 1e-6 && Math.abs(tackMarkSeam.targetLine[1][1] - expectedSeam[1][1]) < 1e-6,
+      `drawn line ${tackMarkSeam && tackMarkSeam.targetLine ? JSON.stringify(tackMarkSeam.targetLine.map((p) => p.map((v) => Number(v.toFixed(3))))) : "?"} mm vs seam start/end ${expectedSeam ? JSON.stringify(expectedSeam.map((p) => p.map((v) => Number(v.toFixed(3))))) : "?"}`);
+    const edgeAttr = await cp.evaluate(() => window.__muslin.status().attachments.tacks.find((t) => t.targetKind === "edge"));
+    ok("the attachments payload exposes the edge-target tack with its target line for the 2D view",
+      Boolean(edgeAttr && edgeAttr.targetKind === "edge" && Array.isArray(edgeAttr.targetLine) && edgeAttr.targetLine.length === 2),
+      edgeAttr ? `tack ${edgeAttr.id}: kind ${edgeAttr.targetKind}, line ${JSON.stringify(edgeAttr.targetLine.map((p) => p.map((v) => Number(v.toFixed(2)))))} mm` : "no edge-target tack in attachments");
+    ok("tack line/edge target check: page has no console errors", cErrors.length === 0, cErrors.join(" | "));
+    numbers.tackTargets = { id: newTack.id, lineEnd: tackLineEdited.target.end, segment: tackSeg.target.segment, seam: tackSeam.target.seam, edgeLine: tackMarkSeam ? tackMarkSeam.targetLine : null };
+    await cCtx.close();
+  }
+
+  // ------------------------------------------------------------------ manual UV with decimation/remesh
+  section("Manual UV edit with decimation and remesh (mesh density) and UV distortion report");
+  {
+    const uErrors = [];
+    const { context: uCtx, page: up } = await openFreshPage(browser, base, uErrors);
+    const uBase = await waitStatus(up, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    const uBaseTri = uBase.result.triangles;
+    await up.click("#btn-uv-new");
+    const uUv1 = await waitStatus(up, () => window.__muslin.status().uv && window.__muslin.status().uv.islands > 0, 30000);
+    const uDetail = await up.evaluate(() => window.__muslin.uvDetail());
+    const uTri0 = uDetail.triangles[0];
+    const uC0 = uDetail.cornerUvs ? uDetail.cornerUvs[0] : uTri0;
+    const pu0 = uDetail.uvs[uC0[0]], pu1 = uDetail.uvs[uC0[1]];
+    const uClick = [(pu0[0] + pu1[0]) / 2, (pu0[1] + pu1[1]) / 2];
+    await up.locator("#uv-canvas").scrollIntoViewIfNeeded();
+    await up.waitForTimeout(150);
+    const uBox = await up.locator("#uv-canvas").boundingBox();
+    await up.mouse.click(uBox.x + uClick[0] * uBox.width, uBox.y + (1 - uClick[1]) * uBox.height);
+    await waitStatus(up, () => window.__muslin.status().uv && window.__muslin.status().uv.manualSeams === 1, 15000);
+    await up.fill("#uv-du", "0.03");
+    await up.fill("#uv-dv", "0");
+    await up.click("#btn-uv-move");
+    const uUv3 = await waitStatus(up, () => window.__muslin.status().uv && window.__muslin.status().uv.undoDepth === 2 && window.__muslin.status().uv.transforms === 1, 15000);
+    await up.click('.tm-rail-btn[data-panel="export"]');
+    await up.waitForTimeout(150);
+    const controls = await up.evaluate(() => Boolean(document.getElementById("export-decimate") && document.getElementById("export-remesh") && document.getElementById("export-target-edge")));
+    const decTarget = Math.max(4, Math.floor(uBaseTri / 2));
+    await up.fill("#export-decimate", String(decTarget));
+    await up.selectOption("#export-remesh", "none");
+    await up.fill("#export-target-edge", "");
+    const uObj = await grabDownload(up, () => up.click("#btn-export-obj"));
+    const uObjText = uObj.buf.toString("utf8");
+    const uFaces = uObjText.split("\n").filter((l) => l.startsWith("f ")).length;
+    const uVts = uObjText.split("\n").filter((l) => l.startsWith("vt ")).map((l) => l.trim().split(/\s+/).slice(1).map(Number));
+    const uRep = await up.evaluate(() => window.__muslin.status().exportReport);
+    const uRepEl = await up.evaluate(() => document.getElementById("export-report").textContent);
+    ok("mesh density controls appear in the Export panel and setting a decimate target is passed to the core",
+      controls && uRep && uRep.method === "qem_decimate" && uRep.source_triangles === uBaseTri && uRep.output_triangles === uFaces && uRep.files && uRep.files.some((f) => f.name === "muslin-drape.obj"),
+      `controls ${controls}; report method ${uRep ? uRep.method : "?"}: triangles ${uRep ? uRep.source_triangles : "?"} → ${uRep ? uRep.output_triangles : "?"} (asked target ${decTarget}); files ${uRep && uRep.files ? uRep.files.map((f) => `${f.name} ${f.bytes} B`).join(", ") : "?"}`);
+    ok("manual UV edit survives QEM decimation: OBJ carries the manual UV marker, fewer triangles, valid in-range UVs and finite UV distortion",
+      uObjText.includes("# uv source: manual UV edit (Pattern::uv_edit)") && uFaces > 0 && uFaces <= decTarget + 4 && uFaces < uBaseTri
+        && uVts.length > 0 && uVts.every((v) => v.every((c) => Number.isFinite(c) && c >= 0 && c <= 1))
+        && uRep && uRep.manualUv === true && uRep.seam_preserved === true
+        && Number.isFinite(uRep.after.uv_stretch_error_mean) && Number.isFinite(uRep.after.uv_area_error_mean) && /qem_decimate/.test(uRepEl),
+      `${uObj.name} ${uObj.buf.length} bytes; faces ${uBaseTri} → ${uFaces} (target ${decTarget}); vt ${uVts.length}, range [${Math.min(...uVts.map((v) => Math.min(v[0], v[1]))).toFixed(3)}, ${Math.max(...uVts.map((v) => Math.max(v[0], v[1]))).toFixed(3)}]; UV stretch mean ${uRep ? Number(uRep.after.uv_stretch_error_mean).toFixed(4) : "?"}, UV area error mean ${uRep ? Number(uRep.after.uv_area_error_mean).toFixed(4) : "?"}; seam kept ${uRep ? uRep.seam_preserved : "?"}; report line: ${uRepEl.slice(0, 110)}`);
+    // glTF with manual UV + decimation.
+    const uGltfDl = await grabDownload(up, () => up.click("#btn-export-gltf"));
+    const uGltf = JSON.parse(uGltfDl.buf.toString("utf8"));
+    const uPrims = uGltf.meshes.flatMap((m) => m.primitives);
+    const uUri = (uGltf.buffers[0].uri || "").split(",")[1] || "";
+    const uBin = Buffer.from(uUri, "base64");
+    let uUvMin = Infinity, uUvMax = -Infinity, uUvFinite = true, uUvTotal = 0, uPosTotal = 0, uIndTotal = 0, uPairsOk = true;
+    for (const prim of uPrims) {
+      const posAcc = uGltf.accessors[prim.attributes.POSITION];
+      const uvAcc = uGltf.accessors[prim.attributes.TEXCOORD_0];
+      uPosTotal += posAcc.count;
+      uUvTotal += uvAcc.count;
+      uIndTotal += uGltf.accessors[prim.indices].count;
+      if (!uvAcc || posAcc.count !== uvAcc.count) { uPairsOk = false; continue; }
+      const view = uGltf.bufferViews[uvAcc.bufferView];
+      const stride = view.byteStride || 8;
+      for (let i = 0; i < uvAcc.count; i++) {
+        const off = (view.byteOffset || 0) + (uvAcc.byteOffset || 0) + i * stride;
+        const u = uBin.readFloatLE(off), v = uBin.readFloatLE(off + 4);
+        if (!Number.isFinite(u) || !Number.isFinite(v)) { uUvFinite = false; continue; }
+        uUvMin = Math.min(uUvMin, u, v);
+        uUvMax = Math.max(uUvMax, u, v);
+      }
+    }
+    const uRepG = await up.evaluate(() => window.__muslin.status().exportReport);
+    ok("manual UV edit survives QEM decimation in glTF: every primitive has one in-range UV per vertex and the report matches the decimated mesh",
+      uGltf.asset.version === "2.0" && uPairsOk && uPosTotal === uUvTotal && uUvTotal > 0 && uUvFinite && uUvMin >= 0 && uUvMax <= 1
+        && uIndTotal / 3 === uFaces && uRepG && uRepG.method === "qem_decimate" && uRepG.output_triangles === uFaces && uRepG.manualUv === true,
+      `${uGltfDl.name} ${uGltfDl.buf.length} bytes; ${uPrims.length} primitive(s): POSITION ${uPosTotal}, TEXCOORD_0 ${uUvTotal} (range ${uUvMin.toFixed(3)}..${uUvMax.toFixed(3)}), indices/3 ${uIndTotal / 3}; report ${uRepG ? `${uRepG.method} ${uRepG.output_triangles} tri, UV stretch ${Number(uRepG.after.uv_stretch_error_mean).toFixed(4)}` : "?"}`);
+    // Uniform remesh with the manual UV edit.
+    const remTarget = Math.max(4, Math.floor(uBaseTri * 0.7));
+    await up.fill("#export-decimate", String(remTarget));
+    await up.selectOption("#export-remesh", "uniform");
+    await up.fill("#export-target-edge", "20");
+    const uObj2 = await grabDownload(up, () => up.click("#btn-export-obj"));
+    const uObj2Text = uObj2.buf.toString("utf8");
+    const uFaces2 = uObj2Text.split("\n").filter((l) => l.startsWith("f ")).length;
+    const uVts2 = uObj2Text.split("\n").filter((l) => l.startsWith("vt ")).map((l) => l.trim().split(/\s+/).slice(1).map(Number));
+    const uRep2 = await up.evaluate(() => window.__muslin.status().exportReport);
+    ok("manual UV edit survives uniform remesh: OBJ keeps the manual UV marker, in-range UVs and a uniform_remesh distortion report",
+      uObj2Text.includes("# uv source: manual UV edit (Pattern::uv_edit)") && uFaces2 > 0 && uVts2.length > 0 && uVts2.every((v) => v.every((c) => Number.isFinite(c) && c >= 0 && c <= 1))
+        && uRep2 && uRep2.method === "uniform_remesh" && uRep2.output_triangles === uFaces2 && uRep2.manualUv === true && uRep2.seam_preserved === true
+        && Number.isFinite(uRep2.after.uv_stretch_error_mean) && Number.isFinite(uRep2.after.uv_area_error_mean),
+      `${uObj2.name} ${uObj2.buf.length} bytes; faces ${uBaseTri} → ${uFaces2} at 20 mm target edge (remesh target ${remTarget}); vt ${uVts2.length}; method ${uRep2 ? uRep2.method : "?"}, UV stretch mean ${uRep2 ? Number(uRep2.after.uv_stretch_error_mean).toFixed(4) : "?"}, UV area error mean ${uRep2 ? Number(uRep2.after.uv_area_error_mean).toFixed(4) : "?"}`);
+    ok("manual UV + decimation/remesh check: page has no console errors", uErrors.length === 0, uErrors.join(" | "));
+    numbers.uvDensity = {
+      baseTriangles: uBaseTri,
+      decimateTarget: decTarget,
+      decimatedTriangles: uFaces,
+      uvStretchMean: uRep ? uRep.after.uv_stretch_error_mean : null,
+      uvAreaErrorMean: uRep ? uRep.after.uv_area_error_mean : null,
+      remeshTargetMm: 20,
+      remeshedTriangles: uFaces2,
+      remeshMethod: uRep2 ? uRep2.method : null,
+    };
+    await uCtx.close();
+  }
+
+  // ------------------------------------------------------------------ FBX, textured OBJ/MTL/PNG, textured glTF/GLB
+  section("Browser exports: ASCII FBX, textured OBJ + MTL + PNG, textured glTF and GLB with baked fabric paint");
+  {
+    const fErrors = [];
+    const { context: fCtx, page: fp } = await openFreshPage(browser, base, fErrors);
+    const fBase = await waitStatus(fp, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    await fp.click('.tm-rail-btn[data-panel="export"]');
+    await fp.waitForTimeout(150);
+    const fControls = await fp.evaluate(() => Boolean(document.getElementById("export-texture-pattern") && document.getElementById("export-texture-size") && document.getElementById("btn-export-fbx") && document.getElementById("btn-export-obj-textured") && document.getElementById("btn-export-gltf-textured") && document.getElementById("btn-export-glb-textured")));
+    await fp.selectOption("#export-texture-pattern", "stripes");
+    await fp.selectOption("#export-texture-size", "256");
+    // FBX
+    const fFbx = await grabDownload(fp, () => fp.click("#btn-export-fbx"));
+    const fFbxText = fFbx.buf.toString("utf8");
+    const fFbxReport = await fp.evaluate(() => window.__muslin.status().exportReport);
+    const fFbxBack = await fp.evaluate((text) => window.__muslin.meshImport("fbx", text), fFbxText);
+    ok("Download FBX writes an ASCII FBX 7.4 cloth mesh that the core FBX importer parses back with the same triangle count",
+      fControls && fFbx.name === "muslin-drape.fbx" && fFbxText.startsWith("; FBX 7.4.0") && /PolygonVertexIndex/.test(fFbxText)
+        && fFbxBack && fFbxBack.ok === true && fFbxBack.triangles === fBase.result.triangles && fFbxBack.vertices > 0 && fFbxBack.uvs === true && fFbxReport && fFbxReport.label === "ASCII FBX" && fFbxReport.format === "fbx",
+      `${fFbx.name} ${fFbx.buf.length} bytes; header \"${fFbxText.slice(0, 20)}\"; core FBX import: ${fFbxBack ? `${fFbxBack.vertices} vertices, ${fFbxBack.triangles} triangles, uvs ${fFbxBack.uvs}, groups ${(fFbxBack.groups || []).length}` : "?"} (simulation ${fBase.result.triangles} triangles); report label ${fFbxReport ? fFbxReport.label : "?"}`);
+    // Textured OBJ (three downloads).
+    const fObjFiles = await grabDownloads(fp, 3, () => fp.click("#btn-export-obj-textured"));
+    const fObjF = fObjFiles.find((x) => x.name.endsWith(".obj"));
+    const fMtlF = fObjFiles.find((x) => x.name === "muslin.mtl");
+    const fPngF = fObjFiles.find((x) => x.name === "muslin_fabric_texture.png");
+    const fObjText = fObjF ? fObjF.buf.toString("utf8") : "";
+    const fMtlText = fMtlF ? fMtlF.buf.toString("utf8") : "";
+    const fPng = fPngF ? pngSize(fPngF.buf) : null;
+    const fObjBack = fObjText ? await fp.evaluate((text) => window.__muslin.meshImport("obj", text), fObjText) : null;
+    const fObjFaces = fObjText.split("\n").filter((l) => l.startsWith("f ")).length;
+    ok("Download textured OBJ writes the OBJ, MTL and a 256x256 baked PNG; the OBJ imports back through the core and references the MTL material",
+      fObjFiles.length === 3 && fObjF && fObjF.name === "muslin-drape-textured.obj" && fMtlF && fPngF && fPng && fPng.width === 256 && fPng.height === 256
+        && fObjText.includes("mtllib muslin.mtl") && fObjText.includes("usemtl muslin_fabric_paint") && fObjText.includes("# texture: stripes") && /^vt /m.test(fObjText)
+        && /map_Kd muslin_fabric_texture\.png/.test(fMtlText) && fObjBack && fObjBack.ok === true && fObjBack.triangles === fObjFaces && fObjBack.uvs === true,
+      `files [${fObjFiles.map((x) => `${x.name} ${x.buf.length} B`).join(", ")}]; PNG ${fPng ? `${fPng.width}x${fPng.height}` : "?"}; OBJ faces ${fObjFaces}, core OBJ import triangles ${fObjBack ? fObjBack.triangles : "?"}; MTL map_Kd ${/map_Kd muslin_fabric_texture\.png/.test(fMtlText)}`);
+    const fObjRep = await fp.evaluate(() => window.__muslin.status().exportReport);
+    ok("the textured OBJ export reports its label, format and baked texture info",
+      fObjRep && fObjRep.label === "Textured OBJ" && fObjRep.format === "obj-textured" && fObjRep.files.length === 3,
+      fObjRep ? `${fObjRep.label} (${fObjRep.format}): ${fObjRep.files.map((x) => x.name).join(", ")}` : "no report");
+    // Textured glTF.
+    const fGltfDl = await grabDownload(fp, () => fp.click("#btn-export-gltf-textured"));
+    let fGltf = null;
+    try { fGltf = JSON.parse(fGltfDl.buf.toString("utf8")); } catch (e) {}
+    let fGltfPng = false;
+    if (fGltf && fGltf.buffers && fGltf.buffers[0] && typeof fGltf.buffers[0].uri === "string") {
+      const b64 = fGltf.buffers[0].uri.split(",")[1] || "";
+      const bin = Buffer.from(b64, "base64");
+      const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const at = bin.indexOf(sig);
+      fGltfPng = at >= 0 && pngSize(bin.subarray(at)) !== null;
+    }
+    const fMatTex = fGltf && fGltf.materials ? fGltf.materials.some((m) => m.pbrMetallicRoughness && m.pbrMetallicRoughness.baseColorTexture) : false;
+    ok("Download textured glTF embeds the baked fabric-paint PNG as baseColorTexture",
+      fGltfDl.name === "muslin-drape-textured.gltf" && fGltf && fGltf.asset && fGltf.asset.version === "2.0" && Array.isArray(fGltf.textures) && fGltf.textures.length >= 1
+        && Array.isArray(fGltf.images) && fGltf.images.length >= 1 && fGltf.images.some((im) => im.mimeType === "image/png") && fMatTex && fGltfPng,
+      `${fGltfDl.name} ${fGltfDl.buf.length} bytes; images ${fGltf && fGltf.images ? fGltf.images.length : "?"}, textures ${fGltf && fGltf.textures ? fGltf.textures.length : "?"}, baseColorTexture ${fMatTex}, embedded buffer is PNG ${fGltfPng}`);
+    // Textured GLB.
+    const fGlbDl = await grabDownload(fp, () => fp.click("#btn-export-glb-textured"));
+    const fGlbMagic = fGlbDl.buf.subarray(0, 4).toString("latin1") === "glTF" && fGlbDl.buf.readUInt32LE(4) === 2;
+    const fGlbJsonLen = fGlbDl.buf.readUInt32LE(12);
+    let fGlb = null;
+    try { fGlb = JSON.parse(fGlbDl.buf.subarray(20, 20 + fGlbJsonLen).toString("utf8")); } catch (e) {}
+    const fGlbTex = fGlb && Array.isArray(fGlb.images) && fGlb.images.length >= 1 && fGlb.images.some((im) => im.mimeType === "image/png" && im.bufferView != null)
+      && fGlb.materials && fGlb.materials.some((m) => m.pbrMetallicRoughness && m.pbrMetallicRoughness.baseColorTexture);
+    const fGlbRep = await fp.evaluate(() => window.__muslin.status().exportReport);
+    ok("Download textured GLB embeds the baked texture in the binary glTF container and reports Textured GLB",
+      fGlbDl.name === "muslin-drape-textured.glb" && fGlbMagic && fGlbTex && fGlbRep && fGlbRep.label === "Textured GLB" && fGlbRep.format === "glb-textured",
+      `${fGlbDl.name} ${fGlbDl.buf.length} bytes; glTF ${fGlbMagic}; images ${fGlb && fGlb.images ? fGlb.images.length : "?"}, texture material ${fGlbTex}; report ${fGlbRep ? fGlbRep.label : "?"} (${fGlbRep ? fGlbRep.format : "?"})`);
+    ok("FBX and textured export check: page has no console errors", fErrors.length === 0, fErrors.join(" | "));
+    numbers.browserExports = {
+      fbxBytes: fFbx.buf.length,
+      fbxTriangles: fFbxBack ? fFbxBack.triangles : null,
+      texturedObj: fObjF ? fObjF.buf.length : null,
+      mtl: fMtlF ? fMtlF.buf.length : null,
+      png: fPngF ? fPngF.buf.length : null,
+      pngSize: fPng ? [fPng.width, fPng.height] : null,
+      texturedGltfBytes: fGltfDl.buf.length,
+      texturedGlbBytes: fGlbDl.buf.length,
+    };
+    await fCtx.close();
   }
 
   numbers.wasmBytes = st0.wasmBytes;

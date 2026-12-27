@@ -64,7 +64,8 @@ pub use body::{
     AvatarSkin, ImportedAvatar, DEFAULT_AVATAR_HEIGHT_M,
 };
 pub use decimate::{
-    process_mesh, MeshProcessOptions, MeshProcessReport, MeshStats, ProcessedMesh, RemeshMode,
+    process_manual_layout, process_mesh, MeshProcessOptions, MeshProcessReport, MeshStats,
+    ProcessedMesh, RemeshMode,
 };
 pub use design::{
     build_from_spec, parse_prompt, BuiltDesign, Collar, DesignDraft, DesignSource,
@@ -81,11 +82,11 @@ pub use edit::{
     grade_set, mirror_piece, move_dart, move_pleat, remove_buttonhole, remove_dart,
     remove_internal_line, remove_piece, remove_pin, remove_pleat, remove_point, remove_seam,
     remove_sewing, remove_tack, remove_trim, rename_piece, resize_dart, resize_pleat, rotate_dart,
-    set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
-    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
-    set_tack, set_tack_release, set_trim, set_zipper_open, sew_seams, transfer_dart,
-    transform_selection, unsew_seams, update_dart, upsert_piece, PointField, SegmentKind,
-    SelectionItem, SelectionTransform,
+    selection_item_anchor, set_dart_intake, set_outline_point, set_piece_layer, set_pin_release,
+    set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack, set_tack_edge_target, set_tack_release, set_trim, set_zipper_open,
+    sew_seams, tack_target_polyline, transfer_dart, transform_selection, unsew_seams, update_dart,
+    upsert_piece, PointField, SegmentKind, SelectionItem, SelectionTransform,
 };
 pub use error::{MuslinError, Result};
 pub use export::{

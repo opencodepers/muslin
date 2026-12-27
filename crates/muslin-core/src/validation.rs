@@ -323,6 +323,56 @@ pub fn validation_issues(pattern: &Pattern) -> Vec<ValidationIssue> {
                     ));
                 }
             }
+            TackTarget::Edge {
+                piece,
+                segment,
+                seam,
+            } => match pattern.piece(piece) {
+                None => issues.push(ValidationIssue::new(
+                    format!(
+                        "tack '{}' references unknown target piece '{}'",
+                        tack.id, piece
+                    ),
+                    Some(piece),
+                    None,
+                )),
+                Some(target_piece) => {
+                    if segment.is_some() == seam.is_some() {
+                        issues.push(ValidationIssue::new(
+                            format!(
+                                "tack '{}' edge target needs exactly one of segment or seam",
+                                tack.id
+                            ),
+                            Some(piece),
+                            None,
+                        ));
+                    }
+                    if let Some(segment_id) = segment {
+                        if target_piece.outline.segment_index(segment_id).is_none() {
+                            issues.push(ValidationIssue::new(
+                                format!(
+                                    "tack '{}' references unknown segment '{}' on piece '{}'",
+                                    tack.id, segment_id, piece
+                                ),
+                                Some(piece),
+                                Some(segment_id),
+                            ));
+                        }
+                    }
+                    if let Some(seam_id) = seam {
+                        if target_piece.seam(seam_id).is_none() {
+                            issues.push(ValidationIssue::new(
+                                format!(
+                                    "tack '{}' references unknown seam '{}' on piece '{}'",
+                                    tack.id, seam_id, piece
+                                ),
+                                Some(piece),
+                                None,
+                            ));
+                        }
+                    }
+                }
+            },
         }
     }
 

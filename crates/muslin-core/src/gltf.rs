@@ -251,14 +251,7 @@ fn build_document_with_texture(
     let source_vertex_count = result.positions_m.len();
     let layout = if options.include_uvs || texture_paint.is_some() {
         match &options.uv_edit {
-            Some(edit) => {
-                if !options.process.is_identity() {
-                    return Err(MuslinError::Export(
-                        "manual UV edit cannot be combined with decimation or remesh".to_owned(),
-                    ));
-                }
-                Some(edit.exported_layout(result)?)
-            }
+            Some(edit) => Some(edit.exported_layout(result)?),
             None if !result.pattern_positions_mm.is_empty() => {
                 Some(compute_uv_layout(result, options.uv_method)?)
             }
@@ -280,8 +273,12 @@ fn build_document_with_texture(
     };
     let manual = options.uv_edit.is_some() && layout.is_some();
     let (processed, source_map) = if manual {
-        let (mesh, map) =
-            crate::decimate::expand_layout_vertices(result, layout.as_ref().expect("layout"))?;
+        let layout_ref = layout.as_ref().expect("layout");
+        let (mesh, map) = if options.process.is_identity() {
+            crate::decimate::expand_layout_vertices(result, layout_ref)?
+        } else {
+            crate::decimate::process_manual_layout(result, layout_ref, &options.process)?
+        };
         (mesh, Some(map))
     } else {
         let process_uvs = layout
@@ -302,10 +299,11 @@ fn build_document_with_texture(
         .map_err(|_| MuslinError::Export("too many vertices for glTF indices".to_owned()))?;
 
     // Decimation/remesh changes vertex positions and topology, so baked frame deltas no longer
-    // match; processed exports are static. A manual UV edit with seam cuts duplicates vertices:
-    // animation frames are remapped through the source-vertex map.
+    // match; automatic processed exports are static. A manual UV edit with seam cuts duplicates
+    // vertices (and may decimate them): animation frames are remapped through the source-vertex
+    // map.
     let frames: Vec<(f64, Vec<crate::math::Vec3>)> =
-        if options.include_animation && options.process.is_identity() {
+        if options.include_animation && (options.process.is_identity() || manual) {
             result
                 .frames
                 .iter()

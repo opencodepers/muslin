@@ -1587,6 +1587,8 @@ impl BatchState {
                 "target_point",
                 "line_start",
                 "line_end",
+                "target_segment",
+                "target_seam",
             ],
         )?;
         if !positional.is_empty() {
@@ -1600,6 +1602,17 @@ impl BatchState {
             TackTarget::Point {
                 piece: target_piece,
                 at: parse_point("target_point", point)?,
+            }
+        } else if options.get("target_segment").is_some() || options.get("target_seam").is_some() {
+            let segment = options.get("target_segment").cloned();
+            let seam = options.get("target_seam").cloned();
+            if segment.is_some() == seam.is_some() {
+                bail!("add_tack needs exactly one of target_segment or target_seam for an edge target");
+            }
+            TackTarget::Edge {
+                piece: target_piece,
+                segment,
+                seam,
             }
         } else {
             TackTarget::Line {

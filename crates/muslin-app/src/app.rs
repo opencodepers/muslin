@@ -7,9 +7,10 @@ use eframe::egui::{
     Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
 use muslin_core::body::ImportedAvatar;
+use muslin_core::decimate::{MeshProcessOptions, RemeshMode};
 use muslin_core::export::{
-    export_fbx_with_texture, write_animation_cache, write_fbx_with_options, write_obj_frames,
-    write_obj_with_texture, MeshState,
+    export_diagnostics, export_fbx_with_texture, write_animation_cache, write_fbx_with_options,
+    write_obj_frames, write_obj_with_texture, MeshState,
 };
 use muslin_core::fit::{critique, FitMetrics};
 use muslin_core::generate::{
@@ -167,17 +168,23 @@ enum ExportFormat {
     Fbx,
     Gltf,
     Glb,
+    TexturedObj,
+    TexturedGltf,
+    TexturedGlb,
     ObjFrames,
     AnimationCache,
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 7] = [
+    const ALL: [ExportFormat; 10] = [
         ExportFormat::Obj,
         ExportFormat::Retopo,
         ExportFormat::Fbx,
         ExportFormat::Gltf,
         ExportFormat::Glb,
+        ExportFormat::TexturedObj,
+        ExportFormat::TexturedGltf,
+        ExportFormat::TexturedGlb,
         ExportFormat::ObjFrames,
         ExportFormat::AnimationCache,
     ];
@@ -189,6 +196,9 @@ impl ExportFormat {
             ExportFormat::Fbx => "ASCII FBX 7.4 (.fbx)",
             ExportFormat::Gltf => "glTF 2.0 (.gltf)",
             ExportFormat::Glb => "Binary glTF (.glb)",
+            ExportFormat::TexturedObj => "Textured OBJ + MTL + PNG",
+            ExportFormat::TexturedGltf => "Textured glTF 2.0 (embedded PNG)",
+            ExportFormat::TexturedGlb => "Textured binary glTF (embedded PNG)",
             ExportFormat::ObjFrames => "OBJ frame sequence (folder)",
             ExportFormat::AnimationCache => "Animation cache (.json)",
         }
@@ -196,10 +206,12 @@ impl ExportFormat {
 
     fn hint(self) -> &'static str {
         match self {
-            ExportFormat::Obj | ExportFormat::Retopo => "Destination .obj path",
+            ExportFormat::Obj | ExportFormat::Retopo | ExportFormat::TexturedObj => {
+                "Destination .obj path"
+            }
             ExportFormat::Fbx => "Destination .fbx path",
-            ExportFormat::Gltf => "Destination .gltf path",
-            ExportFormat::Glb => "Destination .glb path",
+            ExportFormat::Gltf | ExportFormat::TexturedGltf => "Destination .gltf path",
+            ExportFormat::Glb | ExportFormat::TexturedGlb => "Destination .glb path",
             ExportFormat::ObjFrames => "Destination folder for frame OBJ files",
             ExportFormat::AnimationCache => "Destination animation cache .json path",
         }
@@ -207,13 +219,35 @@ impl ExportFormat {
 
     fn extension(self) -> &'static str {
         match self {
-            ExportFormat::Obj | ExportFormat::Retopo => "obj",
+            ExportFormat::Obj | ExportFormat::Retopo | ExportFormat::TexturedObj => "obj",
             ExportFormat::Fbx => "fbx",
-            ExportFormat::Gltf => "gltf",
-            ExportFormat::Glb => "glb",
+            ExportFormat::Gltf | ExportFormat::TexturedGltf => "gltf",
+            ExportFormat::Glb | ExportFormat::TexturedGlb => "glb",
             ExportFormat::ObjFrames => "frames",
             ExportFormat::AnimationCache => "animation.json",
         }
+    }
+
+    /// Formats that write a processed cloth mesh (and take the mesh-density controls).
+    fn is_cloth_mesh(self) -> bool {
+        matches!(
+            self,
+            ExportFormat::Obj
+                | ExportFormat::Fbx
+                | ExportFormat::Gltf
+                | ExportFormat::Glb
+                | ExportFormat::TexturedObj
+                | ExportFormat::TexturedGltf
+                | ExportFormat::TexturedGlb
+        )
+    }
+
+    /// True for formats that bake a fabric-paint texture.
+    fn is_textured(self) -> bool {
+        matches!(
+            self,
+            ExportFormat::TexturedObj | ExportFormat::TexturedGltf | ExportFormat::TexturedGlb
+        )
     }
 }
 
@@ -227,10 +261,13 @@ impl std::str::FromStr for ExportFormat {
             "fbx" => Ok(ExportFormat::Fbx),
             "gltf" => Ok(ExportFormat::Gltf),
             "glb" => Ok(ExportFormat::Glb),
+            "textured-obj" | "obj-textured" => Ok(ExportFormat::TexturedObj),
+            "textured-gltf" | "gltf-textured" => Ok(ExportFormat::TexturedGltf),
+            "textured-glb" | "glb-textured" => Ok(ExportFormat::TexturedGlb),
             "obj-frames" | "frames" => Ok(ExportFormat::ObjFrames),
             "animation-cache" | "cache" => Ok(ExportFormat::AnimationCache),
             other => Err(format!(
-                "unknown export format '{other}' (expected obj, retopo, fbx, gltf, glb, obj-frames, animation-cache)"
+                "unknown export format '{other}' (expected obj, retopo, fbx, gltf, glb, textured-obj, textured-gltf, textured-glb, obj-frames, animation-cache)"
             )),
         }
     }
@@ -283,6 +320,8 @@ enum SelDragKind {
 struct Drag3d {
     kind: Drag3dKind,
     piece: String,
+    /// The single selected item dragged by an item handle (point, trim or buttonhole).
+    item: Option<SelectionItem>,
     start_screen: Pos2,
     ring_screen: Pos2,
     /// Columns: screen pixels per metre of world X and world Z at the handle anchor.
@@ -298,10 +337,13 @@ struct Drag3d {
 enum Drag3dKind {
     Move,
     Rotate,
+    Item,
 }
 
 /// Screen distance in pixels from the 3D move ring up to its rotation knob (same as the web build).
 pub const DRAG3D_ROT_OFFSET_PX: f32 = 30.0;
+/// Hit radius in pixels of a 3D drag handle on a selected point, trim or buttonhole.
+pub const DRAG3D_ITEM_RADIUS_PX: f32 = 16.0;
 
 /// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
 pub const SELECTION_KNOB_OFFSET_PX: f32 = 44.0;
@@ -531,20 +573,43 @@ pub struct HeadlessSettings {
     pub turntable_prefix: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TackTargetKind {
+    Point,
+    Line,
+    EdgeSegment,
+    EdgeSeam,
+}
+
+impl TackTargetKind {
+    fn label(self) -> &'static str {
+        match self {
+            TackTargetKind::Point => "Point on target piece",
+            TackTargetKind::Line => "Line between two points",
+            TackTargetKind::EdgeSegment => "Whole outline edge (segment)",
+            TackTargetKind::EdgeSeam => "Whole seam line",
+        }
+    }
+}
+
 #[derive(Clone)]
 struct TackForm {
+    /// Set when the modal edits an existing tack instead of adding a new one.
+    editing: Option<String>,
     id: String,
     piece: String,
     ax: String,
     ay: String,
     target_piece: String,
-    mode_line: bool,
+    kind: TackTargetKind,
     tx: String,
     ty: String,
     lx1: String,
     ly1: String,
     lx2: String,
     ly2: String,
+    edge_segment: String,
+    edge_seam: String,
 }
 
 #[derive(Clone)]
@@ -707,6 +772,13 @@ pub struct MuslinApp {
     export_format: ExportFormat,
     export_mesh_state: MeshState,
     export_retopo_quads: String,
+    export_decimate_triangles: String,
+    export_remesh_uniform: bool,
+    export_target_edge_mm: String,
+    export_process_report: Option<String>,
+    export_fabric_pattern: FabricPattern,
+    band_select: Option<(Pos2, Pos2)>,
+    band_additive: bool,
     headless_ui: Option<String>,
     headless_scroll_offset: f32,
     sewing_form: SewingForm,
@@ -810,18 +882,21 @@ impl MuslinApp {
             None => (create_pattern(TemplateKind::Tshirt, None), None),
         };
         let tack_form = TackForm {
+            editing: None,
             id: String::new(),
             piece: String::new(),
             ax: String::new(),
             ay: String::new(),
             target_piece: String::new(),
-            mode_line: false,
+            kind: TackTargetKind::Point,
             tx: String::new(),
             ty: String::new(),
             lx1: String::new(),
             ly1: String::new(),
             lx2: String::new(),
             ly2: String::new(),
+            edge_segment: String::new(),
+            edge_seam: String::new(),
         };
         let pleat_form = PleatForm {
             id: String::new(),
@@ -909,6 +984,13 @@ impl MuslinApp {
             export_format: ExportFormat::Obj,
             export_mesh_state: MeshState::Draped,
             export_retopo_quads: String::new(),
+            export_decimate_triangles: String::new(),
+            export_remesh_uniform: false,
+            export_target_edge_mm: String::new(),
+            export_process_report: None,
+            export_fabric_pattern: FabricPattern::Plain,
+            band_select: None,
+            band_additive: false,
             headless_ui: None,
             headless_scroll_offset: 0.0,
             sewing_form: SewingForm::default(),
@@ -4931,6 +5013,73 @@ impl MuslinApp {
         }
     }
 
+    /// Parse the Export modal mesh-density controls into core processing options.
+    fn export_process_options(&self) -> Result<MeshProcessOptions, String> {
+        let decimate = self.export_decimate_triangles.trim();
+        let decimate_triangles = if decimate.is_empty() {
+            None
+        } else {
+            match decimate.parse::<usize>() {
+                Ok(value) if value >= 4 => Some(value),
+                _ => {
+                    return Err(
+                        "Decimate triangle target must be a whole number of 4 or more.".to_owned(),
+                    )
+                }
+            }
+        };
+        let target_edge = self.export_target_edge_mm.trim();
+        let target_edge_mm = if target_edge.is_empty() {
+            None
+        } else {
+            match target_edge.parse::<f64>() {
+                Ok(value) if value.is_finite() && value > 0.0 => Some(value),
+                _ => {
+                    return Err(
+                        "Remesh target edge must be a positive number of millimetres.".to_owned(),
+                    )
+                }
+            }
+        };
+        let options = MeshProcessOptions {
+            decimate_triangles,
+            remesh: if self.export_remesh_uniform {
+                RemeshMode::Uniform
+            } else {
+                RemeshMode::None
+            },
+            target_edge_mm,
+        };
+        options
+            .validate()
+            .map_err(|err| format!("Mesh density settings: {err}"))?;
+        Ok(options)
+    }
+
+    /// Fabric-paint settings for the textured export formats, from the chosen fabric preset
+    /// and paint pattern.
+    fn export_fabric_paint(&self) -> FabricPaint {
+        let base = self.settings.fabric.material().base_color;
+        let to_srgb = |c: f32| -> u8 {
+            let v = if c <= 0.003_130_8 {
+                12.92 * c
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            (v.clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        let base_color = [to_srgb(base[0]), to_srgb(base[1]), to_srgb(base[2])];
+        let accent_color = base_color.map(|c| c.saturating_sub(70).max(24));
+        FabricPaint {
+            pattern: self.export_fabric_pattern,
+            base_color,
+            accent_color,
+            stripe_width: 0.30,
+            stripe_spacing: 0.60,
+            size: 512,
+        }
+    }
+
     fn export_to(&mut self, format: ExportFormat, path: &Path) -> Result<String, String> {
         let Some(result) = &self.result else {
             return Err("Run a simulation before exporting.".to_owned());
@@ -4949,14 +5098,26 @@ impl MuslinApp {
         };
         let display = path.display();
         let mesh_state = self.export_mesh_state;
+        let process = self.export_process_options()?;
+        let uv_edit = self.pattern.uv_edit.clone();
+        let obj_options = ObjOptions {
+            process: process.clone(),
+            uv_edit: uv_edit.clone(),
+            mesh_state,
+            ..ObjOptions::default()
+        };
+        let gltf_options = GltfOptions {
+            process,
+            uv_edit,
+            mesh_state,
+            ..GltfOptions::default()
+        };
+        let paint = self.export_fabric_paint();
         let message = match format {
             ExportFormat::Obj => muslin_core::export::write_obj_with_options(
                 result,
                 path,
-                &ObjOptions {
-                    mesh_state,
-                    ..ObjOptions::default()
-                },
+                &obj_options,
             )
             .map(|bytes| {
                 format!(
@@ -4993,43 +5154,55 @@ impl MuslinApp {
                     )
                 })
             }
-            ExportFormat::Fbx => write_fbx_with_options(
-                result,
-                path,
-                &ObjOptions {
-                    mesh_state,
-                    ..ObjOptions::default()
-                },
-            )
-            .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
-            ExportFormat::Gltf => write_gltf(
-                result,
-                path,
-                &GltfOptions {
-                    mesh_state,
-                    ..GltfOptions::default()
-                },
-            )
-            .map(|bytes| {
+            ExportFormat::Fbx => write_fbx_with_options(result, path, &obj_options)
+                .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
+            ExportFormat::Gltf => write_gltf(result, path, &gltf_options).map(|bytes| {
                 format!(
                     "Exported glTF to {display} ({bytes} bytes, {} mesh)",
                     mesh_state.as_str()
                 )
             }),
-            ExportFormat::Glb => write_glb(
-                result,
-                path,
-                &GltfOptions {
-                    mesh_state,
-                    ..GltfOptions::default()
-                },
-            )
-            .map(|bytes| {
+            ExportFormat::Glb => write_glb(result, path, &gltf_options).map(|bytes| {
                 format!(
                     "Exported GLB to {display} ({bytes} bytes, {} mesh)",
                     mesh_state.as_str()
                 )
             }),
+            ExportFormat::TexturedObj => {
+                write_obj_with_texture(result, path, &obj_options, &paint).map(|outcome| {
+                    let mtl = path.with_extension("mtl");
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("muslin");
+                    let png = path.with_file_name(format!("{stem}_texture.png"));
+                    format!(
+                        "Exported textured OBJ to {display} ({} bytes), {} ({} bytes) and {} ({} bytes, {:?} paint)",
+                        outcome.obj.len(),
+                        mtl.display(),
+                        outcome.mtl.len(),
+                        png.display(),
+                        std::fs::metadata(&png).map(|m| m.len()).unwrap_or(0),
+                        paint.pattern
+                    )
+                })
+            }
+            ExportFormat::TexturedGltf => {
+                write_gltf_with_texture(result, path, &gltf_options, &paint).map(|bytes| {
+                    format!(
+                        "Exported textured glTF to {display} ({bytes} bytes, embedded {:?} fabric texture)",
+                        paint.pattern
+                    )
+                })
+            }
+            ExportFormat::TexturedGlb => {
+                write_glb_with_texture(result, path, &gltf_options, &paint).map(|bytes| {
+                    format!(
+                        "Exported textured GLB to {display} ({bytes} bytes, embedded {:?} fabric texture)",
+                        paint.pattern
+                    )
+                })
+            }
             ExportFormat::ObjFrames => {
                 if result.frames.is_empty() {
                     Err(muslin_core::MuslinError::Export(
@@ -5053,6 +5226,26 @@ impl MuslinApp {
             }
         }
         .map_err(|err| format!("Could not export {}: {err}", format.label()))?;
+        let mut message = message;
+        if format.is_cloth_mesh() {
+            if let Ok(diag) = export_diagnostics(result, &obj_options) {
+                let m = &diag.mesh;
+                let report = format!(
+                    "mesh density: {} triangles ({} -> {}), {} vertices ({} -> {}), UV stretch {:.4}, UV area {:.4}, method {}",
+                    m.output_triangles,
+                    m.before.triangles,
+                    m.after.triangles,
+                    m.output_vertices,
+                    m.before.vertices,
+                    m.after.vertices,
+                    m.after.uv_stretch_error_mean,
+                    m.after.uv_area_error_mean,
+                    m.method
+                );
+                self.export_process_report = Some(report.clone());
+                message = format!("{message}; {report}");
+            }
+        }
         self.modal = None;
         self.status_message = message.clone();
         Ok(message)
@@ -5211,6 +5404,56 @@ impl MuslinApp {
             .ok_or_else(|| format!("{field} must be a number"))
     }
 
+    fn tack_target_from_form(&self, form: &TackForm) -> Result<TackTarget, String> {
+        let target_piece = form.target_piece.trim().to_owned();
+        if target_piece.is_empty() {
+            return Err("target piece is required".to_owned());
+        }
+        Ok(match form.kind {
+            TackTargetKind::Point => TackTarget::Point {
+                piece: target_piece,
+                at: PVec2::new(
+                    Self::parse_mm(&form.tx, "target X")?,
+                    Self::parse_mm(&form.ty, "target Y")?,
+                ),
+            },
+            TackTargetKind::Line => TackTarget::Line {
+                piece: target_piece,
+                start: PVec2::new(
+                    Self::parse_mm(&form.lx1, "line start X")?,
+                    Self::parse_mm(&form.ly1, "line start Y")?,
+                ),
+                end: PVec2::new(
+                    Self::parse_mm(&form.lx2, "line end X")?,
+                    Self::parse_mm(&form.ly2, "line end Y")?,
+                ),
+            },
+            TackTargetKind::EdgeSegment => {
+                let segment = form.edge_segment.trim().to_owned();
+                if segment.is_empty() {
+                    return Err("edge segment id is required".to_owned());
+                }
+                TackTarget::Edge {
+                    piece: target_piece,
+                    segment: Some(segment),
+                    seam: None,
+                }
+            }
+            TackTargetKind::EdgeSeam => {
+                let seam = form.edge_seam.trim().to_owned();
+                if seam.is_empty() {
+                    return Err("seam line id is required".to_owned());
+                }
+                TackTarget::Edge {
+                    piece: target_piece,
+                    segment: None,
+                    seam: Some(seam),
+                }
+            }
+        })
+    }
+
+    /// Add a new tack, or save the tack being edited, as one validated edit.
     fn add_tack_from_form(&mut self) {
         let form = self.tack_form.clone();
         let parsed = (|| -> Result<Tack, String> {
@@ -5224,29 +5467,12 @@ impl MuslinApp {
                 Self::parse_mm(&form.ax, "point X")?,
                 Self::parse_mm(&form.ay, "point Y")?,
             );
-            let target = if form.mode_line {
-                TackTarget::Line {
-                    piece: form.target_piece.trim().to_owned(),
-                    start: PVec2::new(
-                        Self::parse_mm(&form.lx1, "line start X")?,
-                        Self::parse_mm(&form.ly1, "line start Y")?,
-                    ),
-                    end: PVec2::new(
-                        Self::parse_mm(&form.lx2, "line end X")?,
-                        Self::parse_mm(&form.ly2, "line end Y")?,
-                    ),
-                }
-            } else {
-                TackTarget::Point {
-                    piece: form.target_piece.trim().to_owned(),
-                    at: PVec2::new(
-                        Self::parse_mm(&form.tx, "target X")?,
-                        Self::parse_mm(&form.ty, "target Y")?,
-                    ),
-                }
-            };
+            let target = self.tack_target_from_form(&form)?;
             Ok(Tack {
-                id: form.id.trim().to_owned(),
+                id: form
+                    .editing
+                    .clone()
+                    .unwrap_or_else(|| form.id.trim().to_owned()),
                 name: form.id.trim().to_owned(),
                 piece_a: form.piece.trim().to_owned(),
                 at_a: at,
@@ -5254,19 +5480,107 @@ impl MuslinApp {
                 release_step: None,
             })
         })();
-        let tack = match parsed {
+        let mut tack = match parsed {
             Ok(tack) => tack,
             Err(err) => {
-                self.status_message = format!("Could not add tack: {err}");
+                self.status_message = format!("Could not save tack: {err}");
                 return;
             }
         };
-        if let Err(err) = add_tack(&mut self.pattern, tack) {
-            self.status_message = format!("Could not add tack: {err}");
+        if let Some(existing) = self
+            .pattern
+            .tacks
+            .iter()
+            .find(|t| Some(&t.id) == form.editing.as_ref())
+        {
+            tack.release_step = existing.release_step;
+        }
+        let before = self.pattern.clone();
+        let result: Result<(), String> = if form.editing.is_some() {
+            set_tack(&mut self.pattern, tack.clone()).map_err(|err| err.to_string())
+        } else {
+            add_tack(&mut self.pattern, tack.clone())
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        };
+        if let Err(err) = result {
+            self.pattern = before;
+            self.status_message = format!("Could not save tack: {err}");
             return;
         }
         self.modal = None;
-        self.on_pattern_edited("Added tack");
+        let verb = if form.editing.is_some() {
+            format!("Updated tack '{}'", tack.id)
+        } else {
+            "Added tack".to_owned()
+        };
+        self.on_pattern_edited(&verb);
+    }
+
+    /// Open the tack modal to edit an existing tack, with its target kept as a point, line,
+    /// outline edge or seam line.
+    fn open_edit_tack_modal(&mut self, tack_id: &str) {
+        let Some(tack) = self
+            .pattern
+            .tacks
+            .iter()
+            .find(|tack| tack.id == tack_id)
+            .cloned()
+        else {
+            return;
+        };
+        let mut form = TackForm {
+            editing: Some(tack.id.clone()),
+            id: tack.id.clone(),
+            piece: tack.piece_a.clone(),
+            ax: format!("{:.1}", tack.at_a.x),
+            ay: format!("{:.1}", tack.at_a.y),
+            target_piece: String::new(),
+            kind: TackTargetKind::Point,
+            tx: String::new(),
+            ty: String::new(),
+            lx1: String::new(),
+            ly1: String::new(),
+            lx2: String::new(),
+            ly2: String::new(),
+            edge_segment: String::new(),
+            edge_seam: String::new(),
+        };
+        match &tack.target {
+            TackTarget::Point { piece, at } => {
+                form.target_piece = piece.clone();
+                form.kind = TackTargetKind::Point;
+                form.tx = format!("{:.1}", at.x);
+                form.ty = format!("{:.1}", at.y);
+            }
+            TackTarget::Line { piece, start, end } => {
+                form.target_piece = piece.clone();
+                form.kind = TackTargetKind::Line;
+                form.lx1 = format!("{:.1}", start.x);
+                form.ly1 = format!("{:.1}", start.y);
+                form.lx2 = format!("{:.1}", end.x);
+                form.ly2 = format!("{:.1}", end.y);
+            }
+            TackTarget::Edge {
+                piece,
+                segment,
+                seam,
+            } => {
+                form.target_piece = piece.clone();
+                if let Some(seam) = seam {
+                    form.kind = TackTargetKind::EdgeSeam;
+                    form.edge_seam = seam.clone();
+                } else {
+                    form.kind = TackTargetKind::EdgeSegment;
+                    form.edge_segment = segment.clone().unwrap_or_default();
+                }
+            }
+        }
+        if form.target_piece.is_empty() {
+            form.target_piece = tack.piece_a.clone();
+        }
+        self.tack_form = form;
+        self.modal = Some(ModalKind::AddTack);
     }
 
     fn add_pleat_from_form(&mut self) {
@@ -5351,6 +5665,8 @@ impl MuslinApp {
         let mut ly1 = String::new();
         let mut lx2 = String::new();
         let mut ly2 = String::new();
+        let mut edge_segment = String::new();
+        let mut edge_seam = String::new();
         if let Some(target) = self.pattern.pieces.iter().find(|p| p.id == target_piece) {
             let center = polygon_centroid(&sample_path(&target.outline, 8));
             tx = format!("{:.1}", center.x);
@@ -5361,20 +5677,38 @@ impl MuslinApp {
             lx2 = format!("{:.1}", center.x + half);
             ly2 = format!("{:.1}", center.y);
             mode_line = !self.pattern.pleats.is_empty();
+            edge_segment = target
+                .outline
+                .segments
+                .first()
+                .map(|seg| seg.id.clone())
+                .unwrap_or_default();
+            edge_seam = target
+                .seam_lines
+                .first()
+                .map(|seam| seam.id.clone())
+                .unwrap_or_default();
         }
         self.tack_form = TackForm {
+            editing: None,
             id,
             piece,
             ax,
             ay,
             target_piece,
-            mode_line,
+            kind: if mode_line {
+                TackTargetKind::Line
+            } else {
+                TackTargetKind::Point
+            },
             tx,
             ty,
             lx1,
             ly1,
             lx2,
             ly2,
+            edge_segment,
+            edge_seam,
         };
         self.modal = Some(ModalKind::AddTack);
     }
@@ -5462,7 +5796,13 @@ impl MuslinApp {
             ModalKind::New => "New pattern",
             ModalKind::AddSewing => "Sew two seams",
             ModalKind::ExportObj => "Export",
-            ModalKind::AddTack => "Add tack",
+            ModalKind::AddTack => {
+                if self.tack_form.editing.is_some() {
+                    "Edit tack"
+                } else {
+                    "Add tack"
+                }
+            }
             ModalKind::AddPleat => "Add pleat",
             ModalKind::Library => "Pattern library",
             ModalKind::ImportPattern => "Import SVG or DXF pattern",
@@ -5872,6 +6212,69 @@ impl MuslinApp {
                                 );
                             }
                         }
+                        if self.export_format.is_textured() {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Fabric paint texture").size(12.0).color(faint()));
+                            egui::ComboBox::from_id_salt("export-fabric-pattern")
+                                .selected_text(format!("{:?}", self.export_fabric_pattern))
+                                .width(240.0)
+                                .show_ui(ui, |ui| {
+                                    for pattern in [
+                                        FabricPattern::Plain,
+                                        FabricPattern::Stripes,
+                                        FabricPattern::Checks,
+                                        FabricPattern::DenimTwill,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.export_fabric_pattern,
+                                            pattern,
+                                            format!("{pattern:?}"),
+                                        );
+                                    }
+                                });
+                            ui.label(
+                                RichText::new(
+                                    "Bakes a 512 px atlas from the chosen fabric preset; OBJ writes .mtl and _texture.png beside the .obj, glTF/GLB embed the PNG.",
+                                )
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                        }
+                        if self.export_format.is_cloth_mesh() {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Mesh density (optional)").size(12.0).color(faint()));
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Decimate to").size(11.0).color(muted()));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.export_decimate_triangles)
+                                        .desired_width(80.0)
+                                        .hint_text("triangles")
+                                        .font(FontId::new(12.0, FontFamily::Monospace)),
+                                );
+                                ui.label(RichText::new("Target edge").size(11.0).color(muted()));
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.export_target_edge_mm)
+                                        .desired_width(70.0)
+                                        .hint_text("mm")
+                                        .font(FontId::new(12.0, FontFamily::Monospace)),
+                                );
+                            });
+                            checkbox(ui, &mut self.export_remesh_uniform, "Uniform remesh");
+                            ui.label(
+                                RichText::new(
+                                    "Seam-preserving QEM decimation and uniform remesh; a manual UV edit is kept through the processing and the UV distortion is reported after export.",
+                                )
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                            if let Some(report) = &self.export_process_report {
+                                ui.label(
+                                    RichText::new(report)
+                                        .size(11.0)
+                                        .color(muted()),
+                                );
+                            }
+                        }
                         ui.add_space(4.0);
                         ui.add(
                             egui::TextEdit::singleline(&mut self.modal_path)
@@ -5932,19 +6335,42 @@ impl MuslinApp {
                                     .font(FontId::new(12.0, FontFamily::Monospace)),
                             );
                         }
-                        checkbox(ui, &mut self.tack_form.mode_line, "Target is a line");
-                        let target_fields: Vec<(&str, &mut String)> = if self.tack_form.mode_line {
-                            vec![
+                        ui.label(RichText::new("Target kind").size(12.0).color(faint()));
+                        egui::ComboBox::from_id_salt("tack-target-kind")
+                            .selected_text(self.tack_form.kind.label())
+                            .width(f32::INFINITY)
+                            .show_ui(ui, |ui| {
+                                for kind in [
+                                    TackTargetKind::Point,
+                                    TackTargetKind::Line,
+                                    TackTargetKind::EdgeSegment,
+                                    TackTargetKind::EdgeSeam,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.tack_form.kind,
+                                        kind,
+                                        kind.label(),
+                                    );
+                                }
+                            });
+                        let target_fields: Vec<(&str, &mut String)> = match self.tack_form.kind {
+                            TackTargetKind::Point => vec![
+                                ("Target X", &mut self.tack_form.tx),
+                                ("Target Y", &mut self.tack_form.ty),
+                            ],
+                            TackTargetKind::Line => vec![
                                 ("Line start X", &mut self.tack_form.lx1),
                                 ("Line start Y", &mut self.tack_form.ly1),
                                 ("Line end X", &mut self.tack_form.lx2),
                                 ("Line end Y", &mut self.tack_form.ly2),
-                            ]
-                        } else {
-                            vec![
-                                ("Target X", &mut self.tack_form.tx),
-                                ("Target Y", &mut self.tack_form.ty),
-                            ]
+                            ],
+                            TackTargetKind::EdgeSegment => vec![(
+                                "Edge segment id",
+                                &mut self.tack_form.edge_segment,
+                            )],
+                            TackTargetKind::EdgeSeam => {
+                                vec![("Seam line id", &mut self.tack_form.edge_seam)]
+                            }
                         };
                         for (label, value) in target_fields {
                             ui.label(RichText::new(label).size(12.0).color(faint()));
@@ -5954,9 +6380,21 @@ impl MuslinApp {
                                     .font(FontId::new(12.0, FontFamily::Monospace)),
                             );
                         }
+                        ui.label(
+                            RichText::new(
+                                "A line, edge or seam target pins the point on piece A to that whole line, not to one point.",
+                            )
+                            .size(11.0)
+                            .color(faint()),
+                        );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if action_button(ui, "check", "Add tack", true, true).clicked() {
+                            let add_label = if self.tack_form.editing.is_some() {
+                                "Save tack"
+                            } else {
+                                "Add tack"
+                            };
+                            if action_button(ui, "check", add_label, true, true).clicked() {
                                 action = Action::AddTack;
                             }
                             if action_button(ui, "x", "Cancel", false, true).clicked() {
@@ -10042,6 +10480,7 @@ impl MuslinApp {
                         (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
                 }
                 let mut remove_tack_id: Option<String> = None;
+                let mut edit_tack_id: Option<String> = None;
                 let tacks: Vec<(String, String, String)> = self
                     .pattern
                     .tacks
@@ -10050,6 +10489,17 @@ impl MuslinApp {
                         let target = match &tack.target {
                             TackTarget::Point { piece, .. } => format!("{piece} point"),
                             TackTarget::Line { piece, .. } => format!("{piece} line"),
+                            TackTarget::Edge {
+                                piece,
+                                segment,
+                                seam,
+                            } => {
+                                if let Some(seam) = seam {
+                                    format!("{piece} seam {seam}")
+                                } else {
+                                    format!("{piece} edge {}", segment.as_deref().unwrap_or("?"))
+                                }
+                            }
                         };
                         (tack.id.clone(), tack.name.clone(), target)
                     })
@@ -10087,6 +10537,11 @@ impl MuslinApp {
                                         {
                                             remove_tack_id = Some(id.clone());
                                         }
+                                        if icon_button(ui, "pen-line", "Edit tack", false, true)
+                                            .clicked()
+                                        {
+                                            edit_tack_id = Some(id.clone());
+                                        }
                                     });
                                 });
                             }
@@ -10099,6 +10554,9 @@ impl MuslinApp {
                             self.status_message = format!("Could not remove tack: {err}");
                         }
                     }
+                }
+                if let Some(id) = edit_tack_id {
+                    self.open_edit_tack_modal(&id);
                 }
                 enum PleatEdit {
                     Remove(String),
@@ -10941,8 +11399,97 @@ impl MuslinApp {
         Some(PVec2::new(dwx * 1000.0, -dwz * 1000.0))
     }
 
-    /// Start a 3D handle drag when the pointer is within 14 px of the move ring or its
-    /// rotation knob (30 px above the ring).
+    fn drag3d_item_label(item: &SelectionItem) -> String {
+        match item {
+            SelectionItem::Point {
+                piece,
+                segment,
+                field,
+            } => match field {
+                PointField::Start => format!("point '{piece}' start"),
+                _ => format!("point '{piece}' {}", segment.as_deref().unwrap_or("start")),
+            },
+            SelectionItem::Trim { trim } => format!("trim '{trim}'"),
+            SelectionItem::Buttonhole { buttonhole } => format!("buttonhole '{buttonhole}'"),
+            _ => "item".to_owned(),
+        }
+    }
+
+    /// Screen handles for the selected points, trims and buttonholes, mapped into the 3D view
+    /// through the owning piece's cloth mean and the same pattern-plane basis as the move ring.
+    fn drag3d_item_handles(
+        &self,
+        rect: Rect,
+    ) -> Vec<(Pos2, SelectionItem, PVec2, [f32; 3], String)> {
+        let mut out = Vec::new();
+        for item in &self.selection {
+            let (owner, anchor) = match item {
+                SelectionItem::Point { piece, .. } => (
+                    piece.clone(),
+                    crate::selection::item_points(&self.pattern, item)
+                        .first()
+                        .copied(),
+                ),
+                SelectionItem::Trim { trim } => {
+                    let owner = self
+                        .pattern
+                        .trims
+                        .iter()
+                        .find(|t| t.id == *trim)
+                        .map(|t| t.piece.clone());
+                    (
+                        owner.unwrap_or_default(),
+                        crate::selection::trim_center(&self.pattern, trim),
+                    )
+                }
+                SelectionItem::Buttonhole { buttonhole } => {
+                    let owner = self
+                        .pattern
+                        .buttonholes
+                        .iter()
+                        .find(|h| h.id == *buttonhole)
+                        .map(|h| h.piece.clone());
+                    (
+                        owner.unwrap_or_default(),
+                        crate::selection::buttonhole_center(&self.pattern, buttonhole),
+                    )
+                }
+                _ => continue,
+            };
+            let Some(anchor) = anchor else { continue };
+            let Some(mean) = self.piece_region_mean(&owner) else {
+                continue;
+            };
+            let Some(centre) = crate::selection::selection_centre(
+                &self.pattern,
+                &[SelectionItem::Piece {
+                    piece: owner.clone(),
+                }],
+            ) else {
+                continue;
+            };
+            let world = [
+                mean[0] + ((anchor.x - centre.x) * 0.001) as f32,
+                mean[1],
+                mean[2] - ((anchor.y - centre.y) * 0.001) as f32,
+            ];
+            let Some(local) = self.project_local(rect, world) else {
+                continue;
+            };
+            out.push((
+                Pos2::new(rect.left() + local[0], rect.top() + local[1]),
+                item.clone(),
+                anchor,
+                world,
+                owner,
+            ));
+        }
+        out
+    }
+
+    /// Start a 3D handle drag when the pointer is within 16 px of a selected point, trim or
+    /// buttonhole handle, or within 14 px of the move ring or its rotation knob (30 px above
+    /// the ring).
     fn begin_drag3d(&mut self, rect: Rect, pos: Pos2) -> bool {
         let Some(piece) = self.selected_piece else {
             return false;
@@ -10953,6 +11500,32 @@ impl MuslinApp {
         let Some(anchor) = self.piece_region_mean(&piece_id) else {
             return false;
         };
+        let item_hit = self
+            .drag3d_item_handles(rect)
+            .into_iter()
+            .filter(|(screen, _, _, _, _)| pos.distance(*screen) <= DRAG3D_ITEM_RADIUS_PX)
+            .min_by(|a, b| pos.distance(a.0).total_cmp(&pos.distance(b.0)));
+        if let Some((screen, item, anchor_mm, world, owner)) = item_hit {
+            let Some(basis) = self.drag3d_basis(rect, world) else {
+                return false;
+            };
+            let label = Self::drag3d_item_label(&item);
+            self.drag3d = Some(Drag3d {
+                kind: Drag3dKind::Item,
+                piece: owner,
+                item: Some(item),
+                start_screen: pos,
+                ring_screen: screen,
+                basis,
+                before: self.pattern.clone(),
+                pivot: anchor_mm,
+                start_angle: 0.0,
+                translation_mm: PVec2::zero(),
+                rotation_deg: 0.0,
+            });
+            self.status_message = format!("Dragging {label} on the 3D cloth");
+            return true;
+        }
         let Some(local) = self.project_local(rect, anchor) else {
             return false;
         };
@@ -10995,6 +11568,7 @@ impl MuslinApp {
                 Drag3dKind::Move
             },
             piece: piece_id.clone(),
+            item: None,
             start_screen: pos,
             ring_screen: handle,
             basis,
@@ -11021,11 +11595,12 @@ impl MuslinApp {
         };
         let kind = drag.kind;
         let piece = drag.piece.clone();
+        let item = drag.item.clone();
         let before = drag.before.clone();
         let basis = drag.basis;
         let pivot = drag.pivot;
         let (translation, rotation_deg) = match kind {
-            Drag3dKind::Move => {
+            Drag3dKind::Move | Drag3dKind::Item => {
                 let dx = (pos.x - drag.start_screen.x) as f64;
                 let dy = (pos.y - drag.start_screen.y) as f64;
                 let Some(translation) = Self::drag3d_translation_mm(basis, dx, dy) else {
@@ -11049,9 +11624,12 @@ impl MuslinApp {
             translation,
             rotation_deg,
         };
-        let items = [SelectionItem::Piece {
-            piece: piece.clone(),
-        }];
+        let items: Vec<SelectionItem> = match kind {
+            Drag3dKind::Item => item.iter().cloned().collect(),
+            _ => vec![SelectionItem::Piece {
+                piece: piece.clone(),
+            }],
+        };
         match transform_selection(&mut candidate, &items, &transform) {
             Ok(_) => {
                 self.pattern = candidate;
@@ -11068,6 +11646,14 @@ impl MuslinApp {
                     Drag3dKind::Rotate => format!(
                         "Rotating piece '{piece}' on the 3D cloth by {:.2} deg around ({:.1}, {:.1}) mm",
                         rotation_deg, pivot.x, pivot.y
+                    ),
+                    Drag3dKind::Item => format!(
+                        "Moving {} on the 3D cloth by ({:.1}, {:.1}) mm",
+                        item.as_ref()
+                            .map(Self::drag3d_item_label)
+                            .unwrap_or_else(|| "item".to_owned()),
+                        translation.x,
+                        translation.y
                     ),
                 };
             }
@@ -11098,6 +11684,15 @@ impl MuslinApp {
             Drag3dKind::Rotate => format!(
                 "Rotated piece '{}' on the 3D cloth by {:.2} deg around ({:.1}, {:.1}) mm in one edit",
                 drag.piece, drag.rotation_deg, drag.pivot.x, drag.pivot.y
+            ),
+            Drag3dKind::Item => format!(
+                "Moved {} on the 3D cloth by ({:.2}, {:.2}) mm in one edit",
+                drag.item
+                    .as_ref()
+                    .map(Self::drag3d_item_label)
+                    .unwrap_or_else(|| "item".to_owned()),
+                drag.translation_mm.x,
+                drag.translation_mm.y
             ),
         };
         self.on_pattern_edited(&message);
@@ -11131,6 +11726,19 @@ impl MuslinApp {
                 })
                 .collect();
             painter.add(Shape::line(arc, Stroke::new(1.4_f32, knob_color)));
+        }
+        // Handles for selected points, trims and buttonholes in the 3D view.
+        let active_item = self
+            .drag3d
+            .as_ref()
+            .filter(|d| d.kind == Drag3dKind::Item)
+            .and_then(|d| d.item.clone());
+        for (screen, item, _, _, _) in self.drag3d_item_handles(rect) {
+            let active = active_item.as_ref() == Some(&item);
+            let color = if active { success() } else { info() };
+            painter.circle_filled(screen, 6.0, alpha(bg(), 225));
+            painter.circle_stroke(screen, 6.0, Stroke::new(2.0_f32, color));
+            painter.circle_filled(screen, 2.0, color);
         }
     }
 
@@ -11821,6 +12429,52 @@ impl MuslinApp {
                 );
             }
         }
+        for pin in &self.pattern.pins {
+            if let Some(anchor) = crate::selection::pin_anchor(&self.pattern, pin) {
+                consider(
+                    self.world_to_screen(rect, anchor),
+                    SelectionItem::Pin {
+                        pin: pin.id.clone(),
+                    },
+                    &mut best,
+                );
+            }
+        }
+        for tack in &self.pattern.tacks {
+            consider(
+                self.world_to_screen(rect, tack.at_a),
+                SelectionItem::Tack {
+                    tack: tack.id.clone(),
+                },
+                &mut best,
+            );
+        }
+        for pleat in &self.pattern.pleats {
+            if let Some(mid) = crate::selection::pleat_center(&self.pattern, &pleat.id) {
+                consider(
+                    self.world_to_screen(rect, mid),
+                    SelectionItem::Pleat {
+                        pleat: pleat.id.clone(),
+                    },
+                    &mut best,
+                );
+            }
+        }
+        for rule in &self.pattern.seam_allowances {
+            let piece = rule.piece.clone();
+            if best.as_ref().is_some_and(|(_, item)| {
+                matches!(item, SelectionItem::SeamAllowance { piece: p } if *p == piece)
+            }) {
+                continue;
+            }
+            if let Some(anchor) = crate::selection::seam_allowance_anchor(&self.pattern, &piece) {
+                consider(
+                    self.world_to_screen(rect, anchor),
+                    SelectionItem::SeamAllowance { piece },
+                    &mut best,
+                );
+            }
+        }
         if let Some((_, item)) = best {
             return Some(item);
         }
@@ -11835,6 +12489,143 @@ impl MuslinApp {
         if let Some(item) = self.hit_selection_item(pos) {
             self.toggle_selection_item(item);
         }
+    }
+
+    /// Every selectable item with an anchor point in the pattern, for the rubber-band select.
+    fn selection_band_candidates(&self) -> Vec<(PVec2, SelectionItem)> {
+        let mut out = Vec::new();
+        for piece in &self.pattern.pieces {
+            out.push((
+                piece.outline.start,
+                SelectionItem::Point {
+                    piece: piece.id.clone(),
+                    segment: None,
+                    field: PointField::Start,
+                },
+            ));
+            for segment in &piece.outline.segments {
+                out.push((
+                    segment.geometry.to(),
+                    SelectionItem::Point {
+                        piece: piece.id.clone(),
+                        segment: Some(segment.id.clone()),
+                        field: PointField::To,
+                    },
+                ));
+            }
+            for line in &piece.internal_lines {
+                if line.dart.is_some() {
+                    out.push((
+                        polygon_centroid(&sample_path(&line.path, 8)),
+                        SelectionItem::Dart {
+                            piece: piece.id.clone(),
+                            line: line.id.clone(),
+                        },
+                    ));
+                }
+            }
+            out.push((
+                polygon_centroid(&sample_path(&piece.outline, 12)),
+                SelectionItem::Piece {
+                    piece: piece.id.clone(),
+                },
+            ));
+        }
+        for trim in &self.pattern.trims {
+            if let Some(c) = crate::selection::trim_center(&self.pattern, &trim.id) {
+                out.push((
+                    c,
+                    SelectionItem::Trim {
+                        trim: trim.id.clone(),
+                    },
+                ));
+            }
+        }
+        for hole in &self.pattern.buttonholes {
+            if let Some(c) = crate::selection::buttonhole_center(&self.pattern, &hole.id) {
+                out.push((
+                    c,
+                    SelectionItem::Buttonhole {
+                        buttonhole: hole.id.clone(),
+                    },
+                ));
+            }
+        }
+        for pin in &self.pattern.pins {
+            if let Some(anchor) = crate::selection::pin_anchor(&self.pattern, pin) {
+                out.push((
+                    anchor,
+                    SelectionItem::Pin {
+                        pin: pin.id.clone(),
+                    },
+                ));
+            }
+        }
+        for tack in &self.pattern.tacks {
+            out.push((
+                tack.at_a,
+                SelectionItem::Tack {
+                    tack: tack.id.clone(),
+                },
+            ));
+        }
+        for pleat in &self.pattern.pleats {
+            if let Some(mid) = crate::selection::pleat_center(&self.pattern, &pleat.id) {
+                out.push((
+                    mid,
+                    SelectionItem::Pleat {
+                        pleat: pleat.id.clone(),
+                    },
+                ));
+            }
+        }
+        for rule in &self.pattern.seam_allowances {
+            let piece = rule.piece.clone();
+            let item = SelectionItem::SeamAllowance {
+                piece: piece.clone(),
+            };
+            if out.iter().any(|(_, existing)| *existing == item) {
+                continue;
+            }
+            if let Some(anchor) = crate::selection::seam_allowance_anchor(&self.pattern, &piece) {
+                out.push((anchor, item));
+            }
+        }
+        out
+    }
+
+    /// Finish the rubber-band select: items whose anchor is inside the screen rectangle are
+    /// selected (added to the current selection when Shift was held at pointer-down).
+    fn finish_band_select(&mut self, start: Pos2, end: Pos2) {
+        let additive = self.band_additive;
+        self.band_additive = false;
+        if (end.x - start.x).abs() < 4.0 && (end.y - start.y).abs() < 4.0 {
+            return;
+        }
+        let rect = self.last_rect();
+        let a = self.screen_to_world(rect, start);
+        let b = self.screen_to_world(rect, end);
+        let min_x = a.x.min(b.x);
+        let max_x = a.x.max(b.x);
+        let min_y = a.y.min(b.y);
+        let max_y = a.y.max(b.y);
+        if !additive {
+            self.selection.clear();
+        }
+        for (world, item) in self.selection_band_candidates() {
+            if world.x >= min_x
+                && world.x <= max_x
+                && world.y >= min_y
+                && world.y <= max_y
+                && !self.selection.contains(&item)
+            {
+                self.selection.push(item);
+            }
+        }
+        self.status_message = format!(
+            "Selected {} items with the selection box",
+            self.selection.len()
+        );
     }
 
     /// Start a selection drag when the pointer is on the rotation knob or the centre handle.
@@ -12045,6 +12836,11 @@ impl MuslinApp {
         self.draw_rulers(&painter, rect);
         self.draw_pattern(&painter, rect);
         self.draw_selection(&painter, rect);
+        if let Some((start, end)) = self.band_select {
+            let band = Rect::from_two_pos(start, end);
+            painter.rect_filled(band, 0.0, alpha(info(), 28));
+            painter.rect_stroke(band, 0.0, Stroke::new(1.2_f32, info()), StrokeKind::Inside);
+        }
         self.draw_seam_hints(&painter, rect);
         self.draw_tack_pleat_handles(&painter, rect);
         self.draw_canvas_chrome(&painter, rect);
@@ -12661,6 +13457,28 @@ impl MuslinApp {
                     let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
                     painter.line_segment([at, mid], Stroke::new(1.0_f32, alpha(info(), 120)));
                 }
+                TackTarget::Edge { .. } => {
+                    // The target is the whole edge or seam line on the target piece: draw its
+                    // endpoints as fixed markers and the line between them.
+                    if let Some((start, end)) =
+                        muslin_core::tack_target_polyline(&self.pattern, &tack.target)
+                    {
+                        let a = self.world_to_screen(rect, start);
+                        let b = self.world_to_screen(rect, end);
+                        painter.line_segment([a, b], Stroke::new(1.4_f32, alpha(info(), 200)));
+                        for point in [a, b] {
+                            let marker = Rect::from_center_size(point, Vec2::splat(6.0));
+                            painter.rect_stroke(
+                                marker,
+                                CornerRadius::same(2),
+                                Stroke::new(1.8_f32, warning()),
+                                StrokeKind::Inside,
+                            );
+                        }
+                        let mid = Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                        painter.line_segment([at, mid], Stroke::new(1.0_f32, alpha(info(), 120)));
+                    }
+                }
             }
             let _ = target_screen;
             painter.rect_filled(
@@ -12758,6 +13576,11 @@ impl MuslinApp {
                         TackTarget::Line { start, end, .. } => {
                             PVec2::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5)
                         }
+                        TackTarget::Edge { .. } => {
+                            muslin_core::tack_target_polyline(&self.pattern, &tack.target)
+                                .map(|(a, b)| PVec2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5))
+                                .unwrap_or(tack.at_a)
+                        }
                     })
             }
             DragKind::TackLineStart => {
@@ -12766,7 +13589,7 @@ impl MuslinApp {
                     .get(handle.index)
                     .and_then(|tack| match &tack.target {
                         TackTarget::Line { start, .. } => Some(*start),
-                        TackTarget::Point { .. } => None,
+                        TackTarget::Point { .. } | TackTarget::Edge { .. } => None,
                     })
             }
             DragKind::TackLineEnd => {
@@ -12775,7 +13598,7 @@ impl MuslinApp {
                     .get(handle.index)
                     .and_then(|tack| match &tack.target {
                         TackTarget::Line { end, .. } => Some(*end),
-                        TackTarget::Point { .. } => None,
+                        TackTarget::Point { .. } | TackTarget::Edge { .. } => None,
                     })
             }
             DragKind::PleatStart => self.pattern.pleats.get(handle.index).map(|p| p.start),
@@ -12807,6 +13630,7 @@ impl MuslinApp {
                     candidates.push((DragKind::TackLineStart, *start));
                     candidates.push((DragKind::TackLineEnd, *end));
                 }
+                TackTarget::Edge { .. } => {}
             }
             for (kind, world) in candidates {
                 let d = self.world_to_screen(rect, world).distance(pos);
@@ -12933,17 +13757,21 @@ impl MuslinApp {
                             end.x += delta.x;
                             end.y += delta.y;
                         }
+                        TackTarget::Edge { .. } => return Err(
+                            "tack target is a whole edge or seam line; edit the tack to change it"
+                                .to_owned(),
+                        ),
                     },
                     DragKind::TackLineStart => match &mut tack.target {
                         TackTarget::Line { start, .. } => *start = world,
-                        TackTarget::Point { .. } => {
-                            return Err("tack target is a point, not a line".to_owned())
+                        TackTarget::Point { .. } | TackTarget::Edge { .. } => {
+                            return Err("tack target is not a line".to_owned())
                         }
                     },
                     DragKind::TackLineEnd => match &mut tack.target {
                         TackTarget::Line { end, .. } => *end = world,
-                        TackTarget::Point { .. } => {
-                            return Err("tack target is a point, not a line".to_owned())
+                        TackTarget::Point { .. } | TackTarget::Edge { .. } => {
+                            return Err("tack target is not a line".to_owned())
                         }
                     },
                     DragKind::PleatStart
@@ -13193,6 +14021,10 @@ impl MuslinApp {
                             self.selected_piece = Some(piece_idx);
                             self.selected_vertex = None;
                             self.selected_sewing = None;
+                        } else {
+                            // Empty canvas: start a rubber-band selection box.
+                            self.band_select = Some((pos, pos));
+                            self.band_additive = ui.input(|i| i.modifiers.shift);
                         }
                     }
                     Tool::InternalLine | Tool::Dart | Tool::Grainline => {
@@ -13208,7 +14040,9 @@ impl MuslinApp {
         if response.dragged() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let world = self.screen_to_world(rect, pos);
-                if self.sel_drag.is_some() {
+                if let Some((_, end)) = self.band_select.as_mut() {
+                    *end = pos;
+                } else if self.sel_drag.is_some() {
                     self.update_selection_drag(pos);
                 } else if let Some(vertex) = self.drag_point.clone() {
                     if let Some(piece) = self.pattern.pieces.get(vertex.piece) {
@@ -13258,6 +14092,9 @@ impl MuslinApp {
         }
 
         if response.drag_stopped() {
+            if let Some((start, end)) = self.band_select.take() {
+                self.finish_band_select(start, end);
+            }
             if self.sel_drag.is_some() {
                 self.finish_selection_drag();
             }
@@ -15056,8 +15893,12 @@ mod tests {
         for (text, expected) in [
             ("obj", ExportFormat::Obj),
             ("retopo", ExportFormat::Retopo),
+            ("fbx", ExportFormat::Fbx),
             ("gltf", ExportFormat::Gltf),
             ("glb", ExportFormat::Glb),
+            ("textured-obj", ExportFormat::TexturedObj),
+            ("textured-gltf", ExportFormat::TexturedGltf),
+            ("textured-glb", ExportFormat::TexturedGlb),
             ("obj-frames", ExportFormat::ObjFrames),
             ("animation-cache", ExportFormat::AnimationCache),
         ] {
@@ -15686,7 +16527,24 @@ mod tests {
             .find(|p| p.id == "skirt_front")
             .unwrap()
             .clone();
-        let skirt_c = polygon_centroid(&sample_path(&skirt.outline, 18));
+        let skirt_centroid = polygon_centroid(&sample_path(&skirt.outline, 18));
+        // Pick a point inside the skirt clear of the pleat, pin and tack markers.
+        let skirt_c = [
+            (45.0, -70.0),
+            (-45.0, -70.0),
+            (60.0, -110.0),
+            (-60.0, -110.0),
+            (20.0, -140.0),
+        ]
+        .iter()
+        .map(|(dx, dy)| PVec2::new(skirt_centroid.x + dx, skirt_centroid.y + dy))
+        .find(|p| {
+            app.hit_selection_item(app.world_to_screen(rect, *p))
+                == Some(SelectionItem::Piece {
+                    piece: "skirt_front".to_owned(),
+                })
+        })
+        .expect("a clear point inside the skirt piece");
         app.toggle_selection_at(app.world_to_screen(rect, skirt_c));
         let kinds: Vec<&str> = app
             .selection
@@ -15697,6 +16555,10 @@ mod tests {
                 SelectionItem::Dart { .. } => "dart",
                 SelectionItem::Trim { .. } => "trim",
                 SelectionItem::Buttonhole { .. } => "buttonhole",
+                SelectionItem::Pin { .. } => "pin",
+                SelectionItem::Tack { .. } => "tack",
+                SelectionItem::Pleat { .. } => "pleat",
+                SelectionItem::SeamAllowance { .. } => "seam allowance",
             })
             .collect();
         assert_eq!(app.selection.len(), 4, "four items selected: {kinds:?}");
@@ -16286,6 +17148,575 @@ mod tests {
         assert!(draped_gltf.contains("\"meshState\""));
         assert!(flat_gltf.contains("\"meshState\""));
         assert_ne!(draped_gltf, flat_gltf);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn quick_result(app: &mut MuslinApp, steps: usize, spacing_mm: f64) -> SimConfig {
+        let mut config = app.sim_config_for(&app.pattern);
+        config.avatar = false;
+        config.self_collision = false;
+        config.steps = steps;
+        config.spacing_mm = spacing_mm;
+        config.substeps = 1;
+        config.iterations = 2;
+        let baseline = muslin_core::simulate(&app.pattern, &config).expect("baseline simulate");
+        app.result = Some(baseline);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        app.frames.clear();
+        app.current_frame = 0;
+        app.camera = Camera::default();
+        app.mode = ViewMode::View3d;
+        config
+    }
+
+    #[test]
+    fn desktop_3d_point_and_trim_handles_move_single_items_with_exact_undo() {
+        // A selected outline point has its own 3D handle; dragging it moves only that point.
+        let mut app = selection_test_app(TemplateKind::Panel);
+        let config = quick_result(&mut app, 4, 60.0);
+        let piece_id = app.pattern.pieces[0].id.clone();
+        let point_item = SelectionItem::Point {
+            piece: piece_id.clone(),
+            segment: None,
+            field: PointField::Start,
+        };
+        app.selection = vec![point_item.clone()];
+        app.selected_piece = Some(0);
+        let rect = Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(900.0, 620.0));
+        app.canvas_rect = rect;
+        let handles = app.drag3d_item_handles(rect);
+        assert_eq!(handles.len(), 1, "one handle for the selected point");
+        let (screen, _, _, world, _) = handles[0].clone();
+        let basis = app
+            .drag3d_basis(rect, world)
+            .expect("basis at the point handle");
+        let before = app.pattern.clone();
+        let old_start = app.pattern.pieces[0].outline.start;
+        let drag_to = Pos2::new(
+            screen.x + (basis[0][0] * 0.04) as f32,
+            screen.y + (basis[1][0] * 0.04) as f32,
+        );
+        assert!(app.begin_drag3d(rect, screen), "point handle hit");
+        assert_eq!(app.drag3d.as_ref().map(|d| d.kind), Some(Drag3dKind::Item));
+        app.update_drag3d(drag_to);
+        let moved = app.pattern.pieces[0].outline.start;
+        assert!(
+            (moved.x - old_start.x - 40.0).abs() < 0.1 && (moved.y - old_start.y).abs() < 0.1,
+            "point moved by ({:.3}, {:.3}) mm, expected (+40, 0)",
+            moved.x - old_start.x,
+            moved.y - old_start.y
+        );
+        assert!(app.sim_stale, "drag flags the stale result");
+        assert_eq!(app.history.len(), 1, "drag frames add no history");
+        app.finish_drag3d();
+        assert!(
+            app.status_message.contains("Moved point")
+                && app.status_message.contains("3D cloth")
+                && app.status_message.contains("in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.history.len(), 2, "release adds one undo step");
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern, before, "undo restores the pattern exactly");
+        let restored = muslin_core::simulate(&app.pattern, &config).expect("simulate after undo");
+        assert_eq!(
+            restored.positions_m,
+            app.result.as_ref().unwrap().positions_m,
+            "undo restores the baseline particles bit-identically"
+        );
+
+        // A selected trim has its own 3D handle; dragging it changes only the trim.
+        let mut app = selection_test_app(TemplateKind::Ensemble);
+        quick_result(&mut app, 3, 80.0);
+        let trim_id = app.pattern.trims[0].id.clone();
+        let trim_piece = app.pattern.trims[0].piece.clone();
+        let piece_index = app
+            .pattern
+            .pieces
+            .iter()
+            .position(|p| p.id == trim_piece)
+            .unwrap();
+        app.selected_piece = Some(piece_index);
+        app.selection = vec![SelectionItem::Trim {
+            trim: trim_id.clone(),
+        }];
+        let handles = app.drag3d_item_handles(rect);
+        assert_eq!(handles.len(), 1, "one handle for the selected trim");
+        let (screen, _, _, world, _) = handles[0].clone();
+        let basis = app
+            .drag3d_basis(rect, world)
+            .expect("basis at the trim handle");
+        let before = app.pattern.clone();
+        let trim_before = app
+            .pattern
+            .trims
+            .iter()
+            .find(|t| t.id == trim_id)
+            .unwrap()
+            .clone();
+        let drag_to = Pos2::new(
+            screen.x + (basis[0][0] * 0.03) as f32,
+            screen.y + (basis[1][0] * 0.03) as f32,
+        );
+        assert!(app.begin_drag3d(rect, screen), "trim handle hit");
+        app.update_drag3d(drag_to);
+        let trim_after = app
+            .pattern
+            .trims
+            .iter()
+            .find(|t| t.id == trim_id)
+            .unwrap()
+            .clone();
+        assert!(
+            (trim_after.start_mm - trim_before.start_mm).abs() > 0.1
+                || (trim_after.offset_mm - trim_before.offset_mm).abs() > 0.1,
+            "trim moved: start {:.2} -> {:.2}, offset {:.2} -> {:.2}",
+            trim_before.start_mm,
+            trim_after.start_mm,
+            trim_before.offset_mm,
+            trim_after.offset_mm
+        );
+        assert_eq!(app.history.len(), 1, "drag frames add no history");
+        app.finish_drag3d();
+        assert!(
+            app.status_message.contains("Moved trim") && app.status_message.contains("in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.history.len(), 2, "trim drag is one undo step");
+        app.undo();
+        assert_eq!(app.pattern, before, "undo restores the trim exactly");
+        app.redo();
+        assert_eq!(
+            app.pattern
+                .trims
+                .iter()
+                .find(|t| t.id == trim_id)
+                .unwrap()
+                .start_mm,
+            trim_after.start_mm
+        );
+    }
+
+    #[test]
+    fn desktop_shift_click_band_select_move_and_delete_cover_pins_tacks_pleats_and_seam_allowance()
+    {
+        let mut app = selection_test_app(TemplateKind::Ensemble);
+        let piece_id = app.pattern.pieces[0].id.clone();
+        set_piece_seam_allowance(&mut app.pattern, &piece_id, 10.0).unwrap();
+        if app.pattern.pins.is_empty() {
+            let centroid = polygon_centroid(&sample_path(&app.pattern.pieces[0].outline, 8));
+            muslin_core::add_pin(
+                &mut app.pattern,
+                muslin_core::PinGroup {
+                    id: "sel-band-pin".to_owned(),
+                    piece: piece_id.clone(),
+                    target: PinTarget::Point {
+                        at: PVec2::new(centroid.x + 7.0, centroid.y - 11.0),
+                    },
+                    release_step: None,
+                },
+            )
+            .unwrap();
+        }
+        let pin_id = app.pattern.pins[0].id.clone();
+        let tack_id = app.pattern.tacks[0].id.clone();
+        let pleat_id = app.pattern.pleats[0].id.clone();
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        let rect = app.canvas_rect;
+
+        let pin_item = SelectionItem::Pin {
+            pin: pin_id.clone(),
+        };
+        let tack_item = SelectionItem::Tack {
+            tack: tack_id.clone(),
+        };
+        let pleat_item = SelectionItem::Pleat {
+            pleat: pleat_id.clone(),
+        };
+        let allowance_item = SelectionItem::SeamAllowance {
+            piece: piece_id.clone(),
+        };
+        let pin_anchor = crate::selection::pin_anchor(
+            &app.pattern,
+            app.pattern.pins.iter().find(|p| p.id == pin_id).unwrap(),
+        )
+        .unwrap();
+        let tack_at = app
+            .pattern
+            .tacks
+            .iter()
+            .find(|t| t.id == tack_id)
+            .unwrap()
+            .at_a;
+        let pleat_mid = crate::selection::pleat_center(&app.pattern, &pleat_id).unwrap();
+        let allowance_at =
+            crate::selection::seam_allowance_anchor(&app.pattern, &piece_id).unwrap();
+
+        // Shift+click each anchor selects that item; selection is not an edit.
+        for world in [pin_anchor, tack_at, pleat_mid, allowance_at] {
+            app.toggle_selection_at(app.world_to_screen(rect, world));
+        }
+        assert_eq!(app.selection.len(), 4, "selection: {:?}", app.selection);
+        for want in [&pin_item, &tack_item, &pleat_item, &allowance_item] {
+            assert!(
+                app.selection.contains(want),
+                "selection contains {want:?}: {:?}",
+                app.selection
+            );
+        }
+        assert_eq!(app.history.len(), 1, "selection is not an edit");
+
+        // Group move through the centre handle: +30 px right = +60 mm at zoom 0.5.
+        let (centre_screen, _, _) = app.selection_handle_screen(rect).expect("selection centre");
+        assert!(
+            app.begin_selection_drag(centre_screen),
+            "centre drag starts"
+        );
+        app.update_selection_drag(Pos2::new(centre_screen.x + 30.0, centre_screen.y));
+        app.finish_selection_drag();
+        assert_eq!(app.history.len(), 2, "group move is one undo step");
+        assert!(
+            app.status_message.contains("Moved 4 selected items"),
+            "{}",
+            app.status_message
+        );
+        let pin_moved = crate::selection::pin_anchor(
+            &app.pattern,
+            app.pattern.pins.iter().find(|p| p.id == pin_id).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            (pin_moved.x - pin_anchor.x - 60.0).abs() < 1e-6
+                && (pin_moved.y - pin_anchor.y).abs() < 1e-6,
+            "pin moved by ({:.2}, {:.2}) mm",
+            pin_moved.x - pin_anchor.x,
+            pin_moved.y - pin_anchor.y
+        );
+        let tack_moved = app
+            .pattern
+            .tacks
+            .iter()
+            .find(|t| t.id == tack_id)
+            .unwrap()
+            .at_a;
+        assert!((tack_moved.x - tack_at.x - 60.0).abs() < 1e-6);
+        let pleat_moved = crate::selection::pleat_center(&app.pattern, &pleat_id).unwrap();
+        assert!((pleat_moved.x - pleat_mid.x - 60.0).abs() < 1e-6);
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern, app.history[0], "undo restores all four items");
+
+        // Group delete removes the pin, tack, pleat and the piece's seam-allowance rules.
+        app.selection = vec![
+            pin_item.clone(),
+            tack_item.clone(),
+            pleat_item.clone(),
+            allowance_item.clone(),
+        ];
+        let counts = (
+            app.pattern.pins.len(),
+            app.pattern.tacks.len(),
+            app.pattern.pleats.len(),
+            app.pattern.seam_allowances.len(),
+        );
+        app.delete_selected();
+        assert_eq!(app.history.len(), 2, "group delete is one undo step");
+        assert!(
+            app.status_message
+                .contains("Deleted 4 selected items in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.pattern.pins.len(), counts.0 - 1);
+        assert_eq!(app.pattern.tacks.len(), counts.1 - 1);
+        assert_eq!(app.pattern.pleats.len(), counts.2 - 1);
+        assert!(app.pattern.seam_allowances.is_empty());
+        assert!(app.selection.is_empty());
+        app.undo();
+        assert_eq!(app.pattern, app.history[0], "undo restores deleted items");
+
+        // Rubber-band drag-select over the pin and tack anchors selects both, and no edit.
+        let pin_screen = app.world_to_screen(rect, pin_anchor);
+        let tack_screen = app.world_to_screen(rect, tack_at);
+        let start = Pos2::new(
+            pin_screen.x.min(tack_screen.x) - 8.0,
+            pin_screen.y.min(tack_screen.y) - 8.0,
+        );
+        let end = Pos2::new(
+            pin_screen.x.max(tack_screen.x) + 8.0,
+            pin_screen.y.max(tack_screen.y) + 8.0,
+        );
+        app.band_select = Some((start, end));
+        app.band_additive = false;
+        let before_band = app.pattern.clone();
+        let history_before = app.history.len();
+        app.finish_band_select(start, end);
+        assert!(
+            app.selection.contains(&pin_item) && app.selection.contains(&tack_item),
+            "band selected: {:?}",
+            app.selection
+        );
+        assert_eq!(
+            app.history.len(),
+            history_before,
+            "band select is not an edit"
+        );
+        assert_eq!(app.pattern, before_band);
+    }
+
+    #[test]
+    fn tack_edit_form_keeps_line_target_as_line_and_accepts_edge_and_seam_targets() {
+        let mut app = selection_test_app(TemplateKind::Ensemble);
+        let tack_id = app.pattern.tacks[0].id.clone();
+        let target_piece = match &app.pattern.tacks[0].target {
+            TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => piece.clone(),
+            TackTarget::Edge { piece, .. } => piece.clone(),
+        };
+
+        // Edit the existing line-target tack as a line: it stays a line with the new endpoints.
+        app.open_edit_tack_modal(&tack_id);
+        assert!(matches!(app.modal, Some(ModalKind::AddTack)));
+        assert_eq!(app.tack_form.editing.as_deref(), Some(tack_id.as_str()));
+        app.tack_form.kind = TackTargetKind::Line;
+        app.tack_form.lx1 = "10".to_owned();
+        app.tack_form.ly1 = "20".to_owned();
+        app.tack_form.lx2 = "110".to_owned();
+        app.tack_form.ly2 = "20".to_owned();
+        app.add_tack_from_form();
+        assert!(app.modal.is_none(), "the modal closes on save");
+        let tack = app.pattern.tacks.iter().find(|t| t.id == tack_id).unwrap();
+        assert!(
+            matches!(&tack.target, TackTarget::Line { start, end, .. }
+                if (start.x - 10.0).abs() < 1e-9
+                    && (start.y - 20.0).abs() < 1e-9
+                    && (end.x - 110.0).abs() < 1e-9),
+            "line kept as a line: {:?}",
+            tack.target
+        );
+        assert!(
+            app.status_message.contains("Updated tack"),
+            "{}",
+            app.status_message
+        );
+        assert!(app.pattern.validate().is_ok());
+
+        // Convert to a whole outline edge target.
+        let segment = app
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| p.id == target_piece)
+            .unwrap()
+            .outline
+            .segments[0]
+            .id
+            .clone();
+        app.open_edit_tack_modal(&tack_id);
+        app.tack_form.kind = TackTargetKind::EdgeSegment;
+        app.tack_form.target_piece = target_piece.clone();
+        app.tack_form.edge_segment = segment.clone();
+        app.add_tack_from_form();
+        let tack = app.pattern.tacks.iter().find(|t| t.id == tack_id).unwrap();
+        assert!(
+            matches!(&tack.target, TackTarget::Edge { piece, segment: Some(seg), seam: None }
+                if piece == &target_piece && seg == &segment),
+            "edge segment target: {:?}",
+            tack.target
+        );
+        assert!(app.pattern.validate().is_ok());
+        let (edge_a, edge_b) =
+            muslin_core::tack_target_polyline(&app.pattern, &tack.target).expect("edge polyline");
+        assert!(edge_a.distance(edge_b) > 1.0, "edge target is a real line");
+        let json = app.pattern.to_json().unwrap();
+        assert!(json.contains("\"kind\":\"edge\"") || json.contains("\"kind\": \"edge\""));
+        let restored = Pattern::from_json(&json).unwrap();
+        assert_eq!(restored.tacks, app.pattern.tacks);
+
+        // Convert to a whole seam line target.
+        let seam_piece = app
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| !p.seam_lines.is_empty())
+            .map(|p| (p.id.clone(), p.seam_lines[0].id.clone()))
+            .expect("a piece with a seam line");
+        app.open_edit_tack_modal(&tack_id);
+        app.tack_form.kind = TackTargetKind::EdgeSeam;
+        app.tack_form.target_piece = seam_piece.0.clone();
+        app.tack_form.edge_seam = seam_piece.1.clone();
+        app.add_tack_from_form();
+        let tack = app.pattern.tacks.iter().find(|t| t.id == tack_id).unwrap();
+        assert!(
+            matches!(&tack.target, TackTarget::Edge { piece, segment: None, seam: Some(seam) }
+                if piece == &seam_piece.0 && seam == &seam_piece.1),
+            "seam target: {:?}",
+            tack.target
+        );
+        assert!(app.pattern.validate().is_ok());
+        assert!(muslin_core::tack_target_polyline(&app.pattern, &tack.target).is_some());
+
+        // The Add tack form also adds a new line-target tack directly.
+        app.tack_form = TackForm {
+            editing: None,
+            id: "tack-line-new".to_owned(),
+            piece: app.pattern.pieces[0].id.clone(),
+            ax: "10".to_owned(),
+            ay: "15".to_owned(),
+            target_piece: target_piece.clone(),
+            kind: TackTargetKind::Line,
+            tx: String::new(),
+            ty: String::new(),
+            lx1: "0".to_owned(),
+            ly1: "0".to_owned(),
+            lx2: "90".to_owned(),
+            ly2: "0".to_owned(),
+            edge_segment: String::new(),
+            edge_seam: String::new(),
+        };
+        app.add_tack_from_form();
+        let added = app
+            .pattern
+            .tacks
+            .iter()
+            .find(|t| t.id == "tack-line-new")
+            .expect("new line tack");
+        assert!(matches!(added.target, TackTarget::Line { .. }));
+        assert!(app.pattern.validate().is_ok());
+    }
+
+    #[test]
+    fn export_manual_uv_with_decimation_keeps_uvs_and_reports_distortion() {
+        let mut app = test_app();
+        app.headless = true;
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 45.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = muslin_core::simulate(&app.pattern, &config).unwrap();
+        let mut doc = UvEditDocument::new("panel", &result);
+        let (layout, _) = doc.apply(&result).unwrap();
+        let islands = layout.islands.len();
+        assert!(doc.move_island(0, 0.03, -0.02, islands).unwrap());
+        app.pattern.uv_edit = Some(doc);
+        let source_triangles = result.triangles.len();
+        app.result = Some(result);
+        let dir =
+            std::env::temp_dir().join(format!("muslin-density-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = (source_triangles / 2).max(8);
+        app.export_decimate_triangles = target.to_string();
+        let message = app
+            .export_to(ExportFormat::Obj, &dir.join("dense.obj"))
+            .expect("manual UV with decimation exports");
+        assert!(message.contains("mesh density:"), "{message}");
+        assert!(message.contains("UV stretch"), "{message}");
+        assert!(!message.contains("NaN"), "{message}");
+        let report = app.export_process_report.clone().expect("report stored");
+        assert!(report.contains("triangles"), "{report}");
+        let obj = std::fs::read_to_string(dir.join("dense.obj")).unwrap();
+        assert!(obj.contains("# uv source: manual UV edit (Pattern::uv_edit)"));
+        let faces = obj.lines().filter(|l| l.starts_with("f ")).count();
+        assert!(
+            faces < source_triangles,
+            "decimated {faces} faces from {source_triangles}"
+        );
+        assert!(faces <= target + 8, "{faces} faces vs target {target}");
+        assert!(obj.contains("vt "), "UVs written");
+
+        // glTF also accepts the same density controls with the manual UV edit.
+        let gltf_msg = app
+            .export_to(ExportFormat::Gltf, &dir.join("dense.gltf"))
+            .expect("manual UV with decimation exports to glTF");
+        assert!(gltf_msg.contains("mesh density:"), "{gltf_msg}");
+        let gltf = std::fs::read_to_string(dir.join("dense.gltf")).unwrap();
+        assert!(gltf.contains("TEXCOORD_0"));
+        assert!(gltf.contains("\"meshState\""));
+
+        // Uniform remesh mode is accepted too, and a bad density value is refused cleanly.
+        app.export_decimate_triangles = String::new();
+        app.export_remesh_uniform = true;
+        app.export_target_edge_mm = "30".to_owned();
+        let remesh_msg = app
+            .export_to(ExportFormat::Glb, &dir.join("remesh.glb"))
+            .expect("manual UV with remesh exports");
+        assert!(remesh_msg.contains("uniform_remesh"), "{remesh_msg}");
+        app.export_decimate_triangles = "3".to_owned();
+        let err = app
+            .export_to(ExportFormat::Obj, &dir.join("bad.obj"))
+            .unwrap_err();
+        assert!(err.contains("Decimate triangle target"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editor_exports_fbx_and_textured_obj_gltf_glb_with_fabric_paint() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap();
+        app.result = Some(result);
+        let dir =
+            std::env::temp_dir().join(format!("muslin-textured-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        app.export_fabric_pattern = FabricPattern::Checks;
+
+        let fbx_msg = app
+            .export_to(ExportFormat::Fbx, &dir.join("mesh.fbx"))
+            .unwrap();
+        assert!(fbx_msg.contains("ASCII FBX"), "{fbx_msg}");
+        let fbx = std::fs::read_to_string(dir.join("mesh.fbx")).unwrap();
+        assert!(fbx.contains("FBXHeaderExtension"), "FBX header written");
+        assert!(fbx.contains("Geometry"), "FBX geometry written");
+
+        let obj_msg = app
+            .export_to(ExportFormat::TexturedObj, &dir.join("paint.obj"))
+            .expect("textured OBJ export");
+        assert!(obj_msg.contains("textured OBJ"), "{obj_msg}");
+        let obj = std::fs::read_to_string(dir.join("paint.obj")).unwrap();
+        let mtl = std::fs::read_to_string(dir.join("paint.mtl")).unwrap();
+        let png = std::fs::read(dir.join("paint_texture.png")).expect("texture PNG written");
+        assert!(obj.contains("mtllib"), "OBJ references the MTL");
+        assert!(mtl.contains("map_Kd"), "MTL references the texture PNG");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "PNG signature");
+
+        let gltf_msg = app
+            .export_to(ExportFormat::TexturedGltf, &dir.join("paint.gltf"))
+            .expect("textured glTF export");
+        assert!(gltf_msg.contains("textured glTF"), "{gltf_msg}");
+        let gltf = std::fs::read_to_string(dir.join("paint.gltf")).unwrap();
+        assert!(
+            gltf.contains("baseColorTexture"),
+            "embedded texture referenced"
+        );
+        assert!(gltf.contains("\"mimeType\":\"image/png\"") || gltf.contains("image/png"));
+
+        let glb_msg = app
+            .export_to(ExportFormat::TexturedGlb, &dir.join("paint.glb"))
+            .expect("textured GLB export");
+        assert!(glb_msg.contains("textured GLB"), "{glb_msg}");
+        let glb = std::fs::read(dir.join("paint.glb")).unwrap();
+        assert_eq!(&glb[..4], b"glTF", "GLB magic");
+        app.export_to(ExportFormat::Glb, &dir.join("plain.glb"))
+            .unwrap();
+        let plain_len = std::fs::metadata(dir.join("plain.glb")).unwrap().len();
+        assert!(
+            glb.len() as u64 > plain_len,
+            "textured GLB {} bytes is larger than plain {plain_len}",
+            glb.len()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

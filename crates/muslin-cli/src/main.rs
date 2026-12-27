@@ -1250,9 +1250,15 @@ fn run() -> Result<()> {
                     start: muslin_core::Vec2::new(x1, y1),
                     end: muslin_core::Vec2::new(x2, y2),
                 }
+            } else if args.target_segment.is_some() || args.target_seam.is_some() {
+                muslin_core::TackTarget::Edge {
+                    piece: args.target_piece.clone(),
+                    segment: args.target_segment.clone(),
+                    seam: args.target_seam.clone(),
+                }
             } else {
                 bail!(
-                    "add-tack needs --target-point x,y or both --line-start x,y and --line-end x,y"
+                    "add-tack needs --target-point x,y, --target-segment id, --target-seam id, or both --line-start x,y and --line-end x,y"
                 );
             };
             let tack = muslin_core::Tack {

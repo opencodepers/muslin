@@ -72,7 +72,8 @@ pub fn export_diagnostics(
     options.process.validate()?;
     let shelf = shelf_uv_layout(result)?;
     let selected = export_uv_layout(result, options)?;
-    let processed = processed_for_layout(result, &selected, options, options.uv_edit.is_some())?;
+    let (processed, _) =
+        processed_for_layout(result, &selected, options, options.uv_edit.is_some())?;
     Ok(ExportDiagnostics {
         uv_shelf: UvLayoutSummary::from(&shelf),
         uv: UvLayoutSummary::from(&selected),
@@ -170,18 +171,12 @@ pub struct ObjOptions {
 }
 
 /// Select the UV layout for an OBJ/FBX export: the manual `Pattern::uv_edit` layout when
-/// present, otherwise the automatic layout for `options.uv_method`. A manual edit is bound to
-/// the source mesh, so it cannot be combined with decimation or remesh.
+/// present, otherwise the automatic layout for `options.uv_method`. A manual edit is carried
+/// through decimation and remesh: the mesh is split along the manual UV seams first and the
+/// split mesh then goes through the same collapse and remesh steps with its manual UVs.
 fn export_uv_layout(result: &SimulationResult, options: &ObjOptions) -> Result<UvLayout> {
     match &options.uv_edit {
-        Some(edit) => {
-            if !options.process.is_identity() {
-                return Err(MuslinError::Export(
-                    "manual UV edit cannot be combined with decimation or remesh".to_owned(),
-                ));
-            }
-            edit.exported_layout(result)
-        }
+        Some(edit) => edit.exported_layout(result),
         None => compute_uv_layout(result, options.uv_method),
     }
 }
@@ -217,18 +212,26 @@ impl PreviewOptions {
 }
 
 /// Process the export mesh for a selected layout. A manual UV edit with seam cuts splits
-/// vertices where the layout has per-corner UVs; automatic layouts go through normal mesh
-/// processing.
+/// vertices where the layout has per-corner UVs and then applies the requested decimation or
+/// remesh to the split mesh; automatic layouts go through normal mesh processing. Returns the
+/// processed mesh and, for split manual layouts, a map from each output vertex to its source
+/// particle index in `result.positions_m`.
 fn processed_for_layout(
     result: &SimulationResult,
     layout: &UvLayout,
     options: &ObjOptions,
     manual: bool,
-) -> Result<crate::decimate::ProcessedMesh> {
+) -> Result<(crate::decimate::ProcessedMesh, Vec<usize>)> {
     if manual {
-        Ok(crate::decimate::expand_layout_vertices(result, layout)?.0)
+        if options.process.is_identity() {
+            crate::decimate::expand_layout_vertices(result, layout)
+        } else {
+            crate::decimate::process_manual_layout(result, layout, &options.process)
+        }
     } else {
-        process_mesh(result, &layout.uvs, &options.process)
+        let processed = process_mesh(result, &layout.uvs, &options.process)?;
+        let map = (0..processed.positions_m.len()).collect();
+        Ok((processed, map))
     }
 }
 
@@ -249,7 +252,7 @@ pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) 
     options.process.validate()?;
     let manual_uv = options.uv_edit.is_some();
     let layout = export_uv_layout(result, options)?;
-    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
+    let (processed, _) = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
     crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
     write_obj_document(
@@ -366,9 +369,10 @@ fn export_obj_positions_string(
     let manual_uv = options.uv_edit.is_some();
     let layout = export_uv_layout(result, options)?;
     if manual_uv {
-        // Carry the manual per-corner layout into the frame with the same split vertices,
-        // using the frame's own positions and normals for the geometry.
-        let (processed, source_map) = crate::decimate::expand_layout_vertices(result, &layout)?;
+        // Carry the manual per-corner layout into the frame with the same split (and, when
+        // requested, decimated or remeshed) vertices, using the frame's own positions and normals
+        // for the geometry.
+        let (processed, source_map) = processed_for_layout(result, &layout, options, true)?;
         let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
         let frame_positions: Vec<Vec3> = source_map.iter().map(|&src| positions[src]).collect();
         doc.positions_m = frame_positions.iter().map(|p| [p.x, p.y, p.z]).collect();
@@ -472,7 +476,7 @@ pub fn export_fbx_with_options(result: &SimulationResult, options: &ObjOptions) 
     options.process.validate()?;
     let manual_uv = options.uv_edit.is_some();
     let layout = export_uv_layout(result, options)?;
-    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
+    let (processed, _) = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
     crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
     export_fbx_string(&doc, &result.muslin_version)
@@ -496,8 +500,8 @@ pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) ->
 
 /// Build an OBJ string for one captured animation frame with explicit UV and mesh options.
 /// A manual UV edit (`Pattern::uv_edit`) is carried into the frame with the same per-corner
-/// seam cuts and island transforms as the final pose; it cannot be combined with decimation
-/// or remesh.
+/// seam cuts and island transforms as the final pose, also when decimation or remesh is
+/// requested: frame positions are taken from the source particle of each output vertex.
 pub fn export_obj_frame_with_options(
     result: &SimulationResult,
     frame_index: usize,
@@ -853,7 +857,7 @@ fn build_textured_obj_text(
     let manual_uv = options.uv_edit.is_some();
     let layout = export_uv_layout(result, options)?;
     let texture = crate::texture::bake_fabric_texture(result, &layout, paint)?;
-    let processed = processed_for_layout(result, &layout, options, manual_uv)?;
+    let (processed, _) = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut out = String::new();
     let _ = writeln!(
         out,

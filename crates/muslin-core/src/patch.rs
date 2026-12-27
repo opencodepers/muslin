@@ -182,7 +182,8 @@ pub fn repair_and_validate(pattern: &mut Pattern) -> Result<Vec<String>> {
         let a_ok = pattern.pieces.iter().any(|p| p.id == tack.piece_a);
         let b_ok = match &tack.target {
             crate::pattern::TackTarget::Point { piece, .. }
-            | crate::pattern::TackTarget::Line { piece, .. } => {
+            | crate::pattern::TackTarget::Line { piece, .. }
+            | crate::pattern::TackTarget::Edge { piece, .. } => {
                 pattern.pieces.iter().any(|p| p.id == *piece)
             }
         };

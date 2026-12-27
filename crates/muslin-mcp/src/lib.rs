@@ -18,17 +18,18 @@ use muslin_core::{
     remove_joint, remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing,
     remove_tack, remove_trim, rename_joint, rename_piece, retarget_clip, rotate_dart, run_pipeline,
     run_regression_dir, set_dart_intake, set_joint_parent, set_outline_point, set_piece_layer,
-    set_pin_release, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_release,
-    set_trim, set_zipper_open, sew_block, sew_seams, simulate, simulate_with_frames,
-    sketch_to_draft, transfer_dart, unsew_block, unsew_seams, update_dart, write_fbx_with_options,
-    write_glb, write_gltf, write_mesh_document_json, write_obj, write_obj_with_options,
-    write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
-    BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions, DesignSource,
-    DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind, LayerSetting,
-    MeshProcessOptions, MeshState, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind,
-    PointField, PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
-    SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
-    TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
+    set_pin_release, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack_edge_target,
+    set_tack_release, set_trim, set_zipper_open, sew_block, sew_seams, simulate,
+    simulate_with_frames, sketch_to_draft, transfer_dart, unsew_block, unsew_seams, update_dart,
+    write_fbx_with_options, write_glb, write_gltf, write_mesh_document_json, write_obj,
+    write_obj_with_options, write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements,
+    BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft,
+    DesignFlowOptions, DesignSource, DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions,
+    InternalLineKind, LayerSetting, MeshProcessOptions, MeshState, ObjOptions, Pattern,
+    PatternSummary, Pleat, PleatKind, PointField, PoseBlend, PressureMode, RemeshMode, Result,
+    RetopoOptions, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult,
+    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind,
+    UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
 use muslin_core::{
     add_notch, bake_fabric_texture, export_fbx_with_texture, field_aligned_retopology,
@@ -3605,6 +3606,10 @@ struct EditPieceArgs {
     #[serde(default)]
     line_end_y: Option<f64>,
     #[serde(default)]
+    target_segment: Option<String>,
+    #[serde(default)]
+    target_seam: Option<String>,
+    #[serde(default)]
     pleat_id: Option<String>,
     #[serde(default)]
     pleat_name: Option<String>,
@@ -3938,7 +3943,19 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
         "add_tack" => {
             let tack_id = need(&args.tack_id, "tack_id")?;
             let target_piece = need(&args.target_piece, "target_piece")?;
-            let target = if let (Some(x), Some(y)) = (args.line_start_x, args.line_start_y) {
+            let target = if args.target_segment.is_some() || args.target_seam.is_some() {
+                if args.target_segment.is_some() == args.target_seam.is_some() {
+                    return Err(muslin_core::MuslinError::InvalidPattern(
+                        "action 'add_tack' edge target needs exactly one of target_segment or target_seam"
+                            .to_owned(),
+                    ));
+                }
+                TackTarget::Edge {
+                    piece: target_piece,
+                    segment: args.target_segment.clone(),
+                    seam: args.target_seam.clone(),
+                }
+            } else if let (Some(x), Some(y)) = (args.line_start_x, args.line_start_y) {
                 let Some((x2, y2)) = args
                     .line_end_x
                     .or(args.line_end_y)
@@ -3993,6 +4010,20 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
             }
             set_pin_release(pattern, &pin_id, release)?;
             Ok(format!("updated pin '{pin_id}'"))
+        }
+        "set_tack_edge" => {
+            let tack_id = need(&args.tack_id, "tack_id")?;
+            let target_piece = need(&args.target_piece, "target_piece")?;
+            set_tack_edge_target(
+                pattern,
+                &tack_id,
+                &target_piece,
+                args.target_segment.as_deref(),
+                args.target_seam.as_deref(),
+            )?;
+            Ok(format!(
+                "set tack '{tack_id}' to target a whole edge on piece '{target_piece}'"
+            ))
         }
         "set_tack_release" => {
             let tack_id = need(&args.tack_id, "tack_id")?;
@@ -5415,7 +5446,7 @@ pub fn tool_definitions() -> Vec<Value> {
             "description": "Edit a piece: rename, duplicate under a new id and name, mirror in place across its vertical centre line, grade the whole pattern into an all-sizes nest in one edit (action grade_set), move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), add/edit/rotate/transfer a full two-leg dart (apex, legs, intake), set its collision layer, remove the piece, add/remove a tack or pleat, or set/clear a pin or tack release step. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
                 "piece": { "type": "string", "description": "Piece identifier. Required except for grade_set, which grades the whole pattern (ignored there)." },
-                "action": { "type": "string", "enum": ["rename", "duplicate_piece", "mirror_piece", "grade_set", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "move_dart", "resize_dart", "remove_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "move_pleat", "resize_pleat", "set_pleat_spacing", "set_pleat_fold", "remove_pleat"], "description": "Edit operation to apply." },
+                "action": { "type": "string", "enum": ["rename", "duplicate_piece", "mirror_piece", "grade_set", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "move_dart", "resize_dart", "remove_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_tack_edge", "set_pin_release", "set_tack_release", "add_pleat", "move_pleat", "resize_pleat", "set_pleat_spacing", "set_pleat_fold", "remove_pleat"], "description": "Edit operation to apply." },
                 "name": { "type": "string", "description": "New piece name for rename or duplicate_piece." },
                 "id": { "type": "string", "description": "New unique piece id for duplicate_piece." },
                 "base": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"], "default": "m", "description": "Base size for grade_set." },
@@ -5448,6 +5479,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "line_start_y": { "type": "number", "description": "Target line start Y for add_tack." },
                 "line_end_x": { "type": "number", "description": "Target line end X for add_tack." },
                 "line_end_y": { "type": "number", "description": "Target line end Y for add_tack." },
+                "target_segment": { "type": "string", "description": "Outline segment id for an edge-target tack: the tack targets that whole outline edge of target_piece." },
+                "target_seam": { "type": "string", "description": "Seam line id for an edge-target tack: the tack targets that whole seam line of target_piece." },
                 "pleat_id": { "type": "string", "description": "Pleat id for add_pleat or remove_pleat." },
                 "pleat_name": { "type": "string", "description": "Display name for add_pleat." },
                 "width_mm": { "type": "number", "description": "Pleat width in millimetres (default 50)." },
