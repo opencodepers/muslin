@@ -15,15 +15,7 @@ bytemuck = { version = "1", features = ["derive"] }
 muslin-core.workspace = true
 png = "0.17"
 pollster = "0.4"
-wgpu = { version = "30", default-features = false, features = [
-    "std",
-    "parking_lot",
-    "metal",
-    "gles",
-    "vulkan",
-    "wgsl",
-    "webgpu",
-] }
+wgpu = "30"
 
 [dev-dependencies]
 env_logger = "0.11"

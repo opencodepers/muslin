@@ -15,20 +15,12 @@ name = "muslin-editor"
 path = "src/main.rs"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features", "x11", "default_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "default_fonts"] }
 egui = "0.38"
-egui-wgpu = { version = "0.38", default-features = false, features = ["winit", "capture"] }
+egui-wgpu = "0.38"
 muslin-core.workspace = true
 muslin-render.workspace = true
 png = "0.17"
 pollster = "0.4"
 serde_json.workspace = true
-wgpu = { version = "30", default-features = false, features = [
-    "std",
-    "parking_lot",
-    "metal",
-    "gles",
-    "vulkan",
-    "wgsl",
-    "webgpu",
-] }
+wgpu = "30"

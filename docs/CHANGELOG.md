@@ -5,16 +5,15 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 ## [Unreleased] - desktop eframe/egui 0.38 and wgpu 30
 
 - CI follow-up on the same PR:
-  - wgpu 30 is declared with `default-features = false` and the backend list minus `dx12`
-    in both `muslin-app` and `muslin-render`. In `muslin-app`, `eframe` uses
-    `wgpu_no_default_features` (not `wgpu`, which turns on `egui-wgpu/default` →
-    `wgpu/default` → `dx12`) and `egui-wgpu` uses `default-features = false` with `winit`
-    and `capture`; `cargo tree --target x86_64-pc-windows-msvc -e features -i wgpu` shows
-    no `dx12` feature. `wgpu-hal 30.0.2` (Windows, `dx12`) does not
-    compile with `gpu-allocator 0.28.0`: `wgpu-hal` resolves `windows 0.62` while
-    `gpu-allocator` resolves `windows 0.58` (`error[E0308]: mismatched types ID3D12Device`
-    at `wgpu-hal-30.0.2/src/dx12/suballocation.rs:83`). Without `dx12`, Windows uses the
-    Vulkan/GLES backends.
+  - Windows `dx12` build: `wgpu-hal 30.0.2` and `gpu-allocator 0.28.0` both accept
+    `windows >=0.53, <=0.62`, but the upgraded `Cargo.lock` kept a stale `windows 0.58.0`
+    entry for `gpu-allocator` while `wgpu-hal` resolved `windows 0.62.2`, giving
+    `error[E0308]: mismatched types ID3D12Device` at
+    `wgpu-hal-30.0.2/src/dx12/suballocation.rs:83` (and
+    `ResourceCategory: From<&D3D12_RESOURCE_DESC>` at line 299). The fix is a lockfile
+    refresh (`cargo check` after dropping the stale entry): `Cargo.lock` now has one
+    `windows 0.62.2`, shared by `gpu-allocator` and `wgpu-hal`; `dx12` stays enabled and
+    `cargo tree --target x86_64-pc-windows-msvc -i windows@0.62.2` lists both.
   - `screenshot.rs` calls `free_texture` for `textures_delta.free` and `clear()` on both
     `TexturesDelta` values. epaint 0.38 panics on drop with unapplied deltas
     (`Dropped TexturesDelta with 71 unapplied deltas`), which failed the Linux screenshot
