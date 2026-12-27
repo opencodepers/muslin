@@ -4,8 +4,12 @@
 // pattern canvas and the export buttons.
 
 import { loadEngine } from "./wasm.js";
+import { mountOpenCodePersUI, syncOpenCodePersMode } from "../node_modules/@opencodepers/ui-web/packages/web/src/index.js";
 import { icon } from "./icons.js";
 import { buildShareLink, decodeShareLink, SHARE_LINK_MAX, analyzeRunLink, analyzePatternLink, RUN_SETTING_ORDER, describeRunSettingValue } from "./share.js";
+
+mountOpenCodePersUI(document);
+syncOpenCodePersMode(document.body);
 
 const enginePromise = loadEngine("muslin_web.wasm");
 
