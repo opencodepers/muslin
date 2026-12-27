@@ -6,7 +6,11 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 - CI follow-up on the same PR:
   - wgpu 30 is declared with `default-features = false` and the backend list minus `dx12`
-    in both `muslin-app` and `muslin-render`. `wgpu-hal 30.0.2` (Windows, `dx12`) does not
+    in both `muslin-app` and `muslin-render`. In `muslin-app`, `eframe` uses
+    `wgpu_no_default_features` (not `wgpu`, which turns on `egui-wgpu/default` →
+    `wgpu/default` → `dx12`) and `egui-wgpu` uses `default-features = false` with `winit`
+    and `capture`; `cargo tree --target x86_64-pc-windows-msvc -e features -i wgpu` shows
+    no `dx12` feature. `wgpu-hal 30.0.2` (Windows, `dx12`) does not
     compile with `gpu-allocator 0.28.0`: `wgpu-hal` resolves `windows 0.62` while
     `gpu-allocator` resolves `windows 0.58` (`error[E0308]: mismatched types ID3D12Device`
     at `wgpu-hal-30.0.2/src/dx12/suballocation.rs:83`). Without `dx12`, Windows uses the
