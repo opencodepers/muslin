@@ -63,6 +63,10 @@ pub fn render_screenshot(
             );
         }
     }
+    // Create the GPU device before running egui: an early return after a
+    // `ctx.run_ui` would drop an unapplied TexturesDelta and hide this error.
+    let (device, queue, adapter_info) = muslin_render::create_headless_gpu()
+        .map_err(|err| format!("creating wgpu device for screenshot: {err}"))?;
     let raw_input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(
             Pos2::ZERO,
@@ -80,8 +84,6 @@ pub fn render_screenshot(
     });
     let paint_jobs = ctx.tessellate(full_output.shapes, 1.0);
 
-    let (device, queue, adapter_info) = muslin_render::create_headless_gpu()
-        .map_err(|err| format!("creating wgpu device for screenshot: {err}"))?;
     println!(
         "screenshot device: {} ({:?}, {:?})",
         adapter_info.name, adapter_info.backend, adapter_info.device_type
