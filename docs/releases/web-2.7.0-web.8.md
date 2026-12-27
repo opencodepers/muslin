@@ -3,7 +3,7 @@
 **3D rotation knob, flat vs draped mesh export, mirror/duplicate/grade-all
 piece operations, and four desktop window snapshots.**
 
-Workspace version stays `2.4.0` (no desktop version bump; the desktop app
+Web tag: `web-v2.7.0-web.8`. Workspace version stays `2.4.0` (no desktop version bump; the desktop app
 gained the same rotation knob, piece operations, mesh-state selector and
 kittest window snapshots in the same turn).
 
@@ -51,9 +51,13 @@ kittest window snapshots in the same turn).
 - Local wasm: **1,795,590 bytes** (1,753 KB), SHA-256
   `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
   (2.7.0-web.7 local was 1,767,597 bytes; +27,993 bytes).
-- Live Pages build (CI toolchain): see the `build.json` commit, size and
-  SHA-256 recorded below after this branch merged (a separate figure from the
-  local build; filled in by the follow-up docs commit, not guessed here).
+- Live Pages build (CI toolchain, `build.json` at commit `dbc239f`, verified
+  after merge): **1,795,014 bytes**, SHA-256
+  `21b8c97ea7233d1b8aef047d977429d9d256d3db7caec1aa7dfd998ea64eb6d8`
+  (+27,417 bytes vs the live 2.7.0-web.7 build; a separate figure from the
+  local build). The follow-up docs/version commit sets `web/package.json` to
+  2.7.0-web.8 and does not change Rust or the wasm; Pages rebuilds the same
+  wasm with the new version label.
 - Check run (local, headless Chromium, SwiftShader software GL, 1440x900 and
   390x844, dark and light, WebGL 1 fallback): 194/194 pass.
   - 3D rotation: knob drag asked 40 deg; pivot (-150.00, 250.00) mm; start

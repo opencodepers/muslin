@@ -6,7 +6,8 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 Five roadmap gaps in one branch (desktop and web in the same turn). Workspace tests 281 -> 295 (0 failed);
 cargo fmt --check and clippy `-D warnings` clean; local wasm 1,767,597 -> 1,795,590 bytes (+27,993), SHA-256
-`ed80b988…a11420`; web check 180 -> 194 (see below).
+`ed80b988…a11420`; live Pages build for 2.7.0-web.8 (CI toolchain, `build.json` at commit `dbc239f`)
+1,795,014 bytes, SHA-256 `21b8c97e…4eb6d8`; web check 180 -> 194 (see below).
 
 - **3D rotation handle (desktop and web).** The selected piece gets a rotation knob 30 px above its 3D move ring
   (`DRAG3D_ROT_OFFSET_PX = 30` desktop, `DRAG3D_ROT_OFFSET_PX` in `app.js`). Dragging it maps the pointer vector
