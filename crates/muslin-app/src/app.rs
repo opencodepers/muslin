@@ -53,6 +53,7 @@ use muslin_core::{
     pick_uv_edge, remove_notch, set_edge_seam_allowance, set_piece_seam_allowance, NotchKind,
     UvEditDocument,
 };
+use muslin_core::{delete_selection, transform_selection, SelectionItem, SelectionTransform};
 use muslin_render::{
     BackgroundStyle, Camera, CameraPreset, ClothFrame, FloorStyle, LightingPreset, RenderSettings,
     RetopoOverlay, ViewportRenderer,
@@ -253,6 +254,32 @@ struct DragHandle {
     index: usize,
     line: usize,
 }
+
+/// A live drag of the 2D multi-selection: move by the pointer offset or rotate around the
+/// selection bounding-box centre. `before` is the pattern at pointer-down; each drag frame
+/// re-applies one `transform_selection` edit to it, and release stores one undo step.
+#[derive(Clone)]
+struct SelDrag {
+    kind: SelDragKind,
+    pivot: PVec2,
+    start_world: PVec2,
+    start_angle: f64,
+    translation: PVec2,
+    rotation_deg: f64,
+    before: Pattern,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelDragKind {
+    Move,
+    Rotate,
+}
+
+/// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
+pub const SELECTION_KNOB_OFFSET_PX: f32 = 44.0;
+const SELECTION_ITEM_RADIUS_PX: f32 = 14.0;
+const SELECTION_CENTRE_RADIUS_PX: f32 = 12.0;
+const SELECTION_KNOB_RADIUS_PX: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SimStatus {
@@ -642,6 +669,8 @@ pub struct MuslinApp {
     drag_point: Option<VertexSel>,
     drag_before: Option<Pattern>,
     drag_handle: Option<DragHandle>,
+    selection: Vec<SelectionItem>,
+    sel_drag: Option<SelDrag>,
     line_drag_start: Option<PVec2>,
     line_drag_preview: Option<PVec2>,
     modal: Option<ModalKind>,
@@ -839,6 +868,8 @@ impl MuslinApp {
             drag_point: None,
             drag_before: None,
             drag_handle: None,
+            selection: Vec::new(),
+            sel_drag: None,
             line_drag_start: None,
             line_drag_preview: None,
             modal: None,
@@ -4602,6 +4633,8 @@ impl MuslinApp {
             self.selected_piece = self
                 .selected_piece
                 .map(|i| i.min(self.pattern.pieces.len().saturating_sub(1)));
+            self.sel_drag = None;
+            self.retain_valid_selection();
             self.status_message = "Undo".to_owned();
             self.viewport_dirty = true;
         }
@@ -4620,6 +4653,8 @@ impl MuslinApp {
             self.selected_piece = self
                 .selected_piece
                 .map(|i| i.min(self.pattern.pieces.len().saturating_sub(1)));
+            self.sel_drag = None;
+            self.retain_valid_selection();
             self.status_message = "Redo".to_owned();
             self.viewport_dirty = true;
         }
@@ -4629,6 +4664,8 @@ impl MuslinApp {
         self.pattern = pattern;
         self.history = vec![self.pattern.clone()];
         self.history_index = 0;
+        self.selection.clear();
+        self.sel_drag = None;
         self.selected_piece = Some(0);
         self.selected_vertex = None;
         self.selected_sewing = None;
@@ -11123,6 +11160,328 @@ impl MuslinApp {
         });
     }
 
+    // ------------------------------------------------------------------ 2D multi-select and rotation
+    fn selection_frame(&self) -> Option<(PVec2, PVec2)> {
+        let centre = crate::selection::selection_centre(&self.pattern, &self.selection)?;
+        let (min, max) = crate::selection::selection_bbox(&self.pattern, &self.selection)?;
+        Some((centre, max - min))
+    }
+
+    /// Screen position of the selection centre handle and the rotation knob 44 px above it.
+    fn selection_handle_screen(&self, rect: Rect) -> Option<(Pos2, Pos2, PVec2)> {
+        let (centre, _) = self.selection_frame()?;
+        let cs = self.world_to_screen(rect, centre);
+        Some((cs, Pos2::new(cs.x, cs.y - SELECTION_KNOB_OFFSET_PX), centre))
+    }
+
+    /// Toggle one item in or out of the 2D selection.
+    fn toggle_selection_item(&mut self, item: SelectionItem) {
+        if let Some(index) = self.selection.iter().position(|it| *it == item) {
+            self.selection.remove(index);
+        } else {
+            self.selection.push(item);
+        }
+    }
+
+    /// Nearest selectable item under a screen point: outline point, dart, trim, buttonhole,
+    /// or the topmost piece under the pointer.
+    fn hit_selection_item(&self, pos: Pos2) -> Option<SelectionItem> {
+        let rect = self.last_rect();
+        let mut best: Option<(f32, SelectionItem)> = None;
+        let consider =
+            |screen: Pos2, item: SelectionItem, best: &mut Option<(f32, SelectionItem)>| {
+                let d = screen.distance(pos);
+                if d <= SELECTION_ITEM_RADIUS_PX && best.as_ref().is_none_or(|b| d < b.0) {
+                    *best = Some((d, item));
+                }
+            };
+        for piece in &self.pattern.pieces {
+            consider(
+                self.world_to_screen(rect, piece.outline.start),
+                SelectionItem::Point {
+                    piece: piece.id.clone(),
+                    segment: None,
+                    field: PointField::Start,
+                },
+                &mut best,
+            );
+            for segment in &piece.outline.segments {
+                consider(
+                    self.world_to_screen(rect, segment.geometry.to()),
+                    SelectionItem::Point {
+                        piece: piece.id.clone(),
+                        segment: Some(segment.id.clone()),
+                        field: PointField::To,
+                    },
+                    &mut best,
+                );
+                if let SegmentGeometry::Cubic { c1, c2, .. } = &segment.geometry {
+                    for (field, point) in [(PointField::C1, *c1), (PointField::C2, *c2)] {
+                        consider(
+                            self.world_to_screen(rect, point),
+                            SelectionItem::Point {
+                                piece: piece.id.clone(),
+                                segment: Some(segment.id.clone()),
+                                field,
+                            },
+                            &mut best,
+                        );
+                    }
+                }
+            }
+            for line in &piece.internal_lines {
+                if let Some(dart) = line.dart {
+                    let mouth = PVec2::new(
+                        (dart.leg_a.x + dart.leg_b.x) * 0.5,
+                        (dart.leg_a.y + dart.leg_b.y) * 0.5,
+                    );
+                    for point in [dart.apex, mouth] {
+                        consider(
+                            self.world_to_screen(rect, point),
+                            SelectionItem::Dart {
+                                piece: piece.id.clone(),
+                                line: line.id.clone(),
+                            },
+                            &mut best,
+                        );
+                    }
+                }
+            }
+        }
+        for trim in &self.pattern.trims {
+            if let Some(c) = crate::selection::trim_center(&self.pattern, &trim.id) {
+                consider(
+                    self.world_to_screen(rect, c),
+                    SelectionItem::Trim {
+                        trim: trim.id.clone(),
+                    },
+                    &mut best,
+                );
+            }
+        }
+        for hole in &self.pattern.buttonholes {
+            if let Some(c) = crate::selection::buttonhole_center(&self.pattern, &hole.id) {
+                consider(
+                    self.world_to_screen(rect, c),
+                    SelectionItem::Buttonhole {
+                        buttonhole: hole.id.clone(),
+                    },
+                    &mut best,
+                );
+            }
+        }
+        if let Some((_, item)) = best {
+            return Some(item);
+        }
+        self.hit_piece(self.screen_to_world(rect, pos))
+            .map(|index| SelectionItem::Piece {
+                piece: self.pattern.pieces[index].id.clone(),
+            })
+    }
+
+    /// Shift+click: toggle the hit item (or the piece under the pointer) in the selection.
+    fn toggle_selection_at(&mut self, pos: Pos2) {
+        if let Some(item) = self.hit_selection_item(pos) {
+            self.toggle_selection_item(item);
+        }
+    }
+
+    /// Start a selection drag when the pointer is on the rotation knob or the centre handle.
+    fn begin_selection_drag(&mut self, pos: Pos2) -> bool {
+        if self.selection.is_empty() {
+            return false;
+        }
+        let rect = self.last_rect();
+        let Some((centre_screen, knob_screen, pivot)) = self.selection_handle_screen(rect) else {
+            return false;
+        };
+        let world = self.screen_to_world(rect, pos);
+        let rotate = pos.distance(knob_screen) <= SELECTION_KNOB_RADIUS_PX;
+        let translate = pos.distance(centre_screen) <= SELECTION_CENTRE_RADIUS_PX;
+        if !rotate && !translate {
+            return false;
+        }
+        let start_angle = (world.y - pivot.y).atan2(world.x - pivot.x);
+        self.sel_drag = Some(SelDrag {
+            kind: if rotate {
+                SelDragKind::Rotate
+            } else {
+                SelDragKind::Move
+            },
+            pivot,
+            start_world: world,
+            start_angle,
+            translation: PVec2::zero(),
+            rotation_deg: 0.0,
+            before: self.pattern.clone(),
+        });
+        self.drag_point = None;
+        self.drag_handle = None;
+        self.drag_before = None;
+        self.selected_sewing = None;
+        self.status_message = if rotate {
+            "Rotating selection".to_owned()
+        } else {
+            "Moving selection".to_owned()
+        };
+        true
+    }
+
+    /// One drag frame: re-apply one `transform_selection` edit to the pointer-down pattern.
+    fn update_selection_drag(&mut self, pos: Pos2) {
+        let Some(drag) = self.sel_drag.as_ref() else {
+            return;
+        };
+        let kind = drag.kind;
+        let pivot = drag.pivot;
+        let start_world = drag.start_world;
+        let start_angle = drag.start_angle;
+        let before = drag.before.clone();
+        let rect = self.last_rect();
+        let world = self.screen_to_world(rect, pos);
+        let (translation, rotation_deg) = match kind {
+            SelDragKind::Move => (
+                PVec2::new(world.x - start_world.x, world.y - start_world.y),
+                0.0,
+            ),
+            SelDragKind::Rotate => {
+                let angle = (world.y - pivot.y).atan2(world.x - pivot.x);
+                (PVec2::zero(), (angle - start_angle).to_degrees())
+            }
+        };
+        let mut candidate = before.clone();
+        let transform = SelectionTransform {
+            pivot,
+            translation,
+            rotation_deg,
+        };
+        match transform_selection(&mut candidate, &self.selection, &transform) {
+            Ok(_) => {
+                self.pattern = candidate;
+                if let Some(drag) = self.sel_drag.as_mut() {
+                    drag.translation = translation;
+                    drag.rotation_deg = rotation_deg;
+                }
+                self.sim_stale = self.result.is_some();
+                self.status_message = match kind {
+                    SelDragKind::Move => format!(
+                        "Moving {} selected items by ({:.1}, {:.1}) mm",
+                        self.selection.len(),
+                        translation.x,
+                        translation.y
+                    ),
+                    SelDragKind::Rotate => format!(
+                        "Rotating {} selected items by {:.2} deg around ({:.1}, {:.1}) mm",
+                        self.selection.len(),
+                        rotation_deg,
+                        pivot.x,
+                        pivot.y
+                    ),
+                };
+            }
+            Err(err) => {
+                self.pattern = before;
+                if let Some(drag) = self.sel_drag.as_mut() {
+                    drag.translation = PVec2::zero();
+                    drag.rotation_deg = 0.0;
+                }
+                self.status_message = format!("Edit rejected: {err}");
+            }
+        }
+    }
+
+    /// Release: one undo step for the whole selection move or rotation.
+    fn finish_selection_drag(&mut self) {
+        let Some(drag) = self.sel_drag.take() else {
+            return;
+        };
+        if self.pattern == drag.before {
+            return;
+        }
+        let message = match drag.kind {
+            SelDragKind::Move => format!(
+                "Moved {} selected items by ({:.2}, {:.2}) mm around ({:.1}, {:.1}) mm in one edit",
+                self.selection.len(),
+                drag.translation.x,
+                drag.translation.y,
+                drag.pivot.x,
+                drag.pivot.y
+            ),
+            SelDragKind::Rotate => format!(
+                "Rotated {} selected items by {:.2} deg around ({:.1}, {:.1}) mm in one edit",
+                self.selection.len(),
+                drag.rotation_deg,
+                drag.pivot.x,
+                drag.pivot.y
+            ),
+        };
+        self.selected_vertex = None;
+        self.on_pattern_edited(&message);
+    }
+
+    /// Delete every selected item as one validated edit and one undo step.
+    fn delete_selected(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let before = self.pattern.clone();
+        match delete_selection(&mut self.pattern, &self.selection) {
+            Ok(removed) => {
+                self.selection.clear();
+                self.selected_vertex = None;
+                self.selected_piece = self
+                    .selected_piece
+                    .map(|i| i.min(self.pattern.pieces.len().saturating_sub(1)));
+                self.on_pattern_edited(&format!("Deleted {removed} selected items in one edit"));
+            }
+            Err(err) => {
+                self.pattern = before;
+                self.status_message = format!("Delete rejected: {err}");
+            }
+        }
+    }
+
+    /// Drop selection items that no longer exist (after undo, redo or a pattern replacement).
+    fn retain_valid_selection(&mut self) {
+        let pattern = &self.pattern;
+        self.selection
+            .retain(|item| crate::selection::item_still_exists(pattern, item));
+    }
+
+    fn draw_selection(&self, painter: &egui::Painter, rect: Rect) {
+        if self.selection.is_empty() {
+            return;
+        }
+        for item in &self.selection {
+            for point in crate::selection::item_points(&self.pattern, item) {
+                let p = self.world_to_screen(rect, point);
+                painter.circle_stroke(p, 7.5, Stroke::new(2.0_f32, info()));
+            }
+        }
+        if let Some((centre_screen, knob_screen, _)) = self.selection_handle_screen(rect) {
+            painter.line_segment(
+                [centre_screen, knob_screen],
+                Stroke::new(1.4_f32, alpha(info(), 200)),
+            );
+            painter.rect_filled(
+                Rect::from_center_size(centre_screen, Vec2::splat(9.0)),
+                CornerRadius::same(2),
+                info(),
+            );
+            painter.circle_filled(knob_screen, 7.0, surface_3());
+            painter.circle_stroke(knob_screen, 7.0, Stroke::new(2.0_f32, info()));
+            let a0 = -std::f32::consts::FRAC_PI_2 + 0.5;
+            let a1 = a0 + 4.2;
+            let pts: Vec<Pos2> = (0..13)
+                .map(|i| {
+                    let a = a0 + (a1 - a0) * i as f32 / 12.0;
+                    Pos2::new(knob_screen.x + a.cos() * 3.4, knob_screen.y + a.sin() * 3.4)
+                })
+                .collect();
+            painter.add(Shape::line(pts, Stroke::new(1.4_f32, info())));
+        }
+    }
+
     fn draw_2d(&mut self, ui: &mut Ui, size: Vec2) {
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         self.canvas_rect = rect;
@@ -11134,6 +11493,7 @@ impl MuslinApp {
         self.draw_grid(&painter, rect);
         self.draw_rulers(&painter, rect);
         self.draw_pattern(&painter, rect);
+        self.draw_selection(&painter, rect);
         self.draw_seam_hints(&painter, rect);
         self.draw_tack_pleat_handles(&painter, rect);
         self.draw_canvas_chrome(&painter, rect);
@@ -12257,7 +12617,9 @@ impl MuslinApp {
                 let world = self.screen_to_world(rect, pos);
                 match self.tool {
                     Tool::Select => {
-                        if let Some(handle) = self.hit_handle(pos) {
+                        if self.begin_selection_drag(pos) {
+                            // Selection centre or rotation knob drag started.
+                        } else if let Some(handle) = self.hit_handle(pos) {
                             self.selected_sewing = None;
                             self.drag_handle = Some(handle);
                             self.drag_before = Some(self.pattern.clone());
@@ -12295,7 +12657,9 @@ impl MuslinApp {
         if response.dragged() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let world = self.screen_to_world(rect, pos);
-                if let Some(vertex) = self.drag_point.clone() {
+                if self.sel_drag.is_some() {
+                    self.update_selection_drag(pos);
+                } else if let Some(vertex) = self.drag_point.clone() {
                     if let Some(piece) = self.pattern.pieces.get(vertex.piece) {
                         let piece_id = piece.id.clone();
                         let world = self.snap_world(world);
@@ -12343,6 +12707,9 @@ impl MuslinApp {
         }
 
         if response.drag_stopped() {
+            if self.sel_drag.is_some() {
+                self.finish_selection_drag();
+            }
             let dragged_kind = self.drag_handle.map(|handle| handle.kind);
             if self.drag_handle.take().is_some() {
                 if let Some(before) = self.drag_before.take() {
@@ -12390,14 +12757,30 @@ impl MuslinApp {
         if response.clicked() {
             if let Some(pos) = response.interact_pointer_pos() {
                 let world = self.screen_to_world(rect, pos);
-                self.handle_canvas_click(pos, world);
+                let shift = ui.input(|i| i.modifiers.shift);
+                self.handle_canvas_click(pos, world, shift);
             }
         }
     }
 
-    fn handle_canvas_click(&mut self, pos: Pos2, world: PVec2) {
+    fn handle_canvas_click(&mut self, pos: Pos2, world: PVec2, shift: bool) {
         match self.tool {
             Tool::Select => {
+                if shift {
+                    self.toggle_selection_at(pos);
+                    if let Some(item) = self.hit_selection_item(pos) {
+                        self.status_message = format!(
+                            "Selection: {} item(s){}",
+                            self.selection.len(),
+                            if self.selection.contains(&item) {
+                                " (+)"
+                            } else {
+                                " (-)"
+                            }
+                        );
+                    }
+                    return;
+                }
                 if self.hit_handle(pos).is_some() {
                     return;
                 }
@@ -12759,7 +13142,11 @@ impl MuslinApp {
             )
         });
         if delete {
-            self.delete_selected_piece();
+            if self.mode == ViewMode::View2d && !self.selection.is_empty() {
+                self.delete_selected();
+            } else {
+                self.delete_selected_piece();
+            }
         }
         if snap_toggle {
             self.snap_enabled = !self.snap_enabled;
@@ -14538,5 +14925,372 @@ mod tests {
         let ctx = egui::Context::default();
         app.tick_playback(&ctx);
         assert!(app.playing);
+    }
+
+    fn selection_test_app(kind: TemplateKind) -> MuslinApp {
+        let mut app = MuslinApp::new(None, false);
+        app.headless = true;
+        app.pattern = create_pattern(kind, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        app.mode = ViewMode::View2d;
+        app.canvas_rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(1000.0, 700.0));
+        app.view.center = PVec2::zero();
+        app.view.zoom = 0.5;
+        app.view.initialized = true;
+        app.selected_piece = Some(0);
+        app
+    }
+
+    fn rotate_world(p: PVec2, pivot: PVec2, deg: f64) -> PVec2 {
+        let a = deg.to_radians();
+        let (sin, cos) = a.sin_cos();
+        let (rx, ry) = (p.x - pivot.x, p.y - pivot.y);
+        PVec2::new(pivot.x + rx * cos - ry * sin, pivot.y + rx * sin + ry * cos)
+    }
+
+    #[test]
+    fn desktop_selection_rotates_and_moves_points_with_one_undo_step_each() {
+        let mut app = selection_test_app(TemplateKind::Panel);
+        let rect = app.canvas_rect;
+        let piece = app.pattern.pieces[0].clone();
+        let start = piece.outline.start;
+        let first_end = piece.outline.segments[0].geometry.to();
+        let history_before = app.history.len();
+
+        // Shift+click both outline points: selected, no edit, no history entry.
+        for world in [start, first_end] {
+            let pos = app.world_to_screen(rect, world);
+            app.toggle_selection_at(pos);
+        }
+        assert_eq!(
+            app.selection.len(),
+            2,
+            "two points selected: {:?}",
+            app.selection
+        );
+        assert_eq!(
+            app.history.len(),
+            history_before,
+            "selection is not an edit"
+        );
+        assert_eq!(
+            app.pattern, app.history[0],
+            "selection does not change the pattern"
+        );
+        assert!(app
+            .selection
+            .iter()
+            .all(|it| matches!(it, SelectionItem::Point { .. })));
+
+        // Rotation knob drag: +40 degrees around the selection centre.
+        let (centre_screen, knob_screen, pivot) = app
+            .selection_handle_screen(rect)
+            .expect("selection handles");
+        assert!(
+            (knob_screen.y - (centre_screen.y - 44.0)).abs() < 1e-4,
+            "knob is 44 px above centre"
+        );
+        assert!(app.begin_selection_drag(knob_screen), "knob drag starts");
+        assert_eq!(app.sel_drag.as_ref().unwrap().kind, SelDragKind::Rotate);
+        let start_world = app.screen_to_world(rect, knob_screen);
+        let target_world = rotate_world(start_world, pivot, 40.0);
+        app.update_selection_drag(app.world_to_screen(rect, target_world));
+        app.finish_selection_drag();
+        assert_eq!(
+            app.history.len(),
+            history_before + 1,
+            "rotation is one undo step"
+        );
+        assert_eq!(app.history_index, history_before);
+        assert!(
+            app.status_message
+                .contains("Rotated 2 selected items by 40.00 deg"),
+            "{}",
+            app.status_message
+        );
+        let rotated_start = app.pattern.pieces[0].outline.start;
+        let rotated_end = app.pattern.pieces[0].outline.segments[0].geometry.to();
+        let want_start = rotate_world(start, pivot, 40.0);
+        let want_end = rotate_world(first_end, pivot, 40.0);
+        assert!(
+            (rotated_start.x - want_start.x).abs() < 1e-3
+                && (rotated_start.y - want_start.y).abs() < 1e-3,
+            "start rotated: {rotated_start:?} vs {want_start:?}"
+        );
+        assert!(
+            (rotated_end.x - want_end.x).abs() < 1e-3 && (rotated_end.y - want_end.y).abs() < 1e-3,
+            "end rotated: {rotated_end:?} vs {want_end:?}"
+        );
+        assert!(
+            rotated_start.x != start.x || rotated_start.y != start.y,
+            "geometry actually moved"
+        );
+
+        // Undo restores the geometry; redo re-applies it; undo again restores it.
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern, app.history[0], "undo restores the pattern");
+        assert_eq!(app.pattern.pieces[0].outline.start, start);
+        assert_eq!(
+            app.pattern.pieces[0].outline.segments[0].geometry.to(),
+            first_end
+        );
+        assert_eq!(app.selection.len(), 2, "selection survives undo");
+        app.redo();
+        assert_eq!(app.pattern.pieces[0].outline.start, rotated_start);
+        app.undo();
+        assert_eq!(app.pattern.pieces[0].outline.start, start);
+
+        // Centre handle drag: +40 px right, -25 px up = (+80, +50) mm at zoom 0.5.
+        let (centre_screen, _, _) = app.selection_handle_screen(rect).expect("centre handle");
+        assert!(
+            app.begin_selection_drag(centre_screen),
+            "centre drag starts"
+        );
+        assert_eq!(app.sel_drag.as_ref().unwrap().kind, SelDragKind::Move);
+        let target_screen = Pos2::new(centre_screen.x + 40.0, centre_screen.y - 25.0);
+        app.update_selection_drag(target_screen);
+        app.finish_selection_drag();
+        assert_eq!(
+            app.history.len(),
+            history_before + 1,
+            "move after undo is one new undo step"
+        );
+        assert_eq!(
+            app.history_index, history_before,
+            "move sits at the top of the history"
+        );
+        assert!(
+            app.status_message
+                .contains("Moved 2 selected items by (80.00, 50.00) mm"),
+            "{}",
+            app.status_message
+        );
+        let moved_start = app.pattern.pieces[0].outline.start;
+        let moved_end = app.pattern.pieces[0].outline.segments[0].geometry.to();
+        assert!(
+            (moved_start.x - (start.x + 80.0)).abs() < 1e-3
+                && (moved_start.y - (start.y + 50.0)).abs() < 1e-3,
+            "start moved: {moved_start:?}"
+        );
+        assert!(
+            (moved_end.x - (first_end.x + 80.0)).abs() < 1e-3
+                && (moved_end.y - (first_end.y + 50.0)).abs() < 1e-3,
+            "end moved: {moved_end:?}"
+        );
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(
+            app.pattern.pieces[0].outline.start, start,
+            "undo restores the moved point"
+        );
+        assert_eq!(app.pattern, app.history[0]);
+    }
+
+    #[test]
+    fn desktop_selection_deletes_trim_buttonhole_point_and_piece_with_undo_and_reload() {
+        let mut app = selection_test_app(TemplateKind::Ensemble);
+        let pocket = [
+            PVec2::new(970.8, -390.0),
+            PVec2::new(1090.8, -390.0),
+            PVec2::new(1090.8, -230.0),
+            PVec2::new(970.8, -230.0),
+        ];
+        muslin_core::add_blank_piece(&mut app.pattern, "pocket", "Pocket", &pocket, 0).unwrap();
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        let rect = app.canvas_rect;
+
+        let trim_id = app.pattern.trims[0].id.clone();
+        let hole_id = app.pattern.buttonholes[0].id.clone();
+        let trim_c = crate::selection::trim_center(&app.pattern, &trim_id).expect("trim centre");
+        let hole_c =
+            crate::selection::buttonhole_center(&app.pattern, &hole_id).expect("hole centre");
+        let pocket_piece = app
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| p.id == "pocket")
+            .unwrap()
+            .clone();
+        let pocket_end = pocket_piece
+            .outline
+            .segments
+            .iter()
+            .find(|s| s.id == "edge_1")
+            .unwrap()
+            .geometry
+            .to();
+        for world in [trim_c, hole_c, pocket_end] {
+            let pos = app.world_to_screen(rect, world);
+            app.toggle_selection_at(pos);
+        }
+        // Piece hit test: the centroid of the skirt piece, clear of points, trims and holes.
+        let skirt = app
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| p.id == "skirt_front")
+            .unwrap()
+            .clone();
+        let skirt_c = polygon_centroid(&sample_path(&skirt.outline, 18));
+        app.toggle_selection_at(app.world_to_screen(rect, skirt_c));
+        let kinds: Vec<&str> = app
+            .selection
+            .iter()
+            .map(|it| match it {
+                SelectionItem::Point { .. } => "point",
+                SelectionItem::Piece { .. } => "piece",
+                SelectionItem::Dart { .. } => "dart",
+                SelectionItem::Trim { .. } => "trim",
+                SelectionItem::Buttonhole { .. } => "buttonhole",
+            })
+            .collect();
+        assert_eq!(app.selection.len(), 4, "four items selected: {kinds:?}");
+        for want in ["point", "piece", "trim", "buttonhole"] {
+            assert!(kinds.contains(&want), "selection has {want}: {kinds:?}");
+        }
+        assert_eq!(app.history.len(), 1, "selection is not an edit");
+        let before = (
+            app.pattern.trims.len(),
+            app.pattern.buttonholes.len(),
+            app.pattern.pieces.len(),
+        );
+
+        app.delete_selected();
+        assert_eq!(app.history.len(), 2, "delete is one undo step");
+        assert!(
+            app.status_message
+                .contains("Deleted 4 selected items in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.pattern.trims.len(), before.0 - 1);
+        assert_eq!(app.pattern.buttonholes.len(), before.1 - 1);
+        assert_eq!(app.pattern.pieces.len(), before.2 - 1);
+        assert_eq!(
+            app.pattern
+                .pieces
+                .iter()
+                .find(|p| p.id == "pocket")
+                .unwrap()
+                .outline
+                .segments
+                .len(),
+            3,
+            "blank piece point removed"
+        );
+        assert!(app.selection.is_empty());
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern.trims.len(), before.0);
+        assert_eq!(app.pattern.buttonholes.len(), before.1);
+        assert_eq!(app.pattern.pieces.len(), before.2);
+        assert_eq!(
+            app.pattern
+                .pieces
+                .iter()
+                .find(|p| p.id == "pocket")
+                .unwrap()
+                .outline
+                .segments
+                .len(),
+            4,
+            "undo restores the removed point"
+        );
+        assert_eq!(app.pattern, app.history[0]);
+
+        // Deleting a point whose segment is used by a seam line is refused with no change.
+        let seam_piece = app
+            .pattern
+            .pieces
+            .iter()
+            .find(|p| !p.seam_lines.is_empty())
+            .cloned();
+        if let Some(piece) = seam_piece {
+            let seam_segment = piece.seam_lines[0].segment_ids[0].clone();
+            let seg = piece
+                .outline
+                .segments
+                .iter()
+                .find(|s| s.id == seam_segment)
+                .unwrap();
+            app.toggle_selection_item(SelectionItem::Point {
+                piece: piece.id.clone(),
+                segment: Some(seam_segment),
+                field: PointField::To,
+            });
+            let pattern_before = app.pattern.clone();
+            let history_before = app.history.len();
+            app.delete_selected();
+            assert_eq!(
+                app.pattern, pattern_before,
+                "refused delete changes nothing"
+            );
+            assert_eq!(
+                app.history.len(),
+                history_before,
+                "refused delete is not an undo step"
+            );
+            assert!(
+                app.status_message.contains("Delete rejected"),
+                "{}",
+                app.status_message
+            );
+            app.selection.clear();
+            let _ = seg;
+        }
+
+        // Reload survival: save, load the .muslin file, move one point, undo restores the loaded value.
+        let path = std::env::temp_dir().join(format!(
+            "muslin-desktop-selection-{}.muslin",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        app.pattern.save(&path).unwrap();
+        let loaded = Pattern::load(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut reloaded = selection_test_app(TemplateKind::Ensemble);
+        reloaded.replace_pattern(loaded.clone(), false);
+        assert_eq!(reloaded.history.len(), 1);
+        assert_eq!(reloaded.history_index, 0);
+        let rect = reloaded.canvas_rect;
+        let point = reloaded.pattern.pieces[0].outline.segments[0].geometry.to();
+        let pos = reloaded.world_to_screen(rect, point);
+        reloaded.toggle_selection_at(pos);
+        assert_eq!(reloaded.selection.len(), 1, "point selected after reload");
+        assert_eq!(
+            reloaded.selection[0],
+            SelectionItem::Point {
+                piece: reloaded.pattern.pieces[0].id.clone(),
+                segment: Some(reloaded.pattern.pieces[0].outline.segments[0].id.clone()),
+                field: PointField::To,
+            }
+        );
+        let (centre_screen, _, _) = reloaded
+            .selection_handle_screen(rect)
+            .expect("centre after reload");
+        assert!(reloaded.begin_selection_drag(centre_screen));
+        reloaded.update_selection_drag(Pos2::new(centre_screen.x + 30.0, centre_screen.y));
+        reloaded.finish_selection_drag();
+        assert_eq!(reloaded.history.len(), 2, "reloaded move is one undo step");
+        let moved = reloaded.pattern.pieces[0].outline.segments[0].geometry.to();
+        assert!(
+            (moved.x - (point.x + 60.0)).abs() < 1e-6 && (moved.y - point.y).abs() < 1e-6,
+            "moved by 60 mm at zoom 0.5: {moved:?}"
+        );
+        reloaded.undo();
+        assert_eq!(reloaded.history_index, 0);
+        assert_eq!(reloaded.pattern, loaded, "undo restores the loaded pattern");
+        assert_eq!(
+            reloaded.pattern.pieces[0].outline.segments[0].geometry.to(),
+            point
+        );
+        assert_eq!(
+            reloaded.selection.len(),
+            1,
+            "selection survives undo after reload"
+        );
     }
 }

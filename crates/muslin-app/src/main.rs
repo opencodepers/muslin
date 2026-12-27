@@ -4,6 +4,7 @@ mod app;
 mod icons;
 mod primer;
 mod screenshot;
+mod selection;
 
 use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;
