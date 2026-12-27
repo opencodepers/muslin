@@ -44,6 +44,9 @@ const state = {
   simCapWarning: "",
   edit: { piece: null, point: "start" },
   editSel: {},
+  selection: [],
+  selDrag: null,
+  selectionDraw: null,
   uv: null,
   uvIsland: 0,
   simPath: "main",
@@ -689,6 +692,144 @@ function attachmentHandles(pattern = state.pattern, att = state.attachments) {
   return handles;
 }
 
+// ---------------------------------------------------------------------------
+// 2D multi-select and rotation handles.
+//
+// Shift+click toggles a point, piece, dart, trim or buttonhole in the
+// selection. The selection gets a centre handle (drag to move) and a rotation
+// handle above it (drag to rotate around the selection centre). Release sends
+// one muslin_core::edit::transform_selection call; Delete sends one
+// delete_selection call. One action is one core edit and one undo step.
+// ---------------------------------------------------------------------------
+function selectionKey(item) {
+  if (item.type === "point") return `point:${item.piece}:${item.field === "start" ? "" : item.segment}:${item.field}`;
+  if (item.type === "piece") return `piece:${item.piece}`;
+  if (item.type === "dart") return `dart:${item.piece}:${item.line}`;
+  if (item.type === "trim") return `trim:${item.trim}`;
+  return `buttonhole:${item.buttonhole}`;
+}
+function selectionLabel(item) {
+  if (item.type === "point") return `point ${item.piece}.${item.field === "start" ? "start" : item.segment + "." + item.field}`;
+  if (item.type === "piece") return `piece ${item.piece}`;
+  if (item.type === "dart") return `dart ${item.piece}/${item.line}`;
+  if (item.type === "trim") return `trim ${item.trim}`;
+  return `buttonhole ${item.buttonhole}`;
+}
+function selectionItemExists(item, pattern = state.pattern) {
+  if (!pattern) return false;
+  if (item.type === "piece") return (pattern.pieces || []).some((pc) => pc.id === item.piece);
+  if (item.type === "trim") return (pattern.trims || []).some((tr) => tr.id === item.trim);
+  if (item.type === "buttonhole") return (pattern.buttonholes || []).some((bh) => bh.id === item.buttonhole);
+  if (item.type === "dart") {
+    const pc = (pattern.pieces || []).find((p) => p.id === item.piece);
+    return Boolean(pc && (pc.internal_lines || []).some((ln) => ln.id === item.line && ln.dart));
+  }
+  if (item.type === "point") {
+    const pc = (pattern.pieces || []).find((p) => p.id === item.piece);
+    if (!pc) return false;
+    if (item.field === "start") return Boolean(pc.outline && pc.outline.start);
+    return Boolean((pc.outline.segments || []).some((sg) => sg.id === item.segment));
+  }
+  return false;
+}
+function pruneSelection() {
+  state.selection = (state.selection || []).filter((item) => selectionItemExists(item));
+  if (!state.selection.length) state.selectionDraw = null;
+}
+function toggleSelection(item) {
+  const key = selectionKey(item);
+  const at = state.selection.findIndex((it) => selectionKey(it) === key);
+  if (at >= 0) state.selection.splice(at, 1);
+  else state.selection.push(item);
+  if (state.selection.length && state.panel === "pattern") renderPanel();
+  return at < 0;
+}
+function selectionPayload() {
+  return state.selection.map((item) => item.type === "point"
+    ? { type: "point", piece: item.piece, segment: item.field === "start" ? null : item.segment, field: item.field }
+    : { ...item });
+}
+function selectionItemGeometry(item, pattern = state.pattern) {
+  if (!pattern) return null;
+  if (item.type === "point") {
+    const pt = editablePoints(pattern).find((p) => p.piece === item.piece && p.point === (item.field === "start" ? "start" : item.segment));
+    return pt ? { points: [[pt.x, pt.y]] } : null;
+  }
+  if (item.type === "piece") {
+    const pc = (pattern.pieces || []).find((p) => p.id === item.piece);
+    if (!pc) return null;
+    return { points: flattenOutline(pc), closed: true };
+  }
+  if (item.type === "dart") {
+    const pc = (pattern.pieces || []).find((p) => p.id === item.piece);
+    const ln = pc && (pc.internal_lines || []).find((l) => l.id === item.line && l.dart);
+    if (!ln) return null;
+    const d = ln.dart;
+    const apex = xy(d.apex), a = xy(d.leg_a), b = xy(d.leg_b);
+    return { points: [apex, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], a, b] };
+  }
+  if (item.type === "trim") {
+    const h = attachmentHandles(pattern, state.attachments).find((x) => x.kind === "trim" && x.id === item.trim);
+    return h ? { points: [[h.x, h.y]] } : null;
+  }
+  if (item.type === "buttonhole") {
+    const hole = (pattern.buttonholes || []).find((bh) => bh.id === item.buttonhole);
+    return hole ? { points: [xy(hole.at)] } : null;
+  }
+  return null;
+}
+/** Bounding box and centre of the current selection in pattern millimetres. */
+function selectionFrame(pattern = state.pattern) {
+  if (!pattern || !state.selection.length) return null;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, count = 0;
+  const parts = [];
+  for (const item of state.selection) {
+    const geo = selectionItemGeometry(item, pattern);
+    if (!geo || !geo.points.length) continue;
+    parts.push({ item, ...geo });
+    for (const [x, y] of geo.points) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      count++;
+    }
+  }
+  if (!count) return null;
+  return { parts, minX, minY, maxX, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, pointCount: count };
+}
+function rotateMm(point, pivot, deg) {
+  const a = (deg * Math.PI) / 180, sin = Math.sin(a), cos = Math.cos(a);
+  const rx = point[0] - pivot[0], ry = point[1] - pivot[1];
+  return [pivot[0] + rx * cos - ry * sin, pivot[1] + rx * sin + ry * cos];
+}
+/** Screen position of the rotation handle: 44 CSS px above the selection centre. */
+function selectionKnobPx(t, frame, dpr) {
+  return [t.ox + frame.cx * t.scale, t.oy - frame.cy * t.scale - 44 * dpr];
+}
+function deleteSelection() {
+  pruneSelection();
+  if (!state.selection.length) return;
+  const items = selectionPayload();
+  const count = items.length;
+  const ok = editAction({ op: "delete_selection", items }, `Deleted ${count} selected item${count === 1 ? "" : "s"} in one edit`);
+  if (ok) {
+    state.selection = [];
+    state.selDrag = null;
+    if (state.panel === "pattern" || state.panel === "views") renderPanel();
+    if (state.view === "2d") drawPattern();
+  }
+}
+function rotateSelection(deg) {
+  pruneSelection();
+  const frame = selectionFrame();
+  if (!frame || !state.selection.length) return;
+  const items = selectionPayload();
+  const count = items.length;
+  const ok = editAction({ op: "transform_selection", items, pivot: [frame.cx, frame.cy], translation: [0, 0], rotationDeg: deg },
+    `Rotated ${count} selected item${count === 1 ? "" : "s"} by ${deg} deg around (${frame.cx.toFixed(1)}, ${frame.cy.toFixed(1)}) mm`);
+  if (ok && state.panel === "pattern") renderPanel();
+  if (state.view === "2d") drawPattern();
+}
+
 const round1 = (v) => Math.round(v * 10) / 10;
 
 function drawPattern() {
@@ -831,6 +972,96 @@ function drawPattern() {
     ctx.strokeStyle = fg;
     ctx.stroke();
     ctx.restore();
+  }
+  // Multi-selection highlight, centre handle and rotation handle.
+  if (state.selection.length) {
+    const frame = selectionFrame();
+    if (!frame) state.selectionDraw = null;
+    const sd = state.selDrag;
+    const toPx = (p) => {
+      let q = p;
+      if (sd && sd.kind === "move" && sd.moved) q = [p[0] + sd.dx, p[1] + sd.dy];
+      else if (sd && sd.kind === "rotate" && sd.moved) q = rotateMm(p, [frame.cx, frame.cy], sd.deg);
+      return [ox + q[0] * scale, oy - q[1] * scale];
+    };
+    ctx.save();
+    ctx.strokeStyle = "#58a6ff";
+    ctx.fillStyle = "#58a6ff";
+    ctx.lineWidth = Math.max(2, 2.2 * dpr);
+    for (const part of frame.parts) {
+      if (part.item.type === "piece") {
+        const pts = part.points.map(toPx);
+        if (pts.length >= 3) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.closePath();
+          ctx.save();
+          ctx.globalAlpha = 0.16;
+          ctx.fill();
+          ctx.restore();
+          ctx.stroke();
+        }
+      } else if (part.item.type === "dart") {
+        const [ap, mo, la, lb] = part.points.map(toPx);
+        ctx.beginPath();
+        ctx.moveTo(ap[0], ap[1]); ctx.lineTo(mo[0], mo[1]);
+        ctx.moveTo(ap[0], ap[1]); ctx.lineTo(la[0], la[1]);
+        ctx.moveTo(ap[0], ap[1]); ctx.lineTo(lb[0], lb[1]);
+        ctx.stroke();
+      } else {
+        const [px, py] = toPx(part.points[0]);
+        ctx.beginPath();
+        ctx.arc(px, py, (part.item.type === "point" ? 8 : 9) * dpr, 0, Math.PI * 2);
+        ctx.save();
+        ctx.globalAlpha = 0.35;
+        ctx.fill();
+        ctx.restore();
+        ctx.stroke();
+      }
+    }
+    const c = sd && sd.kind === "move" && sd.moved
+      ? [ox + (frame.cx + sd.dx) * scale, oy - (frame.cy + sd.dy) * scale]
+      : [ox + frame.cx * scale, oy - frame.cy * scale];
+    const knob = [ox + frame.cx * scale, oy - frame.cy * scale - 44 * dpr];
+    ctx.beginPath();
+    ctx.moveTo(c[0], c[1]); ctx.lineTo(knob[0], knob[1]);
+    ctx.lineWidth = Math.max(1.2, 1.4 * dpr);
+    ctx.stroke();
+    // Centre handle: drag to move the selection.
+    ctx.beginPath();
+    ctx.arc(c[0], c[1], 6 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = sd && sd.kind === "move" ? "#1f6feb" : "rgba(88, 166, 255, 0.9)";
+    ctx.fill();
+    ctx.strokeStyle = "#0d1117";
+    ctx.stroke();
+    // Rotation handle: drag to rotate around the selection centre.
+    ctx.beginPath();
+    ctx.arc(knob[0], knob[1], (sd && sd.kind === "rotate" ? 9 : 7.5) * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = sd && sd.kind === "rotate" ? "#1f6feb" : "#0d1117";
+    ctx.fill();
+    ctx.strokeStyle = "#58a6ff";
+    ctx.lineWidth = Math.max(1.8, 2 * dpr);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(knob[0], knob[1], 4 * dpr, -Math.PI * 0.85, Math.PI * 0.25);
+    ctx.stroke();
+    ctx.restore();
+    state.selectionDraw = {
+      count: state.selection.length,
+      items: state.selection.map((it) => ({ ...it, key: selectionKey(it), label: selectionLabel(it) })),
+      centre: [frame.cx, frame.cy],
+      centrePx: { x: c[0] / dpr, y: c[1] / dpr },
+      knobPx: { x: knob[0] / dpr, y: knob[1] / dpr },
+      pivot: [frame.cx, frame.cy],
+      mode: sd ? sd.kind : null,
+      moved: sd ? Boolean(sd.moved) : false,
+      angleDeg: sd && sd.kind === "rotate" ? sd.deg : 0,
+      translationMm: sd && sd.kind === "move" ? [sd.dx, sd.dy] : [0, 0],
+      preview: Boolean(sd && sd.moved),
+    };
+  } else {
+    state.selectionDraw = null;
   }
   // Bounds caption.
   ctx.textAlign = "left";
@@ -1003,6 +1234,98 @@ canvas2d.addEventListener("pointerdown", (ev) => {
   const dpr = t.dpr || 1;
   const px = (ev.clientX - rect.left) * dpr;
   const py = (ev.clientY - rect.top) * dpr;
+  // Selection centre handle and rotation handle take priority over items.
+  if (state.selection.length) {
+    const frame = selectionFrame();
+    if (frame) {
+      const cxp = t.ox + frame.cx * t.scale, cyp = t.oy - frame.cy * t.scale;
+      const knob = selectionKnobPx(t, frame, dpr);
+      if (Math.hypot(px - knob[0], py - knob[1]) <= 14 * dpr) {
+        const mm = pointerMmOnCanvas(ev, t);
+        state.selDrag = {
+          kind: "rotate", pointerId: ev.pointerId, pivot: [frame.cx, frame.cy],
+          startAngle: Math.atan2(mm[1] - frame.cy, mm[0] - frame.cx), deg: 0, moved: false,
+        };
+        try { canvas2d.setPointerCapture(ev.pointerId); } catch (e) {}
+        ev.preventDefault();
+        drawPattern();
+        return;
+      }
+      if (Math.hypot(px - cxp, py - cyp) <= 12 * dpr) {
+        const mm = pointerMmOnCanvas(ev, t);
+        state.selDrag = { kind: "move", pointerId: ev.pointerId, startMm: mm, dx: 0, dy: 0, moved: false };
+        try { canvas2d.setPointerCapture(ev.pointerId); } catch (e) {}
+        ev.preventDefault();
+        drawPattern();
+        return;
+      }
+    }
+  }
+  if (ev.shiftKey) {
+    // Shift+click toggles the nearest point, dart, trim, buttonhole or the piece under the pointer.
+    let picked = null, pickedDist = (16 * dpr) * (16 * dpr);
+    for (const h of attachmentHandles()) {
+      const cx = t.ox + h.x * t.scale, cy = t.oy - h.y * t.scale;
+      const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+      if (d2 < pickedDist) {
+        pickedDist = d2;
+        picked = h.kind === "trim" ? { type: "trim", trim: h.id, piece: h.piece } : { type: "buttonhole", buttonhole: h.id, piece: h.piece };
+      }
+    }
+    for (const pt of editablePoints()) {
+      const cx = t.ox + pt.x * t.scale, cy = t.oy - pt.y * t.scale;
+      const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+      if (d2 < pickedDist) {
+        pickedDist = d2;
+        picked = { type: "point", piece: pt.piece, segment: pt.field === "start" ? null : pt.point, field: pt.field };
+      }
+    }
+    for (const piece of state.pattern.pieces || []) {
+      for (const line of piece.internal_lines || []) {
+        if (line.kind !== "dart" || !line.dart) continue;
+        const apex = xy(line.dart.apex), a = xy(line.dart.leg_a), b = xy(line.dart.leg_b);
+        for (const q of [apex, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]]) {
+          const cx = t.ox + q[0] * t.scale, cy = t.oy - q[1] * t.scale;
+          const d2 = (cx - px) * (cx - px) + (cy - py) * (cy - py);
+          if (d2 < pickedDist) {
+            pickedDist = d2;
+            picked = { type: "dart", piece: piece.id, line: line.id };
+          }
+        }
+      }
+    }
+    if (!picked) {
+      const mm = pointerMmOnCanvas(ev, t);
+      for (const piece of state.pattern.pieces || []) {
+        const poly = flattenOutline(piece);
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+          const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+          if ((yi > mm[1]) !== (yj > mm[1]) && mm[0] < ((xj - xi) * (mm[1] - yi)) / (yj - yi) + xi) inside = !inside;
+        }
+        if (inside) picked = { type: "piece", piece: piece.id };
+      }
+    }
+    if (picked) {
+      toggleSelection(picked);
+      if (picked.type === "point") {
+        state.edit = { piece: picked.piece, point: picked.field === "start" ? "start" : picked.segment };
+      } else if (picked.type === "trim") {
+        state.editSel.trim = picked.trim;
+      } else if (picked.type === "buttonhole") {
+        state.editSel.buttonhole = picked.buttonhole;
+      } else if (picked.type === "dart") {
+        state.editSel.dart = picked.line;
+      }
+      if (picked.piece && state.pattern.pieces.some((pc) => pc.id === picked.piece)) {
+        state.edit = { piece: picked.piece, point: state.edit.point || "start" };
+      }
+      if (state.panel === "pattern") renderPanel();
+      ev.preventDefault();
+      drawPattern();
+    }
+    return;
+  }
   let handle = null;
   let handleDist = (16 * dpr) * (16 * dpr);
   for (const h of attachmentHandles()) {
@@ -1028,8 +1351,23 @@ canvas2d.addEventListener("pointerdown", (ev) => {
 });
 
 canvas2d.addEventListener("pointermove", (ev) => {
-  const drag = state.drag;
+  const sd = state.selDrag;
   const t = state.view2d;
+  if (sd && t && state.view === "2d" && ev.pointerId === sd.pointerId) {
+    const mm = pointerMmOnCanvas(ev, t);
+    if (sd.kind === "move") {
+      sd.dx = mm[0] - sd.startMm[0];
+      sd.dy = mm[1] - sd.startMm[1];
+      sd.moved = Math.hypot(sd.dx, sd.dy) > 0.2;
+    } else {
+      const ang = Math.atan2(mm[1] - sd.pivot[1], mm[0] - sd.pivot[0]);
+      sd.deg = ((ang - sd.startAngle) * 180) / Math.PI;
+      sd.moved = Math.abs(sd.deg) > 0.05;
+    }
+    drawPattern();
+    return;
+  }
+  const drag = state.drag;
   if (!drag || !t || state.view !== "2d" || (drag.pointerId != null && ev.pointerId !== drag.pointerId)) return;
   const mm = pointerMmOnCanvas(ev, t);
   drag.pointerMm = mm;
@@ -1039,12 +1377,38 @@ canvas2d.addEventListener("pointermove", (ev) => {
   drawPattern();
 });
 
+function endSelectionDrag(ev, cancelled) {
+  const sd = state.selDrag;
+  if (!sd) return;
+  state.selDrag = null;
+  try { canvas2d.releasePointerCapture(ev.pointerId); } catch (e) {}
+  if (cancelled || !sd.moved) { drawPattern(); return; }
+  const frame = selectionFrame();
+  if (!frame || !state.selection.length) { drawPattern(); return; }
+  const items = selectionPayload();
+  const count = items.length;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  if (sd.kind === "move") {
+    const dx = r2(sd.dx), dy = r2(sd.dy);
+    editAction({ op: "transform_selection", items, pivot: [frame.cx, frame.cy], translation: [dx, dy], rotationDeg: 0 },
+      `Moved ${count} selected item${count === 1 ? "" : "s"} by (${dx.toFixed(2)}, ${dy.toFixed(2)}) mm around (${frame.cx.toFixed(1)}, ${frame.cy.toFixed(1)}) mm`);
+  } else {
+    const deg = r2(sd.deg);
+    editAction({ op: "transform_selection", items, pivot: [frame.cx, frame.cy], translation: [0, 0], rotationDeg: deg },
+      `Rotated ${count} selected item${count === 1 ? "" : "s"} by ${deg.toFixed(2)} deg around (${frame.cx.toFixed(1)}, ${frame.cy.toFixed(1)}) mm`);
+  }
+  if (state.panel === "pattern" || state.panel === "views") renderPanel();
+  if (state.view === "2d") drawPattern();
+}
+
 canvas2d.addEventListener("pointerup", (ev) => {
+  if (state.selDrag && ev.pointerId === state.selDrag.pointerId) { endSelectionDrag(ev, false); return; }
   if (!state.drag || (state.drag.pointerId != null && ev.pointerId !== state.drag.pointerId)) return;
   endHandleDrag(ev, false);
 });
 
 canvas2d.addEventListener("pointercancel", (ev) => {
+  if (state.selDrag) { endSelectionDrag(ev, true); return; }
   if (!state.drag) return;
   endHandleDrag(ev, true);
 });
@@ -1112,6 +1476,7 @@ function applyPattern(pattern, message) {
   state.overlayDraw = null;
   state.wallMs = 0;
   try { state.attachments = state.engine.attachments(); } catch (e) { state.attachments = null; }
+  pruneSelection();
   ensureEditSelection();
   try {
     const st = state.engine.stats();
@@ -1941,7 +2306,7 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; no rotation handle, spacing/size/angle/length stay numeric; 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click multi-select of points, pieces, darts, trims and buttonholes with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; no drag handles in the 3D view; 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB exports; manual UV is refused with decimation or remesh · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -2455,6 +2820,16 @@ function renderPanel() {
         <p class="tm-section-note">Grading uses the core's size table (bust, waist, hip, shoulder, back length). Changing the template resets edits.</p>
       </div>
       <div class="tm-section">
+        <div class="tm-section-title"><span data-icon="mouse-pointer"></span> Multi-select and rotation</div>
+        <p class="tm-section-note">Shift+click points, pieces, darts, trims or buttonholes in the 2D Pattern view to add or remove them from the selection. Drag the centre handle to move the selection. Drag the round handle above it to rotate around the selection centre. Delete removes the selection. Each move, rotation or delete is one <code>transform_selection</code> or <code>delete_selection</code> core edit and one undo step. A trim on a selected piece follows the piece; a trim selected alone moves along its edge because the pattern model stores no free trim angle.</p>
+        <div class="tm-btn-row">
+          <button class="btn btn-sm" id="btn-sel-clear" type="button"${state.selection.length ? "" : " disabled"}>Clear selection (${state.selection.length})</button>
+          <button class="btn btn-sm" id="btn-sel-delete" type="button"${state.selection.length ? "" : " disabled"}>Delete selection</button>
+          <button class="btn btn-sm" id="btn-sel-rotate" type="button"${state.selection.length ? "" : " disabled"}>Rotate 90 deg</button>
+        </div>
+        <p class="tm-section-note" id="sel-note">${state.selection.length ? `Selected: ${state.selection.map(selectionLabel).map(esc).join(", ")}` : "Nothing selected. Shift+click in the 2D view."}</p>
+      </div>
+      <div class="tm-section">
         <div class="tm-section-title"><span data-icon="file-binary"></span> Project (.muslin)</div>
         <p class="tm-section-note">Open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as a <code>.muslin</code> file. The file holds the pattern document; open it again after a reload to continue editing.</p>
         <label class="tm-edit-field"><span>Open .muslin file</span><input class="form-control input-sm" type="file" id="file-muslin" accept=".muslin,.json"></label>
@@ -2813,6 +3188,9 @@ function renderPanel() {
     $("edit-y").addEventListener("keydown", (ev) => { if (ev.key === "Enter") applyPointEdit(); });
     $("btn-undo-edit").addEventListener("click", () => doUndoRedo("undo"));
     $("btn-redo-edit").addEventListener("click", () => doUndoRedo("redo"));
+    $("btn-sel-clear").addEventListener("click", () => { state.selection = []; renderPanel(); if (state.view === "2d") drawPattern(); });
+    $("btn-sel-delete").addEventListener("click", () => deleteSelection());
+    $("btn-sel-rotate").addEventListener("click", () => rotateSelection(90));
     $("btn-grade").addEventListener("click", () => applyGrade());
     const bindSel = (id, key, rerender = true) => {
       const el = $(id);
@@ -3169,7 +3547,7 @@ function buildStatusBody() {
     <h3>What works</h3>
     <ul>
       <li><strong>Patterns:</strong> six built-in templates from <code>templates::create_pattern</code> (drape, panel, t-shirt, layered outfit, three-layer stack, shirt and pleated skirt) with their pieces, sewing relations, pins, pleats, trims and notches.</li>
-      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
+      <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, shift+click to select several points, pieces, darts, trims and buttonholes together, drag the selection centre handle to move them, drag the rotation handle (44 px above the centre) to rotate them around the selection centre, or press Delete/Backspace or the panel button to delete them — each action is one <code>muslin_core::edit::transform_selection</code> or <code>delete_selection</code> call and one undo step; undo also works after a saved <code>.muslin</code> file is opened — and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits cannot be combined with decimation or remesh: the core refuses that combination with a clear error, and the page says so.</li>
       <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The core reports each preset's base colour (linear RGB); the 2D view fills the trim mesh with its sRGB value and the 3D view uploads the linear value and lights it with the same shader as the cloth. Only the base colour is drawn: no texture, sheen or roughness, so very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle look close. No colour is invented: all 20 presets have a base colour in <code>muslin_core::fabric</code>. Buttonholes stay red and thread/teeth keep the accent colour. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
@@ -3177,12 +3555,12 @@ function buildStatusBody() {
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
       <li><strong>Simulation:</strong> the real particle cloth solver (<code>sim::simulate</code>, PBD constraints, stitch constraints, ground plane, optional avatar mannequin collision, wind, self-collision) compiled to wasm. You choose template, fabric preset, steps, mesh spacing, substeps, iterations, wind and self-collision. The step count, simulated time, particle and triangle counts, stretch error, stitch gap and wall time are real numbers measured around the call.</li>
       <li><strong>Views:</strong> 3D drape of the final cloth positions in WebGL 2 (with a WebGL 1 fallback via <code>?gl=1</code>) with orbit and zoom; 2D pattern view drawn from the core's pattern JSON (outlines, internal lines, labels, bounds).</li>
-      <li><strong>Export:</strong> OBJ, glTF and GLB of the last result, an SVG preview, the full simulation JSON (<code>SimulationResult</code>) and the pattern JSON (<code>Pattern</code>), plus PNG snapshots of either view.</li>
+      <li><strong>Export:</strong> OBJ, glTF and GLB of the last result, an SVG preview, the full simulation JSON (<code>SimulationResult</code>) and the pattern JSON (<code>Pattern</code>), plus PNG snapshots of either view. A seam allowance set on a piece is part of the cloth mesh itself, so the extra outward panel geometry appears in the 3D drape and in the glTF/GLB export (checked in <code>check-web.mjs</code>: a 15 mm allowance adds vertices and triangles to the export).</li>
     </ul>
     <h3>Missing against the desktop app</h3>
     <ul>
-      <li>Multi-select editing of several trims, buttonholes, pins, tacks, seam allowances or pleats at once, and a share link that carries a .muslin file, the simulated mesh, manual UV edits or last simulation result.</li>
-      <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. There are no separate rotation handles, no multi-select drag, and no dragging in the 3D view. Trim colour limits: only the flat base colour of the fabric preset is drawn (no texture, sheen or roughness); light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle are close; buttonholes stay red and thread/teeth keep the accent. Still missing: editing a line-target tack as a line (it becomes a point target on the same piece), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
+      <li>Multi-select covers points, pieces, darts, trims and buttonholes only (not pins, tacks, seam allowances or pleats), and deleting a point that a seam line uses is refused by the core with an error while nothing changes. A share link does not carry a .muslin file, the simulated mesh, manual UV edits or the last simulation result.</li>
+      <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. Rotation is around the selection's bounding-box centre only (or 90° steps with the panel button); there is no dragging in the 3D view. Trim colour limits: only the flat base colour of the fabric preset is drawn (no texture, sheen or roughness); light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle are close; buttonholes stay red and thread/teeth keep the accent. Still missing: editing a line-target tack as a line (it becomes a point target on the same piece), and manual UV edits combined with decimation or remesh (the core refuses that combination).</li>
       <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
       <li>FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric, animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows.</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
@@ -3241,6 +3619,10 @@ function wireStaticUi() {
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
     if (ev.key.toLowerCase() === "r") resetCamera();
     else if (ev.key === "Escape") $("modal-status").hidden = true;
+    else if ((ev.key === "Delete" || ev.key === "Backspace") && state.view === "2d" && state.selection.length) {
+      ev.preventDefault();
+      deleteSelection();
+    }
   });
 }
 
@@ -3401,6 +3783,102 @@ window.__muslin = {
   attachments: () => state.attachments,
   attachmentDraw: () => state.attachmentDraw,
   handleDraw: () => state.handleDraw || null,
+  selectionDraw: () => state.selectionDraw || null,
+  selection: () => state.selection.map((it) => ({ ...it, key: selectionKey(it) })),
+  // Screen positions (CSS pixels, client coordinates) of outline points in the 2D view.
+  editablePointPositions: () => {
+    const t = state.view2d;
+    if (!t || !state.pattern || state.view !== "2d") return [];
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    return editablePoints().map((pt) => ({
+      piece: pt.piece, point: pt.point, field: pt.field, x: pt.x, y: pt.y,
+      cssX: rect.left + (t.ox + pt.x * t.scale) / dpr,
+      cssY: rect.top + (t.oy - pt.y * t.scale) / dpr,
+    }));
+  },
+  // Screen positions (CSS pixels, client coordinates) of piece outline centroids in the 2D view.
+  pieceCentrePositions: () => {
+    const t = state.view2d;
+    if (!t || !state.pattern || state.view !== "2d") return [];
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    return (state.pattern.pieces || []).map((piece) => {
+      const pts = flattenOutline(piece);
+      const cx = pts.reduce((a, p) => a + p[0], 0) / Math.max(1, pts.length);
+      const cy = pts.reduce((a, p) => a + p[1], 0) / Math.max(1, pts.length);
+      return { piece: piece.id, x: cx, y: cy, cssX: rect.left + (t.ox + cx * t.scale) / dpr, cssY: rect.top + (t.oy - cy * t.scale) / dpr };
+    });
+  },
+  // Screen positions (CSS pixels, client coordinates) of the selection centre and rotation handles.
+  selectionHandles: () => {
+    const t = state.view2d;
+    if (!t || !state.pattern || state.view !== "2d") return null;
+    const frame = selectionFrame();
+    if (!frame) return null;
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    const knob = selectionKnobPx(t, frame, dpr);
+    return {
+      count: state.selection.length,
+      centre: { x: frame.cx, y: frame.cy },
+      scale: t.scale, dpr,
+      centreCss: { x: rect.left + (t.ox + frame.cx * t.scale) / dpr, y: rect.top + (t.oy - frame.cy * t.scale) / dpr },
+      knobCss: { x: rect.left + knob[0] / dpr, y: rect.top + knob[1] / dpr },
+    };
+  },
+  editablePoint: (piece, point) => {
+    const found = editablePoints().find((pt) => pt.piece === piece && pt.point === point);
+    return found ? { piece: found.piece, point: found.point, x: found.x, y: found.y } : null;
+  },
+  pieceStart: (pieceId) => {
+    const pc = state.pattern && (state.pattern.pieces || []).find((p) => p.id === pieceId);
+    return pc ? xy(pc.outline.start) : null;
+  },
+  pieceSegmentCount: (pieceId) => {
+    const pc = state.pattern && (state.pattern.pieces || []).find((p) => p.id === pieceId);
+    return pc ? (pc.outline.segments || []).length : 0;
+  },
+  dartGeometry: (pieceId, lineId) => {
+    const pc = state.pattern && (state.pattern.pieces || []).find((p) => p.id === pieceId);
+    const ln = pc && (pc.internal_lines || []).find((l) => l.id === lineId && l.dart);
+    if (!ln) return null;
+    const a = xy(ln.dart.leg_a), b = xy(ln.dart.leg_b);
+    return { apex: xy(ln.dart.apex), legA: a, legB: b, mouth: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+  },
+  // Dart apex and mouth positions in CSS client coordinates in the 2D view.
+  dartPositions: () => {
+    if (!state.pattern || state.view !== "2d") return [];
+    const out = [];
+    for (const piece of state.pattern.pieces || []) {
+      for (const line of piece.internal_lines || []) {
+        if (line.kind !== "dart" || !line.dart) continue;
+        const apex = xy(line.dart.apex), a = xy(line.dart.leg_a), b = xy(line.dart.leg_b);
+        const mouth = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        out.push({ piece: piece.id, line: line.id, apexCss: window.__muslin.mmToCss(apex[0], apex[1]), mouthCss: window.__muslin.mmToCss(mouth[0], mouth[1]) });
+      }
+    }
+    return out;
+  },
+  // Flattened piece outlines in CSS client coordinates in the 2D view.
+  piecePolygons: () => {
+    const t = state.view2d;
+    if (!t || !state.pattern || state.view !== "2d") return [];
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    return (state.pattern.pieces || []).map((piece) => ({
+      piece: piece.id,
+      pts: flattenOutline(piece).map(([x, y]) => ({ x: rect.left + (t.ox + x * t.scale) / dpr, y: rect.top + (t.oy - y * t.scale) / dpr })),
+    }));
+  },
+  // Pattern millimetres to CSS client coordinates in the 2D view.
+  mmToCss: (x, y) => {
+    const t = state.view2d;
+    if (!t || state.view !== "2d") return null;
+    const rect = canvas2d.getBoundingClientRect();
+    const dpr = t.dpr || 1;
+    return { x: rect.left + (t.ox + x * t.scale) / dpr, y: rect.top + (t.oy - y * t.scale) / dpr };
+  },
   // Screen positions (CSS pixels, client coordinates) of the 2D trim/buttonhole handles.
   handlePositions: () => {
     const t = state.view2d;

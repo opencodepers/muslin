@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels an older CI run for the same ref, so a branch never
+# waits behind an obsolete run and main is re-checked as soon as it moves.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     name: Format and clippy
