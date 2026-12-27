@@ -45,8 +45,9 @@ functions used by the web build).
   edit functions and `tm_edit` ops).
 - **Live Pages wasm for this release: 1,766,003 bytes**, SHA-256
   `2a950e49310645393681c15521016b5038c5e6dc574effe1dd127b8917a898bc`
-  (CI toolchain build, separate figure from the local build), commit `3c8b9d1`,
-  tag `web-v2.7.0-web.6`.
+  (CI toolchain build, separate figure from the local build), verified at
+  commit `3c8b9d1`, tag `web-v2.7.0-web.6`; later main pushes rebuild Pages
+  with the same wasm and `build.json` shows the current commit.
 - Browser check `node web/scripts/check-web.mjs`: 156 → 173 checks, all
   passing in headless Chromium with SwiftShader at 1440 and 390 px, dark and
   light, plus WebGL 1.
