@@ -1344,9 +1344,9 @@ pub fn remove_piece(pattern: &mut Pattern, piece_id: &str) -> Result<()> {
                 return false;
             }
             match &tack.target {
-                TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => {
-                    piece != piece_id
-                }
+                TackTarget::Point { piece, .. }
+                | TackTarget::Line { piece, .. }
+                | TackTarget::Edge { piece, .. } => piece != piece_id,
             }
         });
         Ok(())
@@ -1409,6 +1409,79 @@ pub fn set_tack(pattern: &mut Pattern, tack: Tack) -> Result<()> {
             .position(|existing| existing.id == tack.id)
             .ok_or_else(|| edit_error(format!("tack '{}' not found", tack.id)))?;
         candidate.tacks[position] = tack.clone();
+        Ok(())
+    })
+}
+
+fn segment_start_point(piece: &PatternPiece, segment_id: &str) -> Option<Vec2> {
+    let index = piece.outline.segment_index(segment_id)?;
+    if index == 0 {
+        Some(piece.outline.start)
+    } else {
+        Some(piece.outline.segments[index - 1].geometry.to())
+    }
+}
+
+/// Pattern-millimetre endpoints of a tack target line: a point target returns the point twice, a
+/// line target returns its stored endpoints, and an edge target returns the start and end of the
+/// target outline segment or seam line chain on its piece. Returns `None` when an edge target does
+/// not resolve to a segment or seam.
+pub fn tack_target_polyline(pattern: &Pattern, target: &TackTarget) -> Option<(Vec2, Vec2)> {
+    match target {
+        TackTarget::Point { at, .. } => Some((*at, *at)),
+        TackTarget::Line { start, end, .. } => Some((*start, *end)),
+        TackTarget::Edge {
+            piece,
+            segment,
+            seam,
+        } => {
+            let target_piece = pattern.piece(piece)?;
+            if let Some(segment_id) = segment {
+                let start = segment_start_point(target_piece, segment_id)?;
+                let index = target_piece.outline.segment_index(segment_id)?;
+                let end = target_piece.outline.segments[index].geometry.to();
+                Some((start, end))
+            } else if let Some(seam_id) = seam {
+                let line = target_piece.seam(seam_id)?;
+                let first = line.segment_ids.first()?;
+                let last = line.segment_ids.last()?;
+                let start = segment_start_point(target_piece, first)?;
+                let last_index = target_piece.outline.segment_index(last)?;
+                let end = target_piece.outline.segments[last_index].geometry.to();
+                Some((start, end))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Point a tack at a whole outline edge or seam line of `piece`, as one validated edit. Pass
+/// exactly one of `segment` (an outline segment id) or `seam` (a seam line id); the other must
+/// be `None`. The point on piece A (`at_a`) and the release step are kept.
+pub fn set_tack_edge_target(
+    pattern: &mut Pattern,
+    tack_id: &str,
+    piece: &str,
+    segment: Option<&str>,
+    seam: Option<&str>,
+) -> Result<()> {
+    if segment.is_some() == seam.is_some() {
+        return Err(edit_error(
+            "an edge-target tack needs exactly one of an outline segment or a seam line",
+        ));
+    }
+    apply_edit(pattern, |candidate| {
+        let tack = candidate
+            .tacks
+            .iter_mut()
+            .find(|tack| tack.id == tack_id)
+            .ok_or_else(|| edit_error(format!("tack '{tack_id}' not found")))?;
+        tack.target = TackTarget::Edge {
+            piece: piece.to_owned(),
+            segment: segment.map(str::to_owned),
+            seam: seam.map(str::to_owned),
+        };
         Ok(())
     })
 }
@@ -1836,6 +1909,110 @@ pub enum SelectionItem {
         /// Buttonhole identifier.
         buttonhole: String,
     },
+    /// One pin group.
+    Pin {
+        /// Pin group identifier.
+        pin: String,
+    },
+    /// One tack.
+    Tack {
+        /// Tack identifier.
+        tack: String,
+    },
+    /// One pleat fold line.
+    Pleat {
+        /// Pleat identifier.
+        pleat: String,
+    },
+    /// The seam allowance rules of one piece (the piece default and every per-edge override).
+    SeamAllowance {
+        /// Piece identifier.
+        piece: String,
+    },
+}
+
+fn mesh_center(mesh: &crate::trims::TrimMesh) -> Option<Vec2> {
+    if mesh.vertices.is_empty() {
+        return None;
+    }
+    let mut sx = 0.0;
+    let mut sy = 0.0;
+    for vertex in &mesh.vertices {
+        sx += vertex.pos.x;
+        sy += vertex.pos.y;
+    }
+    let n = mesh.vertices.len() as f64;
+    Some(Vec2::new(sx / n, sy / n))
+}
+
+/// Primary handle position of a selection item in pattern millimetres, when it has one. A trim
+/// returns the centre of its 2D mesh and a buttonhole returns its centre. A seam-target pin group
+/// and a seam allowance rule have no single free point and return `None`.
+pub fn selection_item_anchor(pattern: &Pattern, item: &SelectionItem) -> Option<Vec2> {
+    match item {
+        SelectionItem::Point {
+            piece,
+            segment,
+            field,
+        } => {
+            let piece = pattern.piece(piece)?;
+            match field {
+                PointField::Start => Some(piece.outline.start),
+                PointField::To | PointField::C1 | PointField::C2 => {
+                    let seg = segment
+                        .as_deref()
+                        .and_then(|id| piece.outline.segment_index(id))
+                        .and_then(|i| piece.outline.segments.get(i))?;
+                    match field {
+                        PointField::To => Some(seg.geometry.to()),
+                        PointField::C1 => match &seg.geometry {
+                            SegmentGeometry::Cubic { c1, .. } => Some(*c1),
+                            SegmentGeometry::Line { .. } => None,
+                        },
+                        PointField::C2 => match &seg.geometry {
+                            SegmentGeometry::Cubic { c2, .. } => Some(*c2),
+                            SegmentGeometry::Line { .. } => None,
+                        },
+                        PointField::Start => Some(piece.outline.start),
+                    }
+                }
+            }
+        }
+        SelectionItem::Piece { piece } => pattern.piece(piece).map(|p| p.outline.start),
+        SelectionItem::Dart { piece, line } => pattern
+            .piece(piece)?
+            .internal_lines
+            .iter()
+            .find(|internal| internal.id == *line)
+            .and_then(|internal| internal.dart)
+            .map(|dart| dart.apex),
+        SelectionItem::Trim { trim } => {
+            let trim = pattern.trims.iter().find(|t| t.id == *trim)?;
+            let piece = pattern.piece(&trim.piece)?;
+            mesh_center(&crate::trims::build_trim_mesh(piece, trim).ok()?)
+        }
+        SelectionItem::Buttonhole { buttonhole } => {
+            let hole = pattern.buttonholes.iter().find(|h| h.id == *buttonhole)?;
+            let piece = pattern.piece(&hole.piece)?;
+            mesh_center(&crate::trims::build_buttonhole_mesh(piece, hole).ok()?)
+        }
+        SelectionItem::Pin { pin } => {
+            let pin = pattern.pins.iter().find(|p| p.id == *pin)?;
+            match &pin.target {
+                PinTarget::Point { at } => Some(*at),
+                PinTarget::Seam { .. } => None,
+            }
+        }
+        SelectionItem::Tack { tack } => {
+            pattern.tacks.iter().find(|t| t.id == *tack).map(|t| t.at_a)
+        }
+        SelectionItem::Pleat { pleat } => pattern
+            .pleats
+            .iter()
+            .find(|p| p.id == *pleat)
+            .map(|p| (p.start + p.end) * 0.5),
+        SelectionItem::SeamAllowance { .. } => None,
+    }
 }
 
 /// Rotation and translation for a group transform, around `pivot` in pattern millimetres.
@@ -1930,8 +2107,10 @@ fn polyline_length_of(points: &[Vec2]) -> f64 {
         .sum()
 }
 
-/// Rotate and translate a selected set of points, pieces, darts, trims and buttonholes as one
-/// validated edit. The result is one undo step in the editor. Returns the number of items moved.
+/// Rotate and translate a selected set of points, pieces, darts, trims, buttonholes, pins, tacks
+/// and pleats as one validated edit. The result is one undo step in the editor. Returns the
+/// number of items moved. A seam-target pin group, an edge-target tack and a seam allowance rule
+/// have no free 2D position and stay unchanged by a rigid transform.
 ///
 /// A trim is attached to a piece edge by `start_mm` and `offset_mm`; when its piece is also in the
 /// selection the trim follows the piece unchanged. A trim selected on its own is moved along its
@@ -1966,6 +2145,27 @@ pub fn transform_selection(
         .iter()
         .filter_map(|item| match item {
             SelectionItem::Buttonhole { buttonhole } => Some(buttonhole.as_str()),
+            _ => None,
+        })
+        .collect();
+    let selected_pins: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Pin { pin } => Some(pin.as_str()),
+            _ => None,
+        })
+        .collect();
+    let selected_tacks: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Tack { tack } => Some(tack.as_str()),
+            _ => None,
+        })
+        .collect();
+    let selected_pleats: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Pleat { pleat } => Some(pleat.as_str()),
             _ => None,
         })
         .collect();
@@ -2061,6 +2261,40 @@ pub fn transform_selection(
                             hole.angle_deg += transform.rotation_deg;
                         }
                     }
+                    // Pins, tacks and pleats on the piece follow the piece unless they are
+                    // listed in the selection too (then their own arm moves them once).
+                    for pin in &mut candidate.pins {
+                        if pin.piece == piece_id && !selected_pins.contains(&pin.id.as_str()) {
+                            if let PinTarget::Point { at } = &mut pin.target {
+                                *at = map(*at);
+                            }
+                        }
+                    }
+                    for pleat in &mut candidate.pleats {
+                        if pleat.piece == piece_id && !selected_pleats.contains(&pleat.id.as_str())
+                        {
+                            pleat.start = map(pleat.start);
+                            pleat.end = map(pleat.end);
+                        }
+                    }
+                    for tack in &mut candidate.tacks {
+                        if selected_tacks.contains(&tack.id.as_str()) {
+                            continue;
+                        }
+                        if tack.piece_a == piece_id {
+                            tack.at_a = map(tack.at_a);
+                        }
+                        match &mut tack.target {
+                            TackTarget::Point { piece, at } if *piece == piece_id => {
+                                *at = map(*at);
+                            }
+                            TackTarget::Line { piece, start, end } if *piece == piece_id => {
+                                *start = map(*start);
+                                *end = map(*end);
+                            }
+                            _ => {}
+                        }
+                    }
                     moved += 1;
                 }
                 SelectionItem::Dart { piece, line } => {
@@ -2127,6 +2361,57 @@ pub fn transform_selection(
                     hole.angle_deg += transform.rotation_deg;
                     moved += 1;
                 }
+                SelectionItem::Pin { pin } => {
+                    let group = candidate
+                        .pins
+                        .iter_mut()
+                        .find(|group| group.id == *pin)
+                        .ok_or_else(|| edit_error(format!("pin group '{pin}' not found")))?;
+                    // A seam-target pin group follows the seam; only a point pin has a free
+                    // position to transform.
+                    if let PinTarget::Point { at } = &mut group.target {
+                        *at = map(*at);
+                        moved += 1;
+                    }
+                }
+                SelectionItem::Tack { tack } => {
+                    let position = candidate
+                        .tacks
+                        .iter()
+                        .position(|existing| existing.id == *tack)
+                        .ok_or_else(|| edit_error(format!("tack '{tack}' not found")))?;
+                    let current = &mut candidate.tacks[position];
+                    current.at_a = map(current.at_a);
+                    match &mut current.target {
+                        TackTarget::Point { at, .. } => {
+                            *at = map(*at);
+                        }
+                        TackTarget::Line { start, end, .. } => {
+                            *start = map(*start);
+                            *end = map(*end);
+                        }
+                        // An edge or seam target follows its piece; nothing free to move.
+                        TackTarget::Edge { .. } => {}
+                    }
+                    moved += 1;
+                }
+                SelectionItem::Pleat { pleat } => {
+                    let position = candidate
+                        .pleats
+                        .iter()
+                        .position(|existing| existing.id == *pleat)
+                        .ok_or_else(|| edit_error(format!("pleat '{pleat}' not found")))?;
+                    let start = map(candidate.pleats[position].start);
+                    let end = map(candidate.pleats[position].end);
+                    candidate.pleats[position].start = start;
+                    candidate.pleats[position].end = end;
+                    moved += 1;
+                }
+                SelectionItem::SeamAllowance { piece } => {
+                    // A seam allowance rule has no 2D position; it follows its piece. Validate
+                    // that the piece still exists.
+                    piece_index(candidate, piece)?;
+                }
             }
         }
         Ok(())
@@ -2134,8 +2419,8 @@ pub fn transform_selection(
     Ok(moved)
 }
 
-/// Delete a selected set of points, pieces, darts, trims and buttonholes as one validated edit.
-/// Returns the number of items removed. A deleted piece also removes the sewing, pins, pleats,
+/// Delete a selected set of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and
+/// seam allowance rules as one validated edit. Returns the number of items removed. A deleted piece also removes the sewing, pins, pleats,
 /// tacks, notches, seam-allowance rules, trims and buttonholes that belong to it. A deleted
 /// buttonhole clears the button trim link to it. Deleting the last piece is refused.
 pub fn delete_selection(pattern: &mut Pattern, items: &[SelectionItem]) -> Result<usize> {
@@ -2261,6 +2546,58 @@ pub fn delete_selection(pattern: &mut Pattern, items: &[SelectionItem]) -> Resul
                 removed += 1;
             }
         }
+        // Pin groups.
+        for item in items {
+            if let SelectionItem::Pin { pin } = item {
+                let position = candidate
+                    .pins
+                    .iter()
+                    .position(|existing| existing.id == *pin)
+                    .ok_or_else(|| edit_error(format!("pin group '{pin}' not found")))?;
+                candidate.pins.remove(position);
+                removed += 1;
+            }
+        }
+        // Tacks.
+        for item in items {
+            if let SelectionItem::Tack { tack } = item {
+                let position = candidate
+                    .tacks
+                    .iter()
+                    .position(|existing| existing.id == *tack)
+                    .ok_or_else(|| edit_error(format!("tack '{tack}' not found")))?;
+                candidate.tacks.remove(position);
+                removed += 1;
+            }
+        }
+        // Pleats.
+        for item in items {
+            if let SelectionItem::Pleat { pleat } = item {
+                let position = candidate
+                    .pleats
+                    .iter()
+                    .position(|existing| existing.id == *pleat)
+                    .ok_or_else(|| edit_error(format!("pleat '{pleat}' not found")))?;
+                candidate.pleats.remove(position);
+                removed += 1;
+            }
+        }
+        // Seam allowance rules of a selected piece: the piece default and every per-edge rule.
+        for item in items {
+            if let SelectionItem::SeamAllowance { piece } = item {
+                piece_index(candidate, piece)?;
+                let before = candidate.seam_allowances.len();
+                candidate
+                    .seam_allowances
+                    .retain(|rule| rule.piece != *piece);
+                if candidate.seam_allowances.len() == before {
+                    return Err(edit_error(format!(
+                        "piece '{piece}' has no seam allowance rules to delete"
+                    )));
+                }
+                removed += 1;
+            }
+        }
         // Pieces last, with every rule that references them.
         for item in items {
             if let SelectionItem::Piece { piece } = item {
@@ -2281,9 +2618,9 @@ pub fn delete_selection(pattern: &mut Pattern, items: &[SelectionItem]) -> Resul
                         return false;
                     }
                     match &tack.target {
-                        TackTarget::Point { piece: p, .. } | TackTarget::Line { piece: p, .. } => {
-                            p != piece
-                        }
+                        TackTarget::Point { piece: p, .. }
+                        | TackTarget::Line { piece: p, .. }
+                        | TackTarget::Edge { piece: p, .. } => p != piece,
                     }
                 });
                 candidate.notches.retain(|notch| notch.piece != *piece);
@@ -2407,8 +2744,10 @@ mod tests {
             .iter()
             .all(|tack| tack.piece_a != "collar_front"
                 && !matches!(&tack.target,
-                    TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. }
-                    if piece == "collar_front")));
+                    TackTarget::Point { piece, .. }
+                        | TackTarget::Line { piece, .. }
+                        | TackTarget::Edge { piece, .. }
+                        if piece == "collar_front")));
         pattern.validate().unwrap();
 
         let mut single = create_pattern(TemplateKind::Panel, None);

@@ -890,6 +890,23 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                     particle_offsets[index] + local_end,
                 )
             }
+            TackTarget::Edge { piece, .. } => {
+                let index = piece_index(pattern, piece)?;
+                let (start, end) = crate::edit::tack_target_polyline(pattern, &tack.target)
+                    .ok_or_else(|| {
+                        MuslinError::Mesh(format!(
+                            "tack '{}': edge target on piece '{}' has no resolvable line",
+                            tack.id, piece
+                        ))
+                    })?;
+                let built = &built_pieces[index];
+                let local_start = nearest_vertex(&built.positions_mm, start);
+                let local_end = nearest_vertex(&built.positions_mm, end);
+                TackTargetPair::Line(
+                    particle_offsets[index] + local_start,
+                    particle_offsets[index] + local_end,
+                )
+            }
         };
         tack_pairs.push(TackPair { a, target });
         tack_release_steps.push(tack.release_step.unwrap_or(usize::MAX));

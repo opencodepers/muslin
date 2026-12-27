@@ -450,6 +450,18 @@ pub enum TackTarget {
         /// Second line endpoint in pattern millimetres.
         end: Vec2,
     },
+    /// Pin to a whole outline edge or seam line on another piece (the nearest point on that
+    /// edge's 3D image). Exactly one of `segment` or `seam` is set.
+    Edge {
+        /// Target piece identifier.
+        piece: String,
+        /// Outline segment id of the target edge on that piece.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        segment: Option<String>,
+        /// Seam line id of the target seam on that piece.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seam: Option<String>,
+    },
 }
 
 /// Pleat construction style.

@@ -255,34 +255,117 @@ fn manual_uv_edit_is_carried_into_obj_gltf_and_glb() {
     );
 }
 
+fn obj_counts(text: &str) -> (usize, usize, usize) {
+    let vts = text.lines().filter(|l| l.starts_with("vt ")).count();
+    let faces = text.lines().filter(|l| l.starts_with("f ")).count();
+    (vts, faces, obj_corner_uvs(text).len())
+}
+
 #[test]
-fn manual_uv_edit_is_rejected_with_decimation_or_remesh() {
+fn manual_uv_edit_is_kept_through_decimation_and_remesh() {
     let result = panel_result();
     let doc = manual_document(&result);
+    let manual = doc.exported_layout(&result).unwrap();
+    let target = result.triangles.len() / 2;
+    let process = muslin_core::decimate::MeshProcessOptions {
+        decimate_triangles: Some(target),
+        ..Default::default()
+    };
+
+    // OBJ: the manual layout survives decimation with valid per-vertex UVs.
     let options = ObjOptions {
         uv_edit: Some(doc.clone()),
+        process: process.clone(),
+        ..ObjOptions::default()
+    };
+    let obj = export_obj_with_options(&result, &options).unwrap();
+    assert!(obj.contains("# uv source: manual UV edit (Pattern::uv_edit)"));
+    let (vts, faces, corners) = obj_counts(&obj);
+    assert!(
+        faces <= target + 4,
+        "decimated faces {faces} target {target}"
+    );
+    assert!(faces < result.triangles.len());
+    assert!(
+        vts > 0 && vts <= faces * 3,
+        "OBJ vt count {vts} for {faces} faces"
+    );
+    assert_eq!(corners, faces * 3);
+    let obj_uvs = obj_corner_uvs(&obj);
+    for uv in &obj_uvs {
+        assert!(
+            (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+            "OBJ UV out of range: {uv:?}"
+        );
+        assert!(uv[0].is_finite() && uv[1].is_finite());
+    }
+    // Uncollapsed manual seam corners keep their exact manual UV.
+    assert!(manual.uvs.iter().any(|want| obj_uvs
+        .iter()
+        .any(|got| (got[0] - want[0]).abs() < 1e-6 && (got[1] - want[1]).abs() < 1e-6)));
+    // The decimated manual export differs from the automatic decimation of the same mesh.
+    let auto = export_obj_with_options(
+        &result,
+        &ObjOptions {
+            process: process.clone(),
+            ..ObjOptions::default()
+        },
+    )
+    .unwrap();
+    assert_ne!(obj_corner_uvs(&obj), obj_corner_uvs(&auto));
+
+    // Diagnostics report the decimated counts and the manual UV distortion.
+    let diagnostics = muslin_core::export_diagnostics(&result, &options).unwrap();
+    assert_eq!(diagnostics.mesh.method, "qem_decimate");
+    assert!(diagnostics.mesh.output_triangles <= target + 4);
+    assert!(diagnostics.mesh.after.uv_stretch_error_mean.is_finite());
+    assert!(diagnostics.mesh.after.uv_area_error_mean.is_finite());
+
+    // glTF and GLB: TEXCOORD_0 has one valid UV per output vertex.
+    let gltf_options = GltfOptions {
+        uv_edit: Some(doc.clone()),
+        process: process.clone(),
+        ..GltfOptions::default()
+    };
+    let gltf_text = export_gltf_string(&result, &gltf_options).unwrap();
+    let gltf_doc: serde_json::Value = serde_json::from_str(&gltf_text).unwrap();
+    let uri = gltf_doc["buffers"][0]["uri"].as_str().unwrap();
+    let gltf_bin = base64_decode(
+        uri.strip_prefix("data:application/octet-stream;base64,")
+            .unwrap(),
+    );
+    let gltf_uvs = gltf_corner_uvs(&gltf_doc, &gltf_bin);
+    assert_eq!(gltf_uvs.len().rem_euclid(3), 0);
+    assert!(
+        gltf_uvs.len() / 3 <= target + 4,
+        "glTF triangles {}",
+        gltf_uvs.len() / 3
+    );
+    for uv in &gltf_uvs {
+        assert!(
+            (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+            "glTF UV out of range: {uv:?}"
+        );
+    }
+    let glb = export_glb_bytes(&result, &gltf_options).unwrap();
+    let (glb_doc, glb_bin) = glb_parts(&glb);
+    let glb_uvs = gltf_corner_uvs(&glb_doc, &glb_bin);
+    assert_eq!(glb_uvs.len(), gltf_uvs.len());
+
+    // Uniform remesh on the manual layout works too.
+    let remesh_options = ObjOptions {
+        uv_edit: Some(doc),
         process: muslin_core::decimate::MeshProcessOptions {
-            decimate_triangles: Some(20),
+            remesh: muslin_core::decimate::RemeshMode::Uniform,
+            target_edge_mm: Some(60.0),
             ..Default::default()
         },
         ..ObjOptions::default()
     };
-    let err = export_obj_with_options(&result, &options)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("manual UV edit cannot be combined"), "{err}");
-    let gltf_options = GltfOptions {
-        uv_edit: Some(doc),
-        process: muslin_core::decimate::MeshProcessOptions {
-            decimate_triangles: Some(20),
-            ..Default::default()
-        },
-        ..GltfOptions::default()
-    };
-    let err = export_gltf_string(&result, &gltf_options)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("manual UV edit cannot be combined"), "{err}");
+    let remeshed = export_obj_with_options(&result, &remesh_options).unwrap();
+    assert!(remeshed.contains("# uv source: manual UV edit (Pattern::uv_edit)"));
+    let (_, remesh_faces, _) = obj_counts(&remeshed);
+    assert!(remesh_faces > 0);
 }
 
 #[test]
@@ -333,19 +416,41 @@ fn manual_uv_edit_is_carried_into_obj_animation_frames() {
     let plain = export_obj_frame_string(&result, 0).unwrap();
     assert!(!plain.contains("# uv source: manual UV edit"));
 
-    // Manual UV with decimation or remesh is refused on frames as well.
-    let blocked = ObjOptions {
+    // Manual UV with decimation is carried into frames too: the frame uses the frame's own
+    // positions for the same decimated vertices and keeps the manual UVs.
+    let target = result.triangles.len() / 2;
+    let decimated = ObjOptions {
         uv_edit: Some(doc.clone()),
         process: muslin_core::decimate::MeshProcessOptions {
-            decimate_triangles: Some(20),
+            decimate_triangles: Some(target),
             ..Default::default()
         },
         ..ObjOptions::default()
     };
-    let err = export_obj_frame_with_options(&result, 0, &blocked)
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("manual UV edit cannot be combined"), "{err}");
+    let decimated_final = export_obj_with_options(&result, &decimated).unwrap();
+    let final_faces = decimated_final
+        .lines()
+        .filter(|l| l.starts_with("f "))
+        .count();
+    assert!(final_faces <= target + 4);
+    assert!(final_faces < result.triangles.len());
+    let decimated_frame = export_obj_frame_with_options(&result, 0, &decimated).unwrap();
+    assert!(decimated_frame.contains("# uv source: manual UV edit (Pattern::uv_edit)"));
+    let frame_faces = decimated_frame
+        .lines()
+        .filter(|l| l.starts_with("f "))
+        .count();
+    assert_eq!(frame_faces, final_faces);
+    assert_uvs_match(
+        &obj_corner_uvs(&decimated_frame),
+        &obj_corner_uvs(&decimated_final),
+        "OBJ decimated frame manual",
+    );
+    assert_ne!(
+        first_v(&decimated_frame),
+        first_v(&decimated_final),
+        "decimated frame uses the frame's own positions"
+    );
     let err = export_obj_frame_with_options(&result, 999, &options)
         .unwrap_err()
         .to_string();

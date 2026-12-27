@@ -2048,6 +2048,12 @@ pub struct AddTackArgs {
     /// End of a target line as x,y.
     #[arg(long, value_parser = parse_vec3_2, allow_hyphen_values = true)]
     pub line_end: Option<(f64, f64)>,
+    /// Outline segment id on the target piece: the tack targets that whole outline edge.
+    #[arg(long, conflicts_with_all = ["target_point", "line_start", "line_end", "target_seam"])]
+    pub target_segment: Option<String>,
+    /// Seam line id on the target piece: the tack targets that whole seam line.
+    #[arg(long, conflicts_with_all = ["target_point", "line_start", "line_end", "target_segment"])]
+    pub target_seam: Option<String>,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
     pub output: Option<PathBuf>,

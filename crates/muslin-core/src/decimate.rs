@@ -901,7 +901,7 @@ fn finalize(
     method: &str,
     target_triangles: Option<usize>,
     target_edge_m: Option<f64>,
-) -> ProcessedMesh {
+) -> Result<(ProcessedMesh, Vec<u32>)> {
     let mut compacted = compact(mesh, original_vertex_count);
     fill_orig_map(mesh, &mut compacted, source_positions);
     let normals = compute_normals(&compacted.positions, &compacted.triangles);
@@ -934,15 +934,19 @@ fn finalize(
         normal_deviation_deg_p95: normal_p95,
         area_ratio,
     };
-    ProcessedMesh {
-        positions_m: compacted.positions,
-        normals,
-        uvs: compacted.uvs,
-        triangles: compacted.triangles,
-        triangle_pieces: compacted.triangle_pieces,
-        vertex_pieces: compacted.vertex_pieces,
-        report,
-    }
+    let map = compacted.orig_to_new.clone();
+    Ok((
+        ProcessedMesh {
+            positions_m: compacted.positions,
+            normals,
+            uvs: compacted.uvs,
+            triangles: compacted.triangles,
+            triangle_pieces: compacted.triangle_pieces,
+            vertex_pieces: compacted.vertex_pieces,
+            report,
+        },
+        map,
+    ))
 }
 
 /// Split an edge at its midpoint. Returns true when the edge was split.
@@ -1039,20 +1043,54 @@ pub fn process_mesh(
             "mesh processing UV count does not match vertex count".to_owned(),
         ));
     }
-    let source_positions = result.positions_m.clone();
-    let source_triangles = result.triangles.clone();
-    let source_normals = compute_normals(&source_positions, &source_triangles);
-    let seam_edges = seam_edges_from_result(result);
-    let before = mesh_stats(&source_positions, &source_triangles, uvs, &seam_edges);
-    let tri_pieces: Vec<usize> = (0..source_triangles.len())
+    let tri_pieces: Vec<usize> = (0..result.triangles.len())
         .map(|t| piece_index_for_triangle(&result.pieces, t))
         .collect();
-    let mut vertex_pieces = vec![0usize; source_positions.len()];
+    let mut vertex_pieces = vec![0usize; result.positions_m.len()];
     for (pi, piece) in result.pieces.iter().enumerate() {
         for v in piece.particle_range[0]..piece.particle_range[1].min(vertex_pieces.len()) {
             vertex_pieces[v] = pi;
         }
     }
+    let seam_edges = seam_edges_from_result(result);
+    Ok(process_raw(
+        &result.positions_m,
+        &result.triangles,
+        uvs,
+        &tri_pieces,
+        &vertex_pieces,
+        &seam_edges,
+        options,
+    )?
+    .0)
+}
+
+/// Process already-split mesh arrays. Returns the processed mesh and a map from each source
+/// vertex of the input mesh to its output vertex index.
+#[allow(clippy::too_many_arguments)]
+fn process_raw(
+    source_positions: &[Vec3],
+    source_triangles: &[[u32; 3]],
+    uvs: &[[f64; 2]],
+    tri_pieces_in: &[usize],
+    vertex_pieces_in: &[usize],
+    seam_edges_in: &BTreeSet<(u32, u32)>,
+    options: &MeshProcessOptions,
+) -> Result<(ProcessedMesh, Vec<u32>)> {
+    if uvs.len() != source_positions.len() {
+        return Err(MuslinError::Export(
+            "mesh processing UV count does not match vertex count".to_owned(),
+        ));
+    }
+    let source_normals = compute_normals(source_positions, source_triangles);
+    let seam_edges = seam_edges_in.clone();
+    let before = mesh_stats(source_positions, source_triangles, uvs, &seam_edges);
+    let tri_pieces: Vec<usize> = (0..source_triangles.len())
+        .map(|t| tri_pieces_in.get(t).copied().unwrap_or(0))
+        .collect();
+    let vertex_pieces: Vec<usize> = (0..source_positions.len())
+        .map(|i| vertex_pieces_in.get(i).copied().unwrap_or(0))
+        .collect();
     if options.is_identity()
         || (options.remesh == RemeshMode::None
             && options
@@ -1077,21 +1115,25 @@ pub fn process_mesh(
             seam_preserved: true,
             boundary_preserved: true,
         };
-        return Ok(ProcessedMesh {
-            positions_m: source_positions,
-            normals,
-            uvs: uvs.to_vec(),
-            triangles: source_triangles,
-            triangle_pieces: tri_pieces,
-            vertex_pieces,
-            report,
-        });
+        let map: Vec<u32> = (0..source_positions.len() as u32).collect();
+        return Ok((
+            ProcessedMesh {
+                positions_m: source_positions.to_vec(),
+                normals,
+                uvs: uvs.to_vec(),
+                triangles: source_triangles.to_vec(),
+                triangle_pieces: tri_pieces,
+                vertex_pieces,
+                report,
+            },
+            map,
+        ));
     }
 
     let mut mesh = WorkMesh::from_mesh(
-        &source_positions,
+        source_positions,
         uvs,
-        &source_triangles,
+        source_triangles,
         &tri_pieces,
         &vertex_pieces,
         &seam_edges,
@@ -1206,16 +1248,16 @@ pub fn process_mesh(
                 }
             }
         }
-        return Ok(finalize(
+        return finalize(
             &mesh,
             source_positions.len(),
-            &source_positions,
+            source_positions,
             &source_normals,
             before,
             "uniform_remesh",
             target_tris,
             Some(target_edge_m),
-        ));
+        );
     }
 
     // QEM decimation to the triangle target.
@@ -1264,16 +1306,16 @@ pub fn process_mesh(
             |a, b| a == c.u || b == c.u,
         );
     }
-    Ok(finalize(
+    finalize(
         &mesh,
         source_positions.len(),
-        &source_positions,
+        source_positions,
         &source_normals,
         before,
         "qem_decimate",
         options.decimate_triangles,
         None,
-    ))
+    )
 }
 
 /// Split vertices where a UV layout's per-corner mapping uses different UV entries, so a
@@ -1384,6 +1426,109 @@ pub fn expand_layout_vertices(
         },
         source_map,
     ))
+}
+
+/// Process a mesh that carries a manual UV layout (`Pattern::uv_edit`): split vertices where the
+/// layout uses different UV corners so the manual seams stay cut, then run the same QEM
+/// decimation / uniform remesh on the split mesh with its per-vertex manual UVs. Simulation seam
+/// edges that survive in the split mesh are protected from collapse, and manual UV seams are
+/// boundary edges of the split mesh, so both stay put. UVs are interpolated through every
+/// collapse and split.
+///
+/// Returns the processed mesh and a map from each output vertex to its source particle index in
+/// `result.positions_m` (for animation frame positions). In the report, `before` is measured on
+/// the UV-split mesh, `source_vertices` is the simulated particle count of `result`, and the
+/// UV stretch and area distortion of `after` are measured on the final manual UVs.
+pub fn process_manual_layout(
+    result: &SimulationResult,
+    layout: &UvLayout,
+    options: &MeshProcessOptions,
+) -> Result<(ProcessedMesh, Vec<usize>)> {
+    result.validate()?;
+    options.validate()?;
+    let (split, source_map) = expand_layout_vertices(result, layout)?;
+    let result_seams = seam_edges_from_result(result);
+    let mut seam_edges = BTreeSet::new();
+    for tri in &split.triangles {
+        for k in 0..3 {
+            let a = tri[k] as usize;
+            let b = tri[(k + 1) % 3] as usize;
+            if a >= source_map.len() || b >= source_map.len() {
+                continue;
+            }
+            let key = edge_key(source_map[a] as u32, source_map[b] as u32);
+            if result_seams.contains(&key) {
+                seam_edges.insert(edge_key(tri[k], tri[(k + 1) % 3]));
+            }
+        }
+    }
+    let (mut processed, orig_to_new) = process_raw(
+        &split.positions_m,
+        &split.triangles,
+        &split.uvs,
+        &split.triangle_pieces,
+        &split.vertex_pieces,
+        &seam_edges,
+        options,
+    )?;
+    let mut output_to_source = vec![usize::MAX; processed.positions_m.len()];
+    for (split_index, &source) in source_map.iter().enumerate() {
+        let Some(&out) = orig_to_new.get(split_index) else {
+            continue;
+        };
+        if let Some(slot) = output_to_source.get_mut(out as usize) {
+            if *slot == usize::MAX {
+                *slot = source;
+            }
+        }
+    }
+    for (out_index, slot) in output_to_source.iter_mut().enumerate() {
+        if *slot == usize::MAX {
+            // Fall back to the nearest original particle to the output position.
+            let p = processed.positions_m[out_index];
+            let mut best = 0usize;
+            let mut best_d = f64::INFINITY;
+            for (i, q) in result.positions_m.iter().enumerate() {
+                let d = (*q - p).length_sq();
+                if d < best_d {
+                    best_d = d;
+                    best = i;
+                }
+            }
+            *slot = best;
+        }
+    }
+    processed.report.source_vertices = result.positions_m.len();
+    processed.report.source_triangles = result.triangles.len();
+    if processed.uvs.len() != processed.positions_m.len() {
+        return Err(MuslinError::Export(format!(
+            "manual UV processing produced {} UVs for {} vertices",
+            processed.uvs.len(),
+            processed.positions_m.len()
+        )));
+    }
+    for (index, uv) in processed.uvs.iter().enumerate() {
+        if !uv[0].is_finite()
+            || !uv[1].is_finite()
+            || !(0.0..=1.0).contains(&uv[0])
+            || !(0.0..=1.0).contains(&uv[1])
+        {
+            return Err(MuslinError::Export(format!(
+                "manual UV processing produced an invalid UV at vertex {index}: {uv:?}"
+            )));
+        }
+    }
+    for triangle in &processed.triangles {
+        for &vertex in triangle {
+            if vertex as usize >= processed.positions_m.len() {
+                return Err(MuslinError::Export(format!(
+                    "manual UV processing produced triangle index {vertex} outside {} vertices",
+                    processed.positions_m.len()
+                )));
+            }
+        }
+    }
+    Ok((processed, output_to_source))
 }
 
 #[cfg(test)]

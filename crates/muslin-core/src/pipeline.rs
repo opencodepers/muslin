@@ -274,6 +274,8 @@ fn transform_pattern_ease(base: &Pattern, ease_mm: f64, length_scale: f64) -> Re
                 *start = transform(*start);
                 *end = transform(*end);
             }
+            // An edge or seam target follows its piece; the fit loop transforms piece outlines.
+            TackTarget::Edge { .. } => {}
         }
     }
     let _: Vec<SewingRelation> = Vec::new();
