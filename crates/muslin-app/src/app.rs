@@ -15699,15 +15699,15 @@ mod tests {
         let seg = app.pattern.pieces[0].outline.segments[0].id.clone();
         assert!(set_piece_seam_allowance(&mut app.pattern, &piece_id, 12.5).is_ok());
         app.on_pattern_edited(&format!("Set seam allowance on '{piece_id}' to 12.5 mm"));
-        assert_eq!(app.history.len(), 2, "piece seam allowance is one undo step");
-        assert!(set_edge_seam_allowance(
-            &mut app.pattern,
-            &piece_id,
-            &seg,
-            16.0
-        )
-        .is_ok());
-        app.on_pattern_edited(&format!("Set edge allowance on '{piece_id}.{seg}' to 16.0 mm"));
+        assert_eq!(
+            app.history.len(),
+            2,
+            "piece seam allowance is one undo step"
+        );
+        assert!(set_edge_seam_allowance(&mut app.pattern, &piece_id, &seg, 16.0).is_ok());
+        app.on_pattern_edited(&format!(
+            "Set edge allowance on '{piece_id}.{seg}' to 16.0 mm"
+        ));
         assert_eq!(app.history.len(), 3, "edge seam allowance is one undo step");
         assert_eq!(app.pattern.seam_allowances.len(), 2);
         assert!(app.pattern.seam_allowances.iter().any(|r| {
@@ -15719,7 +15719,11 @@ mod tests {
                 && (r.allow_mm - 16.0).abs() < 1e-9
         }));
         app.undo();
-        assert_eq!(app.pattern.seam_allowances.len(), 1, "undo removes the edge rule");
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            1,
+            "undo removes the edge rule"
+        );
         assert!(app.pattern.seam_allowances[0].segment.is_none());
         app.undo();
         assert_eq!(
@@ -15727,9 +15731,17 @@ mod tests {
             "two undos restore the pattern before both seam allowance edits"
         );
         app.redo();
-        assert_eq!(app.pattern.seam_allowances.len(), 1, "redo restores the piece rule");
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            1,
+            "redo restores the piece rule"
+        );
         app.redo();
-        assert_eq!(app.pattern.seam_allowances.len(), 2, "redo restores the edge rule");
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            2,
+            "redo restores the edge rule"
+        );
         let history_len = app.history.len();
         let rejected = set_edge_seam_allowance(&mut app.pattern, &piece_id, "no-such-edge", 10.0);
         assert!(rejected.is_err(), "an unknown edge rule is rejected");
