@@ -40,23 +40,28 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (local release build at round 6: **1,795,590 bytes**, SHA-256 `ed80b988…a11420`, was 1,767,597 bytes before round 6; live Pages build for 2.7.0-web.8: **1,795,014 bytes**, SHA-256 `21b8c97e…4eb6d8` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
+WebAssembly (local release build at round 7: **1,987,161 bytes**, SHA-256 `fbbff4d1…f05ac9`, was 1,795,590 bytes before round 7; live Pages build for 2.7.0-web.8: **1,795,014 bytes**, SHA-256 `21b8c97e…4eb6d8` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
 material from 20 presets and kind-specific controls, buttonholes, pins and
 tacks, draggable trim and buttonhole ring handles in the 2D pattern view,
-shift+click multi-select of points, pieces, darts, trims and buttonholes with
-a centre move handle, a rotation handle and Delete/Backspace — each one core
-edit and one undo step — a 3D rotation knob 30 px above the selected piece's
-3D move ring that turns the piece about its own mean in one edit and one undo
-step, duplicate-with-new-name, mirror and grade-all-six-sizes piece buttons
-(one undo step each), flat vs draped mesh state for OBJ/glTF/GLB export, trims
+shift+click and rubber-band multi-select of points, pieces, darts, trims,
+buttonholes, pins, tacks, pleats and seam allowances with a centre move
+handle, a rotation handle and Delete/Backspace — each one core edit and one
+undo step — a 3D move ring, a rotation knob 30 px above it that turns the
+piece about its own mean, and one 3D drag handle per selected point, trim or
+buttonhole, duplicate-with-new-name, mirror and grade-all-six-sizes piece
+buttons (one undo step each), tacks that target a point, a line, a whole
+outline edge or a seam line, flat vs draped mesh state for OBJ/glTF/GLB
+export, a mesh-density control (decimate triangles, uniform remesh, target
+edge) that keeps a manual UV edit and reports UV distortion, FBX and textured
+OBJ/MTL/PNG and glTF/GLB export with baked fabric paint, trims
 painted in their chosen fabric colour in 2D and
 3D, and seam allowances carried into the 3D drape and glTF/GLB export), a UV seam
 and packing editor, share links (pattern and full-settings
 run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
-pattern view, and OBJ, glTF, GLB, SVG, simulation JSON, pattern JSON and PNG
+pattern view, and OBJ, glTF, GLB, FBX, textured OBJ/glTF/GLB, SVG, simulation JSON, pattern JSON and PNG
 export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 ![Muslin Web in the dark theme: the pattern and run panel, the 3D drape of the two-panel pattern and the status line with solver version, steps, timing, renderer and limits](web/checks/desktop-dark-1440.png)
@@ -65,9 +70,9 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-194 checks, all passing. Screenshots and the JSON report are in
+228 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.7.0-web.7.md](docs/releases/web-2.7.0-web.7.md) for the
+[docs/releases/web-2.7.0-web.8.md](docs/releases/web-2.7.0-web.8.md) for the
 numbers from this machine. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar

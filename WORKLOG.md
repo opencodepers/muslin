@@ -2,6 +2,13 @@
 
 Short notes from the Freebuff Muslin chats. Newest first.
 
+## 2026-12-27 - round 7 (3D item handles, multi-select, line tacks, UV+density, FBX/textured)
+
+- Core (edit.rs, pattern.rs, mesh.rs, validation.rs, decimate.rs, export.rs, gltf.rs, grading/patch/pipeline/pattern_export): SelectionItem::{Pin,Tack,Pleat,SeamAllowance}, selection_item_anchor, TackTarget::Edge, tack_target_polyline, set_tack_edge_target, decimate::process_manual_layout; manual UV now works with decimation/remesh in OBJ/FBX/glTF/GLB and OBJ frames; CLI/MCP/batch wiring. Core tests 295 -> 300 (v27_core.rs 5 tests; v23_uv_export refusal test replaced).
+- Desktop (app.rs, selection.rs): 3D item handles, shift/band multi-select for pins, tacks, pleats and seam allowances, Add/Edit tack modal target kinds, Export dialog mesh density + UV distortion report, FBX/textured formats + fabric paint picker; 5 new tests, cargo test -p muslin-app 29 passed.
+- Web (crates/muslin-web/src/lib.rs, web/src/app.js, app.css, wasm.js, check-web.mjs): the same five items, tm_import_mesh, 34 new checks; 228/228 pass. Local wasm 1,987,161 bytes SHA-256 fbbff4d1...f05ac9; workspace 300 -> 305 tests.
+- Limits: handles move in the pattern plane only; seam pins/allowances have no 2D position; textured exports bake cloth paint only; mesh density applies to the cloth mesh only.
+
 ## 2026-12-27 - desktop 2D multi-select and rotation
 
 - Desktop first this time: `crates/muslin-app/src/app.rs` + new

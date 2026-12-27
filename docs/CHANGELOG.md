@@ -2,6 +2,69 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - 2026-12-27 round 7: 3D item handles, multi-select points/tacks/pleats/allowances, line-target tacks, manual UV with density, FBX and textured exports
+
+Five roadmap gaps in one branch (desktop and web in the same turn). Workspace tests 295 -> 305 (0 failed);
+cargo fmt --check and clippy `-D warnings` clean; local wasm 1,795,590 -> 1,987,161 bytes (+191,571), SHA-256
+`fbbff4d1…f05ac9`; web check 194 -> 228 (all passing). Live Pages figure for 2.7.0-web.9 is recorded in the
+follow-up docs/version commit after deploy.
+
+- **3D drag handles for individual points, trims and buttonholes (desktop and web).** The 3D view now places one
+  drag handle per selected `Point`, `Trim` or `Buttonhole` (web `#drag3d-items .tm-drag3d-item`, desktop
+  `Drag3dKind::Item`, 16 px hit radius) next to the existing whole-piece move ring and rotation knob. The web
+  handle sits on the cloth particle nearest the item's pattern anchor; the desktop handle maps the anchor into the
+  3D view around the owning piece's cloth mean with the move-ring basis. A drag moves only that one item as one
+  `transform_selection` edit, one undo step, and flags the result stale. Desktop test
+  `desktop_3d_point_and_trim_handles_move_single_items_with_exact_undo` (+40 mm point, trim moved, undo restores
+  pattern and particles bit-identically); web checks (trim offset 0 -> -30 mm, point +30.00 mm asked and
+  (950.8, 541.2) -> (980.8, 541.2) mm, the other item unchanged, undo exact). Limits: handles move in the pattern
+  XY plane only (not along the cloth surface); only selected items get a handle; no rotation handle inside the 3D
+  view.
+- **Multi-select of pins, tacks, pleats and seam allowances (desktop and web).** `SelectionItem` gains `Pin`,
+  `Tack`, `Pleat` and `SeamAllowance`; `edit::transform_selection` moves pin points, tack anchors and targets
+  (point/line), and pleats (a selected piece carries its pins/tacks/pleats too; edge-target tacks, seam pins and
+  seam allowances have no free 2D position and stay put), `edit::delete_selection` removes them (a seam-allowance
+  delete removes the piece's rules), and `edit::selection_item_anchor` gives the 2D handle positions. Both editors
+  draw the markers, take shift+click and a rubber-band drag-select in empty canvas, move/rotate/delete the group
+  through the existing handles and Delete/Backspace, each one core edit and one undo step. Desktop test
+  `desktop_shift_click_band_select_move_and_delete_cover_pins_tacks_pleats_and_seam_allowance`; web checks
+  (shift+click four kinds, band picked 11 items including `pleat:skirt-front-box-pleat`, group move 41.73 mm asked
+  and measured, Delete of 4 items in one edit with both seam-allowance rules, undo restores). Limits: seam pins
+  and seam allowances have no 2D position; band-select starts only in empty canvas; no multi-select in the 3D view.
+- **Line-target tack as a line and as a whole edge or seam (desktop and web).** New `TackTarget::Edge { piece,
+  segment, seam }` targets a whole outline segment or a seam line of another piece (exactly one of `segment`/`seam`
+  set, validated); `mesh.rs` resolves it to a point-line pair from the edge/seam endpoints. Helpers
+  `edit::tack_target_polyline` and `edit::set_tack_edge_target`. Desktop Add/Edit tack modal has a target kind
+  Point / Line / Edge segment / Edge seam and keeps a line-target tack a line; web Add/Edit tack form keeps
+  `kind: line` and accepts edge targets; the 2D views draw the target line. CLI `add-tack --target-segment/--target-seam`,
+  MCP `edit_piece` `set_tack_edge`. Core test
+  `tack_edge_target_targets_a_whole_edge_or_seam_and_meshes_as_a_line`, desktop test
+  `tack_edit_form_keeps_line_target_as_line_and_accepts_edge_and_seam_targets`, web checks (line added,
+  edited as line end [140,60] still `line`, converted to `segment: "hem"` then `seam: "hem"`, 2D target line
+  matched the core endpoints [[-510,0],[0,0]]). Limit: an edge-target tack has no free endpoints to drag; change it
+  in the form.
+- **Manual UV edit combined with decimation and remesh, with UV distortion reported (core, desktop, web).** New
+  `decimate::process_manual_layout` splits the manual per-corner layout mesh, maps manual and simulation seams
+  onto it, runs QEM decimation or uniform remesh with UV interpolation, validates every output UV finite in
+  [0, 1], and reports before/after counts plus UV stretch and area error on the final manual UVs. OBJ, FBX,
+  glTF, GLB, textured exports and OBJ animation frames now accept `uv_edit` with a non-identity
+  `MeshProcessOptions` (the old refusal is gone). Desktop Export dialog and web Export panel have decimate
+  target, remesh mode and target edge controls with the report shown. Core test
+  `manual_uv_decimation_and_remesh_keep_uvs_valid_and_report_distortion`, `v23_uv_export` refusal test replaced,
+  desktop test `export_manual_uv_with_decimation_keeps_uvs_and_reports_distortion`, web checks (312 -> 156
+  triangles at target 156 with manual UV marker, 118 `vt` in [0,1], UV stretch 0.0082 / area 0.0035, seam kept;
+  glTF 156 triangles; uniform remesh 20 mm 312 -> 327, method `uniform_remesh`). Limit: mesh density applies to
+  the cloth mesh only; automatic (non-manual) processed exports stay static as before.
+- **FBX and textured OBJ/MTL/PNG and glTF/GLB exports with round-trip import (desktop and web).** Desktop Export
+  dialog gains `ASCII FBX 7.4`, `Textured OBJ`, `Textured glTF` and `Textured GLB` formats plus a fabric paint
+  picker (Plain, Stripes, Checks, Denim twill); test
+  `editor_exports_fbx_and_textured_obj_gltf_glb_with_fabric_paint`. Web Export panel adds FBX,
+  textured OBJ+MTL+PNG, textured glTF and textured GLB downloads with pattern and size pickers, and
+  `tm_import_mesh` for round-trip OBJ/FBX import; checks: FBX 46,022 bytes `; FBX 7.4.0` importing 312
+  triangles with UVs, textured OBJ set 26,854 / 202 / 196,947 bytes (PNG 256 x 256) re-importing the same face
+  count, textured glTF 282,224 bytes, textured GLB 212,172 bytes. Limits: textured exports bake cloth fabric
+  paint only; the OBJ set downloads three files.
+
 ## [Unreleased] - 2026-12-27 round 6: 3D rotation, window snapshots, mesh state, piece ops, high-res cost
 
 Five roadmap gaps in one branch (desktop and web in the same turn). Workspace tests 281 -> 295 (0 failed);

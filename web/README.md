@@ -16,16 +16,14 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.8 is **1,795,590 bytes** (1,753 KB), SHA-256
-  `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
-  (local release build on this machine; 2.7.0-web.7 local was 1,767,597 bytes,
-  +27,993 bytes for the 3D rotation knob, mesh-state export and piece
-  operations in `muslin-core`/`muslin-web`). The
+  round 7 is **1,987,161 bytes** (1,941 KB), SHA-256
+  `fbbff4d1f6dab801d0a392b35615db85b7599b638abc20a0a9bd01e720f05ac9`
+  (local release build on this machine; round 6 local was 1,795,590 bytes,
+  +191,571 bytes for 3D item handles, the extra multi-select kinds, edge-target
+  tacks, manual UV with decimation/remesh and the FBX/textured exports). The
   **live Pages build** for 2.7.0-web.8 is a separate figure: **1,795,014 bytes**,
   SHA-256 `21b8c97ea7233d1b8aef047d977429d9d256d3db7caec1aa7dfd998ea64eb6d8`
-  (CI Pages toolchain, `build.json` at commit `dbc239f`, +27,417 bytes vs the
-  live 2.7.0-web.7 build; the docs/version commit that sets 2.7.0-web.8 does
-  not change the wasm).
+  (CI Pages toolchain, `build.json` at commit `dbc239f`).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -68,8 +66,9 @@ Canvas 2D.
   `set_buttonhole`, `remove_buttonhole`), fasten/unfasten a button through a
   buttonhole and set a zipper's open fraction (`fasten_button`,
   `set_zipper_open`), add/edit/remove pin groups (seam or point, optional
-  release step; `edit::add_pin`/`set_pin`/`remove_pin`) and tacks (point
-  target, optional release step; `add_tack`/`set_tack`/`remove_tack`) — all
+  release step; `edit::add_pin`/`set_pin`/`remove_pin`) and tacks (point,
+  line, or whole outline edge / seam line target, optional release step;
+  `add_tack`/`set_tack`/`set_tack_edge_target`/`remove_tack`) — all
   through `muslin_core::edit` and `markings`, with undo/redo (8 steps kept). Each edit is validated by the
   core, clears the stale result and the next **Run simulation** drapes the
   edited pattern. Piece labels in the 2D Pattern view show the seam allowance.
@@ -153,9 +152,12 @@ Canvas 2D.
   is present and matches the simulated mesh: manual seam cuts (per-corner UVs),
   island transforms and undo state (textured export paths in core use the same
   layout). OBJ animation frames carry the same manual layout through
-  `export_obj_frame_with_options` (each frame keeps its own positions). Core
-  refuses a manual UV edit together with decimation or remesh, and the page
-  says so in its limits line, UV note and Status dialog.
+  `export_obj_frame_with_options` (each frame keeps its own positions). A
+  manual UV edit is carried through decimation and remesh: the Export panel's
+  mesh-density controls (decimate triangle target, uniform remesh, target
+  edge mm) apply `muslin_core::decimate` to the split manual-UV mesh, keep
+  every UV finite and in [0, 1], and show the core report (triangles and
+  vertices before/after, method, UV stretch and UV area distortion).
 - **Simulation:** the real particle cloth solver (`sim::simulate`, PBD
   constraints, stitch constraints, ground plane, optional avatar mannequin
   collision, wind, self-collision) with a choice of 20 fabric presets and
@@ -180,19 +182,19 @@ Canvas 2D.
 
 ## What is missing against the desktop app
 
-- **Still desktop-only in editing:** trimming texture/sheen/roughness shading
-  (only the flat fabric base colour is drawn), dragging trim/buttonhole handles
-  in the 3D view,
-  changing trim spacing/size/angle or buttonhole angle/length by dragging (they
-  stay numeric fields), rotation handles and multi-select drag, editing a
-  line-target tack as a line (an edit stores a point target on the same piece),
-  multi-item operations and library management.
-- The wgpu studio renderer, textures and fabric paint, fabric swatches on the
+- **Still desktop-only in editing:** trim texture/sheen/roughness shading
+  (only the flat fabric base colour is drawn), changing trim
+  spacing/size/angle or buttonhole angle/length by dragging (they stay
+  numeric fields), a rotation handle on a selection inside the 3D view
+  (3D item handles move points, trims and buttonholes in the pattern plane
+  only), and library management.
+- The wgpu studio renderer, fabric swatches on the
   3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
   animation clips, rigs, body motion and timeline playback.
-- FBX export, textured OBJ/MTL/PNG export, textured glTF/GLB with baked fabric,
-  animated morph targets, validation reports, library save/load and the AI
-  prompt/spec/sketch workflows.
+- Animated morph targets and validation reports, library save/load and the AI
+  prompt/spec/sketch workflows. FBX export, textured OBJ/MTL/PNG, textured
+  glTF/GLB with baked fabric and round-trip OBJ/FBX mesh import are now in the
+  browser (see What works).
 - **The MCP server and the CLI.**
 - The UI caps steps at 300 and mesh spacing at 20 mm. The solver is
   single-threaded inside the worker, so a large run takes as long as the core
@@ -202,19 +204,21 @@ Canvas 2D.
 - **What the browser build does not do:** no trim texture, sheen or roughness
   (only the flat preset base colour is shown); trim and buttonhole handles drag only in
   the 2D view and only move a trim's start/offset or a buttonhole's centre
-  (spacing, size, angle and length stay numeric; no rotation handles, no
-  multi-select drag; on curved edges the released handle can sit slightly away
-  from the rigid preview); editing a line-target tack stores a point target on the same piece;
-  no combining a manual UV edit with decimation/remesh (the core refuses it
-  with a clear error, and the page has no decimation controls); no share link
+  (spacing, size, angle and length stay numeric; 3D item handles move a
+  selected point, trim or buttonhole in the pattern plane only; on curved
+  edges the released handle can sit slightly away from the rigid preview); no
+  share link
   for a pattern opened from a `.muslin` file, and no share link carrying the
   simulated mesh/drape, manual UV edits or the last simulation result (a run
   link carries only run settings, steps and fabric preset, and the receiving
   browser computes the mesh; there are no server-side short links or link
   history); no fabric
-  textures, paint maps or studio renderer; no avatar import, animation, rigs
-  or timeline; no FBX or textured mesh export in the page; no validation
+  textures or studio renderer; no avatar import, animation, rigs
+  or timeline; no validation
   reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
+  Textured exports bake the cloth mesh's fabric paint only (512 px default; the
+  OBJ set downloads three files: OBJ, MTL and PNG); mesh density applies to the
+  cloth mesh only.
 
 ## Build, serve and check
 
@@ -260,19 +264,46 @@ at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
 views, 3D rotation knob (40 deg asked, measured 40.000 deg, undo particles
 bit-identical), piece operations (duplicate with new name, mirror, grade all
-six sizes, one undo step each), flat vs draped OBJ/glTF export, every export,
-layout and a zero console-error count: **194/194 checks
-pass** (180/180 on the item 5 branch; 179/179 for 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
+six sizes, one undo step each), flat vs draped OBJ/glTF export, 3D item
+handles, multi-select of pins/tacks/pleats/seam allowances with
+shift+click and rubber-band select, line/edge/seam-target tacks, manual UV
+with decimation/remesh and its UV distortion report, FBX and textured
+OBJ/MTL/PNG and glTF/GLB exports with round-trip import, every export,
+layout and a zero console-error count: **228/228 checks
+pass** (194/194 for 2.7.0-web.8; 180/180 on the item 5 branch; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,795,590 bytes
-  (1,753 KB), SHA-256
-  `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
-  (2.7.0-web.7 was 1,767,597 bytes; +27,993 bytes). WebGL 2 (WebGL 1 fallback
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,987,161 bytes
+  (1,941 KB), SHA-256
+  `fbbff4d1f6dab801d0a392b35615db85b7599b638abc20a0a9bd01e720f05ac9`
+  (round 6 local was 1,795,590 bytes; +191,571 bytes). WebGL 2 (WebGL 1 fallback
   passes too).
+- Wheel of round 7 (all 34 new checks passed): 3D item handles — a trim handle
+  drag changed trim offset 0 -> -30 mm in one edit (point unchanged); a point
+  handle drag moved (950.8, 541.2) -> (980.8, 541.2) mm for a +30.00 mm ask
+  (trim unchanged); undo restored each exactly and the stale text showed.
+  Multi-select — shift+click picked a pin, tack, pleat and seam allowance;
+  a rubber-band drag picked 11 items including `pleat:skirt-front-box-pleat`;
+  a group move moved pin/tack/pleat by 41.73 mm (asked 41.73) in one edit,
+  undo exact; Delete of 4 items removed the pin, tack, pleat and both seam
+  allowance rules in one edit, undo restored. Tacks — a line-target tack
+  added with [0,0] -> [100,50] was edited as a line to end [140,60] and stayed
+  `kind: line`; it was converted to `{"kind":"edge","piece":"shirt_front","segment":"hem"}`
+  and then to `seam: "hem"`; the 2D target line matched the core endpoints
+  [[-510,0],[0,0]]. Manual UV + decimation — 312 -> 156 triangles at target
+  156 with the manual UV marker, 118 `vt` all in [0,1], UV stretch mean 0.0082
+  and area error mean 0.0035, seam kept; glTF 156 triangles with one in-range
+  UV per vertex; uniform remesh at 20 mm gave 312 -> 327 triangles, method
+  `uniform_remesh`, UV distortion finite. FBX `muslin-drape.fbx` 46,022 bytes
+  starting `; FBX 7.4.0`, core import returns 312 triangles with UVs;
+  textured OBJ set 26,854 / 202 / 196,947 bytes (PNG 256 x 256, `mtllib
+  muslin.mtl`, `usemtl muslin_fabric_paint`, `# texture: stripes`, MTL
+  `map_Kd`, re-imported with the same face count); textured glTF 282,224 bytes
+  with an embedded PNG buffer; textured GLB 212,172 bytes with a PNG image
+  bufferView and `baseColorTexture`.
 - 3D rotation knob and piece operations (round 6): knob `#drag3d-rot` 30 px
   above the move ring; a 40 deg drag turned piece `front` about pivot
   (-150.00, 250.00) mm: start (-300.00, 0.00) -> (-104.21, -37.93) mm, turned
@@ -441,10 +472,10 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 ## Limits stated in the app
 
 - The UV editor needs a simulation result on the current mesh; pattern edits
-  drop a stale UV edit. A manual UV edit cannot be combined with decimation or
-  remesh: the core refuses that combination with a clear error, and the page
-  states it in the limits line, UV note and Status dialog. Editing a
-  line-target tack stores a point target on the same piece. The trim material
+  drop a stale UV edit. A manual UV edit is kept through decimation and remesh
+  with UV distortion reported; the mesh density controls apply to the cloth
+  mesh only. A line-target tack stays a line when edited, and an edge target
+  follows its piece edge or seam. The trim material
   is stored, saved, reported, used in glTF/GLB trim materials and (base colour
   only, no texture or sheen) painted in the 2D and 3D views. Undo histories and
   results are in memory; `.muslin` files keep the pattern and its `uv_edit`

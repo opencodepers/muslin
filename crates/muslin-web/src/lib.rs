@@ -2140,6 +2140,7 @@ fn export_request(s: &State, input: &Value) -> Result<Value, String> {
         Some(serde_json::to_value(diagnostics.mesh).map_err(|e| e.to_string())?)
     };
     let mut files: Vec<Value> = Vec::new();
+    #[allow(clippy::needless_late_init)]
     let label: &str;
     match format {
         "obj" => {
