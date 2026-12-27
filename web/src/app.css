@@ -9,9 +9,11 @@
   --tm-mark: #9a6b2f;
   --tm-on-mark: #fff6e5;
 }
-[data-color-mode="light"] { --tm-accent: #1a7f37; --tm-accent-ink: #116329; }
-@media (prefers-color-scheme: light) {
-  [data-color-mode="auto"] { --tm-accent: #1a7f37; --tm-accent-ink: #116329; }
+body[data-op-ui][data-op-accent="muslin"] {
+  --tm-accent: var(--op-accent-fill);
+  --tm-accent-ink: var(--op-accent-text);
+  --tm-mark: var(--op-accent-fill);
+  --tm-on-mark: var(--op-on-accent);
 }
 *, *::before, *::after { box-sizing: border-box; }
 html { scrollbar-width: thin; scrollbar-color: var(--color-border-default) var(--color-canvas-subtle); }
