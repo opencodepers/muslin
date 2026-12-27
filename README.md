@@ -40,7 +40,7 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (local release build for 2.7.0-web.7: **1,767,597 bytes**, SHA-256 `49e790f6…15a7bc`; live Pages build for 2.7.0-web.7: **1,767,021 bytes**, SHA-256 `209daaa5…70e395` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
+WebAssembly (local release build at round 6: **1,795,590 bytes**, SHA-256 `ed80b988…a11420`, was 1,767,597 bytes before round 6; live Pages build: see [docs/releases/web-2.7.0-web.8.md](docs/releases/web-2.7.0-web.8.md) for the separately measured CI figure — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
@@ -48,7 +48,11 @@ material from 20 presets and kind-specific controls, buttonholes, pins and
 tacks, draggable trim and buttonhole ring handles in the 2D pattern view,
 shift+click multi-select of points, pieces, darts, trims and buttonholes with
 a centre move handle, a rotation handle and Delete/Backspace — each one core
-edit and one undo step — trims painted in their chosen fabric colour in 2D and
+edit and one undo step — a 3D rotation knob 30 px above the selected piece's
+3D move ring that turns the piece about its own mean in one edit and one undo
+step, duplicate-with-new-name, mirror and grade-all-six-sizes piece buttons
+(one undo step each), flat vs draped mesh state for OBJ/glTF/GLB export, trims
+painted in their chosen fabric colour in 2D and
 3D, and seam allowances carried into the 3D drape and glTF/GLB export), a UV seam
 and packing editor, share links (pattern and full-settings
 run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
@@ -61,7 +65,7 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-173 checks, all passing. Screenshots and the JSON report are in
+194 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
 [docs/releases/web-2.7.0-web.7.md](docs/releases/web-2.7.0-web.7.md) for the
 numbers from this machine. The browser build has no feature parity with the

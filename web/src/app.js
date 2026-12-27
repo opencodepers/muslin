@@ -281,7 +281,31 @@ function drag3dTranslation(basis, dx, dy) {
   const dwz = (basis[0][0] * dy - dx * basis[1][0]) / det;
   return [dwx * 1000, -dwz * 1000];
 }
+// The rotation knob sits 30 CSS px above the move ring. A drag turns the piece
+// about its own mean (the piece outline bounding-box centre, the same pivot as
+// the 2D rotation handle) in the cloth plane: the pointer vector from the ring
+// is mapped through the inverse handle basis to pattern millimetres, and the
+// change of its pattern-space angle is the rotation in degrees.
+const DRAG3D_ROT_OFFSET_PX = 30;
+function drag3dRotateHandle() {
+  const h = drag3dHandle();
+  if (!h) return null;
+  const piece = currentPiece();
+  if (!piece) return null;
+  const b = pieceBounds(piece);
+  return {
+    piece: h.piece, x: h.x, y: h.y, world: h.world,
+    knobX: h.x, knobY: h.y - DRAG3D_ROT_OFFSET_PX,
+    pivot: [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2],
+  };
+}
+function drag3dRotateDeg(drag, clientX, clientY) {
+  const v = drag3dTranslation(drag.basis, clientX - drag.x, clientY - drag.y);
+  if (!v) return drag.deg || 0;
+  return ((Math.atan2(v[1], v[0]) - drag.startAngle) * 180) / Math.PI;
+}
 let drag3dEl = null;
+let drag3dRotEl = null;
 function updateDrag3dHandle() {
   if (!drag3dEl) {
     drag3dEl = document.createElement("div");
@@ -290,15 +314,29 @@ function updateDrag3dHandle() {
     drag3dEl.hidden = true;
     canvas3d.parentElement.appendChild(drag3dEl);
   }
+  if (!drag3dRotEl) {
+    drag3dRotEl = document.createElement("div");
+    drag3dRotEl.id = "drag3d-rot";
+    drag3dRotEl.className = "tm-drag3d-rot";
+    drag3dRotEl.hidden = true;
+    canvas3d.parentElement.appendChild(drag3dRotEl);
+  }
   const h = state.view === "3d" ? drag3dHandle() : null;
-  if (!h) { drag3dEl.hidden = true; return; }
+  if (!h) { drag3dEl.hidden = true; drag3dRotEl.hidden = true; return; }
   const wrap = canvas3d.parentElement.getBoundingClientRect();
   const off = state.drag3d || { dx: 0, dy: 0 };
   drag3dEl.hidden = false;
   drag3dEl.style.left = `${h.x - wrap.left + off.dx}px`;
   drag3dEl.style.top = `${h.y - wrap.top + off.dy}px`;
   drag3dEl.dataset.piece = h.piece;
-  drag3dEl.classList.toggle("active", Boolean(state.drag3d));
+  drag3dEl.classList.toggle("active", Boolean(state.drag3d && state.drag3d.kind !== "rotate"));
+  const rh = drag3dRotateHandle();
+  if (!rh) { drag3dRotEl.hidden = true; return; }
+  drag3dRotEl.hidden = false;
+  drag3dRotEl.style.left = `${rh.knobX - wrap.left}px`;
+  drag3dRotEl.style.top = `${rh.knobY - wrap.top}px`;
+  drag3dRotEl.dataset.piece = rh.piece;
+  drag3dRotEl.classList.toggle("active", Boolean(state.drag3d && state.drag3d.kind === "rotate"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1194,11 +1232,25 @@ function draw() {
 canvas3d.addEventListener("pointerdown", (ev) => {
   canvas3d.setPointerCapture(ev.pointerId);
   if (state.view === "3d") {
+    const rh = drag3dRotateHandle();
+    if (rh && Math.hypot(ev.clientX - rh.knobX, ev.clientY - rh.knobY) <= 14) {
+      const basis = drag3dBasis(rh.world);
+      const v = basis ? drag3dTranslation(basis, ev.clientX - rh.x, ev.clientY - rh.y) : null;
+      if (basis && v) {
+        state.drag3d = {
+          kind: "rotate", piece: rh.piece, x: rh.x, y: rh.y, world: rh.world,
+          startX: ev.clientX, startY: ev.clientY, dx: 0, dy: 0, basis,
+          pivot: rh.pivot, startAngle: Math.atan2(v[1], v[0]), deg: 0,
+        };
+        updateDrag3dHandle();
+        return;
+      }
+    }
     const h = drag3dHandle();
     if (h && Math.hypot(ev.clientX - h.x, ev.clientY - h.y) <= 14) {
       const basis = drag3dBasis(h.world);
       if (basis) {
-        state.drag3d = { piece: h.piece, startX: ev.clientX, startY: ev.clientY, dx: 0, dy: 0, basis };
+        state.drag3d = { kind: "move", piece: h.piece, startX: ev.clientX, startY: ev.clientY, dx: 0, dy: 0, basis };
         updateDrag3dHandle();
         return;
       }
@@ -1211,8 +1263,12 @@ canvas3d.addEventListener("pointerdown", (ev) => {
 });
 canvas3d.addEventListener("pointermove", (ev) => {
   if (state.drag3d) {
-    state.drag3d.dx = ev.clientX - state.drag3d.startX;
-    state.drag3d.dy = ev.clientY - state.drag3d.startY;
+    const d = state.drag3d;
+    if (d.kind === "rotate") d.deg = drag3dRotateDeg(d, ev.clientX, ev.clientY);
+    else {
+      d.dx = ev.clientX - d.startX;
+      d.dy = ev.clientY - d.startY;
+    }
     updateDrag3dHandle();
     return;
   }
@@ -1232,6 +1288,18 @@ function endPointer(ev) {
   const d = state.drag3d;
   if (d) {
     state.drag3d = null;
+    if (d.kind === "rotate") {
+      const r2d = Math.round(d.deg * 100) / 100;
+      if (Math.abs(d.deg) >= 0.5) {
+        editAction(
+          { op: "transform_selection", items: [{ type: "piece", piece: d.piece }], pivot: d.pivot, translation: [0, 0], rotationDeg: r2d },
+          `Rotated piece ${d.piece} on the 3D cloth by ${r2d.toFixed(2)} deg around (${d.pivot[0].toFixed(1)}, ${d.pivot[1].toFixed(1)}) mm in one edit`,
+        );
+      } else {
+        updateDrag3dHandle();
+      }
+      return;
+    }
     const tr = drag3dTranslation(d.basis, d.dx, d.dy);
     if (tr && Math.hypot(d.dx, d.dy) >= 3) {
       const r2 = (v) => Math.round(v * 100) / 100;
@@ -1791,7 +1859,21 @@ function duplicateSelectedPiece() {
   const used = new Set(state.pattern.pieces.map((p) => p.id));
   let n = 2, id = `${piece.id}-2`;
   while (used.has(id)) { n++; id = `${piece.id}-${n}`; }
-  editAction({ op: "add_piece", piece: piece.id, id, name: `${piece.name} ${n}` }, `Duplicated piece ${piece.id} to ${id}`);
+  // The new name comes from the name field when it differs from the source name,
+  // otherwise it gets a numbered suffix. One duplicate_piece edit and one undo step.
+  const typed = ($("edit-piece-name").value || "").trim();
+  const name = typed && typed !== piece.name ? typed : `${piece.name} ${n}`;
+  editAction({ op: "duplicate_piece", piece: piece.id, id, name }, `Duplicated piece ${piece.id} to ${id} ("${name}") in one edit`);
+}
+function mirrorSelectedPiece() {
+  const piece = currentPiece();
+  if (!piece) return;
+  editAction({ op: "mirror_piece", piece: piece.id }, `Mirrored piece ${piece.id} about its own vertical centre line in one edit`);
+}
+function gradeAllSizes() {
+  const base = $("grade-base").value;
+  const spacingMm = Number(($("grade-spacing") || {}).value) || 40;
+  editAction({ op: "grade_set", base, spacingMm }, `Graded all six sizes XS–XXL from ${base.toUpperCase()} as one graded nest in one edit`);
 }
 function removeSelectedPiece() {
   const piece = currentPiece();
@@ -2942,7 +3024,12 @@ function renderPanel() {
           <label class="tm-edit-field"><span>to size</span><select class="form-select form-select-sm" id="grade-target">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "l" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
           <button class="btn btn-sm" id="btn-grade" type="button">Grade</button>
         </div>
-        <p class="tm-section-note">Grading uses the core's size table (bust, waist, hip, shoulder, back length). Changing the template resets edits.</p>
+        <div class="tm-grade-row">
+          <label class="tm-edit-field"><span>Nest gap (mm)</span><input class="form-control input-sm" type="number" id="grade-spacing" step="1" min="0" max="200" value="40"></label>
+          <span></span>
+          <button class="btn btn-sm" id="btn-grade-set" type="button">Grade all six sizes</button>
+        </div>
+        <p class="tm-section-note">Grading uses the core's size table (bust, waist, hip, shoulder, back length). Grade all six sizes replaces the pattern with the XS–XXL graded nest through <code>edit::grade_set</code>, one edit and one undo step. Changing the template resets edits.</p>
       </div>
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="mouse-pointer"></span> Multi-select and rotation</div>
@@ -2971,8 +3058,10 @@ function renderPanel() {
         <div class="tm-btn-row">
           <button class="btn btn-sm" id="btn-rename-piece" type="button">Rename piece</button>
           <button class="btn btn-sm" id="btn-duplicate-piece" type="button">Duplicate piece</button>
+          <button class="btn btn-sm" id="btn-mirror-piece" type="button">Mirror piece</button>
           <button class="btn btn-sm" id="btn-remove-piece" type="button">Remove piece</button>
         </div>
+        <p class="tm-section-note">Duplicate creates a copy with a new id and name (the name field value when it differs from the current piece, else a numbered name); it does not copy trims, buttonholes, pins, tacks, pleats or sewing. Mirror reflects the piece about its own vertical centre line. Each is one core edit and one undo step.</p>
         <div class="tm-subhead">Outline point</div>
         <div class="tm-edit-xy">
           <label class="tm-edit-field"><span>Split segment at t (0–1)</span><input class="form-control input-sm" type="number" id="edit-point-t" step="0.05" min="0.05" max="0.95" value="0.5"></label>
@@ -3336,7 +3425,9 @@ function renderPanel() {
     bindSel("sa-segment", "segment");
     $("btn-rename-piece").addEventListener("click", () => renameSelectedPiece());
     $("btn-duplicate-piece").addEventListener("click", () => duplicateSelectedPiece());
+    $("btn-mirror-piece").addEventListener("click", () => mirrorSelectedPiece());
     $("btn-remove-piece").addEventListener("click", () => removeSelectedPiece());
+    $("btn-grade-set").addEventListener("click", () => gradeAllSizes());
     $("btn-split-point").addEventListener("click", () => splitSelectedPoint());
     $("btn-remove-point").addEventListener("click", () => removeSelectedPoint());
     $("btn-add-seam").addEventListener("click", () => addSeamLine());
@@ -3525,6 +3616,13 @@ function renderPanel() {
       <div class="tm-section">
         <div class="tm-section-title"><span data-icon="download"></span> Garment exports</div>
         <p class="tm-section-note">Written by <code>muslin-core</code> from the last simulation result. Run a simulation first.</p>
+        <label class="tm-edit-field"><span>Mesh state for OBJ, glTF and GLB</span>
+          <select class="form-select form-select-sm" id="export-mesh-state">
+            <option value="draped" selected>Draped 3D state (simulated cloth particle positions)</option>
+            <option value="flat">Flat pattern (rest positions in the pattern plane, Z = 0)</option>
+          </select>
+        </label>
+        <p class="tm-section-note">Draped writes the simulated particle positions of the last result. Flat writes the pattern rest positions with Z = 0. Both include the seam allowance when it is set (the meshed outline is offset) and the cloth mesh only: no avatar, floor, sewing thread, trims outside the cloth or simulation frames.</p>
         <div class="tm-btn-row">
           <button class="btn btn-primary btn-sm" id="btn-export-obj" type="button"><span data-icon="download"></span> Download OBJ</button>
           <button class="btn btn-sm" id="btn-export-gltf" type="button"><span data-icon="download"></span> Download glTF</button>
@@ -3550,9 +3648,9 @@ function renderPanel() {
         <p class="tm-section-note">FBX, textured OBJ with fabric paint maps, animated morph targets, rig export, avatar OBJ/glTF import, trim/buttonhole and pin/tack editing, validation reports, library management (saving a single pattern file works), and the desktop wgpu studio renderer. The UV edit is saved in the pattern and shown in the UV atlas; OBJ/glTF/GLB exports still use the core's own automatic UV layout.</p>
         <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove, blank polygon piece), full darts (add, set intake, remove, rotate, move, transfer), pleats (resize, add, remove), notches, seam lines, seam allowance rules and sewing relations. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
       </div>`;
-    $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
-    $("btn-export-gltf").addEventListener("click", () => exportFormat("gltf"));
-    $("btn-export-glb").addEventListener("click", () => exportFormat("glb"));
+    $("btn-export-obj").addEventListener("click", () => exportFormat(meshStateFormat("obj")));
+    $("btn-export-gltf").addEventListener("click", () => exportFormat(meshStateFormat("gltf")));
+    $("btn-export-glb").addEventListener("click", () => exportFormat(meshStateFormat("glb")));
     $("btn-export-svg").addEventListener("click", () => exportFormat("svg"));
     $("btn-export-result").addEventListener("click", () => exportFormat("resultJson"));
     $("btn-export-pattern").addEventListener("click", () => exportFormat("patternJson"));
@@ -3613,6 +3711,12 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+function meshStateFormat(kind) {
+  const select = document.getElementById("export-mesh-state");
+  const mesh = select && select.value === "flat" ? "flat" : "draped";
+  return mesh === "flat" ? `${kind}:flat` : `${kind}:draped`;
+}
+
 async function exportFormat(kind) {
   if (kind !== "patternJson" && !state.result) {
     setMessage("Run a simulation first: the export needs the last result.", true);
@@ -3633,13 +3737,15 @@ async function exportFormat(kind) {
       mime = "application/json";
     } else {
       bytes = state.engine.exportFormat(kind);
+      const baseKind = kind.split(":")[0];
+      const flatSuffix = kind.endsWith(":flat") ? "-flat" : "";
       const map = {
-        obj: [`muslin-${state.template}.obj`, "text/plain"],
-        gltf: [`muslin-${state.template}.gltf`, "model/gltf+json"],
-        glb: [`muslin-${state.template}.glb`, "model/gltf-binary"],
+        obj: [`muslin-${state.template}${flatSuffix}.obj`, "text/plain"],
+        gltf: [`muslin-${state.template}${flatSuffix}.gltf`, "model/gltf+json"],
+        glb: [`muslin-${state.template}${flatSuffix}.glb`, "model/gltf-binary"],
         svg: ["muslin-preview.svg", "image/svg+xml"],
       };
-      [name, mime] = map[kind];
+      [name, mime] = map[baseKind];
     }
     const ms = performance.now() - t0;
     download(name, new Blob([bytes], { type: mime }));
@@ -4024,8 +4130,17 @@ window.__muslin = {
   notCarried: () => shareNotCarriedItems(),
   applyShare: (raw) => applyShareLink(raw),
   drag3dHandle: () => drag3dHandle(),
+  drag3dRotateHandle: () => drag3dRotateHandle(),
   handleBasis: (pieceId) => { const w = pieceRegionMean(pieceId); return w ? drag3dBasis(w) : null; },
   pieceParticleMean: (pieceId) => pieceRegionMean(pieceId),
+  pieceBounds: (pieceId) => {
+    const pc = state.pattern && (state.pattern.pieces || []).find((p) => p.id === pieceId);
+    return pc ? pieceBounds(pc) : null;
+  },
+  pieceOutlineStart: (pieceId) => {
+    const pc = state.pattern && (state.pattern.pieces || []).find((p) => p.id === pieceId);
+    return pc ? xy(pc.outline.start) : null;
+  },
   positionsSnapshot: () => (state.positions ? Array.from(state.positions) : null),
   simulateDirect: (params) => {
     const t0 = performance.now();

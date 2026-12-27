@@ -2,6 +2,21 @@
 
 This page records only measurements taken on this build machine. It is not a benchmark against other hardware and makes no cross-machine or speedup claims.
 
+## v2.8.0 high-resolution drape measurements (2026-12-27, host `1ufca7ihya`)
+
+- **VM/host:** `1ufca7ihya`, 4 logical CPUs, Intel(R) Xeon(R) E-2386G CPU @ 3.50GHz, linux x86_64.
+- **Build:** `cargo build --release -p muslin-cli --locked`, Muslin 2.4.0, release profile.
+- **Garment and method:** built-in T-shirt template on the avatar mannequin, cotton poplin, 60 steps, substeps 1, iterations 8. Baseline 25 mm spacing from `muslin bench --runs 3` (scene `tshirt_avatar_60`); both spacings from 3 fresh `muslin simulate examples/tshirt.muslin --avatar --steps 60 --spacing <25|18> --summary ...` processes, reading `timings_ms.simulation` and the child process peak RSS. Full data and exact commands: [benchmarks/v2.8.0-drape-resolution.md](benchmarks/v2.8.0-drape-resolution.md) and `.json`.
+
+| Spacing | Steps | Particles | Triangles | Sim ms median | ms per step | Process peak RSS MiB | Stitch gap max mm |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 25 mm | 60 | 1,410 | 2,518 | 114.2 | 1.90 | 15.09-15.25 | 1.042 |
+| 18 mm | 60 | 2,637 | 4,861 | 215.6 | 3.59 | 14.98-15.19 | 3.225 |
+
+Ratios 18 mm / 25 mm: particles x1.87, triangles x1.93, simulation time x1.89. The bench in-process run of the same 25 mm scene measured 126.4 ms wall median, 120.0 ms CPU median, 9.38 MiB peak RSS, hash `3ab2837072a18f9a`. Quality in this one scene: stitch gap max 1.042 -> 3.225 mm, mean 0.076 -> 0.115 mm; max stretch error 1.472 -> 1.413, mean 0.0233 -> 0.0362.
+
+**Browser frame rate:** not measured. This VM is CPU-only and the browser WASM build was not timed. The native 18 mm step costs about 3.59 ms here; a 60 fps frame budget is 16.7 ms including WASM solver work and rendering. The finer resolution is not claimed to hold 60 fps in the browser. Not measured: browser WASM solver time, browser or GPU frame rate, hardware GPU, other garments or spacings, memory beyond process peak RSS.
+
 ## v2.1.0 measurements (2026-12-23, host `w8f40yayit`)
 
 ### Machine and build

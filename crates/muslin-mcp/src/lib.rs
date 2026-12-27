@@ -25,8 +25,8 @@ use muslin_core::{
     write_retopo_obj_with_options, AutoFitOptions, AvatarMeasurements, BlockKind, BlockSize,
     BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, DesignFlowOptions, DesignSource,
     DesignUnderstanding, FabricKind, GarmentSpec, GltfOptions, InternalLineKind, LayerSetting,
-    MeshProcessOptions, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind, PointField,
-    PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
+    MeshProcessOptions, MeshState, ObjOptions, Pattern, PatternSummary, Pleat, PleatKind,
+    PointField, PoseBlend, PressureMode, RemeshMode, Result, RetopoOptions, SeamRef, SegmentKind,
     SewingRelation, SimConfig, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget,
     TemplateKind, Trim, TrimAttachment, TrimKind, UvMethod, ValidationReport, Vec2, Vec3, VERSION,
 };
@@ -40,10 +40,11 @@ use muslin_core::{
     UvEditDocument, UvLayout, UvOverlapReport,
 };
 use muslin_core::{
-    blend_motion_clips, grade_nest, grade_pattern, grading_rule, grading_rules, import_motion_file,
-    load_motion_clip, measurement_table, move_dart, move_pleat, remove_dart, resize_dart,
-    resize_pleat, retarget_motion_to_rig, retime_motion_clip, set_pleat_fold, set_pleat_spacing,
-    write_motion_clip, write_pattern_file, GradeSize, MotionRetime,
+    blend_motion_clips, duplicate_piece, grade_nest, grade_pattern, grade_set, grading_rule,
+    grading_rules, import_motion_file, load_motion_clip, measurement_table, mirror_piece,
+    move_dart, move_pleat, remove_dart, resize_dart, resize_pleat, retarget_motion_to_rig,
+    retime_motion_clip, set_pleat_fold, set_pleat_spacing, write_motion_clip, write_pattern_file,
+    GradeSize, MotionRetime,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -464,8 +465,10 @@ impl McpServer {
             }
             "edit_piece" => {
                 let args: EditPieceArgs = parse_tool_args(name, arguments)?;
-                require_non_empty(name, "piece", &args.piece)?;
                 require_non_empty(name, "action", &args.action)?;
+                if args.action != "grade_set" {
+                    require_non_empty(name, "piece", &args.piece)?;
+                }
                 let pattern = self
                     .pattern
                     .as_mut()
@@ -2194,10 +2197,12 @@ impl McpServer {
                 process
                     .validate()
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
+                let mesh_state = parse_mesh_state(args.mesh_state.as_deref())?;
                 let obj_options = ObjOptions {
                     uv_method,
                     process: process.clone(),
                     uv_edit: None,
+                    mesh_state,
                 };
                 let options = GltfOptions {
                     include_uvs: args.include_uvs.unwrap_or(true),
@@ -2207,6 +2212,7 @@ impl McpServer {
                     uv_method,
                     process,
                     uv_edit: None,
+                    mesh_state,
                 };
                 let diagnostics = muslin_core::export_diagnostics(result, &obj_options)
                     .map_err(|err| ToolFailure::Tool(err.to_string()))?;
@@ -2286,6 +2292,7 @@ impl McpServer {
                     obj.insert("uv_shelf".to_owned(), json!(diagnostics.uv_shelf));
                     obj.insert("uv".to_owned(), json!(diagnostics.uv));
                     obj.insert("mesh".to_owned(), json!(diagnostics.mesh));
+                    obj.insert("mesh_state".to_owned(), json!(mesh_state.as_str()));
                 }
                 Ok(json!({
                     "path": args.path,
@@ -2951,6 +2958,7 @@ impl McpServer {
                     uv_method,
                     process: MeshProcessOptions::default(),
                     uv_edit: None,
+                    mesh_state: MeshState::Draped,
                 };
                 match format.as_str() {
                     "obj" => {
@@ -3529,10 +3537,17 @@ fn parse_pleat_kind(value: &str) -> std::result::Result<PleatKind, ToolFailure> 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EditPieceArgs {
+    #[serde(default)]
     piece: String,
     action: String,
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    sizes: Option<Vec<String>>,
     #[serde(default)]
     segment: Option<String>,
     #[serde(default)]
@@ -3641,6 +3656,19 @@ struct EditPieceArgs {
     clear: Option<bool>,
 }
 
+fn parse_mesh_state(value: Option<&str>) -> std::result::Result<MeshState, ToolFailure> {
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        None => Ok(MeshState::Draped),
+        Some(text) => match text.as_str() {
+            "draped" | "3d" => Ok(MeshState::Draped),
+            "flat" | "pattern" => Ok(MeshState::Flat),
+            other => Err(ToolFailure::Tool(format!(
+                "unknown mesh_state '{other}' (expected draped or flat)"
+            ))),
+        },
+    }
+}
+
 fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<String> {
     let need = |value: &Option<String>, field: &str| -> Result<String> {
         value
@@ -3666,6 +3694,57 @@ fn apply_edit_piece(pattern: &mut Pattern, args: &EditPieceArgs) -> Result<Strin
             let name = need(&args.name, "name")?;
             rename_piece(pattern, &args.piece, &name)?;
             Ok(format!("renamed to '{name}'"))
+        }
+        "duplicate_piece" => {
+            let id = need(&args.id, "id")?;
+            let name = need(&args.name, "name")?;
+            duplicate_piece(pattern, &args.piece, &id, &name)?;
+            Ok(format!(
+                "duplicated piece '{}' as '{id}' named '{name}'",
+                args.piece
+            ))
+        }
+        "mirror_piece" => {
+            mirror_piece(pattern, &args.piece)?;
+            Ok(format!(
+                "mirrored piece '{}' across its vertical centre line",
+                args.piece
+            ))
+        }
+        "grade_set" => {
+            let base_text = args.base.as_deref().unwrap_or("m");
+            let base = base_text
+                .trim()
+                .to_ascii_lowercase()
+                .parse::<GradeSize>()
+                .map_err(|err| {
+                    muslin_core::MuslinError::InvalidPattern(format!(
+                        "action 'grade_set' has an invalid base size '{base_text}': {err}"
+                    ))
+                })?;
+            let sizes: Vec<GradeSize> = match &args.sizes {
+                Some(list) if !list.is_empty() => list
+                    .iter()
+                    .map(|part| {
+                        part.trim()
+                            .to_ascii_lowercase()
+                            .parse::<GradeSize>()
+                            .map_err(|err| {
+                                muslin_core::MuslinError::InvalidPattern(format!(
+                                    "action 'grade_set' has an invalid size '{part}': {err}"
+                                ))
+                            })
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+                _ => GradeSize::ALL.to_vec(),
+            };
+            let spacing = args.spacing_mm.unwrap_or(40.0);
+            grade_set(pattern, base, &sizes, spacing)?;
+            Ok(format!(
+                "graded the pattern from {} into {} sizes in one edit",
+                base.label(),
+                sizes.len()
+            ))
         }
         "set_point" => {
             let field = match need(&args.field, "field")?.as_str() {
@@ -4716,6 +4795,8 @@ struct ExportMeshArgs {
     path: String,
     format: String,
     #[serde(default)]
+    mesh_state: Option<String>,
+    #[serde(default)]
     include_uvs: Option<bool>,
     #[serde(default)]
     include_animation: Option<bool>,
@@ -5331,11 +5412,14 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "edit_piece",
-            "description": "Edit a piece: rename, move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), add/edit/rotate/transfer a full two-leg dart (apex, legs, intake), set its collision layer, remove the piece, add/remove a tack or pleat, or set/clear a pin or tack release step. Marks any existing simulation as stale.",
+            "description": "Edit a piece: rename, duplicate under a new id and name, mirror in place across its vertical centre line, grade the whole pattern into an all-sizes nest in one edit (action grade_set), move an outline point, add or remove a point, convert a segment between line and cubic, add or remove a seam line, add or remove an internal line (guide, dart, grainline), add/edit/rotate/transfer a full two-leg dart (apex, legs, intake), set its collision layer, remove the piece, add/remove a tack or pleat, or set/clear a pin or tack release step. Marks any existing simulation as stale.",
             "inputSchema": object_schema(json!({
-                "piece": { "type": "string", "description": "Piece identifier." },
-                "action": { "type": "string", "enum": ["rename", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "move_dart", "resize_dart", "remove_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "move_pleat", "resize_pleat", "set_pleat_spacing", "set_pleat_fold", "remove_pleat"], "description": "Edit operation to apply." },
-                "name": { "type": "string", "description": "New piece name for rename." },
+                "piece": { "type": "string", "description": "Piece identifier. Required except for grade_set, which grades the whole pattern (ignored there)." },
+                "action": { "type": "string", "enum": ["rename", "duplicate_piece", "mirror_piece", "grade_set", "set_point", "add_point", "remove_point", "set_segment_kind", "add_seam", "remove_seam", "add_internal_line", "add_dart", "set_dart", "rotate_dart", "transfer_dart", "move_dart", "resize_dart", "remove_dart", "remove_internal_line", "set_layer", "remove_piece", "add_tack", "remove_tack", "set_pin_release", "set_tack_release", "add_pleat", "move_pleat", "resize_pleat", "set_pleat_spacing", "set_pleat_fold", "remove_pleat"], "description": "Edit operation to apply." },
+                "name": { "type": "string", "description": "New piece name for rename or duplicate_piece." },
+                "id": { "type": "string", "description": "New unique piece id for duplicate_piece." },
+                "base": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"], "default": "m", "description": "Base size for grade_set." },
+                "sizes": { "type": "array", "items": { "type": "string", "enum": ["xs", "s", "m", "l", "xl", "xxl"] }, "description": "Target sizes for grade_set (default: all six sizes XS-XXL)." },
                 "segment": { "type": "string", "description": "Outline segment id for point and segment actions." },
                 "field": { "type": "string", "enum": ["start", "to", "c1", "c2"], "description": "Point to move for set_point." },
                 "x": { "type": "number", "description": "New X in millimetres for set_point." },
@@ -5375,7 +5459,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "dx_mm": { "type": "number", "description": "X translation in millimetres for move_dart or move_pleat." },
                 "dy_mm": { "type": "number", "description": "Y translation in millimetres for move_dart or move_pleat." },
                 "length_mm": { "type": "number", "minimum": 1, "description": "New dart length in millimetres for resize_dart." },
-                "spacing_mm": { "type": "number", "minimum": 0, "description": "Pitch between repeated pleats in millimetres for set_pleat_spacing (0 uses width_mm)." },
+                "spacing_mm": { "type": "number", "minimum": 0, "description": "Pitch between repeated pleats in millimetres for set_pleat_spacing (0 uses width_mm), or the gap between size nests in millimetres for grade_set (default 40)." },
                 "apex_x": { "type": "number", "description": "Dart apex X in millimetres for add_dart, set_dart, or transfer_dart." },
                 "apex_y": { "type": "number", "description": "Dart apex Y in millimetres for add_dart, set_dart, or transfer_dart." },
                 "leg_a_x": { "type": "number", "description": "First dart leg end X in millimetres for add_dart or set_dart." },
@@ -5615,10 +5699,11 @@ pub fn tool_definitions() -> Vec<Value> {
         }),
         json!({
             "name": "export_mesh",
-            "description": "Export the most recent simulation result in a chosen format: triangle OBJ with seam-aware UVs and fabric materials, all-quad retopologised OBJ with UV layout and optional quad budget (QEM + linear Catmull-Clark, no leftover triangles), ASCII FBX 7.4 mesh, glTF 2.0 (base64 embedded buffer, per-piece materials, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
+            "description": "Export the most recent simulation result in a chosen format: triangle OBJ with seam-aware UVs and fabric materials, all-quad retopologised OBJ with UV layout and optional quad budget (QEM + linear Catmull-Clark, no leftover triangles), ASCII FBX 7.4 mesh, glTF 2.0 (base64 embedded buffer, per-piece materials, optional morph animation), GLB (optional morph animation), one OBJ per captured frame (path is a directory), or the JSON animation cache. mesh_state picks the vertex positions for OBJ, FBX, glTF and GLB: draped (default; final simulated 3D cloth particle positions, the same state as the viewport) or flat (pattern rest positions in the pattern plane, Z = 0, no animation). Both include the seam-allowance offset outline and pleat/dart rest offsets when they are on; neither includes the avatar, floor, sewing thread or simulation frames. Retopo stays draped. Fails if no simulation has been run; frame formats need a simulation run with frame_stride.",
             "inputSchema": object_schema(json!({
                 "path": { "type": "string", "description": "Destination file or directory for frames." },
                 "format": { "type": "string", "enum": ["obj", "retopo", "fbx", "gltf", "glb", "obj_frames", "animation_cache"], "description": "Output format." },
+                "mesh_state": { "type": "string", "enum": ["draped", "flat"], "default": "draped", "description": "Vertex positions for OBJ, FBX, glTF and GLB: draped (final simulated 3D cloth, default) or flat (pattern rest positions in the pattern plane, Z = 0, no animation)." },
                 "include_uvs": { "type": "boolean", "default": true, "description": "Include UVs in glTF/GLB output." },
                 "include_animation": { "type": "boolean", "default": true, "description": "Include baked morph animation in glTF/GLB output; ignored when the mesh is decimated or remeshed." },
                 "include_colors": { "type": "boolean", "default": true, "description": "Include per-piece vertex colours in glTF/GLB output." },

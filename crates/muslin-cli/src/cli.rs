@@ -53,6 +53,15 @@ pub enum Command {
     AddPiece(AddPieceArgs),
     /// Rename a piece in a pattern file.
     RenamePiece(RenamePieceArgs),
+    /// Duplicate a piece under a new id and name in one validated edit.
+    #[command(name = "duplicate-piece")]
+    DuplicatePiece(DuplicatePieceArgs),
+    /// Mirror a piece in place across the vertical centre line of its outline.
+    #[command(name = "mirror-piece")]
+    MirrorPiece(MirrorPieceArgs),
+    /// Grade the whole pattern into an all-sizes nest in one validated edit.
+    #[command(name = "grade-set")]
+    GradeSet(GradeSetArgs),
     /// Delete a piece and remove every sewing relation, pin, tack, and pleat that uses it.
     RemovePiece(RemovePieceArgs),
     /// Move an outline point (start, segment end, or cubic control point).
@@ -1127,6 +1136,27 @@ pub struct ExportArgs {
     /// Write a JSON export diagnostics report (UV distortion before/after and mesh quality).
     #[arg(long)]
     pub mesh_report: Option<PathBuf>,
+    /// Vertex positions to export: draped (final simulated 3D cloth, default) or flat (pattern rest positions in the pattern plane, Z = 0). Applies to OBJ, FBX, glTF and GLB.
+    #[arg(long, value_enum, default_value = "draped")]
+    pub mesh_state: MeshStateArg,
+}
+
+/// Mesh vertex state accepted by `muslin export --mesh-state`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum MeshStateArg {
+    /// Final simulated 3D cloth particle positions (default).
+    Draped,
+    /// Pattern rest positions in the pattern plane, Z = 0; no animation.
+    Flat,
+}
+
+impl From<MeshStateArg> for muslin_core::MeshState {
+    fn from(value: MeshStateArg) -> Self {
+        match value {
+            MeshStateArg::Draped => muslin_core::MeshState::Draped,
+            MeshStateArg::Flat => muslin_core::MeshState::Flat,
+        }
+    }
 }
 
 /// Arguments for `muslin import-mesh`.
@@ -1275,6 +1305,57 @@ pub struct RenamePieceArgs {
     pub name: String,
     /// Write to this path instead of overwriting the input.
     #[arg(long)]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin duplicate-piece`.
+#[derive(Debug, Args)]
+pub struct DuplicatePieceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Source piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// New piece identifier (must be unique).
+    #[arg(long)]
+    pub id: String,
+    /// New display name.
+    #[arg(long)]
+    pub name: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long, alias = "out")]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin mirror-piece`.
+#[derive(Debug, Args)]
+pub struct MirrorPieceArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Piece identifier.
+    #[arg(long)]
+    pub piece: String,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long, alias = "out")]
+    pub output: Option<PathBuf>,
+}
+
+/// Arguments for `muslin grade-set`.
+#[derive(Debug, Args)]
+pub struct GradeSetArgs {
+    /// Pattern file to edit.
+    pub input: PathBuf,
+    /// Base size the pattern is drafted for.
+    #[arg(long, value_enum, default_value_t = GradeSizeArg::M)]
+    pub base: GradeSizeArg,
+    /// Gap between size nests in millimetres.
+    #[arg(long, default_value_t = 40.0)]
+    pub spacing: f64,
+    /// Comma-separated target sizes (default: xs,s,m,l,xl,xxl).
+    #[arg(long)]
+    pub sizes: Option<String>,
+    /// Write to this path instead of overwriting the input.
+    #[arg(long, alias = "out")]
     pub output: Option<PathBuf>,
 }
 
