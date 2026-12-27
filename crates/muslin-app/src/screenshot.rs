@@ -72,10 +72,10 @@ pub fn render_screenshot(
     };
     // Run one warm-up pass so anchored windows and scroll-to-focus requests settle, then run the
     // pass whose paint jobs are captured.
-    let warmup = ctx.run_ui(raw_input.clone(), |ui| {
+    let mut warmup = ctx.run_ui(raw_input.clone(), |ui| {
         app.ui(ui);
     });
-    let full_output = ctx.run_ui(raw_input, |ui| {
+    let mut full_output = ctx.run_ui(raw_input, |ui| {
         app.ui(ui);
     });
     let paint_jobs = ctx.tessellate(full_output.shapes, 1.0);
@@ -107,6 +107,17 @@ pub fn render_screenshot(
             renderer.update_texture(&device, &queue, *id, delta);
         }
     }
+    for id in warmup
+        .textures_delta
+        .free
+        .iter()
+        .chain(full_output.textures_delta.free.iter())
+    {
+        renderer.free_texture(id);
+    }
+    // epaint 0.38 panics when a TexturesDelta with unapplied entries is dropped.
+    warmup.textures_delta.clear();
+    full_output.textures_delta.clear();
     let screen_descriptor = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [width, height],
         pixels_per_point: 1.0,

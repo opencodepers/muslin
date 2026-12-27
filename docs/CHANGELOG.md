@@ -4,6 +4,21 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased] - desktop eframe/egui 0.38 and wgpu 30
 
+- CI follow-up on the same PR:
+  - Windows `dx12` build: `wgpu-hal 30.0.2` and `gpu-allocator 0.28.0` both accept
+    `windows >=0.53, <=0.62`, but the upgraded `Cargo.lock` kept a stale `windows 0.58.0`
+    entry for `gpu-allocator` while `wgpu-hal` resolved `windows 0.62.2`, giving
+    `error[E0308]: mismatched types ID3D12Device` at
+    `wgpu-hal-30.0.2/src/dx12/suballocation.rs:83` (and
+    `ResourceCategory: From<&D3D12_RESOURCE_DESC>` at line 299). The fix is a lockfile
+    refresh (`cargo check` after dropping the stale entry): `Cargo.lock` now has one
+    `windows 0.62.2`, shared by `gpu-allocator` and `wgpu-hal`; `dx12` stays enabled and
+    `cargo tree --target x86_64-pc-windows-msvc -i windows@0.62.2` lists both.
+  - `screenshot.rs` calls `free_texture` for `textures_delta.free` and `clear()` on both
+    `TexturesDelta` values. epaint 0.38 panics on drop with unapplied deltas
+    (`Dropped TexturesDelta with 71 unapplied deltas`), which failed the Linux screenshot
+    job and the editor `--screenshot` run.
+
 **Desktop dependency upgrade (item 4): `muslin-app` eframe/egui/egui-wgpu 0.31.1 → 0.38.1 and
 wgpu 24 → 30, together with `muslin-render` wgpu 24 → 30.** Workspace version stays `2.4.0`;
 the web build and wasm are unchanged.
