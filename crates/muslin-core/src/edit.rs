@@ -1551,6 +1551,504 @@ pub fn remove_pleat(pattern: &mut Pattern, pleat_id: &str) -> Result<()> {
     })
 }
 
+/// One selectable item for a group transform or a group delete in the 2D pattern editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SelectionItem {
+    /// One outline point: the outline start, a segment end, or a cubic control point.
+    Point {
+        /// Piece that owns the outline.
+        piece: String,
+        /// Segment that owns the point; ignored for the outline start.
+        segment: Option<String>,
+        /// Which point of the outline to transform.
+        field: PointField,
+    },
+    /// A whole piece: outline, internal lines, darts and its buttonholes.
+    Piece {
+        /// Piece identifier.
+        piece: String,
+    },
+    /// One full dart.
+    Dart {
+        /// Piece that owns the dart.
+        piece: String,
+        /// Internal line identifier of the dart.
+        line: String,
+    },
+    /// One trim. When its piece is also selected, the trim follows the piece.
+    Trim {
+        /// Trim identifier.
+        trim: String,
+    },
+    /// One buttonhole.
+    Buttonhole {
+        /// Buttonhole identifier.
+        buttonhole: String,
+    },
+}
+
+/// Rotation and translation for a group transform, around `pivot` in pattern millimetres.
+/// Positive rotation is counter-clockwise in pattern space, the same sign as `rotate_dart`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SelectionTransform {
+    /// Centre of rotation in pattern millimetres.
+    pub pivot: Vec2,
+    /// Translation added after the rotation, in pattern millimetres.
+    pub translation: Vec2,
+    /// Rotation in degrees, counter-clockwise.
+    pub rotation_deg: f64,
+}
+
+impl SelectionTransform {
+    /// A transform that changes nothing.
+    pub fn identity() -> Self {
+        Self {
+            pivot: Vec2::new(0.0, 0.0),
+            translation: Vec2::new(0.0, 0.0),
+            rotation_deg: 0.0,
+        }
+    }
+
+    /// True when the rotation and translation are both zero.
+    pub fn is_identity(&self) -> bool {
+        self.rotation_deg.abs() < 1e-12
+            && self.translation.x.abs() < 1e-12
+            && self.translation.y.abs() < 1e-12
+    }
+
+    /// Map one point through the rotation about `pivot`, then the translation.
+    pub fn apply(&self, point: Vec2) -> Vec2 {
+        let (sin, cos) = self.rotation_deg.to_radians().sin_cos();
+        let rel = point - self.pivot;
+        self.pivot
+            + Vec2::new(rel.x * cos - rel.y * sin, rel.x * sin + rel.y * cos)
+            + self.translation
+    }
+}
+
+fn map_path(path: &mut BezierPath, map: &impl Fn(Vec2) -> Vec2) {
+    path.start = map(path.start);
+    for segment in &mut path.segments {
+        match &mut segment.geometry {
+            SegmentGeometry::Line { to } => *to = map(*to),
+            SegmentGeometry::Cubic { c1, c2, to } => {
+                *c1 = map(*c1);
+                *c2 = map(*c2);
+                *to = map(*to);
+            }
+        }
+    }
+}
+
+fn map_dart(dart: &mut DartSpec, map: &impl Fn(Vec2) -> Vec2) {
+    dart.apex = map(dart.apex);
+    dart.leg_a = map(dart.leg_a);
+    dart.leg_b = map(dart.leg_b);
+}
+
+/// Nearest point on a 2D polyline: arc length from the start and signed left offset.
+fn project_on_polyline(points: &[Vec2], point: Vec2) -> (f64, f64) {
+    let mut best: Option<(f64, f64, f64)> = None;
+    let mut acc = 0.0;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let segment = b - a;
+        let len = segment.length();
+        if len <= 1e-9 {
+            continue;
+        }
+        let tangent = segment * (1.0 / len);
+        let along = ((point.x - a.x) * tangent.x + (point.y - a.y) * tangent.y).clamp(0.0, len);
+        let nearest = a + tangent * along;
+        let left = Vec2::new(-tangent.y, tangent.x);
+        let rel = point - nearest;
+        let side = rel.x * left.x + rel.y * left.y;
+        let distance = rel.length();
+        if best.is_none_or(|current| distance < current.2) {
+            best = Some((acc + along, side, distance));
+        }
+        acc += len;
+    }
+    best.map(|(s, side, _)| (s, side)).unwrap_or((0.0, 0.0))
+}
+
+fn polyline_length_of(points: &[Vec2]) -> f64 {
+    points
+        .windows(2)
+        .map(|pair| pair[0].distance(pair[1]))
+        .sum()
+}
+
+/// Rotate and translate a selected set of points, pieces, darts, trims and buttonholes as one
+/// validated edit. The result is one undo step in the editor. Returns the number of items moved.
+///
+/// A trim is attached to a piece edge by `start_mm` and `offset_mm`; when its piece is also in the
+/// selection the trim follows the piece unchanged. A trim selected on its own is moved along its
+/// edge: the transformed trim centre is projected back onto the edge to give the new start and
+/// offset. Its orientation stays along the edge because the pattern model stores no free trim
+/// angle. Buttonholes on a selected piece transform with the piece unless they are listed too.
+pub fn transform_selection(
+    pattern: &mut Pattern,
+    items: &[SelectionItem],
+    transform: &SelectionTransform,
+) -> Result<usize> {
+    if !transform.rotation_deg.is_finite()
+        || !transform.translation.x.is_finite()
+        || !transform.translation.y.is_finite()
+        || !transform.pivot.x.is_finite()
+        || !transform.pivot.y.is_finite()
+    {
+        return Err(edit_error("selection transform must be finite"));
+    }
+    if transform.is_identity() || items.is_empty() {
+        return Ok(0);
+    }
+    let map = |point: Vec2| transform.apply(point);
+    let selected_pieces: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Piece { piece } => Some(piece.as_str()),
+            _ => None,
+        })
+        .collect();
+    let selected_holes: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Buttonhole { buttonhole } => Some(buttonhole.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut moved = 0usize;
+    apply_edit(pattern, |candidate| {
+        for item in items {
+            match item {
+                SelectionItem::Point {
+                    piece,
+                    segment,
+                    field,
+                } => {
+                    let index = piece_index(candidate, piece)?;
+                    let outline = &mut candidate.pieces[index].outline;
+                    match field {
+                        PointField::Start => {
+                            let position = map(outline.start);
+                            outline.start = position;
+                            if outline.closed {
+                                if let Some(last) = outline.segments.last_mut() {
+                                    match &mut last.geometry {
+                                        SegmentGeometry::Line { to } => *to = position,
+                                        SegmentGeometry::Cubic { to, .. } => *to = position,
+                                    }
+                                }
+                            }
+                        }
+                        PointField::To => {
+                            let segment_id = segment.as_deref().ok_or_else(|| {
+                                edit_error("a segment id is required for a segment end point")
+                            })?;
+                            let segment_index = outline.segment_index(segment_id).ok_or_else(|| {
+                                edit_error(format!(
+                                    "piece '{piece}' has no outline segment '{segment_id}'"
+                                ))
+                            })?;
+                            let is_last = segment_index + 1 == outline.segments.len();
+                            let to = &mut outline.segments[segment_index].geometry;
+                            match to {
+                                SegmentGeometry::Line { to } => *to = map(*to),
+                                SegmentGeometry::Cubic { to, .. } => *to = map(*to),
+                            }
+                            let new_end = outline.segments[segment_index].geometry.to();
+                            if outline.closed && is_last {
+                                outline.start = new_end;
+                            }
+                        }
+                        PointField::C1 | PointField::C2 => {
+                            let segment_id = segment.as_deref().ok_or_else(|| {
+                                edit_error("a segment id is required for a control point")
+                            })?;
+                            let segment_index = outline.segment_index(segment_id).ok_or_else(|| {
+                                edit_error(format!(
+                                    "piece '{piece}' has no outline segment '{segment_id}'"
+                                ))
+                            })?;
+                            match &mut outline.segments[segment_index].geometry {
+                                SegmentGeometry::Cubic { c1, c2, .. } => {
+                                    if *field == PointField::C1 {
+                                        *c1 = map(*c1);
+                                    } else {
+                                        *c2 = map(*c2);
+                                    }
+                                }
+                                SegmentGeometry::Line { .. } => {
+                                    return Err(edit_error(format!(
+                                        "segment '{segment_id}' is a line; convert it to cubic before moving control points"
+                                    )))
+                                }
+                            }
+                        }
+                    }
+                    moved += 1;
+                }
+                SelectionItem::Piece { piece } => {
+                    let index = piece_index(candidate, piece)?;
+                    let target = &mut candidate.pieces[index];
+                    map_path(&mut target.outline, &map);
+                    for line in &mut target.internal_lines {
+                        map_path(&mut line.path, &map);
+                        if let Some(dart) = &mut line.dart {
+                            map_dart(dart, &map);
+                            sync_dart_line(line);
+                        }
+                    }
+                    let piece_id = target.id.clone();
+                    // Notches stay attached: their segment id and parameter t do not change.
+                    for hole in &mut candidate.buttonholes {
+                        if hole.piece == piece_id && !selected_holes.contains(&hole.id.as_str()) {
+                            hole.at = map(hole.at);
+                            hole.angle_deg += transform.rotation_deg;
+                        }
+                    }
+                    moved += 1;
+                }
+                SelectionItem::Dart { piece, line } => {
+                    let target = dart_mut(candidate, piece, line)?;
+                    let Some(mut dart) = target.dart else {
+                        return Err(dart_error(format!(
+                            "dart '{line}' on '{piece}' has no full dart geometry; use add-dart"
+                        )));
+                    };
+                    map_dart(&mut dart, &map);
+                    target.dart = Some(dart);
+                    sync_dart_line(target);
+                    moved += 1;
+                }
+                SelectionItem::Trim { trim } => {
+                    let position = candidate
+                        .trims
+                        .iter()
+                        .position(|existing| existing.id == *trim)
+                        .ok_or_else(|| edit_error(format!("trim '{trim}' not found")))?;
+                    let current = candidate.trims[position].clone();
+                    if selected_pieces.contains(&current.piece.as_str()) {
+                        continue;
+                    }
+                    let piece = candidate
+                        .piece(&current.piece)
+                        .ok_or_else(|| {
+                            edit_error(format!(
+                                "trim '{}' references unknown piece '{}'",
+                                current.id, current.piece
+                            ))
+                        })?
+                        .clone();
+                    let edge = crate::trims::trim_edge_polyline(&piece, &current)?;
+                    let mesh = crate::trims::build_trim_mesh(&piece, &current)?;
+                    let anchor = if mesh.vertices.is_empty() {
+                        edge[0]
+                    } else {
+                        let sum = mesh
+                            .vertices
+                            .iter()
+                            .fold(Vec2::new(0.0, 0.0), |acc, v| acc + v.pos);
+                        sum * (1.0 / mesh.vertices.len() as f64)
+                    };
+                    let target = map(anchor);
+                    let (base_s, base_side) = project_on_polyline(&edge, anchor);
+                    let (new_s, new_side) = project_on_polyline(&edge, target);
+                    let total = polyline_length_of(&edge);
+                    let mut updated = current.clone();
+                    updated.start_mm = (current.start_mm + (new_s - base_s)).clamp(0.0, total);
+                    updated.offset_mm = current.offset_mm + (new_side - base_side);
+                    candidate.trims[position] = updated;
+                    moved += 1;
+                }
+                SelectionItem::Buttonhole { buttonhole } => {
+                    let hole = candidate
+                        .buttonholes
+                        .iter_mut()
+                        .find(|hole| hole.id == *buttonhole)
+                        .ok_or_else(|| {
+                            edit_error(format!("buttonhole '{buttonhole}' not found"))
+                        })?;
+                    hole.at = map(hole.at);
+                    hole.angle_deg += transform.rotation_deg;
+                    moved += 1;
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(moved)
+}
+
+/// Delete a selected set of points, pieces, darts, trims and buttonholes as one validated edit.
+/// Returns the number of items removed. A deleted piece also removes the sewing, pins, pleats,
+/// tacks, notches, seam-allowance rules, trims and buttonholes that belong to it. A deleted
+/// buttonhole clears the button trim link to it. Deleting the last piece is refused.
+pub fn delete_selection(pattern: &mut Pattern, items: &[SelectionItem]) -> Result<usize> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let selected_pieces: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match item {
+            SelectionItem::Piece { piece } => Some(piece.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut removed = 0usize;
+    apply_edit(pattern, |candidate| {
+        // Outline points first, while every segment still exists.
+        for item in items {
+            if let SelectionItem::Point {
+                piece,
+                segment: Some(segment),
+                field: PointField::To,
+            } = item
+            {
+                if selected_pieces.contains(&piece.as_str()) {
+                    continue;
+                }
+                let index = piece_index(candidate, piece)?;
+                let target = &mut candidate.pieces[index];
+                if target.outline.segments.len() <= 3 {
+                    return Err(edit_error(
+                        "cannot remove a point: a closed outline needs at least 3 segments",
+                    ));
+                }
+                if target
+                    .seam_lines
+                    .iter()
+                    .any(|seam| seam.segment_ids.iter().any(|id| id == segment))
+                {
+                    return Err(edit_error(format!(
+                        "segment '{segment}' is used by a seam line; remove or change the seam first"
+                    )));
+                }
+                let segment_index = target.outline.segment_index(segment).ok_or_else(|| {
+                    edit_error(format!(
+                        "piece '{piece}' has no outline segment '{segment}'"
+                    ))
+                })?;
+                let end = target.outline.segments[segment_index].geometry.to();
+                if segment_index == 0 {
+                    target.outline.start = end;
+                    target.outline.segments.remove(0);
+                    if target.outline.closed {
+                        if let Some(last) = target.outline.segments.last_mut() {
+                            match &mut last.geometry {
+                                SegmentGeometry::Line { to } => *to = end,
+                                SegmentGeometry::Cubic { to, .. } => *to = end,
+                            }
+                        }
+                    }
+                } else {
+                    let previous = segment_index - 1;
+                    match &mut target.outline.segments[previous].geometry {
+                        SegmentGeometry::Line { to } => *to = end,
+                        SegmentGeometry::Cubic { to, .. } => *to = end,
+                    }
+                    target.outline.segments.remove(segment_index);
+                }
+                removed += 1;
+            } else if let SelectionItem::Point { field, .. } = item {
+                if *field != PointField::To {
+                    return Err(edit_error(
+                        "only outline segment end points can be deleted; control points and the outline start stay",
+                    ));
+                }
+            }
+        }
+        // Darts on pieces that stay.
+        for item in items {
+            if let SelectionItem::Dart { piece, line } = item {
+                if selected_pieces.contains(&piece.as_str()) {
+                    continue;
+                }
+                let index = piece_index(candidate, piece)?;
+                let target = &mut candidate.pieces[index];
+                let position = target
+                    .internal_lines
+                    .iter()
+                    .position(|candidate| candidate.id == *line && candidate.dart.is_some())
+                    .ok_or_else(|| {
+                        edit_error(format!("dart '{line}' on piece '{piece}' not found"))
+                    })?;
+                target.internal_lines.remove(position);
+                removed += 1;
+            }
+        }
+        // Trims.
+        for item in items {
+            if let SelectionItem::Trim { trim } = item {
+                let position = candidate
+                    .trims
+                    .iter()
+                    .position(|existing| existing.id == *trim)
+                    .ok_or_else(|| edit_error(format!("trim '{trim}' not found")))?;
+                candidate.trims.remove(position);
+                removed += 1;
+            }
+        }
+        // Buttonholes, clearing the button trim links.
+        for item in items {
+            if let SelectionItem::Buttonhole { buttonhole } = item {
+                let position = candidate
+                    .buttonholes
+                    .iter()
+                    .position(|existing| existing.id == *buttonhole)
+                    .ok_or_else(|| {
+                        edit_error(format!("buttonhole '{buttonhole}' not found"))
+                    })?;
+                let hole = candidate.buttonholes.remove(position);
+                for trim in &mut candidate.trims {
+                    if trim.buttonhole.as_deref() == Some(hole.id.as_str()) {
+                        trim.buttonhole = None;
+                        trim.fastened = false;
+                    }
+                }
+                removed += 1;
+            }
+        }
+        // Pieces last, with every rule that references them.
+        for item in items {
+            if let SelectionItem::Piece { piece } = item {
+                let index = piece_index(candidate, piece)?;
+                if candidate.pieces.len() <= 1 {
+                    return Err(edit_error(
+                        "cannot remove the last piece: a pattern needs at least one piece",
+                    ));
+                }
+                candidate.pieces.remove(index);
+                candidate
+                    .sewing
+                    .retain(|relation| relation.a.piece != *piece && relation.b.piece != *piece);
+                candidate.pins.retain(|pin| pin.piece != *piece);
+                candidate.pleats.retain(|pleat| pleat.piece != *piece);
+                candidate.tacks.retain(|tack| {
+                    if tack.piece_a == *piece {
+                        return false;
+                    }
+                    match &tack.target {
+                        TackTarget::Point { piece: p, .. } | TackTarget::Line { piece: p, .. } => {
+                            p != piece
+                        }
+                    }
+                });
+                candidate.notches.retain(|notch| notch.piece != *piece);
+                candidate
+                    .seam_allowances
+                    .retain(|rule| rule.piece != *piece);
+                candidate.trims.retain(|trim| trim.piece != *piece);
+                candidate.buttonholes.retain(|hole| hole.piece != *piece);
+                removed += 1;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

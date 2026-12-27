@@ -176,6 +176,60 @@ fn vec2_field(v: &Value, key: &str, op: &str) -> Result<Vec2, String> {
     ))
 }
 
+/// Parse `items` for `transform_selection` and `delete_selection`.
+fn selection_items(input: &Value, op: &str) -> Result<Vec<edit::SelectionItem>, String> {
+    let array = input
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{op} needs 'items' as an array"))?;
+    let mut items = Vec::with_capacity(array.len());
+    for item in array {
+        let kind = item
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("{op}: every item needs a 'type'"))?;
+        let piece = || -> Result<String, String> {
+            item.get("piece")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{op}: item '{kind}' needs 'piece'"))
+        };
+        let selection = match kind {
+            "point" => {
+                let field = match item.get("field").and_then(Value::as_str).unwrap_or("to") {
+                    "start" => PointField::Start,
+                    "to" => PointField::To,
+                    "c1" => PointField::C1,
+                    "c2" => PointField::C2,
+                    other => return Err(format!("{op}: unknown point field '{other}'")),
+                };
+                edit::SelectionItem::Point {
+                    piece: piece()?,
+                    segment: item
+                        .get("segment")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    field,
+                }
+            }
+            "piece" => edit::SelectionItem::Piece { piece: piece()? },
+            "dart" => edit::SelectionItem::Dart {
+                piece: piece()?,
+                line: str_field(item, "line", op)?.to_owned(),
+            },
+            "trim" => edit::SelectionItem::Trim {
+                trim: str_field(item, "trim", op)?.to_owned(),
+            },
+            "buttonhole" => edit::SelectionItem::Buttonhole {
+                buttonhole: str_field(item, "buttonhole", op)?.to_owned(),
+            },
+            other => return Err(format!("{op}: unknown item type '{other}'")),
+        };
+        items.push(selection);
+    }
+    Ok(items)
+}
+
 fn template_of(v: &Value, key: &str) -> Result<TemplateKind, String> {
     let id = v.get(key).and_then(Value::as_str).unwrap_or("drape");
     TemplateKind::from_str(id).map_err(|e| format!("template error: {e}"))
@@ -1293,6 +1347,31 @@ pub extern "C" fn tm_edit() -> u32 {
             "remove_tack" => {
                 let tack = str_field(&input, "tack", "remove_tack")?;
                 edit::remove_tack(&mut candidate, tack).map_err(|e| format!("edit error: {e}"))?;
+            }
+            "transform_selection" => {
+                let items = selection_items(&input, "transform_selection")?;
+                let pivot = if input.get("pivot").is_some() {
+                    vec2_field(&input, "pivot", "transform_selection")?
+                } else {
+                    Vec2::new(0.0, 0.0)
+                };
+                let translation = if input.get("translation").is_some() {
+                    vec2_field(&input, "translation", "transform_selection")?
+                } else {
+                    Vec2::new(0.0, 0.0)
+                };
+                let transform = edit::SelectionTransform {
+                    pivot,
+                    translation,
+                    rotation_deg: f64_of(&input, "rotationDeg", 0.0),
+                };
+                edit::transform_selection(&mut candidate, &items, &transform)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "delete_selection" => {
+                let items = selection_items(&input, "delete_selection")?;
+                edit::delete_selection(&mut candidate, &items)
+                    .map_err(|e| format!("edit error: {e}"))?;
             }
             other => return Err(format!("unknown edit op '{other}'")),
         }

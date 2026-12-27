@@ -77,7 +77,8 @@ pub use edge_loops::{
 };
 pub use edit::{
     add_blank_piece, add_buttonhole, add_dart, add_internal_line, add_pin, add_pleat, add_point,
-    add_seam, add_sewing, add_tack, add_trim, fasten_button, move_dart, move_pleat,
+    add_seam, add_sewing, add_tack, add_trim, delete_selection, fasten_button, move_dart,
+    move_pleat, transform_selection, SelectionItem, SelectionTransform,
     remove_buttonhole, remove_dart, remove_internal_line, remove_piece, remove_pin, remove_pleat,
     remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece, resize_dart,
     resize_pleat, rotate_dart, set_dart_intake, set_outline_point, set_piece_layer,
