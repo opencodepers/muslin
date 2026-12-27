@@ -257,7 +257,7 @@ copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
 views, every export, layout and a zero console-error count: **156/156 checks
-pass** (179/179 since 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
+pass** (180/180 on the item 5 branch, which adds the saved-`.muslin` 3D drag reload check; 179/179 for 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader

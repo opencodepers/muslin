@@ -175,3 +175,10 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - muslin-app eframe/egui/egui-wgpu 0.31.1 -> 0.38.1, wgpu -> 30: App::ui, egui::Panel, content_rect, style_of/set_style_of, run_ui, Renderer::new options, textures_delta lists, ColorImage::new, Id::unique/Ui::scope_id.
 - New desktop test seam_allowance_edits_are_one_undo_step_each. Workspace 280 passed. fmt, clippy -D warnings clean.
 - Next: item 5 opencodepers-ui at f01f0e1 (v0.2.0) + web saved-.muslin 3D drag test.
+
+## Item 5: opencodepers-ui v0.2.0 (pinned f01f0e1) + web saved-.muslin 3D drag test
+
+- Added pinned `opencodepers-ui` git dependency (rev `f01f0e1047a3a6d803ffadadde6b02ff4daf5216`, v0.2.0) to `muslin-app`.
+- `primer::apply` installs the kit theme (`MUSLIN`, `Mode::Light/Dark`, `Density::Compact`), maps kit tokens via `from_kit`, and takes control sizes from kit metrics (interact height 26 px, button pad x 9 px, gap 5 px, icon 14 px). Added `fg_on_danger`; danger text darkened 14% (light) / lightened 45% (dark) to meet AA on canvas, surface and control fills.
+- Audit test `ui_kit_wcag_audit_before_and_after`: before 3 pairs below AA (dark danger text on control 4.44, dark white on primary hover 4.08, active 3.61); after 0 of 42 below AA; controls ≥ 24 px. Measured tables in `docs/CHANGELOG.md`. Workspace tests 281 pass, clippy/fmt clean.
+- `web/scripts/check-web.mjs`: 3D section now saves .muslin after a 3D drag, reloads it (start −250.00 mm survives), re-runs, drags +30 mm after reload and undoes to loaded start. Local check-web 180/180.
