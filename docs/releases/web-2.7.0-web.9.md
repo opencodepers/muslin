@@ -61,8 +61,13 @@ version bump; the desktop app gained the same five items in the same turn).
 - Local wasm: **1,987,161 bytes** (1,941 KB), SHA-256
   `fbbff4d1f6dab801d0a392b35615db85b7599b638abc20a0a9bd01e720f05ac9`
   (round 6 local was 1,795,590 bytes; +191,571 bytes).
-- Live Pages build for 2.7.0-web.9: recorded in the follow-up docs/version
-  commit after deploy (CI toolchain; a separate figure from the local build).
+- Live Pages build for 2.7.0-web.9 (CI toolchain, `build.json` at commit
+  `d7dcc33`, verified after merge): **1,986,585 bytes**, SHA-256
+  `b6baf09fb3ee7191464dc3334f23be12f81c786c7bd1ed95deac2eb19344f9fe`
+  (+191,571 bytes vs the live 2.7.0-web.8 build; a separate figure from the
+  local build). The follow-up docs/version commit sets `web/package.json` to
+  2.7.0-web.9 and does not change Rust or the wasm; Pages rebuilds the same
+  wasm with the new version label.
 - Check run (local, headless Chromium, SwiftShader software GL, 1440x900 and
   390x844, dark and light, WebGL 1 fallback): 228/228 pass.
   - 3D item handles: trim drag offset 0 -> -30 mm (point unchanged); point drag
