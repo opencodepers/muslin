@@ -1,7 +1,8 @@
 //! Pure geometry helpers for the desktop 2D multi-select (bounds, item centres, validity).
 
 use muslin_core::{
-    build_buttonhole_mesh, build_trim_mesh, Pattern, PointField, SelectionItem, Vec2,
+    build_buttonhole_mesh, build_trim_mesh, Pattern, PinTarget, PointField, SelectionItem,
+    TackTarget, Vec2,
 };
 
 /// All anchor points of one selection item, in pattern millimetres.
@@ -76,8 +77,90 @@ pub(crate) fn item_points(pattern: &Pattern, item: &SelectionItem) -> Vec<Vec2> 
                 points.push(center);
             }
         }
+        SelectionItem::Pin { pin } => {
+            if let Some(pin) = pattern.pins.iter().find(|p| p.id == *pin) {
+                if let Some(anchor) = pin_anchor(pattern, pin) {
+                    points.push(anchor);
+                }
+            }
+        }
+        SelectionItem::Tack { tack } => {
+            if let Some(tack) = pattern.tacks.iter().find(|t| t.id == *tack) {
+                points.push(tack.at_a);
+                match &tack.target {
+                    TackTarget::Point { at, .. } => points.push(*at),
+                    TackTarget::Line { start, end, .. } => {
+                        points.push(*start);
+                        points.push(*end);
+                    }
+                    TackTarget::Edge { .. } => {
+                        if let Some((start, end)) =
+                            muslin_core::tack_target_polyline(pattern, &tack.target)
+                        {
+                            points.push(start);
+                            points.push(end);
+                        }
+                    }
+                }
+            }
+        }
+        SelectionItem::Pleat { pleat } => {
+            if let Some(pleat) = pattern.pleats.iter().find(|p| p.id == *pleat) {
+                points.push(pleat.start);
+                points.push(pleat.end);
+            }
+        }
+        SelectionItem::SeamAllowance { piece } => {
+            if let Some(piece) = pattern.pieces.iter().find(|p| p.id == *piece) {
+                points.push(piece.outline.start);
+                for seg in &piece.outline.segments {
+                    points.push(seg.geometry.to());
+                }
+            }
+        }
     }
     points
+}
+
+/// Anchor of one pin group: its point target, or the start of its pinned seam line.
+pub(crate) fn pin_anchor(pattern: &Pattern, pin: &muslin_core::PinGroup) -> Option<Vec2> {
+    match &pin.target {
+        PinTarget::Point { at } => Some(*at),
+        PinTarget::Seam { seam } => {
+            let piece = pattern.pieces.iter().find(|p| p.id == pin.piece)?;
+            let seam = piece.seam_lines.iter().find(|s| s.id == *seam)?;
+            let segment_id = seam.segment_ids.first()?;
+            let index = piece.outline.segment_index(segment_id)?;
+            piece.outline.segment_start(index)
+        }
+    }
+}
+
+/// Midpoint of a pleat fold line in pattern millimetres.
+pub(crate) fn pleat_center(pattern: &Pattern, pleat_id: &str) -> Option<Vec2> {
+    let pleat = pattern.pleats.iter().find(|p| p.id == pleat_id)?;
+    Some(Vec2::new(
+        (pleat.start.x + pleat.end.x) * 0.5,
+        (pleat.start.y + pleat.end.y) * 0.5,
+    ))
+}
+
+/// On-outline marker position for a piece's seam-allowance rules: the midpoint of the rule's
+/// own outline segment, or of the piece's first outline segment for a piece-wide rule.
+pub(crate) fn seam_allowance_anchor(pattern: &Pattern, piece_id: &str) -> Option<Vec2> {
+    let piece = pattern.pieces.iter().find(|p| p.id == piece_id)?;
+    let rule = pattern
+        .seam_allowances
+        .iter()
+        .find(|rule| rule.piece == piece_id)?;
+    let segment_id = rule
+        .segment
+        .clone()
+        .or_else(|| piece.outline.segments.first().map(|s| s.id.clone()))?;
+    let index = piece.outline.segment_index(&segment_id)?;
+    let start = piece.outline.segment_start(index)?;
+    let end = piece.outline.segments.get(index)?.geometry.to();
+    Some(Vec2::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5))
 }
 
 fn mesh_center(mesh: &muslin_core::TrimMesh) -> Option<Vec2> {
@@ -176,6 +259,13 @@ pub(crate) fn item_still_exists(pattern: &Pattern, item: &SelectionItem) -> bool
         SelectionItem::Buttonhole { buttonhole } => {
             pattern.buttonholes.iter().any(|b| b.id == *buttonhole)
         }
+        SelectionItem::Pin { pin } => pattern.pins.iter().any(|p| p.id == *pin),
+        SelectionItem::Tack { tack } => pattern.tacks.iter().any(|t| t.id == *tack),
+        SelectionItem::Pleat { pleat } => pattern.pleats.iter().any(|p| p.id == *pleat),
+        SelectionItem::SeamAllowance { piece } => {
+            pattern.pieces.iter().any(|p| p.id == *piece)
+                && pattern.seam_allowances.iter().any(|r| r.piece == *piece)
+        }
     }
 }
 
@@ -208,5 +298,46 @@ mod tests {
         assert!(!item_still_exists(&pattern, &missing));
         let (min, max) = selection_bbox(&pattern, &[trim]).expect("bbox");
         assert!(min.x <= max.x && min.y <= max.y);
+
+        let mut pattern = pattern;
+        let first_piece = pattern.pieces[0].id.clone();
+        muslin_core::add_pin(
+            &mut pattern,
+            muslin_core::PinGroup {
+                id: "sel-pin".to_owned(),
+                piece: first_piece.clone(),
+                target: PinTarget::Point {
+                    at: Vec2::new(10.0, 20.0),
+                },
+                release_step: None,
+            },
+        )
+        .unwrap();
+        let pin = SelectionItem::Pin {
+            pin: "sel-pin".to_owned(),
+        };
+        assert!(item_still_exists(&pattern, &pin));
+        assert_eq!(item_points(&pattern, &pin), vec![Vec2::new(10.0, 20.0)]);
+        muslin_core::set_piece_seam_allowance(&mut pattern, &first_piece, 8.0).unwrap();
+        let allowance = SelectionItem::SeamAllowance {
+            piece: first_piece.clone(),
+        };
+        assert!(item_still_exists(&pattern, &allowance));
+        assert!(seam_allowance_anchor(&pattern, &first_piece).is_some());
+        if let Some(tack) = pattern.tacks.first() {
+            let item = SelectionItem::Tack {
+                tack: tack.id.clone(),
+            };
+            assert!(item_still_exists(&pattern, &item));
+            assert!(item_points(&pattern, &item).len() >= 2);
+        }
+        if let Some(pleat) = pattern.pleats.first() {
+            let item = SelectionItem::Pleat {
+                pleat: pleat.id.clone(),
+            };
+            assert!(item_still_exists(&pattern, &item));
+            assert!(pleat_center(&pattern, &pleat.id).is_some());
+            assert!(!item_points(&pattern, &item).is_empty());
+        }
     }
 }

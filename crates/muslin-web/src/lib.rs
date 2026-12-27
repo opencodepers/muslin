@@ -7,21 +7,28 @@
 //! and no wasm-bindgen. The browser build runs the real solver and reports the
 //! real step count and summary the core returns.
 
+use muslin_core::decimate::{MeshProcessOptions, RemeshMode};
 use muslin_core::edit::{self, PointField};
 use muslin_core::export::{
-    export_obj_with_options, render_preview_svg, MeshState, ObjOptions, PreviewOptions,
+    export_diagnostics, export_fbx_with_options, export_obj_with_options, export_obj_with_texture,
+    render_preview_svg, MeshState, ObjOptions, PreviewOptions,
 };
 use muslin_core::fabric::FabricKind;
-use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
+use muslin_core::gltf::{
+    export_glb_bytes, export_glb_bytes_with_texture, export_gltf_string,
+    export_gltf_string_with_texture, GltfOptions,
+};
 use muslin_core::grading::{self, GradeSize};
 use muslin_core::markings;
 use muslin_core::math::Vec2;
+use muslin_core::meshio::{import_obj_string, mesh_document_summary};
 use muslin_core::pattern::{
     Buttonhole, NotchKind, PinGroup, PinTarget, Pleat, PleatKind, Tack, TackTarget, Trim,
     TrimAttachment, TrimKind,
 };
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
+use muslin_core::texture::{FabricPaint, FabricPattern};
 use muslin_core::uv::{triangle_uvs, uv_island_uv_slots, UvLayout, UvMethod};
 use muslin_core::uv_edit::{pick_uv_edge, UvEditDocument};
 use muslin_core::Pattern;
@@ -223,6 +230,16 @@ fn selection_items(input: &Value, op: &str) -> Result<Vec<edit::SelectionItem>, 
             "buttonhole" => edit::SelectionItem::Buttonhole {
                 buttonhole: str_field(item, "buttonhole", op)?.to_owned(),
             },
+            "pin" => edit::SelectionItem::Pin {
+                pin: str_field(item, "pin", op)?.to_owned(),
+            },
+            "tack" => edit::SelectionItem::Tack {
+                tack: str_field(item, "tack", op)?.to_owned(),
+            },
+            "pleat" => edit::SelectionItem::Pleat {
+                pleat: str_field(item, "pleat", op)?.to_owned(),
+            },
+            "seam_allowance" => edit::SelectionItem::SeamAllowance { piece: piece()? },
             other => return Err(format!("{op}: unknown item type '{other}'")),
         };
         items.push(selection);
@@ -396,6 +413,11 @@ pub extern "C" fn tm_simulate() -> u32 {
             .iter()
             .flat_map(|t| [t[0], t[1], t[2]])
             .collect();
+        let pattern_positions: Vec<f32> = result
+            .pattern_positions_mm
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32])
+            .collect();
         let out = json!({
             "ok": true,
             "coreVersion": muslin_core::VERSION,
@@ -412,6 +434,7 @@ pub extern "C" fn tm_simulate() -> u32 {
                 "particles": [piece.particle_range[0], piece.particle_range[1]],
             })).collect::<Vec<Value>>(),
             "positions": positions,
+            "patternPositions": pattern_positions,
             "triangleIndices": triangles,
             "trims": result.trims.iter().map(|trim| {
                 let verts = trim.evaluated_vertices(&result.positions_m, &result.triangles);
@@ -560,17 +583,156 @@ pub extern "C" fn tm_attachments() -> u32 {
                 "triangles": mesh.triangles,
             }));
         }
+        // Pins, tacks, pleats and seam-allowance markers use the core helpers
+        // `edit::selection_item_anchor` and `edit::tack_target_polyline` so the 2D view
+        // draws exactly the anchors the core transforms and deletes.
+        let pins: Vec<Value> = pattern
+            .pins
+            .iter()
+            .map(|pin| {
+                let item = edit::SelectionItem::Pin {
+                    pin: pin.id.clone(),
+                };
+                let anchor = edit::selection_item_anchor(pattern, &item);
+                json!({
+                    "id": pin.id,
+                    "piece": pin.piece,
+                    "kind": if matches!(pin.target, PinTarget::Seam { .. }) { "seam" } else { "point" },
+                    "seam": match &pin.target { PinTarget::Seam { seam } => Some(seam.clone()), _ => None },
+                    "at": anchor.map(|p| [p.x, p.y]),
+                    "releaseStep": pin.release_step,
+                })
+            })
+            .collect();
+        let tacks: Vec<Value> = pattern
+            .tacks
+            .iter()
+            .map(|tack| {
+                let (target_piece, target_kind, target_segment, target_seam, target_at) =
+                    match &tack.target {
+                        TackTarget::Point { piece, at } => {
+                            (piece.clone(), "point", None, None, Some([at.x, at.y]))
+                        }
+                        TackTarget::Line { piece, .. } => (piece.clone(), "line", None, None, None),
+                        TackTarget::Edge {
+                            piece,
+                            segment,
+                            seam,
+                        } => (piece.clone(), "edge", segment.clone(), seam.clone(), None),
+                    };
+                let line = edit::tack_target_polyline(pattern, &tack.target)
+                    .map(|(a, b)| [[a.x, a.y], [b.x, b.y]]);
+                json!({
+                    "id": tack.id,
+                    "name": tack.name,
+                    "pieceA": tack.piece_a,
+                    "atA": [tack.at_a.x, tack.at_a.y],
+                    "targetKind": target_kind,
+                    "targetPiece": target_piece,
+                    "targetAt": target_at,
+                    "targetLine": line,
+                    "segment": target_segment,
+                    "seam": target_seam,
+                    "releaseStep": tack.release_step,
+                })
+            })
+            .collect();
+        let pleats: Vec<Value> = pattern
+            .pleats
+            .iter()
+            .map(|pleat| {
+                let item = edit::SelectionItem::Pleat {
+                    pleat: pleat.id.clone(),
+                };
+                let anchor = edit::selection_item_anchor(pattern, &item);
+                json!({
+                    "id": pleat.id,
+                    "name": pleat.name,
+                    "piece": pleat.piece,
+                    "start": [pleat.start.x, pleat.start.y],
+                    "end": [pleat.end.x, pleat.end.y],
+                    "at": anchor.map(|p| [p.x, p.y]),
+                    "widthMm": pleat.width_mm,
+                    "depthMm": pleat.depth_mm,
+                    "kind": pleat.kind.as_str(),
+                })
+            })
+            .collect();
+        let seam_allowances: Vec<Value> = {
+            let mut pieces_with_rules: Vec<String> = Vec::new();
+            for rule in &pattern.seam_allowances {
+                if !pieces_with_rules.contains(&rule.piece) {
+                    pieces_with_rules.push(rule.piece.clone());
+                }
+            }
+            pieces_with_rules
+                .iter()
+                .filter_map(|piece_id| {
+                    let piece = pattern.piece(piece_id)?;
+                    let mut min_x = f64::INFINITY;
+                    let mut max_x = f64::NEG_INFINITY;
+                    let mut min_y = f64::INFINITY;
+                    let mut max_y = f64::NEG_INFINITY;
+                    let mut any = false;
+                    let mut include = |p: Vec2| {
+                        any = true;
+                        min_x = min_x.min(p.x);
+                        max_x = max_x.max(p.x);
+                        min_y = min_y.min(p.y);
+                        max_y = max_y.max(p.y);
+                    };
+                    include(piece.outline.start);
+                    for seg in &piece.outline.segments {
+                        include(seg.geometry.to());
+                    }
+                    if !any {
+                        return None;
+                    }
+                    let rules: Vec<Value> = pattern
+                        .seam_allowances
+                        .iter()
+                        .filter(|r| r.piece == *piece_id)
+                        .map(|r| {
+                            json!({
+                                "segment": r.segment,
+                                "allowMm": r.allow_mm,
+                            })
+                        })
+                        .collect();
+                    let base = pattern
+                        .seam_allowances
+                        .iter()
+                        .find(|r| r.piece == *piece_id && r.segment.is_none())
+                        .map(|r| r.allow_mm)
+                        .unwrap_or(0.0);
+                    Some(json!({
+                        "piece": piece_id,
+                        "at": [(min_x + max_x) * 0.5, (min_y + max_y) * 0.5],
+                        "allowMm": base,
+                        "rules": rules,
+                    }))
+                })
+                .collect()
+        };
         s.output = json!({
             "ok": true,
             "trims": trims,
             "buttonholes": buttonholes,
+            "pins": pins,
+            "tacks": tacks,
+            "pleats": pleats,
+            "seamAllowances": seam_allowances,
         })
         .to_string()
         .into_bytes();
         s.message = format!(
-            "Attachment geometry: {} trim(s), {} buttonhole(s)",
+            "Attachment geometry: {} trim(s), {} buttonhole(s), {} pin(s), {} tack(s), {} pleat(s), {} seam-allowance rule set(s)",
             trims.len(),
-            buttonholes.len()
+            buttonholes.len(),
+            pins.len(),
+            tacks.len(),
+            pleats.len(),
+            seam_allowances.len()
         );
         Ok(())
     });
@@ -1239,16 +1401,33 @@ pub extern "C" fn tm_edit() -> u32 {
                     tack.at_a = vec2_field(&input, "atA", "set_tack")?;
                 }
                 let current_piece = match &tack.target {
-                    TackTarget::Point { piece, .. } | TackTarget::Line { piece, .. } => {
-                        piece.clone()
-                    }
+                    TackTarget::Point { piece, .. }
+                    | TackTarget::Line { piece, .. }
+                    | TackTarget::Edge { piece, .. } => piece.clone(),
                 };
                 let target_piece = input
                     .get("targetPiece")
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .unwrap_or(current_piece);
-                if input.get("lineStart").is_some() || input.get("lineEnd").is_some() {
+                if input.get("targetSegment").is_some() || input.get("targetSeam").is_some() {
+                    // A whole outline edge or seam line target on the target piece.
+                    let segment = input
+                        .get("targetSegment")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    let seam = input
+                        .get("targetSeam")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    tack.target = TackTarget::Edge {
+                        piece: target_piece,
+                        segment,
+                        seam,
+                    };
+                } else if input.get("lineStart").is_some() || input.get("lineEnd").is_some() {
                     tack.target = TackTarget::Line {
                         piece: target_piece,
                         start: vec2_field(&input, "lineStart", "set_tack")?,
@@ -1269,6 +1448,11 @@ pub extern "C" fn tm_edit() -> u32 {
                             piece: target_piece,
                             start: *start,
                             end: *end,
+                        },
+                        TackTarget::Edge { segment, seam, .. } => TackTarget::Edge {
+                            piece: target_piece,
+                            segment: segment.clone(),
+                            seam: seam.clone(),
                         },
                     };
                 }
@@ -1350,18 +1534,33 @@ pub extern "C" fn tm_edit() -> u32 {
                 let piece_a = str_field(&input, "pieceA", "add_tack")?;
                 let at_a = vec2_field(&input, "atA", "add_tack")?;
                 let target_piece = str_field(&input, "targetPiece", "add_tack")?;
-                let target = if input.get("targetAt").is_some() {
-                    TackTarget::Point {
-                        piece: target_piece.to_owned(),
-                        at: vec2_field(&input, "targetAt", "add_tack")?,
-                    }
-                } else {
-                    TackTarget::Line {
-                        piece: target_piece.to_owned(),
-                        start: vec2_field(&input, "lineStart", "add_tack")?,
-                        end: vec2_field(&input, "lineEnd", "add_tack")?,
-                    }
-                };
+                let target =
+                    if input.get("targetSegment").is_some() || input.get("targetSeam").is_some() {
+                        TackTarget::Edge {
+                            piece: target_piece.to_owned(),
+                            segment: input
+                                .get("targetSegment")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                            seam: input
+                                .get("targetSeam")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned),
+                        }
+                    } else if input.get("targetAt").is_some() {
+                        TackTarget::Point {
+                            piece: target_piece.to_owned(),
+                            at: vec2_field(&input, "targetAt", "add_tack")?,
+                        }
+                    } else {
+                        TackTarget::Line {
+                            piece: target_piece.to_owned(),
+                            start: vec2_field(&input, "lineStart", "add_tack")?,
+                            end: vec2_field(&input, "lineEnd", "add_tack")?,
+                        }
+                    };
                 let used: Vec<String> = candidate.tacks.iter().map(|t| t.id.clone()).collect();
                 let id = match input.get("id").and_then(Value::as_str) {
                     Some(id) if !id.trim().is_empty() => id.to_owned(),
@@ -1799,15 +1998,351 @@ pub extern "C" fn tm_load_result() -> u32 {
     }
 }
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn parse_process(input: &Value) -> Result<MeshProcessOptions, String> {
+    let process = input.get("process");
+    let decimate = process
+        .and_then(|p| p.get("decimateTriangles"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| (v.round() as usize).max(4));
+    let remesh_text = process
+        .and_then(|p| p.get("remesh"))
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    let remesh = RemeshMode::parse(remesh_text).map_err(|e| format!("remesh option error: {e}"))?;
+    let target_edge_mm = process
+        .and_then(|p| p.get("targetEdgeMm"))
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0);
+    let options = MeshProcessOptions {
+        decimate_triangles: decimate,
+        remesh,
+        target_edge_mm,
+    };
+    options
+        .validate()
+        .map_err(|e| format!("mesh density option error: {e}"))?;
+    Ok(options)
+}
+
+fn parse_paint(input: &Value) -> Result<FabricPaint, String> {
+    let mut paint = FabricPaint::default();
+    if let Some(texture) = input.get("texture") {
+        if let Some(pattern) = texture.get("pattern").and_then(Value::as_str) {
+            paint.pattern =
+                FabricPattern::parse(pattern).map_err(|e| format!("texture option error: {e}"))?;
+        }
+        if let Some(size) = texture.get("size").and_then(Value::as_f64) {
+            paint.size = size.round().clamp(64.0, 1024.0) as u32;
+        }
+        let read_color = |key: &str| -> Option<[u8; 3]> {
+            let arr = texture.get(key)?.as_array()?;
+            if arr.len() != 3 {
+                return None;
+            }
+            Some([
+                arr[0].as_f64()?.round().clamp(0.0, 255.0) as u8,
+                arr[1].as_f64()?.round().clamp(0.0, 255.0) as u8,
+                arr[2].as_f64()?.round().clamp(0.0, 255.0) as u8,
+            ])
+        };
+        if let Some(color) = read_color("baseColor") {
+            paint.base_color = color;
+        }
+        if let Some(color) = read_color("accentColor") {
+            paint.accent_color = color;
+        }
+    }
+    paint
+        .validate()
+        .map_err(|e| format!("texture option error: {e}"))?;
+    Ok(paint)
+}
+
+fn export_file(name: &str, mime: &str, bytes: &[u8]) -> Value {
+    json!({
+        "name": name,
+        "mime": mime,
+        "bytes": bytes.len(),
+        "base64": base64_encode(bytes),
+    })
+}
+
+/// Export with mesh-density and texture options. Returns the file list (base64) plus the core
+/// mesh-process report (counts and UV distortion).
+fn export_request(s: &State, input: &Value) -> Result<Value, String> {
+    let result = s
+        .result
+        .as_ref()
+        .ok_or_else(|| "no simulation result yet: run the simulation first".to_string())?;
+    let format = input.get("format").and_then(Value::as_str).unwrap_or("obj");
+    let mesh_state = match input
+        .get("meshState")
+        .and_then(Value::as_str)
+        .unwrap_or("draped")
+    {
+        "flat" => MeshState::Flat,
+        "draped" => MeshState::Draped,
+        other => return Err(format!("unknown mesh state '{other}' (use draped or flat)")),
+    };
+    let process = parse_process(input)?;
+    let manual = s.pattern.as_ref().and_then(|p| p.uv_edit.clone());
+    let base = input
+        .get("baseName")
+        .and_then(Value::as_str)
+        .filter(|b| !b.trim().is_empty())
+        .unwrap_or("muslin");
+    let obj_options = ObjOptions {
+        uv_method: UvMethod::SeamAware,
+        process: process.clone(),
+        uv_edit: manual.clone(),
+        mesh_state,
+    };
+    let gltf_options = GltfOptions {
+        include_uvs: true,
+        include_animation: false,
+        include_colors: true,
+        include_materials: true,
+        uv_method: UvMethod::SeamAware,
+        process,
+        uv_edit: manual.clone(),
+        mesh_state,
+    };
+    let report = if format == "svg" {
+        None
+    } else {
+        let diagnostics = export_diagnostics(result, &obj_options)
+            .map_err(|e| format!("export diagnostics failed: {e}"))?;
+        Some(serde_json::to_value(diagnostics.mesh).map_err(|e| e.to_string())?)
+    };
+    let mut files: Vec<Value> = Vec::new();
+    let label: &str;
+    match format {
+        "obj" => {
+            let text = export_obj_with_options(result, &obj_options)
+                .map_err(|e| format!("OBJ export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.obj"),
+                "text/plain",
+                text.as_bytes(),
+            ));
+            label = "OBJ";
+        }
+        "gltf" => {
+            let text = export_gltf_string(result, &gltf_options)
+                .map_err(|e| format!("glTF export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.gltf"),
+                "model/gltf+json",
+                text.as_bytes(),
+            ));
+            label = "glTF";
+        }
+        "glb" => {
+            let bytes = export_glb_bytes(result, &gltf_options)
+                .map_err(|e| format!("GLB export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.glb"),
+                "model/gltf-binary",
+                &bytes,
+            ));
+            label = "GLB";
+        }
+        "fbx" => {
+            let text = export_fbx_with_options(result, &obj_options)
+                .map_err(|e| format!("FBX export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.fbx"),
+                "text/plain",
+                text.as_bytes(),
+            ));
+            label = "ASCII FBX";
+        }
+        "obj-textured" => {
+            let paint = parse_paint(input)?;
+            let textured = export_obj_with_texture(result, &obj_options, &paint)
+                .map_err(|e| format!("textured OBJ export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.obj"),
+                "text/plain",
+                textured.obj.as_bytes(),
+            ));
+            files.push(export_file(
+                "muslin.mtl",
+                "text/plain",
+                textured.mtl.as_bytes(),
+            ));
+            files.push(export_file(
+                "muslin_fabric_texture.png",
+                "image/png",
+                &textured.texture.png_rgb,
+            ));
+            label = "Textured OBJ";
+        }
+        "gltf-textured" => {
+            let paint = parse_paint(input)?;
+            let text = export_gltf_string_with_texture(result, &gltf_options, &paint)
+                .map_err(|e| format!("textured glTF export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.gltf"),
+                "model/gltf+json",
+                text.as_bytes(),
+            ));
+            label = "Textured glTF";
+        }
+        "glb-textured" => {
+            let paint = parse_paint(input)?;
+            let bytes = export_glb_bytes_with_texture(result, &gltf_options, &paint)
+                .map_err(|e| format!("textured GLB export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.glb"),
+                "model/gltf-binary",
+                &bytes,
+            ));
+            label = "Textured GLB";
+        }
+        "svg" => {
+            let text = render_preview_svg(
+                result,
+                &PreviewOptions {
+                    width: 1200,
+                    height: 800,
+                },
+            )
+            .map_err(|e| format!("SVG preview failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.svg"),
+                "image/svg+xml",
+                text.as_bytes(),
+            ));
+            label = "SVG preview";
+        }
+        other => {
+            return Err(format!(
+                "unknown export format '{other}' (use obj, gltf, glb, fbx, obj-textured, gltf-textured, glb-textured or svg)"
+            ));
+        }
+    }
+    let total: usize = files
+        .iter()
+        .filter_map(|f| f.get("bytes").and_then(Value::as_u64))
+        .map(|b| b as usize)
+        .sum();
+    let message = format!(
+        "{label} exported: {} file(s), {total} bytes, {} mesh{}",
+        files.len(),
+        match mesh_state {
+            MeshState::Draped => "draped",
+            MeshState::Flat => "flat pattern",
+        },
+        if manual.is_some() {
+            " with the manual UV edit"
+        } else {
+            ""
+        }
+    );
+    Ok(json!({
+        "ok": true,
+        "label": label,
+        "format": format,
+        "meshState": match mesh_state { MeshState::Draped => "draped", MeshState::Flat => "flat" },
+        "manualUv": manual.is_some(),
+        "files": files,
+        "report": report,
+        "message": message,
+    }))
+}
+
+/// Parse an exported OBJ or ASCII FBX mesh through the core importers and report its counts.
+#[no_mangle]
+pub extern "C" fn tm_import_mesh() -> u32 {
+    let r = with_state(|s| {
+        let input = parse_input(s)?;
+        let format = input
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("obj")
+            .to_ascii_lowercase();
+        let text = input
+            .get("text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "mesh import needs 'text'".to_string())?;
+        let document = match format.as_str() {
+            "obj" => import_obj_string(text).map_err(|e| format!("OBJ import failed: {e}"))?,
+            "fbx" => muslin_core::import_fbx_string(text)
+                .map_err(|e| format!("FBX import failed: {e}"))?,
+            other => {
+                return Err(format!(
+                    "unknown mesh import format '{other}' (use obj or fbx)"
+                ))
+            }
+        };
+        let mut summary = mesh_document_summary(&document);
+        summary["ok"] = json!(true);
+        summary["requestedFormat"] = json!(format);
+        s.message = format!(
+            "Imported {} mesh: {} vertices, {} triangles, {} groups",
+            format.to_ascii_uppercase(),
+            document.stats.vertices,
+            document.stats.triangles,
+            document.stats.groups
+        );
+        s.output = summary.to_string().into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
 /// Export the current simulation result: input is a format name, optionally
 /// followed by `:flat` or `:draped` for OBJ, glTF and GLB (`obj`, `gltf`,
-/// `glb`, `svg`; default state is the draped cloth). `flat` writes the pattern
+/// `glb`, `fbx`, `obj-textured`, `gltf-textured`, `glb-textured`, `svg`;
+/// default state is the draped cloth). `flat` writes the pattern
 /// rest positions in the pattern plane (Z = 0); `draped` writes the simulated
 /// cloth particle positions. Both include the seam-allowance offset outline and
 /// never contain the avatar, floor, sewing thread or simulation frames.
+///
+/// Input may also be a JSON object (`{"format":"obj","meshState":"draped",
+/// "process":{"decimateTriangles":200,"remesh":"uniform","targetEdgeMm":20},
+/// "texture":{"pattern":"stripes","size":512}}`). Then the output is JSON with
+/// `files` (name, mime, bytes, base64), the core `report` (mesh-process counts and UV
+/// distortion) and a message. A saved manual UV edit is carried through decimation/remesh.
 #[no_mangle]
 pub extern "C" fn tm_export() -> u32 {
     let r = with_state(|s| {
+        if s.input.iter().find(|b| !b.is_ascii_whitespace()).copied() == Some(b'{') {
+            let input = parse_input(s)?;
+            let response = export_request(s, &input)?;
+            s.message = response["message"].as_str().unwrap_or("export").to_owned();
+            s.output = response.to_string().into_bytes();
+            return Ok(());
+        }
         let raw = String::from_utf8_lossy(&s.input)
             .trim()
             .to_ascii_lowercase();

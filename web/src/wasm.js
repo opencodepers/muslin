@@ -114,6 +114,18 @@ export async function loadEngine(url) {
       call(ex.tm_export());
       return outputBytes();
     },
+    /** JSON export request: mesh density, texture paint and file list with base64 bytes. */
+    exportRequest(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_export());
+      return JSON.parse(outputText());
+    },
+    /** Parse an exported OBJ or FBX mesh through the core importer and return its summary. */
+    meshImport(format, text) {
+      writeInput(JSON.stringify({ format, text }));
+      call(ex.tm_import_mesh());
+      return JSON.parse(outputText());
+    },
     lastMessage: message,
   };
 }
