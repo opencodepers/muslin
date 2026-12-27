@@ -182,3 +182,15 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - `primer::apply` installs the kit theme (`MUSLIN`, `Mode::Light/Dark`, `Density::Compact`), maps kit tokens via `from_kit`, and takes control sizes from kit metrics (interact height 26 px, button pad x 9 px, gap 5 px, icon 14 px). Added `fg_on_danger`; danger text darkened 14% (light) / lightened 45% (dark) to meet AA on canvas, surface and control fills.
 - Audit test `ui_kit_wcag_audit_before_and_after`: before 3 pairs below AA (dark danger text on control 4.44, dark white on primary hover 4.08, active 3.61); after 0 of 42 below AA; controls ≥ 24 px. Measured tables in `docs/CHANGELOG.md`. Workspace tests 281 pass, clippy/fmt clean.
 - `web/scripts/check-web.mjs`: 3D section now saves .muslin after a 3D drag, reloads it (start −250.00 mm survives), re-runs, drags +30 mm after reload and undoes to loaded start. Local check-web 180/180.
+
+## Round 6 (2026-12-27): 3D rotation, kittest snapshots, mesh state, piece ops, high-res measurement
+
+- Branch `feat/round6-rotation-kittest-drape-export-ops` from main `fec0747`.
+- Item 1: 3D rotation knob on the selected piece (desktop `app.rs`, web `app.js` + `app.css`), one `transform_selection` edit, one undo step, stale flagged; desktop test asks 40 deg and measures within 0.01 deg with exact undo; web check tolerance 0.1 deg and bit-identical particle restore after undo.
+- Item 2: `egui_kittest 0.38.1` dev-dep; four wgpu-rendered 1440x900 light snapshots (`crates/muslin-app/tests/snapshots/desktop-{pattern-list,2d-view,3d-view,properties-panel}.png`), `kittest.toml` tolerance; `primer::apply` style cache moved from process-global to context temp data; `prepare_window_snapshot` test hook in app.rs.
+- Item 3: `MeshState::{Draped,Flat}` for OBJ/glTF/GLB (`# mesh state:` header, `asset.extras.meshState`), CLI `--mesh-state`, batch `mesh_state=`, MCP `export_mesh`, app export selector, web export selector; flat Z=0, seam allowance included, frames cleared.
+- Item 4: `tshirt_avatar_60` 25 mm vs 18 mm, 60 steps on `1ufca7ihya`: 1,410 -> 2,637 particles, 2,518 -> 4,861 triangles, 114.2 -> 215.6 ms wall median, 1.903 -> 3.594 ms/step, peak RSS 15.1 MiB both; browser frame rate not measured and 60 fps not claimed for 18 mm. Docs: `docs/benchmarks/v2.8.0-drape-resolution.{md,json}`, `docs/PERFORMANCE.md`.
+- Item 5: core `edit::{mirror_piece,duplicate_piece,grade_set}`, CLI/MCP/batch commands, desktop Duplicate/Mirror/Grade all six sizes, web `#btn-mirror-piece` / updated duplicate / `#btn-grade-set`; one undo step each.
+- Core tests `v26_piece_ops` (3), `v26_mesh_state` (2); CLI `v26_cli` (2); app tests 3 + 4 window snapshots; workspace tests 281 -> 295 passed; fmt/clippy clean.
+- Local wasm 1,767,597 -> 1,795,590 bytes (+27,993), SHA `ed80b988…a11420`; web check 180 -> 194 (see final run log).
+- Not done: hardware GPU, macOS/Windows snapshot runs, physical-display desktop interaction, browser frame-rate measurement.

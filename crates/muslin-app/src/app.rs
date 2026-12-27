@@ -8,8 +8,8 @@ use eframe::egui::{
 };
 use muslin_core::body::ImportedAvatar;
 use muslin_core::export::{
-    export_fbx_with_texture, write_animation_cache, write_fbx_with_options, write_obj,
-    write_obj_frames, write_obj_with_texture,
+    export_fbx_with_texture, write_animation_cache, write_fbx_with_options, write_obj_frames,
+    write_obj_with_texture, MeshState,
 };
 use muslin_core::fit::{critique, FitMetrics};
 use muslin_core::generate::{
@@ -30,23 +30,24 @@ use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
-    default_library_dir, fasten_button, generate_rig, get_block, grade_nest, grade_pattern,
-    import_motion_file, import_pattern_file, insert_block, list_library, load_from_library,
-    measurement_table, move_dart, move_joint, move_pleat, remove_buttonhole, remove_dart,
-    remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
-    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
-    resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
-    seam_length_report, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
-    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
-    set_tack, set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames,
-    sketch_to_draft, unsew_block, unsew_seams, update_dart, validation_issues, write_pattern_file,
-    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
-    BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, GradeSize,
-    InternalLineKind, LayerSetting, LibraryEntry, MotionClip, MotionRetime, ObjOptions,
-    PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind, PointField, PoseBlend,
-    PressureMode, RetopoOptions, RigClip, RigData, SeamRef, SegmentGeometry, SegmentKind,
-    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
-    TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+    default_library_dir, duplicate_piece, fasten_button, generate_rig, get_block, grade_nest,
+    grade_pattern, grade_set, import_motion_file, import_pattern_file, insert_block, list_library,
+    load_from_library, measurement_table, mirror_piece, move_dart, move_joint, move_pleat,
+    remove_buttonhole, remove_dart, remove_from_library, remove_internal_line, remove_joint,
+    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
+    rename_joint, rename_piece, resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig,
+    rotate_dart, save_to_library, seam_length_report, set_joint_parent, set_outline_point,
+    set_piece_layer, set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind,
+    set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block, sew_seams,
+    simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams, update_dart,
+    validation_issues, write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements,
+    AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole,
+    DesignDraft, FabricKind, GradeSize, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
+    MotionRetime, ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat,
+    PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigData, SeamRef,
+    SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult,
+    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind,
+    ValidationIssue, Vec2 as PVec2, Vec3,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -275,16 +276,32 @@ enum SelDragKind {
     Rotate,
 }
 
-/// A live drag of the 3D cloth handle: moves the selected piece in the pattern by a
-/// translation solved from the screen drag through the 3D camera projection.
+/// A live drag of the 3D cloth handles: the ring moves the selected piece in the pattern by a
+/// translation solved from the screen drag through the 3D camera projection; the knob above it
+/// rotates the piece about its own pattern mean (outline bounding-box centre, the same pivot as
+/// the 2D rotation knob) by the change of the pointer's pattern-space angle around the ring.
 struct Drag3d {
+    kind: Drag3dKind,
     piece: String,
     start_screen: Pos2,
+    ring_screen: Pos2,
     /// Columns: screen pixels per metre of world X and world Z at the handle anchor.
     basis: [[f64; 2]; 2],
     before: Pattern,
+    pivot: PVec2,
+    start_angle: f64,
     translation_mm: PVec2,
+    rotation_deg: f64,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drag3dKind {
+    Move,
+    Rotate,
+}
+
+/// Screen distance in pixels from the 3D move ring up to its rotation knob (same as the web build).
+pub const DRAG3D_ROT_OFFSET_PX: f32 = 30.0;
 
 /// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
 pub const SELECTION_KNOB_OFFSET_PX: f32 = 44.0;
@@ -688,6 +705,7 @@ pub struct MuslinApp {
     modal: Option<ModalKind>,
     modal_path: String,
     export_format: ExportFormat,
+    export_mesh_state: MeshState,
     export_retopo_quads: String,
     headless_ui: Option<String>,
     headless_scroll_offset: f32,
@@ -716,6 +734,7 @@ pub struct MuslinApp {
     avatar_import_path: String,
     avatar_import_error: Option<String>,
     piece_name_edit: String,
+    piece_duplicate_name: String,
     piece_name_for: Option<String>,
     fit_metrics: Option<FitMetrics>,
     theme_mode: ThemeMode,
@@ -888,6 +907,7 @@ impl MuslinApp {
             modal: None,
             modal_path: String::new(),
             export_format: ExportFormat::Obj,
+            export_mesh_state: MeshState::Draped,
             export_retopo_quads: String::new(),
             headless_ui: None,
             headless_scroll_offset: 0.0,
@@ -916,6 +936,7 @@ impl MuslinApp {
             avatar_import_path: String::new(),
             avatar_import_error: None,
             piece_name_edit: String::new(),
+            piece_duplicate_name: String::new(),
             piece_name_for: None,
             fit_metrics: None,
             theme_mode: crate::primer::load_theme_preference(),
@@ -1138,6 +1159,15 @@ impl MuslinApp {
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.theme_mode = mode;
+    }
+
+    /// Test hook for the egui_kittest window snapshots: scroll the inspector to a fixed offset
+    /// before the first frame and hide the GPU adapter label, so the reference image does not
+    /// depend on the adapter of the machine that runs the test.
+    #[cfg(test)]
+    pub(crate) fn prepare_window_snapshot(&mut self, inspector_scroll: f32) {
+        self.headless_scroll_offset = inspector_scroll;
+        self.viewport_adapter.clear();
     }
 
     fn ai_paint(&self) -> FabricPaint {
@@ -4808,6 +4838,99 @@ impl MuslinApp {
         }
     }
 
+    fn apply_grade_set(&mut self, base: GradeSize, spacing_mm: f64) -> Result<String, String> {
+        let source = self
+            .grade_source
+            .clone()
+            .unwrap_or_else(|| self.pattern.clone());
+        let before = self.pattern.clone();
+        match grade_set(&mut self.pattern, base, &GradeSize::ALL, spacing_mm) {
+            Ok(()) => {
+                self.selected_piece = Some(0);
+                self.selected_sewing = None;
+                self.selected_vertex = None;
+                self.view.initialized = false;
+                let message = format!(
+                    "Graded all {} sizes from {} as one nest: {} pieces in one edit",
+                    GradeSize::ALL.len(),
+                    base.label(),
+                    self.pattern.pieces.len()
+                );
+                self.on_pattern_edited(&message);
+                self.grade_source = Some(source);
+                self.grade_status = message.clone();
+                Ok(message)
+            }
+            Err(err) => {
+                self.pattern = before;
+                Err(err.to_string())
+            }
+        }
+    }
+
+    fn mirror_selected_piece(&mut self) {
+        let Some(index) = self.selected_piece else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let before = self.pattern.clone();
+        match mirror_piece(&mut self.pattern, &piece_id) {
+            Ok(()) => self.on_pattern_edited(&format!(
+                "Mirrored piece '{piece_id}' about its vertical centre line in one edit"
+            )),
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not mirror piece: {err}"),
+                    Some(piece_id),
+                    None,
+                );
+            }
+        }
+    }
+
+    fn duplicate_selected_piece(&mut self) {
+        let Some(index) = self.selected_piece else {
+            return;
+        };
+        let Some(piece) = self.pattern.pieces.get(index) else {
+            return;
+        };
+        let piece_id = piece.id.clone();
+        let name = self.piece_duplicate_name.trim().to_owned();
+        if name.is_empty() {
+            self.status_message = "Type a new piece name before duplicating.".to_owned();
+            return;
+        }
+        let mut n = 2;
+        let mut new_id = format!("{piece_id}-copy");
+        while self.pattern.pieces.iter().any(|p| p.id == new_id) {
+            n += 1;
+            new_id = format!("{piece_id}-copy-{n}");
+        }
+        let before = self.pattern.clone();
+        match duplicate_piece(&mut self.pattern, &piece_id, &new_id, &name) {
+            Ok(()) => {
+                self.piece_duplicate_name.clear();
+                self.selected_piece = Some(self.pattern.pieces.len().saturating_sub(1));
+                self.on_pattern_edited(&format!(
+                    "Duplicated piece '{piece_id}' as '{new_id}' (\"{name}\") in one edit"
+                ));
+            }
+            Err(err) => {
+                self.pattern = before;
+                self.reject_edit(
+                    format!("Could not duplicate piece: {err}"),
+                    Some(piece_id),
+                    None,
+                );
+            }
+        }
+    }
+
     fn export_to(&mut self, format: ExportFormat, path: &Path) -> Result<String, String> {
         let Some(result) = &self.result else {
             return Err("Run a simulation before exporting.".to_owned());
@@ -4825,9 +4948,22 @@ impl MuslinApp {
             result
         };
         let display = path.display();
+        let mesh_state = self.export_mesh_state;
         let message = match format {
-            ExportFormat::Obj => write_obj(result, path)
-                .map(|bytes| format!("Exported OBJ to {display} ({bytes} bytes)")),
+            ExportFormat::Obj => muslin_core::export::write_obj_with_options(
+                result,
+                path,
+                &ObjOptions {
+                    mesh_state,
+                    ..ObjOptions::default()
+                },
+            )
+            .map(|bytes| {
+                format!(
+                    "Exported OBJ to {display} ({bytes} bytes, {} mesh)",
+                    mesh_state.as_str()
+                )
+            }),
             ExportFormat::Retopo => {
                 let target_quads = if self.export_retopo_quads.trim().is_empty() {
                     None
@@ -4857,12 +4993,43 @@ impl MuslinApp {
                     )
                 })
             }
-            ExportFormat::Fbx => write_fbx_with_options(result, path, &ObjOptions::default())
-                .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
-            ExportFormat::Gltf => write_gltf(result, path, &GltfOptions::default())
-                .map(|bytes| format!("Exported glTF to {display} ({bytes} bytes)")),
-            ExportFormat::Glb => write_glb(result, path, &GltfOptions::default())
-                .map(|bytes| format!("Exported GLB to {display} ({bytes} bytes)")),
+            ExportFormat::Fbx => write_fbx_with_options(
+                result,
+                path,
+                &ObjOptions {
+                    mesh_state,
+                    ..ObjOptions::default()
+                },
+            )
+            .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
+            ExportFormat::Gltf => write_gltf(
+                result,
+                path,
+                &GltfOptions {
+                    mesh_state,
+                    ..GltfOptions::default()
+                },
+            )
+            .map(|bytes| {
+                format!(
+                    "Exported glTF to {display} ({bytes} bytes, {} mesh)",
+                    mesh_state.as_str()
+                )
+            }),
+            ExportFormat::Glb => write_glb(
+                result,
+                path,
+                &GltfOptions {
+                    mesh_state,
+                    ..GltfOptions::default()
+                },
+            )
+            .map(|bytes| {
+                format!(
+                    "Exported GLB to {display} ({bytes} bytes, {} mesh)",
+                    mesh_state.as_str()
+                )
+            }),
             ExportFormat::ObjFrames => {
                 if result.frames.is_empty() {
                     Err(muslin_core::MuslinError::Export(
@@ -5659,13 +5826,51 @@ impl MuslinApp {
                                 .size(12.0)
                                 .color(muted()),
                         );
-                        if matches!(self.export_format, ExportFormat::Gltf | ExportFormat::Glb) {
-                            ui.add_space(4.0);
-                            checkbox(
-                                ui,
-                                &mut self.settings.rig_animation,
-                                "Include rig skeleton, skin weights, and walk/turn clips",
+                        if matches!(
+                            self.export_format,
+                            ExportFormat::Obj | ExportFormat::Gltf | ExportFormat::Glb
+                        ) {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Mesh state").size(12.0).color(faint()));
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.export_mesh_state,
+                                    MeshState::Draped,
+                                    "Draped 3D state",
+                                );
+                                ui.selectable_value(
+                                    &mut self.export_mesh_state,
+                                    MeshState::Flat,
+                                    "Flat pattern",
+                                );
+                            });
+                            ui.label(
+                                RichText::new(match self.export_mesh_state {
+                                    MeshState::Draped => {
+                                        "Simulated cloth particle positions of the last result. Cloth mesh only: no avatar, floor, sewing thread or captured frames."
+                                    }
+                                    MeshState::Flat => {
+                                        "Pattern rest positions in the pattern plane, Z = 0. Cloth mesh only: no drape, avatar, floor, sewing thread or animation."
+                                    }
+                                })
+                                .size(11.0)
+                                .color(faint()),
                             );
+                            ui.label(
+                                RichText::new(
+                                    "Both include the seam-allowance offset outline and the cloth trims when they are set.",
+                                )
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                            if matches!(self.export_format, ExportFormat::Gltf | ExportFormat::Glb) {
+                                ui.add_space(4.0);
+                                checkbox(
+                                    ui,
+                                    &mut self.settings.rig_animation,
+                                    "Include rig skeleton, skin weights, and walk/turn clips",
+                                );
+                            }
                         }
                         ui.add_space(4.0);
                         ui.add(
@@ -7679,6 +7884,7 @@ impl MuslinApp {
     fn grading_panel(&mut self, ui: &mut Ui) {
         enum GradeAction {
             Nest,
+            AllSizes,
             ToSize,
             Export,
         }
@@ -7802,6 +8008,9 @@ impl MuslinApp {
                 if action_button(ui, "layers", "Show graded nest", false, true).clicked() {
                     action = Some(GradeAction::Nest);
                 }
+                if action_button(ui, "file-plus", "Grade all six sizes", false, true).clicked() {
+                    action = Some(GradeAction::AllSizes);
+                }
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Target size").size(12.0).color(muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -7842,6 +8051,11 @@ impl MuslinApp {
             Some(GradeAction::Nest) => {
                 if let Err(err) = self.apply_grade_nest(base, &GradeSize::ALL, spacing) {
                     self.grade_status = format!("Could not grade nest: {err}");
+                }
+            }
+            Some(GradeAction::AllSizes) => {
+                if let Err(err) = self.apply_grade_set(base, spacing) {
+                    self.grade_status = format!("Could not grade all sizes: {err}");
                 }
             }
             Some(GradeAction::ToSize) => {
@@ -8397,6 +8611,8 @@ impl MuslinApp {
                 let can_delete = self.pattern.pieces.len() > 1;
                 let mut rename = false;
                 let mut delete = false;
+                let mut duplicate = false;
+                let mut mirror = false;
                 let mut layer_delta: Option<i32> = None;
                 egui::Frame::new()
                     .fill(surface_2())
@@ -8441,6 +8657,20 @@ impl MuslinApp {
                             );
                         });
                         ui.add_space(2.0);
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.piece_duplicate_name)
+                                    .desired_width(118.0)
+                                    .hint_text("New piece name"),
+                            );
+                            if action_button(ui, "file-plus", "Duplicate", false, true).clicked() {
+                                duplicate = true;
+                            }
+                            if action_button(ui, "rotate-3d", "Mirror", false, true).clicked() {
+                                mirror = true;
+                            }
+                        });
+                        ui.add_space(2.0);
                         if danger_button(ui, "trash-2", "Delete piece", can_delete).clicked() {
                             delete = true;
                         }
@@ -8450,6 +8680,12 @@ impl MuslinApp {
                 }
                 if delete {
                     self.delete_selected_piece();
+                }
+                if duplicate {
+                    self.duplicate_selected_piece();
+                }
+                if mirror {
+                    self.mirror_selected_piece();
                 }
                 if let Some(delta) = layer_delta {
                     self.set_selected_piece_layer(current_layer + delta);
@@ -10664,6 +10900,12 @@ impl MuslinApp {
         Some(Pos2::new(rect.left() + local[0], rect.top() + local[1]))
     }
 
+    /// Screen position of the 3D rotation knob: 30 px above the move ring.
+    fn drag3d_rotation_knob_screen(&self, rect: Rect) -> Option<Pos2> {
+        let ring = self.drag3d_handle_screen(rect)?;
+        Some(Pos2::new(ring.x, ring.y - DRAG3D_ROT_OFFSET_PX))
+    }
+
     /// Screen-pixel Jacobian of world X and world Z (metres) at a world anchor point.
     fn drag3d_basis(&self, rect: Rect, anchor: [f32; 3]) -> Option<[[f64; 2]; 2]> {
         let step = 0.01_f32;
@@ -10699,7 +10941,8 @@ impl MuslinApp {
         Some(PVec2::new(dwx * 1000.0, -dwz * 1000.0))
     }
 
-    /// Start a 3D handle drag when the pointer is within 14 px of the handle.
+    /// Start a 3D handle drag when the pointer is within 14 px of the move ring or its
+    /// rotation knob (30 px above the ring).
     fn begin_drag3d(&mut self, rect: Rect, pos: Pos2) -> bool {
         let Some(piece) = self.selected_piece else {
             return false;
@@ -10714,40 +10957,97 @@ impl MuslinApp {
             return false;
         };
         let handle = Pos2::new(rect.left() + local[0], rect.top() + local[1]);
-        if pos.distance(handle) > 14.0 {
+        let knob = Pos2::new(handle.x, handle.y - DRAG3D_ROT_OFFSET_PX);
+        let rotate = pos.distance(knob) <= 14.0;
+        let translate = pos.distance(handle) <= 14.0;
+        if !rotate && !translate {
             return false;
         }
         let Some(basis) = self.drag3d_basis(rect, anchor) else {
             return false;
         };
+        let pivot = if rotate {
+            crate::selection::selection_centre(
+                &self.pattern,
+                &[SelectionItem::Piece {
+                    piece: piece_id.clone(),
+                }],
+            )
+            .unwrap_or_else(PVec2::zero)
+        } else {
+            PVec2::zero()
+        };
+        let start_angle = if rotate {
+            let v = Self::drag3d_translation_mm(
+                basis,
+                (pos.x - handle.x) as f64,
+                (pos.y - handle.y) as f64,
+            )
+            .unwrap_or_else(PVec2::zero);
+            v.y.atan2(v.x)
+        } else {
+            0.0
+        };
         self.drag3d = Some(Drag3d {
+            kind: if rotate {
+                Drag3dKind::Rotate
+            } else {
+                Drag3dKind::Move
+            },
             piece: piece_id.clone(),
             start_screen: pos,
+            ring_screen: handle,
             basis,
             before: self.pattern.clone(),
+            pivot,
+            start_angle,
             translation_mm: PVec2::zero(),
+            rotation_deg: 0.0,
         });
-        self.status_message = format!("Dragging piece '{piece_id}' on the 3D cloth");
+        self.status_message = if rotate {
+            format!("Rotating piece '{piece_id}' on the 3D cloth")
+        } else {
+            format!("Dragging piece '{piece_id}' on the 3D cloth")
+        };
         true
     }
 
-    /// One 3D drag frame: one `transform_selection` piece move from the pointer-down pattern.
+    /// One 3D drag frame: one `transform_selection` piece move or rotation from the
+    /// pointer-down pattern. Rotation is the change of the pointer's pattern-space angle
+    /// around the ring, applied about the piece's own pattern mean.
     fn update_drag3d(&mut self, pos: Pos2) {
         let Some(drag) = self.drag3d.as_ref() else {
             return;
         };
-        let dx = (pos.x - drag.start_screen.x) as f64;
-        let dy = (pos.y - drag.start_screen.y) as f64;
-        let Some(translation) = Self::drag3d_translation_mm(drag.basis, dx, dy) else {
-            return;
-        };
+        let kind = drag.kind;
         let piece = drag.piece.clone();
         let before = drag.before.clone();
+        let basis = drag.basis;
+        let pivot = drag.pivot;
+        let (translation, rotation_deg) = match kind {
+            Drag3dKind::Move => {
+                let dx = (pos.x - drag.start_screen.x) as f64;
+                let dy = (pos.y - drag.start_screen.y) as f64;
+                let Some(translation) = Self::drag3d_translation_mm(basis, dx, dy) else {
+                    return;
+                };
+                (translation, 0.0)
+            }
+            Drag3dKind::Rotate => {
+                let dx = (pos.x - drag.ring_screen.x) as f64;
+                let dy = (pos.y - drag.ring_screen.y) as f64;
+                let Some(v) = Self::drag3d_translation_mm(basis, dx, dy) else {
+                    return;
+                };
+                let angle = v.y.atan2(v.x);
+                (PVec2::zero(), (angle - drag.start_angle).to_degrees())
+            }
+        };
         let mut candidate = before.clone();
         let transform = SelectionTransform {
-            pivot: PVec2::zero(),
+            pivot,
             translation,
-            rotation_deg: 0.0,
+            rotation_deg,
         };
         let items = [SelectionItem::Piece {
             piece: piece.clone(),
@@ -10757,24 +11057,32 @@ impl MuslinApp {
                 self.pattern = candidate;
                 if let Some(drag) = self.drag3d.as_mut() {
                     drag.translation_mm = translation;
+                    drag.rotation_deg = rotation_deg;
                 }
                 self.sim_stale = self.result.is_some();
-                self.status_message = format!(
-                    "Moving piece '{piece}' on the 3D cloth by ({:.1}, {:.1}) mm",
-                    translation.x, translation.y
-                );
+                self.status_message = match kind {
+                    Drag3dKind::Move => format!(
+                        "Moving piece '{piece}' on the 3D cloth by ({:.1}, {:.1}) mm",
+                        translation.x, translation.y
+                    ),
+                    Drag3dKind::Rotate => format!(
+                        "Rotating piece '{piece}' on the 3D cloth by {:.2} deg around ({:.1}, {:.1}) mm",
+                        rotation_deg, pivot.x, pivot.y
+                    ),
+                };
             }
             Err(err) => {
                 self.pattern = before;
                 if let Some(drag) = self.drag3d.as_mut() {
                     drag.translation_mm = PVec2::zero();
+                    drag.rotation_deg = 0.0;
                 }
                 self.status_message = format!("Edit rejected: {err}");
             }
         }
     }
 
-    /// Release the 3D drag: one undo step for the whole move.
+    /// Release the 3D drag: one undo step for the whole move or rotation.
     fn finish_drag3d(&mut self) {
         let Some(drag) = self.drag3d.take() else {
             return;
@@ -10782,10 +11090,16 @@ impl MuslinApp {
         if self.pattern == drag.before {
             return;
         }
-        let message = format!(
-            "Moved piece '{}' on the 3D cloth by ({:.2}, {:.2}) mm in one edit",
-            drag.piece, drag.translation_mm.x, drag.translation_mm.y
-        );
+        let message = match drag.kind {
+            Drag3dKind::Move => format!(
+                "Moved piece '{}' on the 3D cloth by ({:.2}, {:.2}) mm in one edit",
+                drag.piece, drag.translation_mm.x, drag.translation_mm.y
+            ),
+            Drag3dKind::Rotate => format!(
+                "Rotated piece '{}' on the 3D cloth by {:.2} deg around ({:.1}, {:.1}) mm in one edit",
+                drag.piece, drag.rotation_deg, drag.pivot.x, drag.pivot.y
+            ),
+        };
         self.on_pattern_edited(&message);
     }
 
@@ -10793,11 +11107,31 @@ impl MuslinApp {
         let Some(pos) = self.drag3d_handle_screen(rect) else {
             return;
         };
-        let active = self.drag3d.is_some();
-        let color = if active { success() } else { info() };
+        let moving = self
+            .drag3d
+            .as_ref()
+            .is_some_and(|d| d.kind == Drag3dKind::Move);
+        let color = if moving { success() } else { info() };
         painter.circle_filled(pos, 7.5, alpha(bg(), 220));
         painter.circle_stroke(pos, 7.5, Stroke::new(2.2_f32, color));
         painter.circle_filled(pos, 2.6, color);
+        if let Some(knob) = self.drag3d_rotation_knob_screen(rect) {
+            let rotating = self
+                .drag3d
+                .as_ref()
+                .is_some_and(|d| d.kind == Drag3dKind::Rotate);
+            let knob_color = if rotating { success() } else { warning() };
+            painter.circle_filled(knob, 6.5, alpha(bg(), 220));
+            painter.circle_stroke(knob, 6.5, Stroke::new(2.0_f32, knob_color));
+            let arc: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2
+                        + i as f32 / 12.0 * std::f32::consts::TAU * 0.75;
+                    Pos2::new(knob.x + 3.1 * a.cos(), knob.y + 3.1 * a.sin())
+                })
+                .collect();
+            painter.add(Shape::line(arc, Stroke::new(1.4_f32, knob_color)));
+        }
     }
 
     fn draw_3d_column(&mut self, ui: &mut Ui, size: Vec2) {
@@ -11050,7 +11384,7 @@ impl MuslinApp {
                 Pos2::new(rect.left() + 14.0, rect.bottom() - 14.0),
                 Align2::LEFT_BOTTOM,
                 format!(
-                    "Drag the ring on the cloth to move the selected piece  |  Drag to orbit  |  Scroll to zoom  |  {}",
+                    "Drag the ring on the cloth to move the selected piece, the knob above it to rotate  |  Drag to orbit  |  Scroll to zoom  |  {}",
                     self.viewport_adapter
                 ),
                 FontId::new(11.0, FontFamily::Monospace),
@@ -15750,5 +16084,208 @@ mod tests {
             history_len,
             "a rejected seam allowance is not an undo step"
         );
+    }
+
+    #[test]
+    fn drag3d_rotation_knob_turns_the_piece_in_one_edit_and_undo_restores_it() {
+        let mut app = test_app();
+        app.headless = true;
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap();
+        app.result = Some(result);
+        app.selected_piece = Some(0);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let ring = app
+            .drag3d_handle_screen(rect)
+            .expect("3D move ring on screen");
+        let knob = app
+            .drag3d_rotation_knob_screen(rect)
+            .expect("3D rotation knob on screen");
+        assert!((knob.x - ring.x).abs() < 1e-6);
+        assert!((ring.y - knob.y - DRAG3D_ROT_OFFSET_PX).abs() < 1e-6);
+        let piece = app.pattern.pieces[0].id.clone();
+        let before = app.pattern.clone();
+        let start_before = before.pieces[0].outline.start;
+        let pivot = crate::selection::selection_centre(
+            &before,
+            &[SelectionItem::Piece {
+                piece: piece.clone(),
+            }],
+        )
+        .expect("piece pivot");
+        let anchor = app.piece_region_mean(&piece).expect("cloth mean");
+        let basis = app.drag3d_basis(rect, anchor).expect("basis");
+        let v0 = MuslinApp::drag3d_translation_mm(
+            basis,
+            (knob.x - ring.x) as f64,
+            (knob.y - ring.y) as f64,
+        )
+        .expect("start pattern vector");
+        let a = 40.0_f64.to_radians();
+        let v1 = PVec2::new(
+            v0.x * a.cos() - v0.y * a.sin(),
+            v0.x * a.sin() + v0.y * a.cos(),
+        );
+        let dwx = v1.x / 1000.0;
+        let dwz = -v1.y / 1000.0;
+        let sdx = basis[0][0] * dwx + basis[0][1] * dwz;
+        let sdy = basis[1][0] * dwx + basis[1][1] * dwz;
+        assert!(app.begin_drag3d(rect, knob), "knob hit");
+        assert_eq!(
+            app.drag3d.as_ref().map(|d| d.kind),
+            Some(Drag3dKind::Rotate)
+        );
+        app.update_drag3d(Pos2::new(ring.x + sdx as f32, ring.y + sdy as f32));
+        let after = app.pattern.pieces[0].outline.start;
+        let r0 = start_before - pivot;
+        let r1 = after - pivot;
+        let measured = (r1.y.atan2(r1.x) - r0.y.atan2(r0.x)).to_degrees();
+        assert!(
+            (measured - 40.0).abs() < 0.01,
+            "piece turned {measured} deg, asked 40"
+        );
+        let radius0 = (r0.x * r0.x + r0.y * r0.y).sqrt();
+        let radius1 = (r1.x * r1.x + r1.y * r1.y).sqrt();
+        assert!((radius0 - radius1).abs() < 1e-6, "pivot kept");
+        assert!(app.sim_stale, "the stale result is flagged during the drag");
+        assert_eq!(app.history.len(), 1, "drag frames add no history");
+        app.finish_drag3d();
+        assert!(
+            app.status_message.contains("Rotated piece")
+                && app.status_message.contains("in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.history.len(), 2, "release adds one undo step");
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern, before, "undo restores the pattern exactly");
+        assert!(app.sim_stale, "undo also flags the stale result");
+    }
+
+    #[test]
+    fn mirror_duplicate_and_grade_set_are_one_undo_step_each() {
+        let mut app = test_app();
+        app.headless = true;
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        app.history = vec![app.pattern.clone()];
+        app.history_index = 0;
+        app.selected_piece = Some(0);
+        let before = app.pattern.clone();
+        let piece = app.pattern.pieces[0].id.clone();
+        let centre0 = crate::selection::selection_centre(
+            &app.pattern,
+            &[SelectionItem::Piece {
+                piece: piece.clone(),
+            }],
+        )
+        .unwrap();
+        let start0 = app.pattern.pieces[0].outline.start;
+        app.mirror_selected_piece();
+        assert!(
+            app.status_message.contains("Mirrored piece"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.history.len(), 2);
+        assert_eq!(app.history_index, 1);
+        let start1 = app.pattern.pieces[0].outline.start;
+        let centre1 = crate::selection::selection_centre(
+            &app.pattern,
+            &[SelectionItem::Piece {
+                piece: piece.clone(),
+            }],
+        )
+        .unwrap();
+        assert!((centre1.x - centre0.x).abs() < 1e-6 && (centre1.y - centre0.y).abs() < 1e-6);
+        assert!((start1.x + start0.x - 2.0 * centre0.x).abs() < 1e-6);
+        assert!((start1.y - start0.y).abs() < 1e-6);
+        assert!(app.pattern.validate().is_ok());
+        app.undo();
+        assert_eq!(app.history_index, 0);
+        assert_eq!(app.pattern, before);
+
+        app.piece_duplicate_name = "Pocket copy".to_owned();
+        app.duplicate_selected_piece();
+        assert!(
+            app.status_message.contains("Duplicated piece")
+                && app.status_message.contains("in one edit"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(app.pattern.pieces.len(), 2);
+        assert_eq!(app.pattern.pieces[1].name, "Pocket copy");
+        assert_eq!(app.history.len(), 2);
+        assert_eq!(app.history_index, 1);
+        app.undo();
+        assert_eq!(app.pattern, before);
+
+        app.selected_piece = Some(0);
+        let message = app.apply_grade_set(GradeSize::M, 30.0).unwrap();
+        assert!(
+            message.contains("6 sizes") && message.contains("in one edit"),
+            "{message}"
+        );
+        assert_eq!(app.pattern.pieces.len(), 6);
+        assert!(app.pattern.pieces.iter().any(|p| p.id == "panel@xs"));
+        assert!(app.pattern.validate().is_ok());
+        assert_eq!(app.history.len(), 2, "grade set is one undo step");
+        app.undo();
+        assert_eq!(app.pattern, before);
+    }
+
+    #[test]
+    fn export_mesh_state_draped_and_flat_differ_in_obj_and_gltf() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 3;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        app.result = Some(simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap());
+        let dir = std::env::temp_dir().join(format!("muslin-mesh-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        app.export_mesh_state = MeshState::Draped;
+        let draped_msg = app
+            .export_to(ExportFormat::Obj, &dir.join("draped.obj"))
+            .unwrap();
+        assert!(draped_msg.contains("draped mesh"), "{draped_msg}");
+        app.export_to(ExportFormat::Gltf, &dir.join("draped.gltf"))
+            .unwrap();
+        app.export_mesh_state = MeshState::Flat;
+        let flat_msg = app
+            .export_to(ExportFormat::Obj, &dir.join("flat.obj"))
+            .unwrap();
+        assert!(flat_msg.contains("flat mesh"), "{flat_msg}");
+        app.export_to(ExportFormat::Gltf, &dir.join("flat.gltf"))
+            .unwrap();
+        let zs = |text: &str| -> Vec<f64> {
+            text.lines()
+                .filter(|l| l.starts_with("v "))
+                .map(|l| l.split_whitespace().nth(3).unwrap().parse::<f64>().unwrap())
+                .collect()
+        };
+        let draped = std::fs::read_to_string(dir.join("draped.obj")).unwrap();
+        let flat = std::fs::read_to_string(dir.join("flat.obj")).unwrap();
+        assert!(draped.contains("# mesh state: draped"));
+        assert!(flat.contains("# mesh state: flat pattern"));
+        assert!(!zs(&draped).is_empty());
+        assert!(zs(&draped).iter().any(|z| z.abs() > 1e-4));
+        assert!(zs(&flat).iter().all(|z| z.abs() < 1e-9));
+        let draped_gltf = std::fs::read_to_string(dir.join("draped.gltf")).unwrap();
+        let flat_gltf = std::fs::read_to_string(dir.join("flat.gltf")).unwrap();
+        assert!(draped_gltf.contains("\"meshState\""));
+        assert!(flat_gltf.contains("\"meshState\""));
+        assert_ne!(draped_gltf, flat_gltf);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -4,10 +4,12 @@
 //! pattern. A rejected edit therefore leaves the pattern exactly as it was.
 
 use crate::error::{MuslinError, Result};
+use crate::grading::{grade_nest, GradeSize};
 use crate::math::Vec2;
 use crate::pattern::{
     BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, PathSegment, Pattern,
-    PatternPiece, PinGroup, Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim, TrimKind,
+    PatternPiece, PinGroup, PinTarget, Pleat, SeamLine, SegmentGeometry, Tack, TackTarget, Trim,
+    TrimAttachment, TrimKind,
 };
 
 /// Which point of an outline path to move.
@@ -70,6 +72,255 @@ pub fn rename_piece(pattern: &mut Pattern, piece_id: &str, name: &str) -> Result
     apply_edit(pattern, |candidate| {
         let index = piece_index(candidate, piece_id)?;
         candidate.pieces[index].name = name.to_owned();
+        Ok(())
+    })
+}
+
+/// Duplicate a piece under a new id and name in one validated edit.
+///
+/// The copy keeps the outline, internal lines, seam lines, darts, notches and seam-allowance
+/// rules of the source piece. It does not copy trims, buttonholes, pins, tacks, pleats or
+/// sewing relations; those stay with the source piece only. The new id must be non-empty and
+/// unique, and the new name must be non-empty after trimming. Callers record one undo step for
+/// the whole duplicate.
+pub fn duplicate_piece(
+    pattern: &mut Pattern,
+    piece_id: &str,
+    new_id: &str,
+    new_name: &str,
+) -> Result<()> {
+    let new_id = new_id.trim();
+    if new_id.is_empty() {
+        return Err(edit_error("new piece id must not be empty"));
+    }
+    if new_name.trim().is_empty() {
+        return Err(edit_error("new piece name must not be empty"));
+    }
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        if candidate.pieces.iter().any(|piece| piece.id == new_id) {
+            return Err(edit_error(format!("piece '{new_id}' already exists")));
+        }
+        let mut copy = candidate.pieces[index].clone();
+        copy.id = new_id.to_owned();
+        copy.name = new_name.to_owned();
+        candidate.pieces.push(copy);
+        Ok(())
+    })
+}
+
+fn mirror_x(point: Vec2, cx: f64) -> Vec2 {
+    Vec2::new(2.0 * cx - point.x, point.y)
+}
+
+fn mirrored_geometry(geometry: &SegmentGeometry, cx: f64) -> SegmentGeometry {
+    match geometry {
+        SegmentGeometry::Line { to } => SegmentGeometry::Line {
+            to: mirror_x(*to, cx),
+        },
+        SegmentGeometry::Cubic { c1, c2, to } => SegmentGeometry::Cubic {
+            c1: mirror_x(*c1, cx),
+            c2: mirror_x(*c2, cx),
+            to: mirror_x(*to, cx),
+        },
+    }
+}
+
+/// Reflect an open (or internal) path in place order across x = cx.
+fn mirror_open_path(path: &BezierPath, cx: f64) -> BezierPath {
+    BezierPath {
+        start: mirror_x(path.start, cx),
+        segments: path
+            .segments
+            .iter()
+            .map(|segment| PathSegment {
+                id: segment.id.clone(),
+                geometry: mirrored_geometry(&segment.geometry, cx),
+            })
+            .collect(),
+        closed: path.closed,
+    }
+}
+
+/// Reflect a closed outline across x = cx and reverse its traversal order so the outline
+/// stays counter-clockwise. Each segment keeps its id; a reversed segment swaps its two
+/// cubic control points.
+fn mirror_closed_outline(path: &BezierPath, cx: f64) -> BezierPath {
+    let count = path.segments.len();
+    if count == 0 {
+        return mirror_open_path(path, cx);
+    }
+    let mut points: Vec<Vec2> = Vec::with_capacity(count);
+    points.push(path.start);
+    for segment in &path.segments[..count.saturating_sub(1)] {
+        points.push(segment.geometry.to());
+    }
+    let start = mirror_x(path.start, cx);
+    let mut segments = Vec::with_capacity(count);
+    for k in (0..count).rev() {
+        let segment = &path.segments[k];
+        let to = mirror_x(points[k], cx);
+        let geometry = match &segment.geometry {
+            SegmentGeometry::Line { .. } => SegmentGeometry::Line { to },
+            SegmentGeometry::Cubic { c1, c2, .. } => SegmentGeometry::Cubic {
+                c1: mirror_x(*c2, cx),
+                c2: mirror_x(*c1, cx),
+                to,
+            },
+        };
+        segments.push(PathSegment {
+            id: segment.id.clone(),
+            geometry,
+        });
+    }
+    BezierPath {
+        start,
+        segments,
+        closed: path.closed,
+    }
+}
+
+/// Mirror one piece in place across the vertical line through its outline bounding-box centre.
+///
+/// This is one validated edit (one undo step). The outline is reflected across x = cx and its
+/// traversal order is reversed, so it keeps the same bounding box, the same area and a
+/// counter-clockwise winding. Segment ids are kept; each seam line's segment list is reversed
+/// to stay contiguous in the new outline order, and each notch on the piece moves from `t` to
+/// `1 - t` on its segment. Internal lines, dart apex and legs, pleat lines, pin points, tack
+/// points and buttonhole centres follow the mirror; buttonhole angles become `180 - angle`.
+/// Pleat fold sides flip sign for knife pleats. Trims keep their `start_mm` and `offset_mm`
+/// relative to the mirrored edge (a seam-attached trim's start is measured from the reversed
+/// seam's new start, so it lands on the mirrored point). Seam-allowance rules, layers, names,
+/// sewing relations and ids do not change. The piece stays in place: it is reflected, not
+/// translated.
+pub fn mirror_piece(pattern: &mut Pattern, piece_id: &str) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let index = piece_index(candidate, piece_id)?;
+        let (cx, seam_lengths) = {
+            let piece = &candidate.pieces[index];
+            let mut min_x = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut include = |point: Vec2| {
+                min_x = min_x.min(point.x);
+                max_x = max_x.max(point.x);
+            };
+            include(piece.outline.start);
+            for segment in &piece.outline.segments {
+                match segment.geometry {
+                    SegmentGeometry::Line { to } => include(to),
+                    SegmentGeometry::Cubic { c1, c2, to } => {
+                        include(c1);
+                        include(c2);
+                        include(to);
+                    }
+                }
+            }
+            if !min_x.is_finite() || !max_x.is_finite() {
+                return Err(edit_error(format!(
+                    "piece '{piece_id}' has no finite outline"
+                )));
+            }
+            let cx = (min_x + max_x) * 0.5;
+            let seam_lengths: Vec<(String, f64)> = piece
+                .seam_lines
+                .iter()
+                .filter_map(|seam| {
+                    crate::sewing::seam_length_mm(piece, &seam.id)
+                        .map(|length| (seam.id.clone(), length))
+                })
+                .collect();
+            (cx, seam_lengths)
+        };
+
+        let piece = &mut candidate.pieces[index];
+        let outline = mirror_closed_outline(&piece.outline, cx);
+        piece.outline = outline;
+        for seam in &mut piece.seam_lines {
+            seam.segment_ids.reverse();
+        }
+        for line in &mut piece.internal_lines {
+            line.path = mirror_open_path(&line.path, cx);
+            if let Some(dart) = &mut line.dart {
+                dart.apex = mirror_x(dart.apex, cx);
+                dart.leg_a = mirror_x(dart.leg_a, cx);
+                dart.leg_b = mirror_x(dart.leg_b, cx);
+            }
+        }
+        for trim in &mut candidate.trims {
+            if trim.piece != piece_id {
+                continue;
+            }
+            if let TrimAttachment::Seam { seam } = &trim.attachment {
+                if let Some((_, total)) = seam_lengths.iter().find(|(id, _)| id == seam) {
+                    trim.start_mm = (total - trim.start_mm).clamp(0.0, *total);
+                }
+            }
+        }
+        for pin in &mut candidate.pins {
+            if pin.piece != piece_id {
+                continue;
+            }
+            if let PinTarget::Point { at } = &mut pin.target {
+                *at = mirror_x(*at, cx);
+            }
+        }
+        for tack in &mut candidate.tacks {
+            if tack.piece_a == piece_id {
+                tack.at_a = mirror_x(tack.at_a, cx);
+            }
+            match &mut tack.target {
+                TackTarget::Point { piece, at } if piece == piece_id => {
+                    *at = mirror_x(*at, cx);
+                }
+                TackTarget::Line { piece, start, end } if piece == piece_id => {
+                    *start = mirror_x(*start, cx);
+                    *end = mirror_x(*end, cx);
+                }
+                _ => {}
+            }
+        }
+        for pleat in &mut candidate.pleats {
+            if pleat.piece != piece_id {
+                continue;
+            }
+            pleat.start = mirror_x(pleat.start, cx);
+            pleat.end = mirror_x(pleat.end, cx);
+            pleat.fold_direction = -pleat.fold_direction;
+        }
+        for notch in &mut candidate.notches {
+            if notch.piece == piece_id {
+                notch.t = (1.0 - notch.t).clamp(0.0, 1.0);
+            }
+        }
+        for hole in &mut candidate.buttonholes {
+            if hole.piece != piece_id {
+                continue;
+            }
+            hole.at = mirror_x(hole.at, cx);
+            hole.angle_deg = 180.0 - hole.angle_deg;
+        }
+        Ok(())
+    })
+}
+
+/// Replace the pattern with an all-sizes graded nest of itself in one validated edit.
+///
+/// `grade_set` calls [`crate::grading::grade_nest`] with `base`, `sizes` and `spacing_mm` and
+/// stores the returned nest as the new pattern. Every piece, sewing relation, pin, tack,
+/// pleat, trim, buttonhole, notch and seam-allowance rule is copied per size with `@{size}`
+/// suffixes and laid side by side along X; the copy for `base` is the un-resized M copy of the
+/// same pattern. Pass `GradeSize::ALL` to grade XS through XXL in one edit. Callers record one
+/// undo step for the whole set. A negative or non-finite spacing, an empty size list or an
+/// unknown size is rejected and leaves the pattern unchanged.
+pub fn grade_set(
+    pattern: &mut Pattern,
+    base: GradeSize,
+    sizes: &[GradeSize],
+    spacing_mm: f64,
+) -> Result<()> {
+    apply_edit(pattern, |candidate| {
+        let nest = grade_nest(candidate, base, sizes, spacing_mm)?;
+        *candidate = nest;
         Ok(())
     })
 }

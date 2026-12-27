@@ -2,6 +2,77 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - 2026-12-27 round 6: 3D rotation, window snapshots, mesh state, piece ops, high-res cost
+
+Five roadmap gaps in one branch (desktop and web in the same turn). Workspace tests 281 -> 295 (0 failed);
+cargo fmt --check and clippy `-D warnings` clean; local wasm 1,767,597 -> 1,795,590 bytes (+27,993), SHA-256
+`ed80b988…a11420`; web check 180 -> 194 (see below).
+
+- **3D rotation handle (desktop and web).** The selected piece gets a rotation knob 30 px above its 3D move ring
+  (`DRAG3D_ROT_OFFSET_PX = 30` desktop, `DRAG3D_ROT_OFFSET_PX` in `app.js`). Dragging it maps the pointer vector
+  from the ring through the inverse handle basis into pattern millimetres and turns the piece about its own pattern
+  mean (outline bounding-box centre, the same pivot as the 2D knob) in the cloth plane. Each frame is one
+  `transform_selection` edit on the pointer-down pattern; release adds one undo step, flags the stale result and the
+  message reads `Rotated piece '<id>' on the 3D cloth by N deg around (x, y) mm in one edit`. Desktop test
+  `drag3d_rotation_knob_turns_the_piece_in_one_edit_and_undo_restores_it`: asked 40 deg, measured within 0.01 deg,
+  radius preserved within 1e-6 mm, undo restores the pattern exactly. Web check asks 40 deg through the knob and
+  measures the piece start turn about the pivot within 0.1 deg (tolerance stated in the check name), then confirms
+  the re-simulated particle positions are bit-identical after undo. Limits: moves the whole selected piece only
+  (no individual point or trim handle in 3D), no multi-select in the 3D view, angle wraps at +/-180 deg.
+- **egui_kittest desktop window snapshots.** `egui_kittest 0.38.1` (`eframe`, `snapshot`, `wgpu`) as a dev-dependency
+  of `muslin-app`; `src/window_tests.rs` builds the real `MuslinApp` at 1440x900 light and renders the real 3D
+  viewport with wgpu before each snapshot. Four committed reference images in
+  `crates/muslin-app/tests/snapshots/`: `desktop-pattern-list.png` (349,439 B), `desktop-2d-view.png` (196,775 B),
+  `desktop-3d-view.png` (382,753 B), `desktop-properties-panel.png` (351,310 B). `kittest.toml`: output path
+  `tests/snapshots`, threshold 0.6, `max_failed_pixels` 500 on Linux. Ubuntu CI compares all four and passes;
+  Windows CI measured 2,881 to 3,317 pixels above the 1.0 threshold against the Linux references (text
+  rasterisation and viewport differences), so on non-Linux systems the tests skip with a printed message unless
+  platform references are generated there with `UPDATE_SNAPSHOTS=1`. Update command: `UPDATE_SNAPSHOTS=1 cargo test -p muslin-app --locked window_snapshot --
+  --test-threads=1`. A corrupted reference fails the test. If no wgpu adapter exists, or the OS is not Linux (no platform
+  references committed), the test prints a skip line and returns; on Linux with an adapter it never skips silently. AccessKit name check is off because the app has 27
+  unlabelled combo boxes; comparison is pixel-based. Also fixed a real bug: `primer::apply` cached the installed style
+  in a process-global `OnceLock`, so a second egui `Context` in one process (every test after the first) never got
+  the Primer style; the key now lives in the context's temp data. macOS/Windows snapshots were not run here.
+- **Mesh state option for OBJ, glTF and GLB.** `MeshState { Draped (default), Flat }` on `ObjOptions.mesh_state` and
+  `GltfOptions.mesh_state`. `Draped` is the unchanged final simulated particle positions; `Flat` writes the pattern
+  rest positions in the pattern plane (Z = 0, metres) from `pattern_positions_mm`, clears captured frames (no baked
+  animation) and includes the seam-allowance offset outline and pleat/dart rest offsets because the meshed positions
+  already contain them. OBJ header says `# mesh state: draped (...)` or `# mesh state: flat pattern (...)`; glTF/GLB
+  record `asset.extras.meshState` = `draped` or `flat`. Contents: cloth triangles, UVs, normals, per-fabric
+  materials and cloth-bound trims/buttonholes. Not included: avatar body, floor, sewing thread, collar hardware
+  outside the cloth, simulation frames for flat. CLI `muslin export --mesh-state draped|flat`, batch
+  `export ... mesh_state=...`, MCP `export_mesh` `mesh_state`, app Export dialog Mesh state selector, web Export panel
+  selector (buttons send `obj:draped`/`obj:flat` etc. to `tm_export`). Core tests `v26_mesh_state`: draped vs flat OBJ,
+  glTF/GLB extras, and a 15 mm seam allowance making the flat pattern 30 mm wider; CLI test covers `--mesh-state` and
+  batch; app test `export_mesh_state_draped_and_flat_differ_in_obj_and_gltf`; web check compares flat (all Z = 0,
+  header) and draped (non-zero Z) OBJ and glTF meshState.
+- **Piece operations (desktop and web, one undo step each).** Core `edit::mirror_piece` reflects a piece about the
+  vertical line through its outline bbox centre, reverses the closed outline to keep counter-clockwise winding,
+  reverses seam segment lists, maps notches `t -> 1 - t`, reflects internal lines, darts, pleats (and flips
+  `fold_direction`), pin/tack points, buttonhole centres/angles (`180 - angle`) and seam-attached trim start
+  (`seam_length - start`); ids, names, layer and sewing relations stay. `edit::duplicate_piece` creates a copy with a
+  required new id and new name and does not copy trims, buttonholes, pins, tacks, pleats or sewing. `edit::grade_set`
+  replaces the pattern with the XS-XXL graded nest (`@{size}` ids) in one edit. Desktop: `Duplicate` (new-name field)
+  and `Mirror` buttons in the Selected piece card; `Grade all six sizes` in the Grading panel. Web: `#btn-duplicate-piece`
+  now sends `duplicate_piece` using the name field (or a numbered name), `#btn-mirror-piece`, `#btn-grade-set` with a
+  nest-gap field. CLI `duplicate-piece`, `mirror-piece`, `grade-set`; batch commands; MCP `edit_piece` actions
+  `duplicate_piece`, `mirror_piece`, `grade_set`. Tests: core `v26_piece_ops` (3), CLI `v26_cli` (2), app
+  `mirror_duplicate_and_grade_set_are_one_undo_step_each`, web checks for duplicate/new name, mirror centre, grade-all
+  nest and undo restore. Limitations: mirror is only vertical about the piece's own centre line; duplicate carries
+  the pattern markings listed above but no attachments; grade_set uses the core base-size table (M) and the previous
+  pattern is replaced (the base-size copy is the M copy).
+- **High-resolution drape cost, measured.** Same garment `tshirt_avatar_60` (examples/tshirt.muslin, avatar, 60 steps)
+  at 25 mm (current) and 18 mm (one step up), release CLI on host `1ufca7ihya` (4 logical CPUs, Intel Xeon E-2386G,
+  Linux x86_64, Muslin 2.4.0), 3 runs each: particles 1,410 -> 2,637 (x1.87); triangles 2,518 -> 4,861 (x1.93);
+  simulation wall median 114.2 -> 215.6 ms (x1.89), 1.903 -> 3.594 ms per step; process peak RSS 15.1 MiB both;
+  bench in-process median 126.4 ms wall / 120.0 ms CPU / 9.38 MiB at 25 mm (hash `3ab2837072a18f9a`). Observed quality
+  numbers in the scene: stitch gap max 1.042 -> 3.225 mm, mean 0.076 -> 0.115 mm. Honest limit: no browser frame-rate
+  or WASM solver timing was measured (CPU-only VM); 60 fps needs <= 16.7 ms per frame including WASM and rendering,
+  so the higher resolution is not claimed to hold 60 fps in the browser. Details: `docs/benchmarks/v2.8.0-drape-resolution.md`
+  and `.json`, section in `docs/PERFORMANCE.md`.
+- Not done: hardware GPU, macOS/Windows platform-specific snapshot references, 3D handles for individual points or trims, browser frame-rate
+  measurement, binary FBX, signed/notarised macOS builds.
+
 ## [Unreleased] - desktop eframe/egui 0.38 and wgpu 30
 
 - CI follow-up on the same PR:

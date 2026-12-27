@@ -16,14 +16,14 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.7 is **1,767,597 bytes** (1,726 KB), SHA-256
-  `49e790f68894d0a417689d04cddc2ae5a17a8ae80f3b616328af6729a515a7bc`
-  (local release build on this machine; 2.7.0-web.6 local was 1,766,579 bytes,
-  +1,018 bytes for `pieceRegions` in the `tm_simulate` JSON). The
-  **live Pages build** for 2.7.0-web.7 (verified at commit `5f06e51`; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
-  **1,767,021 bytes**, SHA-256
-  `209daaa5…70e395` (CI
-  Pages toolchain, same source).
+  round 6 is **1,795,590 bytes** (1,753 KB), SHA-256
+  `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
+  (local release build on this machine; 2.7.0-web.7 local was 1,767,597 bytes,
+  +27,993 bytes for the 3D rotation knob, mesh-state export and piece
+  operations in `muslin-core`/`muslin-web`). The
+  **live Pages build** for round 6 is a separate figure; see
+  [docs/releases/web-2.7.0-web.8.md](../docs/releases/web-2.7.0-web.8.md) for its
+  size, SHA-256 and `build.json` commit (CI Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -256,18 +256,35 @@ malformed/out-of-range/unsupported-version errors, over-cap refusal before
 copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
-views, every export, layout and a zero console-error count: **156/156 checks
-pass** (180/180 on the item 5 branch, which adds the saved-`.muslin` 3D drag reload check; 179/179 for 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
+views, 3D rotation knob (40 deg asked, measured 40.000 deg, undo particles
+bit-identical), piece operations (duplicate with new name, mirror, grade all
+six sizes, one undo step each), flat vs draped OBJ/glTF export, every export,
+layout and a zero console-error count: **194/194 checks
+pass** (180/180 on the item 5 branch; 179/179 for 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,745,014 bytes
-  (1,704 KB), SHA-256
-  `18d5e13bd8eb1764b441d6e1ff772f41eb19ca66a8b3b37960b3413cdc63c666b`
-  (2.7.0-web.4 was 1,744,053 bytes; +961 bytes). WebGL 2 (WebGL 1 fallback
+- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,795,590 bytes
+  (1,753 KB), SHA-256
+  `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
+  (2.7.0-web.7 was 1,767,597 bytes; +27,993 bytes). WebGL 2 (WebGL 1 fallback
   passes too).
+- 3D rotation knob and piece operations (round 6): knob `#drag3d-rot` 30 px
+  above the move ring; a 40 deg drag turned piece `front` about pivot
+  (-150.00, 250.00) mm: start (-300.00, 0.00) -> (-104.21, -37.93) mm, turned
+  40.000 deg, radius 291.5476 -> 291.5476 mm, one undo step, message names
+  `transform_selection`; undo restored the 196 baseline particle positions bit
+  for bit and the start point (-300.00, 0.00) mm. Duplicate made `front-2`
+  "Front copy A" (2 -> 3 pieces, undo 1); mirror moved the start x -300 -> 0.00
+  mm about the -150.00 mm centre (undo 1, undo exact); grade all made the
+  XS-XXL nest (2 -> 12 pieces with `@xs` and `@xxl`, undo 1, undo restored 2
+  pieces with matching ids). Flat OBJ `muslin-drape-flat.obj` 26,570 bytes, 196
+  vertices, max |Z| 0.000000000 m, header `# mesh state: flat pattern`; draped
+  OBJ `muslin-drape.obj` 26,839 bytes, max |Z| 0.5000 m, header draped; glTF
+  `asset.extras.meshState` = `flat` / `draped` (19,467 / 19,586 bytes,
+  `muslin-drape-flat.gltf` / `muslin-drape.gltf`).
 - Trim colours (2.7.0-web.5): 2D attachment rgb = sRGB of the preset base
   colour: denim (121, 147, 175), leather (132, 111, 97), silk (221, 149, 162),
   nylon (111, 129, 144); canvas pixels within 24 of preset sRGB on the edited

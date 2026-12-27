@@ -2567,6 +2567,209 @@ try {
     await hCtx.close();
   }
 
+  // ------------------------------------------------------------------ 3D rotation handle, piece ops, mesh state export
+  section("3D rotation handle, mirror/duplicate/grade-all piece ops, and flat vs draped mesh exports");
+  {
+    const rErrors = [];
+    const rCtx = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+    const rp = await rCtx.newPage();
+    rp.setDefaultTimeout(120000);
+    rp.on("console", (m) => { if (m.type() === "error") rErrors.push("console: " + m.text().replace(/\s+/g, " ").slice(0, 200)); });
+    rp.on("pageerror", (e) => rErrors.push("pageerror: " + String(e.message).slice(0, 200)));
+    await rp.goto(base, { waitUntil: "load" });
+    await rp.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    const waitR = async (pred, arg, timeout = 180000) => {
+      await rp.waitForFunction(pred, arg, { timeout });
+      return rp.evaluate(() => window.__muslin.status());
+    };
+    const rBase = await waitR(() => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    const rPiece = rBase.pattern.pieceIds[0];
+    await rp.click('.tm-rail-btn[data-panel="pattern"]');
+    await rp.waitForTimeout(150);
+    await rp.selectOption("#edit-piece", rPiece);
+    await rp.waitForTimeout(150);
+    await rp.click('.tm-view-tab[data-view="3d"]');
+    await rp.waitForTimeout(300);
+    const rRh = await rp.evaluate(() => {
+      const h = window.__muslin.drag3dRotateHandle();
+      const el = document.getElementById("drag3d-rot");
+      const ring = document.getElementById("drag3d-handle");
+      if (!h || !el || el.hidden || !ring) return null;
+      const r = el.getBoundingClientRect(), rr = ring.getBoundingClientRect();
+      return { ...h, elX: r.left + r.width / 2, elY: r.top + r.height / 2, ringX: rr.left + rr.width / 2, ringY: rr.top + rr.height / 2 };
+    });
+    ok("the 3D rotation knob sits 30 px above the move ring on the selected piece",
+      Boolean(rRh) && rRh.piece === rPiece && Math.abs(rRh.elX - rRh.knobX) < 2 && Math.abs(rRh.elY - rRh.knobY) < 2
+        && Math.abs(rRh.ringX - rRh.x) < 2 && Math.abs(rRh.ringY - rRh.y) < 2 && Math.abs((rRh.y - rRh.knobY) - 30) < 2,
+      rRh ? `piece ${rRh.piece}; ring (${rRh.x.toFixed(1)}, ${rRh.y.toFixed(1)}) px, knob (${rRh.knobX.toFixed(1)}, ${rRh.knobY.toFixed(1)}) px, knob element (${rRh.elX.toFixed(1)}, ${rRh.elY.toFixed(1)}) px` : "no rotation handle");
+    const rStart0 = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    const rBasePos = await rp.evaluate(() => window.__muslin.positionsSnapshot());
+    const rBasis = await rp.evaluate((id) => window.__muslin.handleBasis(id), rPiece);
+    const toPattern = (dx, dy) => {
+      const det = rBasis[0][0] * rBasis[1][1] - rBasis[0][1] * rBasis[1][0];
+      const dwx = (dx * rBasis[1][1] - rBasis[0][1] * dy) / det;
+      const dwz = (rBasis[0][0] * dy - dx * rBasis[1][0]) / det;
+      return [dwx * 1000, -dwz * 1000];
+    };
+    const v0 = toPattern(rRh.knobX - rRh.x, rRh.knobY - rRh.y);
+    const wantDeg = 40;
+    const wa = (wantDeg * Math.PI) / 180;
+    const v1 = [v0[0] * Math.cos(wa) - v0[1] * Math.sin(wa), v0[0] * Math.sin(wa) + v0[1] * Math.cos(wa)];
+    const dwx1 = v1[0] / 1000, dwz1 = -v1[1] / 1000;
+    const sdx = rBasis[0][0] * dwx1 + rBasis[0][1] * dwz1;
+    const sdy = rBasis[1][0] * dwx1 + rBasis[1][1] * dwz1;
+    const rUndo0 = rBase.undoDepth;
+    await rp.mouse.move(rRh.knobX, rRh.knobY);
+    await rp.mouse.down();
+    await rp.mouse.move(rRh.x + sdx, rRh.y + sdy, { steps: 10 });
+    await rp.mouse.up();
+    const rAfter = await waitR((want) => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === want; }, rUndo0 + 1);
+    const rStart1 = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    const rMsg = await rp.evaluate(() => window.__muslin.status().message);
+    const rPivot = rRh.pivot;
+    const a0 = Math.atan2(rStart0[1] - rPivot[1], rStart0[0] - rPivot[0]);
+    const a1 = Math.atan2(rStart1[1] - rPivot[1], rStart1[0] - rPivot[0]);
+    let measured = ((a1 - a0) * 180) / Math.PI;
+    while (measured > 180) measured -= 360;
+    while (measured < -180) measured += 360;
+    const rad0 = Math.hypot(rStart0[0] - rPivot[0], rStart0[1] - rPivot[1]);
+    const rad1 = Math.hypot(rStart1[0] - rPivot[0], rStart1[1] - rPivot[1]);
+    ok("dragging the 3D rotation knob turns the piece by the asked 40 deg about its own mean (tolerance 0.1 deg) in one edit and one undo step",
+      Math.abs(measured - wantDeg) < 0.1 && Math.abs(rad0 - rad1) < 1e-6 && /Rotated piece/.test(rMsg) && /3D cloth/.test(rMsg) && /in one edit/.test(rMsg)
+        && rAfter.undoDepth === rUndo0 + 1 && !rAfter.hasResult,
+      `pivot (${rPivot.map((v) => v.toFixed(2)).join(", ")}) mm; start (${rStart0.map((v) => v.toFixed(2)).join(", ")}) → (${rStart1.map((v) => v.toFixed(2)).join(", ")}) mm; turned ${measured.toFixed(3)} deg (asked ${wantDeg}); radius ${rad0.toFixed(4)} → ${rad1.toFixed(4)} mm; undo ${rAfter.undoDepth}; message: ${rMsg}`);
+    await rp.click("#btn-run");
+    await waitR((want) => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0 && s.undoDepth === want; }, rUndo0 + 1);
+    const rRotPos = await rp.evaluate(() => window.__muslin.positionsSnapshot());
+    ok("the rotated piece changes the drape particles after a new simulation",
+      JSON.stringify(rRotPos) !== JSON.stringify(rBasePos),
+      `particles ${rBasePos.length / 3} → ${rRotPos.length / 3}; first particle (${rBasePos.slice(0, 3).map((v) => v.toFixed(4)).join(", ")}) → (${rRotPos.slice(0, 3).map((v) => v.toFixed(4)).join(", ")}) m`);
+    await rp.click("#btn-undo-edit");
+    await waitR(() => window.__muslin.status().undoDepth === 0);
+    await rp.click("#btn-run");
+    await waitR(() => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    const rBackPos = await rp.evaluate(() => window.__muslin.positionsSnapshot());
+    const rStartBack = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    ok("undo of the 3D rotation restores the pattern and the re-simulated particle positions exactly",
+      JSON.stringify(rBackPos) === JSON.stringify(rBasePos) && Math.abs(rStartBack[0] - rStart0[0]) < 1e-9 && Math.abs(rStartBack[1] - rStart0[1]) < 1e-9,
+      `particles ${rBackPos.length / 3}, positions identical bit for bit to baseline: ${JSON.stringify(rBackPos) === JSON.stringify(rBasePos)}; start (${rStartBack.map((v) => v.toFixed(2)).join(", ")}) mm`);
+    // Piece operations: duplicate with a new name, mirror, grade all six sizes.
+    await rp.click('.tm-rail-btn[data-panel="pattern"]');
+    await rp.waitForTimeout(150);
+    await rp.selectOption("#edit-piece", rPiece);
+    await rp.waitForTimeout(100);
+    const pBase = await rp.evaluate(() => window.__muslin.status());
+    await rp.fill("#edit-piece-name", "Front copy A");
+    await rp.click("#btn-duplicate-piece");
+    const dAfter = await waitR((want) => window.__muslin.status().undoDepth === want, pBase.undoDepth + 1);
+    const dupId = `${rPiece}-2`;
+    const dupName = await rp.evaluate((nid) => { const pcs = window.__muslin.status().pattern; const i = pcs.pieceIds.indexOf(nid); return i >= 0 ? pcs.pieceNames[i] : null; }, dupId);
+    ok("Duplicate piece creates a copy with the new name in one edit and one undo step",
+      dupName === "Front copy A" && dAfter.pattern.pieces === pBase.pattern.pieces + 1 && dAfter.undoDepth === pBase.undoDepth + 1 && /Duplicated piece/.test(dAfter.message),
+      `piece ${dupId} name \"${dupName}\"; pieces ${pBase.pattern.pieces} → ${dAfter.pattern.pieces}; undo ${dAfter.undoDepth}; message: ${dAfter.message}`);
+    await rp.click("#btn-undo-edit");
+    const dUndo = await waitR((want) => window.__muslin.status().undoDepth === want, pBase.undoDepth);
+    ok("undo of duplicate removes the copy in one step",
+      dUndo.pattern.pieces === pBase.pattern.pieces && !dUndo.pattern.pieceIds.includes(dupId),
+      `pieces ${dUndo.pattern.pieces}; ${dupId} present ${dUndo.pattern.pieceIds.includes(dupId)}`);
+    await rp.selectOption("#edit-piece", rPiece);
+    await rp.waitForTimeout(100);
+    const mStart0 = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    const mBounds = await rp.evaluate((id) => window.__muslin.pieceBounds(id), rPiece);
+    const mBefore = await rp.evaluate(() => window.__muslin.status());
+    await rp.click("#btn-mirror-piece");
+    const mAfter = await waitR((want) => window.__muslin.status().undoDepth === want, mBefore.undoDepth + 1);
+    const mStart1 = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    const mBounds1 = await rp.evaluate((id) => window.__muslin.pieceBounds(id), rPiece);
+    const mcx = (mBounds.minX + mBounds.maxX) / 2;
+    ok("Mirror piece reflects the outline about its own vertical centre line in one edit and one undo step",
+      Math.abs(mStart1[0] + mStart0[0] - 2 * mcx) < 1e-6 && Math.abs(mStart1[1] - mStart0[1]) < 1e-6
+        && Math.abs((mBounds1.minX + mBounds1.maxX) / 2 - mcx) < 1e-6 && /Mirrored piece/.test(mAfter.message) && mAfter.undoDepth === mBefore.undoDepth + 1,
+      `centre x ${mcx.toFixed(2)} mm; start (${mStart0.map((v) => v.toFixed(2)).join(", ")}) → (${mStart1.map((v) => v.toFixed(2)).join(", ")}) mm; undo ${mAfter.undoDepth}; message: ${mAfter.message}`);
+    await rp.click("#btn-undo-edit");
+    await waitR((want) => window.__muslin.status().undoDepth === want, mBefore.undoDepth);
+    const mStartBack = await rp.evaluate((id) => window.__muslin.pieceStart(id), rPiece);
+    ok("undo of mirror restores the piece outline exactly",
+      Math.abs(mStartBack[0] - mStart0[0]) < 1e-9 && Math.abs(mStartBack[1] - mStart0[1]) < 1e-9,
+      `start (${mStartBack.map((v) => v.toFixed(2)).join(", ")}) mm vs (${mStart0.map((v) => v.toFixed(2)).join(", ")}) mm`);
+    const gBefore = await rp.evaluate(() => window.__muslin.status());
+    await rp.click("#btn-grade-set");
+    const gAfter = await waitR((want) => window.__muslin.status().undoDepth === want, gBefore.undoDepth + 1);
+    const gIds = gAfter.pattern.pieceIds;
+    ok("Grade all six sizes makes the XS–XXL nest in one edit and one undo step",
+      gAfter.pattern.pieces === gBefore.pattern.pieces * 6 && gIds.some((id) => id.endsWith("@xs")) && gIds.some((id) => id.endsWith("@xxl"))
+        && /Graded all six sizes/.test(gAfter.message) && gAfter.undoDepth === gBefore.undoDepth + 1,
+      `pieces ${gBefore.pattern.pieces} → ${gAfter.pattern.pieces}; @xs ${gIds.some((id) => id.endsWith("@xs"))}, @xxl ${gIds.some((id) => id.endsWith("@xxl"))}; undo ${gAfter.undoDepth}; message: ${gAfter.message}`);
+    await rp.click("#btn-undo-edit");
+    await waitR((want) => window.__muslin.status().undoDepth === want, gBefore.undoDepth);
+    const gUndo = await rp.evaluate(() => window.__muslin.status());
+    ok("undo of grade all sizes restores the original pattern",
+      gUndo.pattern.pieces === gBefore.pattern.pieces && gUndo.pattern.pieceIds.join(",") === gBefore.pattern.pieceIds.join(","),
+      `pieces ${gUndo.pattern.pieces}; ids match ${gUndo.pattern.pieceIds.join(",") === gBefore.pattern.pieceIds.join(",")}`);
+    // Flat vs draped OBJ and glTF export.
+    await rp.click("#btn-run");
+    await waitR(() => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; });
+    await rp.click('.tm-rail-btn[data-panel="export"]');
+    await rp.waitForTimeout(150);
+    const vLines = (text) => text.split("\n").filter((l) => l.startsWith("v ")).map((l) => l.trim().split(/\s+/).slice(1).map(Number));
+    await rp.selectOption("#export-mesh-state", "flat");
+    const flatObj = await grabDownload(rp, () => rp.click("#btn-export-obj"));
+    const flatObjText = flatObj.buf.toString("utf8");
+    const flatVerts = vLines(flatObjText);
+    await rp.selectOption("#export-mesh-state", "draped");
+    const drapedObj = await grabDownload(rp, () => rp.click("#btn-export-obj"));
+    const drapedObjText = drapedObj.buf.toString("utf8");
+    const drapedVerts = vLines(drapedObjText);
+    ok("flat OBJ writes the pattern rest positions in the plane (Z = 0), keeps the cloth mesh, and says so in the header",
+      flatObj.name.endsWith("-flat.obj") && flatObjText.includes("# mesh state: flat pattern") && flatVerts.length > 0 && flatVerts.every((v) => Math.abs(v[2]) < 1e-9)
+        && flatVerts.length === drapedVerts.length,
+      `${flatObj.name}, ${flatObj.buf.length} bytes, ${flatVerts.length} vertices; max |Z| ${Math.max(...flatVerts.map((v) => Math.abs(v[2]))).toFixed(9)} m; header flat ${flatObjText.includes("# mesh state: flat pattern")}`);
+    ok("draped OBJ (default) writes the simulated particle positions with non-zero Z and says so in the header",
+      drapedObj.name.endsWith(".obj") && !drapedObj.name.endsWith("-flat.obj") && drapedObjText.includes("# mesh state: draped")
+        && drapedVerts.length === flatVerts.length && drapedVerts.some((v) => Math.abs(v[2]) > 1e-4),
+      `${drapedObj.name}, ${drapedObj.buf.length} bytes, ${drapedVerts.length} vertices; max |Z| ${Math.max(...drapedVerts.map((v) => Math.abs(v[2]))).toFixed(4)} m`);
+    await rp.selectOption("#export-mesh-state", "flat");
+    const flatGltfDl = await grabDownload(rp, () => rp.click("#btn-export-gltf"));
+    let flatGltf = null;
+    try { flatGltf = JSON.parse(flatGltfDl.buf.toString("utf8")); } catch (e) {}
+    await rp.selectOption("#export-mesh-state", "draped");
+    const drapedGltfDl = await grabDownload(rp, () => rp.click("#btn-export-gltf"));
+    let drapedGltf = null;
+    try { drapedGltf = JSON.parse(drapedGltfDl.buf.toString("utf8")); } catch (e) {}
+    ok("glTF export records the mesh state (flat or draped) in asset extras and differs between the two",
+      flatGltf && flatGltf.asset && flatGltf.asset.extras && flatGltf.asset.extras.meshState === "flat"
+        && drapedGltf && drapedGltf.asset && drapedGltf.asset.extras && drapedGltf.asset.extras.meshState === "draped"
+        && flatGltfDl.buf.length !== drapedGltfDl.buf.length,
+      `flat ${flatGltfDl.name} ${flatGltfDl.buf.length} bytes meshState ${flatGltf && flatGltf.asset && flatGltf.asset.extras ? flatGltf.asset.extras.meshState : "?"}; draped ${drapedGltfDl.name} ${drapedGltfDl.buf.length} bytes meshState ${drapedGltf && drapedGltf.asset && drapedGltf.asset.extras ? drapedGltf.asset.extras.meshState : "?"}`);
+    ok("3D rotation and piece operations check: page has no console errors", rErrors.length === 0, rErrors.join(" | "));
+    numbers.rotation3d = {
+      piece: rPiece,
+      pivotMm: rPivot,
+      startMm: [rStart0, rStart1],
+      askedDeg: wantDeg,
+      measuredDeg: measured,
+      radiusMm: [rad0, rad1],
+      undoExact: JSON.stringify(rBackPos) === JSON.stringify(rBasePos),
+    };
+    numbers.pieceOps = {
+      duplicateId: dupId,
+      duplicateName: dupName,
+      mirrorCentreX: mcx,
+      mirrorStart: [mStart0, mStart1],
+      gradePieces: [gBefore.pattern.pieces, gAfter.pattern.pieces],
+    };
+    numbers.meshState = {
+      flatObjBytes: flatObj.buf.length,
+      drapedObjBytes: drapedObj.buf.length,
+      vertices: flatVerts.length,
+      flatMaxAbsZ: Math.max(...flatVerts.map((v) => Math.abs(v[2]))),
+      drapedMaxAbsZ: Math.max(...drapedVerts.map((v) => Math.abs(v[2]))),
+      flatGltfBytes: flatGltfDl.buf.length,
+      drapedGltfBytes: drapedGltfDl.buf.length,
+    };
+    await rCtx.close();
+  }
+
   numbers.wasmBytes = st0.wasmBytes;
   const report = {
     generatedAt: new Date().toISOString(),

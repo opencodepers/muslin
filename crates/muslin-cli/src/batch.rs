@@ -8,13 +8,13 @@ use crate::ops::{self, ExportRequest, SimOutputs};
 use anyhow::{anyhow, bail, Context, Result};
 use muslin_core::templates::create_pattern;
 use muslin_core::{
-    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, remove_internal_line,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack,
-    rename_piece, set_outline_point, set_piece_layer, set_segment_kind, set_sewing_stage,
-    AvatarMeasurements, BodyPose, BodySize, FabricKind, GltfOptions, InternalLineKind,
-    MeshProcessOptions, ObjOptions, Pattern, Pleat, PointField, PoseBlend, PressureMode,
-    RemeshMode, SeamRef, SegmentKind, SewingRelation, SimConfig, SimulationResult, SolverKind,
-    Tack, TackTarget, TemplateKind, UvMethod, Vec2,
+    add_internal_line, add_pleat, add_point, add_seam, add_sewing, add_tack, duplicate_piece,
+    grade_set, mirror_piece, remove_internal_line, remove_piece, remove_pleat, remove_point,
+    remove_seam, remove_sewing, remove_tack, rename_piece, set_outline_point, set_piece_layer,
+    set_segment_kind, set_sewing_stage, AvatarMeasurements, BodyPose, BodySize, FabricKind,
+    GltfOptions, GradeSize, InternalLineKind, MeshProcessOptions, MeshState, ObjOptions, Pattern,
+    Pleat, PointField, PoseBlend, PressureMode, RemeshMode, SeamRef, SegmentKind, SewingRelation,
+    SimConfig, SimulationResult, SolverKind, Tack, TackTarget, TemplateKind, UvMethod, Vec2,
 };
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -271,6 +271,9 @@ impl BatchState {
             "library" => self.library(&positional, &options),
             "add_piece" | "add-piece" => self.add_piece(&positional, &options),
             "rename_piece" | "rename-piece" => self.rename_piece(&positional, &options),
+            "duplicate_piece" | "duplicate-piece" => self.duplicate_piece(&positional, &options),
+            "mirror_piece" | "mirror-piece" => self.mirror_piece(&positional, &options),
+            "grade_set" | "grade-set" => self.grade_set(&positional, &options),
             "remove_piece" | "remove-piece" => self.remove_piece(&positional, &options),
             "set_point" | "set-point" => self.set_point(&positional, &options),
             "add_point" | "add-point" => self.add_point(&positional, &options),
@@ -626,6 +629,7 @@ impl BatchState {
                 uv_method,
                 process: process.clone(),
                 uv_edit: None,
+                mesh_state: MeshState::Draped,
             },
             gltf_options: GltfOptions {
                 include_uvs: true,
@@ -635,6 +639,7 @@ impl BatchState {
                 uv_method,
                 process,
                 uv_edit: None,
+                mesh_state: MeshState::Draped,
             },
             obj_frames: take_path(options, "obj_frames")?,
             animation_cache: take_path(options, "animation_cache")?,
@@ -666,10 +671,11 @@ impl BatchState {
                 "remesh",
                 "remesh_edge_mm",
                 "mesh_report",
+                "mesh_state",
             ],
         )?;
         if positional.len() != 2 {
-            bail!("usage: export <result.sim.json> <output> [format=obj|retopo|fbx|gltf|glb] [animation=true] [uvs=true] [colors=true] [materials=true] [uv_mode=seam-aware|shelf] [decimate=N] [remesh=none|uniform] [remesh_edge_mm=X] [mesh_report=path]");
+            bail!("usage: export <result.sim.json> <output> [format=obj|retopo|fbx|gltf|glb] [animation=true] [uvs=true] [colors=true] [materials=true] [uv_mode=seam-aware|shelf] [mesh_state=draped|flat] [decimate=N] [remesh=none|uniform] [remesh_edge_mm=X] [mesh_report=path]");
         }
         let input = PathBuf::from(positional[0]);
         let output = PathBuf::from(positional[1]);
@@ -696,6 +702,16 @@ impl BatchState {
         };
         let process = parse_process_options(options)?;
         let uv_method = parse_uv_method(options)?;
+        let mesh_state = match options.get("mesh_state") {
+            Some(value) => match value.trim().to_ascii_lowercase().as_str() {
+                "draped" | "3d" => MeshState::Draped,
+                "flat" | "pattern" => MeshState::Flat,
+                other => {
+                    bail!("invalid value '{other}' for 'mesh_state' (expected draped or flat)")
+                }
+            },
+            None => MeshState::Draped,
+        };
         let gltf_options = GltfOptions {
             include_uvs: uvs,
             include_animation: animation,
@@ -704,6 +720,7 @@ impl BatchState {
             uv_method,
             process: process.clone(),
             uv_edit: None,
+            mesh_state,
         };
         let mut request = ExportRequest {
             retopo_quads: None,
@@ -720,6 +737,7 @@ impl BatchState {
                 uv_method,
                 process,
                 uv_edit: None,
+                mesh_state,
             },
             gltf_options,
         };
@@ -1175,6 +1193,79 @@ impl BatchState {
         let name = need(options, "name")?.to_owned();
         self.edit_current(|pattern| rename_piece(pattern, &piece, &name))?;
         Ok(vec![format!("Renamed piece '{piece}' to '{name}'")])
+    }
+
+    fn duplicate_piece(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece", "id", "name"])?;
+        if !positional.is_empty() {
+            bail!("duplicate_piece takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        let id = need(options, "id")?.to_owned();
+        let name = need(options, "name")?.to_owned();
+        self.edit_current(|pattern| duplicate_piece(pattern, &piece, &id, &name))?;
+        Ok(vec![format!(
+            "Duplicated piece '{piece}' as '{id}' named '{name}'"
+        )])
+    }
+
+    fn mirror_piece(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["piece"])?;
+        if !positional.is_empty() {
+            bail!("mirror_piece takes key=value options only");
+        }
+        let piece = need(options, "piece")?.to_owned();
+        self.edit_current(|pattern| mirror_piece(pattern, &piece))?;
+        Ok(vec![format!("Mirrored piece '{piece}'")])
+    }
+
+    fn grade_set(
+        &mut self,
+        positional: &[&str],
+        options: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>> {
+        ensure_allowed(options, &["base", "sizes", "spacing"])?;
+        if !positional.is_empty() {
+            bail!("grade_set takes key=value options only");
+        }
+        let base = match options.get("base") {
+            Some(value) => GradeSize::from_str(value)
+                .map_err(|err| anyhow!("invalid value '{value}' for 'base': {err}"))?,
+            None => GradeSize::M,
+        };
+        let sizes: Vec<GradeSize> = match options.get("sizes") {
+            Some(text) => text
+                .split(',')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .map(|part| {
+                    GradeSize::from_str(part)
+                        .map_err(|err| anyhow!("invalid value '{part}' for 'sizes': {err}"))
+                })
+                .collect::<Result<Vec<_>>>()?,
+            None => GradeSize::ALL.to_vec(),
+        };
+        if sizes.is_empty() {
+            bail!("grade_set needs at least one size");
+        }
+        let spacing = match options.get("spacing") {
+            Some(value) => parse_value("spacing", value)?,
+            None => 40.0,
+        };
+        self.edit_current(|pattern| grade_set(pattern, base, &sizes, spacing))?;
+        Ok(vec![format!(
+            "Graded set from {} for {} sizes in one edit",
+            base.label(),
+            sizes.len()
+        )])
     }
 
     fn remove_piece(

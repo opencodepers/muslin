@@ -77,14 +77,15 @@ pub use edge_loops::{
 };
 pub use edit::{
     add_blank_piece, add_buttonhole, add_dart, add_internal_line, add_pin, add_pleat, add_point,
-    add_seam, add_sewing, add_tack, add_trim, delete_selection, fasten_button, move_dart,
-    move_pleat, remove_buttonhole, remove_dart, remove_internal_line, remove_piece, remove_pin,
-    remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_piece,
-    resize_dart, resize_pleat, rotate_dart, set_dart_intake, set_outline_point, set_piece_layer,
-    set_pin_release, set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind,
-    set_sewing_stage, set_sewing_timing, set_tack, set_tack_release, set_trim, set_zipper_open,
-    sew_seams, transfer_dart, transform_selection, unsew_seams, update_dart, upsert_piece,
-    PointField, SegmentKind, SelectionItem, SelectionTransform,
+    add_seam, add_sewing, add_tack, add_trim, delete_selection, duplicate_piece, fasten_button,
+    grade_set, mirror_piece, move_dart, move_pleat, remove_buttonhole, remove_dart,
+    remove_internal_line, remove_piece, remove_pin, remove_pleat, remove_point, remove_seam,
+    remove_sewing, remove_tack, remove_trim, rename_piece, resize_dart, resize_pleat, rotate_dart,
+    set_dart_intake, set_outline_point, set_piece_layer, set_pin_release, set_pleat,
+    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
+    set_tack, set_tack_release, set_trim, set_zipper_open, sew_seams, transfer_dart,
+    transform_selection, unsew_seams, update_dart, upsert_piece, PointField, SegmentKind,
+    SelectionItem, SelectionTransform,
 };
 pub use error::{MuslinError, Result};
 pub use export::{
@@ -93,7 +94,8 @@ pub use export::{
     export_obj_frame_with_options, export_obj_string, export_obj_with_options,
     export_obj_with_texture, render_preview_svg, write_animation_cache, write_fbx_with_options,
     write_obj, write_obj_frames, write_obj_with_options, write_obj_with_texture, write_preview_svg,
-    AnimationCache, ExportDiagnostics, ObjOptions, PreviewOptions, TexturedObj, UvLayoutSummary,
+    AnimationCache, ExportDiagnostics, MeshState, ObjOptions, PreviewOptions, TexturedObj,
+    UvLayoutSummary,
 };
 pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, FabricPresetInfo};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};

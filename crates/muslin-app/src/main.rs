@@ -5,6 +5,8 @@ mod icons;
 mod primer;
 mod screenshot;
 mod selection;
+#[cfg(test)]
+mod window_tests;
 
 use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;

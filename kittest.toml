@@ -1,0 +1,17 @@
+# egui_kittest configuration for the Muslin workspace (found by searching upward from the
+# crate root for this file next to Cargo.lock).
+#
+# `crates/muslin-app/src/window_tests.rs` compares four 1440 x 900 desktop window snapshots.
+# The reference images are Linux software-wgpu (Mesa lavapipe) renders. Linux allows a small
+# failed-pixel budget for a different Mesa lavapipe build in CI. On macOS and Windows the tests
+# skip with a printed message because text rasterisation differs (Windows CI measured 2,881 to
+# 3,317 pixels above the 1.0 threshold against the Linux references); regenerate references on
+# that OS with UPDATE_SNAPSHOTS=1 to compare there. A layout break on Linux changes far more
+# pixels than the budget.
+output_path = "tests/snapshots"
+threshold = 0.6
+max_failed_pixels = 500
+
+[linux]
+threshold = 0.6
+max_failed_pixels = 500

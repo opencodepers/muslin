@@ -80,6 +80,81 @@ pub fn export_diagnostics(
     })
 }
 
+/// Which vertex positions a cloth mesh export writes.
+///
+/// `Draped` is the default and writes the final simulated cloth particle positions (the same
+/// 3D state the viewport shows). `Flat` writes the cloth mesh laid flat in the pattern plane:
+/// the rest positions of the same particles, Z = 0, in metres, with the seam-allowance offset
+/// outline and pleat/dart rest offsets that were meshed. Neither state writes the avatar,
+/// floor, sewing thread or simulation frames; `Flat` never writes baked animation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MeshState {
+    /// Final simulated cloth particle positions in metres (3D drape).
+    #[default]
+    Draped,
+    /// Rest positions of the cloth particles in the pattern plane, Z = 0, metres.
+    Flat,
+}
+
+impl MeshState {
+    /// Identifier used in files, CLI flags, and reports.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Draped => "draped",
+            Self::Flat => "flat",
+        }
+    }
+
+    /// Human-readable header note for exported OBJ files.
+    pub fn obj_note(self) -> &'static str {
+        match self {
+            Self::Draped => {
+                "draped (final simulated cloth particle positions, metres, Y up; no avatar, floor, sewing thread or simulation frames)"
+            }
+            Self::Flat => {
+                "flat pattern (pattern rest positions in the pattern plane, Z = 0, metres, Y up; includes the seam-allowance offset outline and pleat/dart rest offsets; no drape, no animation, no avatar or floor)"
+            }
+        }
+    }
+}
+
+/// Result of a mesh export with `mesh_state` applied. For `Flat`, positions come from
+/// `pattern_positions_mm` (mm to metres, Z = 0), frames are cleared so no animation is baked,
+/// and trim and buttonhole vertices are re-evaluated on the flat cloth positions.
+pub(crate) fn positioned_result(
+    result: &SimulationResult,
+    state: MeshState,
+) -> Result<std::borrow::Cow<'_, SimulationResult>> {
+    result.validate()?;
+    match state {
+        MeshState::Draped => Ok(std::borrow::Cow::Borrowed(result)),
+        MeshState::Flat => {
+            if result.pattern_positions_mm.len() != result.positions_m.len()
+                || result.pattern_positions_mm.is_empty()
+            {
+                return Err(MuslinError::Export(
+                    "flat pattern export needs pattern positions for every particle".to_owned(),
+                ));
+            }
+            let flat_positions: Vec<Vec3> = result
+                .pattern_positions_mm
+                .iter()
+                .map(|p| Vec3::new(p.x * 0.001, p.y * 0.001, 0.0))
+                .collect();
+            let mut flat = result.clone();
+            flat.positions_m = flat_positions.clone();
+            flat.frames.clear();
+            for trim in &mut flat.trims {
+                trim.vertices = trim.evaluated_vertices(&flat_positions, &result.triangles);
+            }
+            for hole in &mut flat.buttonholes {
+                hole.vertices = hole.evaluated_vertices(&flat_positions, &result.triangles);
+            }
+            Ok(std::borrow::Cow::Owned(flat))
+        }
+    }
+}
+
 /// Options for mesh OBJ/FBX export.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObjOptions {
@@ -89,6 +164,9 @@ pub struct ObjOptions {
     pub process: MeshProcessOptions,
     /// Optional manual UV edit (`Pattern::uv_edit`). When set, exports use the edited layout.
     pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
+    /// Vertex positions to write: the 3D drape (default) or the flat pattern layout.
+    /// Applies to OBJ exports; FBX export ignores this field and keeps the draped mesh.
+    pub mesh_state: MeshState,
 }
 
 /// Select the UV layout for an OBJ/FBX export: the manual `Pattern::uv_edit` layout when
@@ -165,6 +243,8 @@ pub fn export_obj_string(result: &SimulationResult) -> Result<String> {
 
 /// Build a Wavefront OBJ string with explicit UV and mesh-processing options.
 pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) -> Result<String> {
+    let positioned = positioned_result(result, options.mesh_state)?;
+    let result = positioned.as_ref();
     result.validate()?;
     options.process.validate()?;
     let manual_uv = options.uv_edit.is_some();
@@ -172,7 +252,14 @@ pub fn export_obj_with_options(result: &SimulationResult, options: &ObjOptions) 
     let processed = processed_for_layout(result, &layout, options, manual_uv)?;
     let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
     crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
-    write_obj_document(result, &doc, options.uv_method, None, manual_uv)
+    write_obj_document(
+        result,
+        &doc,
+        options.uv_method,
+        None,
+        manual_uv,
+        options.mesh_state,
+    )
 }
 
 fn write_obj_document(
@@ -181,6 +268,7 @@ fn write_obj_document(
     uv_method: UvMethod,
     frame_note: Option<&str>,
     manual_uv: bool,
+    mesh_state: MeshState,
 ) -> Result<String> {
     doc.validate()?;
     let mut out = String::new();
@@ -188,6 +276,8 @@ fn write_obj_document(
     let _ = writeln!(out, "# pattern: {}", result.pattern_name);
     if let Some(note) = frame_note {
         let _ = writeln!(out, "# frame: {note}");
+    } else {
+        let _ = writeln!(out, "# mesh state: {}", mesh_state.obj_note());
     }
     let _ = writeln!(out, "# units: metres, Y up");
     let _ = writeln!(out, "# uv method: {uv_method}");
@@ -284,7 +374,14 @@ fn export_obj_positions_string(
         doc.positions_m = frame_positions.iter().map(|p| [p.x, p.y, p.z]).collect();
         doc.normals = frame_normals(&frame_positions, &processed.triangles);
         crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
-        return write_obj_document(result, &doc, options.uv_method, frame_note, true);
+        return write_obj_document(
+            result,
+            &doc,
+            options.uv_method,
+            frame_note,
+            true,
+            options.mesh_state,
+        );
     }
     let vertex_count = positions.len();
     let mut normals = vec![Vec3::zero(); vertex_count];
@@ -358,7 +455,14 @@ fn export_obj_positions_string(
         true,
     );
     crate::meshio::append_trims_to_document(result, &mut doc, positions)?;
-    write_obj_document(result, &doc, options.uv_method, frame_note, false)
+    write_obj_document(
+        result,
+        &doc,
+        options.uv_method,
+        frame_note,
+        false,
+        options.mesh_state,
+    )
 }
 
 /// Build an ASCII FBX string for a simulation result with seam-aware UVs, fabric materials, and
@@ -742,6 +846,8 @@ fn build_textured_obj_text(
     mtl_name: &str,
     png_name: &str,
 ) -> Result<TexturedObj> {
+    let positioned = positioned_result(result, options.mesh_state)?;
+    let result = positioned.as_ref();
     result.validate()?;
     options.process.validate()?;
     let manual_uv = options.uv_edit.is_some();
@@ -755,6 +861,7 @@ fn build_textured_obj_text(
         result.muslin_version
     );
     let _ = writeln!(out, "# pattern: {}", result.pattern_name);
+    let _ = writeln!(out, "# mesh state: {}", options.mesh_state.obj_note());
     let _ = writeln!(out, "# units: metres, Y up, UV atlas: 0..1");
     let _ = writeln!(out, "# uv method: {}", options.uv_method);
     if options.uv_edit.is_some() {

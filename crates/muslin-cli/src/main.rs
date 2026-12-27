@@ -129,6 +129,7 @@ fn run() -> Result<()> {
                     uv_method,
                     process: process.clone(),
                     uv_edit: None,
+                    mesh_state: muslin_core::MeshState::Draped,
                 },
                 gltf_options: muslin_core::GltfOptions {
                     include_uvs: true,
@@ -138,6 +139,7 @@ fn run() -> Result<()> {
                     uv_method,
                     process,
                     uv_edit: None,
+                    mesh_state: muslin_core::MeshState::Draped,
                 },
                 obj_frames: args.obj_frames.clone(),
                 animation_cache: args.animation_cache.clone(),
@@ -157,6 +159,7 @@ fn run() -> Result<()> {
                 target_edge_mm: args.remesh_edge_mm,
             };
             let uv_method: muslin_core::UvMethod = args.uv_mode.into();
+            let mesh_state: muslin_core::MeshState = args.mesh_state.into();
             let request = ops::ExportRequest {
                 obj: args.obj.clone(),
                 obj_retopo: args.obj_retopo.clone(),
@@ -172,6 +175,7 @@ fn run() -> Result<()> {
                     uv_method,
                     process: process.clone(),
                     uv_edit: None,
+                    mesh_state,
                 },
                 gltf_options: muslin_core::GltfOptions {
                     include_uvs: !args.no_uvs,
@@ -181,6 +185,7 @@ fn run() -> Result<()> {
                     uv_method,
                     process,
                     uv_edit: None,
+                    mesh_state,
                 },
             };
             let outcome = ops::export_result_file_with(&args.input, &request)?;
@@ -618,6 +623,60 @@ fn run() -> Result<()> {
                 muslin_core::rename_piece(pattern, &args.piece, &args.name)
             })?;
             writeln!(stdout, "Renamed piece '{}' to '{}'", args.piece, args.name)?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::DuplicatePiece(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::duplicate_piece(pattern, &args.piece, &args.id, &args.name)
+            })?;
+            writeln!(
+                stdout,
+                "Duplicated piece '{}' as '{}' named '{}'",
+                args.piece, args.id, args.name
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::MirrorPiece(args) => {
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::mirror_piece(pattern, &args.piece)
+            })?;
+            writeln!(
+                stdout,
+                "Mirrored piece '{}' across its vertical centre line",
+                args.piece
+            )?;
+            for line in ops::pattern_lines(&summary) {
+                writeln!(stdout, "{line}")?;
+            }
+        }
+        Command::GradeSet(args) => {
+            let base: muslin_core::GradeSize = args.base.into();
+            let sizes: Vec<muslin_core::GradeSize> = match &args.sizes {
+                Some(text) => text
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|part| !part.is_empty())
+                    .map(|part| part.parse::<muslin_core::GradeSize>())
+                    .collect::<muslin_core::Result<Vec<_>>>()?,
+                None => muslin_core::GradeSize::ALL.to_vec(),
+            };
+            if sizes.is_empty() {
+                bail!("grade-set needs at least one size");
+            }
+            let summary = ops::edit_pattern_file(&args.input, args.output.as_deref(), |pattern| {
+                muslin_core::grade_set(pattern, base, &sizes, args.spacing)
+            })?;
+            writeln!(
+                stdout,
+                "Graded set from {} for {} sizes in one edit: {} pieces",
+                base.label(),
+                sizes.len(),
+                summary.piece_count
+            )?;
             for line in ops::pattern_lines(&summary) {
                 writeln!(stdout, "{line}")?;
             }

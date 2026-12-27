@@ -1,0 +1,89 @@
+{
+  "title": "v2.8.0 high-resolution drape: T-shirt on avatar, spacing 25 mm vs 18 mm",
+  "measured_at": "2026-12-27",
+  "machine": {
+    "hostname": "1ufca7ihya",
+    "cpu_count": 4,
+    "cpu_model": "Intel(R) Xeon(R) E-2386G CPU @ 3.50GHz",
+    "os": "linux",
+    "arch": "x86_64"
+  },
+  "muslin_version": "2.4.0",
+  "method": {
+    "baseline": "muslin bench --runs 3 --json /tmp/bench.json --markdown /tmp/bench.md (in-process wall/CPU/VmHWM, scene tshirt_avatar_60, spacing 25 mm)",
+    "cli_both": "for i in 1 2 3: python3 subprocess ./target/release/muslin simulate examples/tshirt.muslin --avatar --steps 60 --spacing <25|18> --substeps 1 --iterations 8 --fabric cotton-poplin --summary /tmp/hi_<sp>_<i>.json; timings from summary timings_ms.simulation; peak RSS from resource.getrusage(RUSAGE_CHILDREN).ru_maxrss (fresh process per run)",
+    "baseline_note": "The bench scene and the CLI simulate run use the same T-shirt template, avatar, 60 steps, spacing 25 mm, substeps 1, iterations 8, cotton poplin. The bench wall time is in-process; the CLI simulation time is timings_ms.simulation (excludes process start).",
+    "build": "cargo build --release -p muslin-cli --locked -> target/release/muslin 2.4.0 (release profile)"
+  },
+  "baseline_spacing_25_mm": {
+    "spacing_mm": 25,
+    "steps": 60,
+    "particle_count": 1410,
+    "triangle_count": 2518,
+    "bench_scene_wall_ms_median": 126.4,
+    "bench_scene_wall_ms_runs": [
+      126.5,
+      122.3,
+      126.4
+    ],
+    "bench_scene_cpu_ms_median": 120.0,
+    "bench_scene_peak_rss_mb": 9.38,
+    "bench_hash": "3ab2837072a18f9a",
+    "cli_simulate_ms_runs": [
+      114.2,
+      114.1,
+      151.8
+    ],
+    "cli_simulate_ms_median": 114.2,
+    "cli_ms_per_step": 1.903,
+    "cli_process_peak_rss_mb_runs": [
+      15.09,
+      15.25,
+      15.11
+    ],
+    "stitch_gap_max_mm": 1.0421159950434224,
+    "stitch_gap_mean_mm": 0.07607749166283201,
+    "stretch_error_max_ratio": 1.4715684595096021,
+    "stretch_error_mean_ratio": 0.023285461112086285
+  },
+  "high_spacing_18_mm": {
+    "spacing_mm": 18,
+    "steps": 60,
+    "particle_count": 2637,
+    "triangle_count": 4861,
+    "cli_simulate_ms_runs": [
+      215.6,
+      214.6,
+      216.4
+    ],
+    "cli_simulate_ms_median": 215.6,
+    "cli_ms_per_step": 3.594,
+    "cli_process_peak_rss_mb_runs": [
+      15.05,
+      14.98,
+      15.19
+    ],
+    "stitch_gap_max_mm": 3.225436369270879,
+    "stitch_gap_mean_mm": 0.1147151746565041,
+    "stretch_error_max_ratio": 1.4128471478290918,
+    "stretch_error_mean_ratio": 0.03621456426136026
+  },
+  "ratios": {
+    "particles": 1.87,
+    "triangles": 1.93,
+    "sim_ms": 1.89
+  },
+  "browser_frame_rate": {
+    "measured": false,
+    "native_ms_per_step_at_18_mm": 3.594,
+    "budget_ms_per_frame_for_60_fps": 16.7,
+    "conclusion": "No browser frame-rate measurement was made. On this CPU-only VM the release native step at spacing 18 mm costs about 3.6 ms; one 60-step drape costs about 216 ms native. The browser WASM build was not timed and typically runs slower than native. A 60 fps browser claim is not made for spacing 18 mm: holding 60 fps needs <=16.7 ms for each frame including WASM solver work and rendering, and only about 4 native 18 mm steps fit in that budget before any WASM or rendering cost."
+  },
+  "not_measured": [
+    "browser WASM solver time at spacing 18 mm",
+    "browser frame rate on any GPU",
+    "GPU/hardware rendering",
+    "other garments or spacings",
+    "memory beyond process peak RSS"
+  ]
+}

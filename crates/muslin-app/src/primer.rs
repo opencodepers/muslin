@@ -554,29 +554,28 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct StyleKey {
     mode: ThemeMode,
     system_dark: bool,
 }
 
-fn last_style() -> &'static std::sync::Mutex<Option<StyleKey>> {
-    static LAST: OnceLock<std::sync::Mutex<Option<StyleKey>>> = OnceLock::new();
-    LAST.get_or_init(|| std::sync::Mutex::new(None))
+/// Per-context key of the last Primer style that was installed on this egui context. The key
+/// lives in the context's own temp data, not in a process-global, so a second egui context in
+/// the same process (for example a window snapshot test) also receives the Primer style.
+fn last_style_id() -> egui::Id {
+    egui::Id::unique("muslin-primer-style-key")
 }
 
 /// Resolve the active theme from `mode` and the operating system, then install Primer
 /// visuals, spacing and the type scale on the context. Cheap to call every frame.
 pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
     let system_dark = ctx.system_theme() == Some(egui::Theme::Dark);
-    {
-        let mut last = last_style().lock().unwrap();
-        if let Some(prev) = last.as_ref() {
-            if prev.mode == mode && prev.system_dark == system_dark {
-                return;
-            }
-        }
-        *last = Some(StyleKey { mode, system_dark });
+    let key = StyleKey { mode, system_dark };
+    if ctx.data(|data| data.get_temp::<StyleKey>(last_style_id())) == Some(key) {
+        return;
     }
+    ctx.data_mut(|data| data.insert_temp(last_style_id(), key));
     let dark = resolve_dark(mode, Some(system_dark));
     DARK_ACTIVE.store(dark, Ordering::Relaxed);
     let theme = if dark {

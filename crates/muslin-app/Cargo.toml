@@ -26,3 +26,7 @@ png = "0.17"
 pollster = "0.4"
 serde_json.workspace = true
 wgpu = "30"
+
+[dev-dependencies]
+# Window snapshot tests (four main panels) driven through the real app UI.
+egui_kittest = { version = "0.38.1", features = ["eframe", "snapshot", "wgpu"] }

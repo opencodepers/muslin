@@ -9,7 +9,7 @@
 
 use muslin_core::edit::{self, PointField};
 use muslin_core::export::{
-    export_obj_with_options, render_preview_svg, ObjOptions, PreviewOptions,
+    export_obj_with_options, render_preview_svg, MeshState, ObjOptions, PreviewOptions,
 };
 use muslin_core::fabric::FabricKind;
 use muslin_core::gltf::{export_glb_bytes, export_gltf_string, GltfOptions};
@@ -750,6 +750,40 @@ pub extern "C" fn tm_edit() -> u32 {
                 let piece = str_field(&input, "piece", "rename_piece")?;
                 let name = str_field(&input, "name", "rename_piece")?;
                 edit::rename_piece(&mut candidate, piece, name)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "duplicate_piece" => {
+                let piece = str_field(&input, "piece", "duplicate_piece")?;
+                let id = str_field(&input, "id", "duplicate_piece")?;
+                let name = str_field(&input, "name", "duplicate_piece")?;
+                edit::duplicate_piece(&mut candidate, piece, id, name)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "mirror_piece" => {
+                let piece = str_field(&input, "piece", "mirror_piece")?;
+                edit::mirror_piece(&mut candidate, piece)
+                    .map_err(|e| format!("edit error: {e}"))?;
+            }
+            "grade_set" => {
+                let base = input
+                    .get("base")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "grade_set needs 'base'".to_string())?;
+                let base = GradeSize::from_str(base).map_err(|e| format!("grade error: {e}"))?;
+                let sizes: Vec<GradeSize> = match input.get("sizes").and_then(Value::as_array) {
+                    Some(list) if !list.is_empty() => list
+                        .iter()
+                        .map(|v| {
+                            let text = v
+                                .as_str()
+                                .ok_or_else(|| "grade_set sizes must be strings".to_string())?;
+                            GradeSize::from_str(text).map_err(|e| format!("grade error: {e}"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                    _ => GradeSize::ALL.to_vec(),
+                };
+                let spacing = f64_of(&input, "spacingMm", 40.0);
+                edit::grade_set(&mut candidate, base, &sizes, spacing)
                     .map_err(|e| format!("edit error: {e}"))?;
             }
             "add_point" => {
@@ -1765,14 +1799,31 @@ pub extern "C" fn tm_load_result() -> u32 {
     }
 }
 
-/// Export the current simulation result: input is a plain format name:
-/// `obj`, `gltf`, `glb` or `svg`.
+/// Export the current simulation result: input is a format name, optionally
+/// followed by `:flat` or `:draped` for OBJ, glTF and GLB (`obj`, `gltf`,
+/// `glb`, `svg`; default state is the draped cloth). `flat` writes the pattern
+/// rest positions in the pattern plane (Z = 0); `draped` writes the simulated
+/// cloth particle positions. Both include the seam-allowance offset outline and
+/// never contain the avatar, floor, sewing thread or simulation frames.
 #[no_mangle]
 pub extern "C" fn tm_export() -> u32 {
     let r = with_state(|s| {
-        let format = String::from_utf8_lossy(&s.input)
+        let raw = String::from_utf8_lossy(&s.input)
             .trim()
             .to_ascii_lowercase();
+        let (format, mesh_state) = match raw.split_once(':') {
+            Some((fmt, state)) => (
+                fmt.to_owned(),
+                match state {
+                    "flat" => MeshState::Flat,
+                    "draped" => MeshState::Draped,
+                    other => {
+                        return Err(format!("unknown mesh state '{other}' (use draped or flat)"))
+                    }
+                },
+            ),
+            None => (raw, MeshState::Draped),
+        };
         let result = s
             .result
             .as_ref()
@@ -1787,6 +1838,7 @@ pub extern "C" fn tm_export() -> u32 {
             uv_method: UvMethod::SeamAware,
             process: Default::default(),
             uv_edit: manual.clone(),
+            mesh_state,
         };
         let (bytes, label): (Vec<u8>, &str) = match format.as_str() {
             "obj" => (
@@ -1796,6 +1848,7 @@ pub extern "C" fn tm_export() -> u32 {
                         uv_method: UvMethod::SeamAware,
                         process: Default::default(),
                         uv_edit: manual,
+                        mesh_state,
                     },
                 )
                 .map_err(|e| format!("OBJ export failed: {e}"))?
@@ -1832,8 +1885,16 @@ pub extern "C" fn tm_export() -> u32 {
             }
         };
         s.message = format!(
-            "{label} exported ({} bytes){}",
+            "{label} exported ({} bytes, {} mesh){}",
             bytes.len(),
+            if label == "SVG preview" {
+                "preview"
+            } else {
+                match mesh_state {
+                    MeshState::Draped => "draped",
+                    MeshState::Flat => "flat pattern",
+                }
+            },
             if label == "SVG preview"
                 || s.pattern
                     .as_ref()

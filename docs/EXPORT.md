@@ -318,3 +318,26 @@ Pattern SVG and DXF export now carry pattern markings in addition to outlines, s
 - **Import limit:** pattern SVG/DXF *import* still restores outlines, seams, internal lines, darts, and pleats only; `muslin-seam-allowance` and `muslin-notch` metadata is not parsed back yet.
 
 The same data is available as JSON through CLI `list-notches` / `list-seam-allowances` and MCP `list_notches` / `list_seam_allowances`.
+
+## v2.8.0 mesh state option for OBJ, glTF and GLB (2026-12-27)
+
+`ObjOptions.mesh_state` and `GltfOptions.mesh_state` choose which positions the cloth mesh uses:
+
+- **`MeshState::Draped`** (default, unchanged): the final simulated cloth particle positions in metres, Y up.
+- **`MeshState::Flat`**: the pattern rest positions in the pattern plane, Z = 0, metres, Y up, taken from
+  `SimulationResult.pattern_positions_mm`. Captured frames are cleared, so glTF/GLB with `Flat` have no baked
+  animation.
+
+What the file contains (both states): the cloth mesh only - cloth triangles, UVs, normals, per-fabric materials and
+cloth-bound trim/buttonhole geometry. Both include the seam-allowance offset outline and the pleat/dart rest offsets
+when they are set, because the meshed pattern positions are built from the offset outline. What it does not contain:
+the avatar body, floor, sewing thread, trim hardware placed off the cloth, or simulation frames (no frames for
+`Flat`; the last pose only for `Draped`).
+
+The OBJ header states the state: `# mesh state: draped (...)` or `# mesh state: flat pattern (...)`. glTF and GLB
+record `asset.extras.meshState` = `draped` or `flat`.
+
+CLI: `muslin export result.sim.json --obj out.obj --mesh-state flat|draped` (default `draped`); batch
+`export ... mesh_state=flat`; MCP `export_mesh` field `mesh_state`. The desktop Export dialog has a Mesh state selector
+for OBJ, glTF and GLB; the web Export panel has the same selector and the page sends `obj:flat`, `gltf:flat`, `glb:flat`
+(or `:draped`) to `tm_export`. FBX ignores the field and frame OBJ exports keep the frame positions.

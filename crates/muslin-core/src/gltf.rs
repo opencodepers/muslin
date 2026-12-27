@@ -15,6 +15,7 @@
 
 use crate::decimate::{process_mesh, MeshProcessOptions};
 use crate::error::{MuslinError, Result};
+use crate::export::MeshState;
 use crate::math::Vec3;
 use crate::sim::ResultTrim;
 use crate::sim::SimulationResult;
@@ -42,6 +43,9 @@ pub struct GltfOptions {
     pub process: MeshProcessOptions,
     /// Optional manual UV edit (`Pattern::uv_edit`). When set, exports use the edited layout.
     pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
+    /// Vertex positions to write: the 3D drape (default) or the flat pattern layout. With
+    /// `Flat`, the mesh lies in the pattern plane (Z = 0) and baked animation is omitted.
+    pub mesh_state: MeshState,
 }
 
 impl Default for GltfOptions {
@@ -54,6 +58,7 @@ impl Default for GltfOptions {
             uv_method: UvMethod::SeamAware,
             process: MeshProcessOptions::default(),
             uv_edit: None,
+            mesh_state: MeshState::Draped,
         }
     }
 }
@@ -239,6 +244,8 @@ fn build_document_with_texture(
     options: &GltfOptions,
     texture_paint: Option<&crate::texture::FabricPaint>,
 ) -> Result<(Value, Vec<u8>)> {
+    let positioned = crate::export::positioned_result(result, options.mesh_state)?;
+    let result = positioned.as_ref();
     result.validate()?;
     options.process.validate()?;
     let source_vertex_count = result.positions_m.len();
@@ -555,6 +562,7 @@ fn build_document_with_texture(
         "asset": {
             "version": "2.0",
             "generator": format!("Muslin {}", result.muslin_version),
+            "extras": {"meshState": options.mesh_state.as_str()},
         },
         "scene": 0,
         "scenes": [{"name": "Muslin", "nodes": [0]}],
