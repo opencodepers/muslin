@@ -2,7 +2,41 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - desktop 3D cloth drag handle (pending release)
+## [Unreleased] - desktop eframe/egui 0.38 and wgpu 30
+
+**Desktop dependency upgrade (item 4): `muslin-app` eframe/egui/egui-wgpu 0.31.1 → 0.38.1 and
+wgpu 24 → 30, together with `muslin-render` wgpu 24 → 30.** Workspace version stays `2.4.0`;
+the web build and wasm are unchanged.
+
+- **Versions after:** `eframe 0.38.1`, `egui 0.38.1`, `egui-wgpu 0.38.1`, `wgpu 30.0.2` (in
+  both `muslin-app` and `muslin-render`; `Cargo.lock` has one wgpu, 30.0.2). Before:
+  eframe/egui/egui-wgpu 0.31.1, wgpu 24.0.5.
+- **`muslin-render` wgpu 30 changes:** `Instance::new(InstanceDescriptor)` by value with
+  `new_without_display_handle()`, `RequestAdapterOptions.apply_limit_buckets`, fallible
+  `request_adapter` (`.ok()` then fallback), single-argument `request_device` with
+  `experimental_features` and `trace`, `PipelineLayoutDescriptor` `Some` bind group layouts
+  and `immediate_size`, `Some` vertex buffer layouts, `multiview_mask`, `depth_slice`,
+  `DepthStencilState` `Option` depth fields, line pipeline bias set to
+  `DepthBiasState::default()` (wgpu 30 rejects depth bias on line topology),
+  `PollType::wait_indefinitely()`, fallible `get_mapped_range()`.
+- **`muslin-app` egui 0.38 changes:** `eframe::App::ui(ui, frame)` replaces `update(ctx, frame)`;
+  `MuslinApp::ui` takes `&mut egui::Ui`; `TopBottomPanel`/`SidePanel` become `egui::Panel`
+  (`top`, `bottom`, `left`, `right`) with `exact_size` and `.show(ui, …)`; `CentralPanel::show(ui, …)`;
+  `ctx.screen_rect()` → `ctx.content_rect()`; `ctx.wants_keyboard_input()` →
+  `ctx.egui_wants_keyboard_input()`; `primer::apply` uses `ctx.style_of(theme)` /
+  `ctx.set_style_of(theme, style)` and drops removed `Visuals::code_bg_color`; `Ui::id()` →
+  `Ui::scope_id()`, `Id::new` → `Id::unique`; `ColorImage::new([px, px], pixels)`;
+  `ctx.run` → `ctx.run_ui`; `egui_wgpu::Renderer::new(device, format, RendererOptions)` and
+  `textures_delta.set` entries are lists of `ImageDelta`; screenshot wgpu 30 fields as above.
+- **Tests:** workspace 279 → 280: new
+  `seam_allowance_edits_are_one_undo_step_each` (piece rule 12.5 mm and edge rule 16.0 mm
+  each one undo step; two undos restore the pattern; redo restores both; an unknown edge is
+  rejected with no history entry). `muslin-render` 5 tests pass on wgpu 30 (lavapipe).
+- **Not done:** item 5 opencodepers-ui adoption; opencodepers-ui is pinned at `f01f0e1`
+  (v0.2.0) and must not use the unpushed local v0.9.0. Desktop live GUI session not checked
+  (unit tests, clippy, fmt only); hardware GPU, Firefox, Safari, iOS and real phones not tested.
+
+
 
 **Desktop app: the 2D multi-select and rotation that the web build has since
 2.7.0-web.6.** Workspace version stays `2.4.0`; the web build and wasm are

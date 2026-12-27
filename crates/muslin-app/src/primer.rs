@@ -393,7 +393,6 @@ pub fn visuals(dark: bool) -> egui::Visuals {
     v.hyperlink_color = p.fg_accent;
     v.warn_fg_color = p.fg_attention;
     v.error_fg_color = p.fg_danger;
-    v.code_bg_color = p.bg_muted;
     v.window_stroke = Stroke::new(BORDER_DEFAULT, p.border_default);
     v.window_corner_radius = CornerRadius::same(RADIUS_LARGE as u8);
     v.menu_corner_radius = CornerRadius::same(RADIUS_DEFAULT as u8);
@@ -490,12 +489,13 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
     }
     let dark = resolve_dark(mode, Some(system_dark));
     DARK_ACTIVE.store(dark, Ordering::Relaxed);
-    ctx.set_theme(if dark {
+    let theme = if dark {
         egui::Theme::Dark
     } else {
         egui::Theme::Light
-    });
-    let mut style = (*ctx.style()).clone();
+    };
+    ctx.set_theme(theme);
+    let mut style = (*ctx.style_of(theme)).clone();
     style.visuals = visuals(dark);
     style.spacing.item_spacing = Vec2::new(SPACE_SM, 6.0);
     style.spacing.button_padding = Vec2::new(SPACE_MD, 6.0);
@@ -530,7 +530,7 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
         TextStyle::Monospace,
         FontId::new(TEXT_CODE_BLOCK, FontFamily::Monospace),
     );
-    ctx.set_style(style);
+    ctx.set_style_of(theme, style);
 }
 
 /// Install bundled fonts and the initial Primer style.
@@ -975,7 +975,7 @@ pub fn segmented<T: Copy + PartialEq>(
     let mut picked = None;
     for ((value, label), width) in options.iter().zip(widths.iter()) {
         let seg = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(*width, height));
-        let id = ui.id().with(("segmented", label));
+        let id = ui.scope_id().with(("segmented", label));
         let response = ui.interact(seg, id, Sense::click());
         let is_selected = *value == selected;
         if is_selected {

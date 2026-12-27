@@ -168,3 +168,10 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - Web: `tm_simulate` returns `pieceRegions`; `#drag3d-handle` ring in 3D view;
   drag sends one `transform_selection` piece edit. check-web 179/179 (+6).
 - Not done: item 4 wgpu 30 step (not started), egui 0.38, opencodepers-ui.
+
+## 2026-12-27 - item 4: desktop eframe/egui 0.38.1 + wgpu 30.0.2 (muslin-app and muslin-render)
+
+- muslin-render wgpu 24 -> 30: API fixes as listed in CHANGELOG; line pipeline DepthBiasState::default(); 5 tests pass (lavapipe).
+- muslin-app eframe/egui/egui-wgpu 0.31.1 -> 0.38.1, wgpu -> 30: App::ui, egui::Panel, content_rect, style_of/set_style_of, run_ui, Renderer::new options, textures_delta lists, ColorImage::new, Id::unique/Ui::scope_id.
+- New desktop test seam_allowance_edits_are_one_undo_step_each. Workspace 280 passed. fmt, clippy -D warnings clean.
+- Next: item 5 opencodepers-ui at f01f0e1 (v0.2.0) + web saved-.muslin 3D drag test.

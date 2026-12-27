@@ -323,10 +323,7 @@ fn rasterize(svg: &str, px: usize) -> ColorImage {
             Color32::from_white_alpha(alpha)
         })
         .collect();
-    ColorImage {
-        size: [px, px],
-        pixels,
-    }
+    ColorImage::new([px, px], pixels)
 }
 
 fn parse_svg(svg: &str) -> Vec<Vec<(f32, f32)>> {
