@@ -16,14 +16,16 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  round 6 is **1,795,590 bytes** (1,753 KB), SHA-256
+  2.7.0-web.8 is **1,795,590 bytes** (1,753 KB), SHA-256
   `ed80b988a436c99daf426f6c97f597cfc3a725546fa347128f06874a67a11420`
   (local release build on this machine; 2.7.0-web.7 local was 1,767,597 bytes,
   +27,993 bytes for the 3D rotation knob, mesh-state export and piece
   operations in `muslin-core`/`muslin-web`). The
-  **live Pages build** for round 6 is a separate figure; see
-  [docs/releases/web-2.7.0-web.8.md](../docs/releases/web-2.7.0-web.8.md) for its
-  size, SHA-256 and `build.json` commit (CI Pages toolchain, same source).
+  **live Pages build** for 2.7.0-web.8 is a separate figure: **1,795,014 bytes**,
+  SHA-256 `21b8c97ea7233d1b8aef047d977429d9d256d3db7caec1aa7dfd998ea64eb6d8`
+  (CI Pages toolchain, `build.json` at commit `dbc239f`, +27,417 bytes vs the
+  live 2.7.0-web.7 build; the docs/version commit that sets 2.7.0-web.8 does
+  not change the wasm).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
