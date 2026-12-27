@@ -88,6 +88,8 @@ pub struct Palette {
     pub fg_muted: Color32,
     pub fg_disabled: Color32,
     pub fg_on_emphasis: Color32,
+    /// Text on a danger fill (hovered or active danger button).
+    pub fg_on_danger: Color32,
     pub fg_accent: Color32,
     pub fg_success: Color32,
     pub fg_attention: Color32,
@@ -130,10 +132,11 @@ pub struct Palette {
 
 /// `@primer/primitives` light theme.
 pub const LIGHT: Palette = Palette {
-    fg_default: c6(0x1f2328),          // fgColor-default
-    fg_muted: c6(0x59636e),            // fgColor-muted
-    fg_disabled: c6(0x818b98),         // fgColor-disabled
-    fg_on_emphasis: c6(0xffffff),      // fgColor-onEmphasis
+    fg_default: c6(0x1f2328),     // fgColor-default
+    fg_muted: c6(0x59636e),       // fgColor-muted
+    fg_disabled: c6(0x818b98),    // fgColor-disabled
+    fg_on_emphasis: c6(0xffffff), // fgColor-onEmphasis
+    fg_on_danger: c6(0xffffff),
     fg_accent: c6(0x0969da),           // fgColor-accent
     fg_success: c6(0x1a7f37),          // fgColor-success
     fg_attention: c6(0x9a6700),        // fgColor-attention
@@ -180,6 +183,7 @@ pub const DARK: Palette = Palette {
     fg_muted: c6(0x9198a1),
     fg_disabled: c6(0x656c76),
     fg_on_emphasis: c6(0xffffff),
+    fg_on_danger: c6(0xffffff),
     fg_accent: c6(0x4493f8),
     fg_success: c6(0x3fb950),
     fg_attention: c6(0xd29922),
@@ -221,9 +225,95 @@ pub const DARK: Palette = Palette {
 };
 
 static DARK_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Set by `apply`: Muslin screens read opencodepers-ui tokens from then on.
+static USE_KIT: AtomicBool = AtomicBool::new(false);
+static KIT_LIGHT: OnceLock<Palette> = OnceLock::new();
+static KIT_DARK: OnceLock<Palette> = OnceLock::new();
+
+fn kit_theme(mode: opencodepers_ui::Mode) -> opencodepers_ui::Theme {
+    opencodepers_ui::Theme::new(
+        opencodepers_ui::MUSLIN,
+        mode,
+        opencodepers_ui::Density::Compact,
+    )
+}
+
+/// Map opencodepers-ui tokens onto Muslin's semantic palette. Every fill and text colour in
+/// Muslin's screens comes from the kit after `apply`.
+fn mix32(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+fn from_kit(k: &opencodepers_ui::Palette) -> Palette {
+    // Kit `danger_text()` reaches 4.5:1 on panel surfaces; Muslin also paints danger text on
+    // the canvas and on the control fill. Darken on light, lighten on dark, to reach AA there.
+    let dark = k.surface.r() < 128;
+    let danger_text = if dark {
+        mix32(k.danger_text(), Color32::WHITE, 0.45)
+    } else {
+        mix32(k.danger, Color32::BLACK, 0.14)
+    };
+    Palette {
+        fg_default: k.text,
+        fg_muted: k.text_muted,
+        fg_disabled: k.text_faint,
+        fg_on_emphasis: k.on_accent,
+        fg_on_danger: k.on_danger,
+        fg_accent: k.accent_text,
+        fg_success: k.accent_text,
+        fg_attention: k.accent_text,
+        fg_danger: danger_text,
+        bg_default: k.canvas,
+        bg_muted: k.surface,
+        bg_inset: k.well,
+        bg_disabled: k.control,
+        bg_neutral_muted: k.control,
+        bg_accent_muted: k.accent_soft,
+        bg_accent_emphasis: k.accent,
+        bg_success_muted: k.accent_soft,
+        bg_danger_muted: k.accent_soft,
+        bg_attention_muted: k.accent_soft,
+        bg_success_emphasis: k.accent,
+        bg_danger_emphasis: k.danger,
+        border_default: k.border,
+        border_muted: k.border,
+        border_emphasis: k.border_strong,
+        border_disabled: k.border,
+        border_accent_muted: k.accent,
+        border_danger_muted: k.danger,
+        border_attention_muted: k.border_strong,
+        control_bg_rest: k.control,
+        control_bg_hover: k.control_hover,
+        control_bg_active: k.control_active,
+        control_checked: k.accent,
+        control_checked_hover: k.accent_hover,
+        control_checked_active: k.accent_active,
+        button_primary_hover: k.accent_hover,
+        button_primary_active: k.accent_active,
+        button_primary_border: k.border_strong,
+        button_danger_hover: k.danger_hover,
+        button_danger_active: k.danger_active,
+        focus_outline: k.accent_text,
+        selection_bg: k.accent_soft,
+        overlay_backdrop: Color32::from_rgba_unmultiplied(
+            k.canvas.r(),
+            k.canvas.g(),
+            k.canvas.b(),
+            0x66,
+        ),
+        shadow_color: k.canvas,
+    }
+}
 
 pub fn palette() -> &'static Palette {
-    if DARK_ACTIVE.load(Ordering::Relaxed) {
+    if USE_KIT.load(Ordering::Relaxed) {
+        if DARK_ACTIVE.load(Ordering::Relaxed) {
+            KIT_DARK.get_or_init(|| from_kit(&kit_theme(opencodepers_ui::Mode::Dark).palette))
+        } else {
+            KIT_LIGHT.get_or_init(|| from_kit(&kit_theme(opencodepers_ui::Mode::Light).palette))
+        }
+    } else if DARK_ACTIVE.load(Ordering::Relaxed) {
         &DARK
     } else {
         &LIGHT
@@ -494,17 +584,27 @@ pub fn apply(ctx: &egui::Context, mode: ThemeMode) {
     } else {
         egui::Theme::Light
     };
+    // Adopt opencodepers-ui (v0.2.0, pinned): install the kit theme (tokens, density, fonts and
+    // egui widget restyling), then map Muslin's semantic colours onto the kit palette.
+    let kit = kit_theme(if dark {
+        opencodepers_ui::Mode::Dark
+    } else {
+        opencodepers_ui::Mode::Light
+    });
+    opencodepers_ui::install(ctx, &kit);
+    USE_KIT.store(true, Ordering::Relaxed);
+    let metrics = kit.metrics;
     ctx.set_theme(theme);
     let mut style = (*ctx.style_of(theme)).clone();
     style.visuals = visuals(dark);
     style.spacing.item_spacing = Vec2::new(SPACE_SM, 6.0);
-    style.spacing.button_padding = Vec2::new(SPACE_MD, 6.0);
+    style.spacing.button_padding = Vec2::new(metrics.pad, 6.0);
     style.spacing.window_margin = Margin::same(SPACE_LG as i8);
     style.spacing.menu_margin = Margin::same(SPACE_XS as i8);
-    style.spacing.icon_width = 16.0;
+    style.spacing.icon_width = metrics.icon;
     style.spacing.icon_width_inner = 12.0;
-    style.spacing.icon_spacing = SPACE_SM;
-    style.spacing.interact_size = Vec2::new(40.0, CONTROL_MEDIUM);
+    style.spacing.icon_spacing = metrics.gap;
+    style.spacing.interact_size = Vec2::new(40.0, metrics.control);
     style.spacing.combo_width = 140.0;
     style.spacing.slider_width = 120.0;
     style.spacing.text_edit_width = 200.0;
@@ -641,7 +741,7 @@ fn button_colors(
                 } else {
                     p.button_danger_hover
                 };
-                (fill, p.fg_on_emphasis, p.button_primary_border)
+                (fill, p.fg_on_danger, p.button_primary_border)
             } else {
                 (p.control_bg_rest, p.fg_danger, p.border_default)
             }
@@ -1065,5 +1165,161 @@ mod tests {
         assert_ne!(LIGHT.bg_default, DARK.bg_default);
         assert_eq!(LIGHT.fg_default, c6(0x1f2328));
         assert_eq!(DARK.bg_default, c6(0x0d1117));
+    }
+
+    fn wcag_lum(c: Color32) -> f64 {
+        let f = |v: u8| {
+            let s = v as f64 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+
+    fn wcag_ratio(a: Color32, b: Color32) -> f64 {
+        let (x, y) = (wcag_lum(a), wcag_lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    fn audit_pairs(p: &Palette) -> Vec<(&'static str, Color32, Color32, f64)> {
+        vec![
+            ("body text on canvas", p.fg_default, p.bg_default, 4.5),
+            ("body text on surface", p.fg_default, p.bg_muted, 4.5),
+            ("muted text on canvas", p.fg_muted, p.bg_default, 4.5),
+            ("muted text on surface", p.fg_muted, p.bg_muted, 4.5),
+            ("body text on control", p.fg_default, p.control_bg_rest, 4.5),
+            ("muted text on control", p.fg_muted, p.control_bg_rest, 4.5),
+            ("accent text on canvas", p.fg_accent, p.bg_default, 4.5),
+            ("accent text on surface", p.fg_accent, p.bg_muted, 4.5),
+            ("danger text on canvas", p.fg_danger, p.bg_default, 4.5),
+            ("danger text on surface", p.fg_danger, p.bg_muted, 4.5),
+            (
+                "danger text on control",
+                p.fg_danger,
+                p.control_bg_rest,
+                4.5,
+            ),
+            (
+                "white on primary",
+                p.fg_on_emphasis,
+                p.bg_success_emphasis,
+                4.5,
+            ),
+            (
+                "white on primary hover",
+                p.fg_on_emphasis,
+                p.button_primary_hover,
+                4.5,
+            ),
+            (
+                "white on primary active",
+                p.fg_on_emphasis,
+                p.button_primary_active,
+                4.5,
+            ),
+            ("white on danger", p.fg_on_danger, p.bg_danger_emphasis, 4.5),
+            (
+                "white on danger hover",
+                p.fg_on_danger,
+                p.button_danger_hover,
+                4.5,
+            ),
+            (
+                "white on danger active",
+                p.fg_on_danger,
+                p.button_danger_active,
+                4.5,
+            ),
+            (
+                "focus ring on canvas (UI)",
+                p.focus_outline,
+                p.bg_default,
+                3.0,
+            ),
+            (
+                "focus ring on surface (UI)",
+                p.focus_outline,
+                p.bg_muted,
+                3.0,
+            ),
+            (
+                "strong border on canvas (UI)",
+                p.border_emphasis,
+                p.bg_default,
+                3.0,
+            ),
+            (
+                "strong border on surface (UI)",
+                p.border_emphasis,
+                p.bg_muted,
+                3.0,
+            ),
+        ]
+    }
+
+    #[test]
+    fn ui_kit_wcag_audit_before_and_after() {
+        let mut before_below = Vec::new();
+        for (mode, p) in [("light", &LIGHT), ("dark", &DARK)] {
+            for (label, fg, bg, min) in audit_pairs(p) {
+                let r = wcag_ratio(fg, bg);
+                println!("BEFORE {mode} {label}: {r:.2}:1 (min {min})");
+                if r < min {
+                    before_below.push(format!("{mode} {label} {r:.2}:1"));
+                }
+            }
+        }
+        println!("BEFORE below AA: {}", before_below.join("; "));
+        let mut after_below = Vec::new();
+        for (mode, m) in [
+            ("light", opencodepers_ui::Mode::Light),
+            ("dark", opencodepers_ui::Mode::Dark),
+        ] {
+            let kit = kit_theme(m);
+            let p = from_kit(&kit.palette);
+            println!(
+                "AFTER {mode} tokens: canvas={:?} surface={:?} control={:?} accent={:?} text={:?} muted={:?} danger={:?} metrics.control={:.1} pad={:.1} gap={:.1}",
+                p.bg_default, p.bg_muted, p.control_bg_rest, p.bg_accent_emphasis, p.fg_default, p.fg_muted, p.fg_danger, kit.metrics.control, kit.metrics.pad, kit.metrics.gap
+            );
+            for (label, fg, bg, min) in audit_pairs(&p) {
+                let r = wcag_ratio(fg, bg);
+                println!("AFTER {mode} {label}: {r:.2}:1 (min {min})");
+                if r < min {
+                    after_below.push(format!("{mode} {label} {r:.2}:1"));
+                }
+            }
+        }
+        println!("BEFORE controls: egui interact_size.y=32.0 (CONTROL_MEDIUM), small=28.0, custom buttons height=32.0");
+        let ctx = egui::Context::default();
+        apply(&ctx, ThemeMode::Dark);
+        let dark = ctx.style_of(egui::Theme::Dark).spacing.clone();
+        apply(&ctx, ThemeMode::Light);
+        let light = ctx.style_of(egui::Theme::Light).spacing.clone();
+        println!(
+            "AFTER controls: egui interact_size=({:.0} x {:.0}) pad=({:.0}, {:.0}) small button height 32.0 (paint_button), kit Compact control=26.0",
+            dark.interact_size.x, dark.interact_size.y, dark.button_padding.x, dark.button_padding.y
+        );
+        assert_eq!(
+            dark.interact_size.y, 26.0,
+            "egui control height follows kit Density::Compact metrics.control"
+        );
+        assert_eq!(light.interact_size.y, 26.0);
+        assert!(
+            dark.interact_size.y >= 24.0 && CONTROL_SMALL >= 24.0,
+            "controls reach WCAG 2.5.8 AA target size 24 px"
+        );
+        assert_eq!(
+            palette().bg_default,
+            from_kit(&kit_theme(opencodepers_ui::Mode::Light).palette).bg_default,
+            "screens read kit tokens after apply"
+        );
+        assert!(
+            after_below.is_empty(),
+            "after adoption, pairs below WCAG AA: {}",
+            after_below.join("; ")
+        );
     }
 }

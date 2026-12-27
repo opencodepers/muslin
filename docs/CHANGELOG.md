@@ -36,6 +36,66 @@ the web build and wasm are unchanged.
   (v0.2.0) and must not use the unpushed local v0.9.0. Desktop live GUI session not checked
   (unit tests, clippy, fmt only); hardware GPU, Firefox, Safari, iOS and real phones not tested.
 
+### Item 5: opencodepers-ui v0.2.0 adoption (pinned `f01f0e1`)
+
+- **Dependency:** `muslin-app` now depends on
+  `opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", rev = "f01f0e1047a3a6d803ffadadde6b02ff4daf5216" }`
+  (v0.2.0, 23 components, the pushed `main`). The unpushed local v0.9.0 is not used.
+- **Wiring:** `primer::apply` builds `opencodepers_ui::Theme::new(MUSLIN, Mode::Light|Dark,
+  Density::Compact)`, calls `opencodepers_ui::install(ctx, &kit)` (tokens, density, kit fonts
+  Source Sans 3 / Source Code Pro and kit widget styles), then maps the kit palette onto
+  Muslin's semantic `Palette` (`from_kit`); `palette()` returns the kit-mapped palette.
+  Control sizing in `apply` comes from kit metrics: `interact_size` height `metrics.control`
+  (26 px), button padding x `metrics.pad` (9 px), icon spacing `metrics.gap` (5 px), icon
+  width `metrics.icon` (14 px). Muslin custom widgets stay, painted from the kit tokens.
+  Added `fg_on_danger` (on_danger) so danger-button text is no longer tied to primary fill colour.
+- **Measured fills before (Muslin Primer constants) → after (kit tokens, `MUSLIN` accent #B8307A):**
+  - Light: canvas #FFFFFF → #E1E1E1; surface/muted #F6F8FA → #F5F5F5; control rest #F6F8FA →
+    #FFFFFF; accent fill #0969DA → #B8307A; text #1F2328 → #222222; muted text #59636E →
+    #505050; danger text #D1242F → #AD2027 (kit `danger_text()` darkened 14% to meet AA on the
+    lighter canvas as well as surfaces; kit default `danger_text()` on light canvas was 4.24:1).
+  - Dark: canvas #0D1117 → #1D1D1D; surface/muted #151B23 → #323232; control rest #212830 →
+    #505050; accent fill #1F6FEB → #B8307A; text #F0F6FC → #EFEFEF; muted text #9198A1 →
+    #C4C4C4; danger text #F85149 → #F3C3C5 (kit `danger_text()` lightened 45% so it meets AA
+    on the #505050 control fill too; kit default `danger_text()` on dark control was 3.44:1).
+- **Measured WCAG contrast ratios before → after** (audit test `ui_kit_wcag_audit_before_and_after`
+  in `primer.rs`, relative-luminance formula, light / dark):
+  - body text on canvas 15.80 / 17.39 → 12.17 / 14.66 (AA 4.5)
+  - muted text on surface 5.74 / 5.94 → 7.40 / 7.35 (AA 4.5)
+  - accent text on canvas 5.19 / 6.11 → 5.76 / 9.96 (AA 4.5)
+  - danger text on canvas 5.24 / 5.65 → 5.33 / 10.78
+  - danger text on surface 4.93 / 5.16 → 6.39 / 8.20
+  - danger text on control 4.93 / **4.44** → 6.97 / 5.15 (was below AA on dark control)
+  - white on primary 4.52 / 4.63 → 5.61 / 5.61
+  - white on primary hover 4.94 / **4.08** → 6.82 / 6.82 (was below AA on dark)
+  - white on primary active 5.49 / **3.61** → 8.32 / 8.32 (was below AA on dark)
+  - white on danger 5.36 / 4.61 → 5.55 / 4.66; hover 5.36 / 4.61 → 6.44 / 5.55; active 7.87 / 6.45 → 7.41 / 6.53
+  - focus ring on canvas (UI, 3.0) 5.19 / 4.08 → 5.76 / 9.96
+  - strong border on surface (UI, 3.0) 3.24 / 3.26 → 3.94 / 3.25
+  - Pairs below AA before (3): dark danger text on control 4.44:1, dark white on primary
+    hover 4.08:1, dark white on primary active 3.61:1. After: 0 of 42 pairs below AA.
+- **Control sizes before → after:** egui `interact_size` 40 × 32 px (`CONTROL_MEDIUM`),
+  small buttons 28 px (`CONTROL_SMALL`) → 40 × 26 px (kit `Density::Compact` control 26 px),
+  button padding x 12 px → 9 px, icon spacing 8 px → 5 px, icon width 16 px → 14 px.
+  Muslin `paint_button` custom height stays 32 px; all controls are ≥ 24 px (WCAG 2.5.8 AA).
+- **Tests:** workspace 280 → 281 (`ui_kit_wcag_audit_before_and_after` added; it asserts the
+  kit-mapped palette has no pair below AA and controls are ≥ 24 px).
+- **Not done / limits:** desktop live GUI window still not viewed on a display; audit covers
+  the token pairs listed above, not every painted pixel; kit is v0.2.0 (23 components), not
+  local v0.9.0.
+
+### Web saved-.muslin 3D drag test
+
+- `web/scripts/check-web.mjs` 3D cloth drag section: replaced the placeholder reload note
+  with two assertions: (1) after a second 3D drag (+50 mm), Save `.muslin` writes the moved
+  start, reloading the file gives that exact start as a `file`-origin pattern with no undo
+  history and no result; saved start (−250.00, −0.00) mm, reloaded start (−250.00, −0.00) mm;
+  (2) after reload, Run, then a fresh 3D drag moves the loaded piece by +30 mm
+  (−250 → −220 mm) as one undo step and one undo restores −250.00 mm exactly.
+- Local headless Chromium run: **180/180 checks pass** (`web/checks/report.json`).
+  Web app/wasm unchanged, so live version stays **2.7.0-web.7** (1,767,021 bytes live,
+  1,767,597 bytes local wasm; figures unchanged).
+
 
 
 **Desktop app: the 2D multi-select and rotation that the web build has since

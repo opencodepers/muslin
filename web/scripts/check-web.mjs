@@ -2515,15 +2515,46 @@ try {
     ok("undo of the 3D drag restores the pattern and the re-simulated particle positions exactly",
       JSON.stringify(hBackPos) === JSON.stringify(hBasePos) && Math.abs(hStartBack[0] - hStart0[0]) < 1e-9 && Math.abs(hStartBack[1] - hStart0[1]) < 1e-9,
       `particles ${hBackPos.length / 3}, positions identical bit for bit to baseline: ${JSON.stringify(hBackPos) === JSON.stringify(hBasePos)}; start (${hStartBack.map((v) => v.toFixed(2)).join(", ")}) mm`);
-    // Reload case: download the moved .muslin after dragging again, open it fresh, and undo a fresh 3D drag there.
+    // Reload case: a second 3D drag, save the .muslin, open it fresh, and check the moved piece survives.
     await hp.mouse.move(hHandle.x, hHandle.y);
     await hp.mouse.down();
     await hp.mouse.move(hHandle.x + hDx, hHandle.y + hDy, { steps: 6 });
     await hp.mouse.up();
     await waitStatus(hp, () => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === 1; });
-    const hSavedPattern = await hp.evaluate(() => window.__muslin.status().pattern);
-    ok("3D drag pattern change is a normal pattern state (separate reload test covers saved files)", Boolean(hSavedPattern && hSavedPattern.pieceIds && hSavedPattern.pieceIds.includes(hPiece)),
-      `piece ids after second 3D drag: ${hSavedPattern ? hSavedPattern.pieceIds.join(", ") : "?"}`);
+    const hSecondStart = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    await hp.click('.tm-rail-btn[data-panel="pattern"]');
+    await hp.waitForTimeout(150);
+    const dl3d = await grabDownload(hp, () => hp.click("#btn-save-muslin"));
+    const saved3d = JSON.parse(dl3d.buf.toString("utf8"));
+    const savedPiece = (saved3d.pieces || []).find((pc) => pc.id === hPiece);
+    const savedStart = savedPiece && savedPiece.outline && savedPiece.outline.start ? [Number(savedPiece.outline.start.x ?? savedPiece.outline.start[0]), Number(savedPiece.outline.start.y ?? savedPiece.outline.start[1])] : null;
+    await hp.setInputFiles("#file-muslin", dl3d.path);
+    const hReloaded = await hp.waitForFunction(() => { const s = window.__muslin.status(); return s.pattern && s.pattern.pieceIds && s.pattern.pieceIds.includes("front") && s.patternOrigin === "file" && s.undoDepth === 0 && !s.hasResult; }, null, { timeout: 30000 }).then(() => hp.evaluate(() => window.__muslin.status()));
+    const hReloadStart = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    ok("a 3D drag move survives save .muslin and reload as the loaded piece position",
+      Boolean(savedStart) && Math.abs(savedStart[0] - hSecondStart[0]) < 1e-6 && Math.abs(savedStart[1] - hSecondStart[1]) < 1e-6
+        && Math.abs(hReloadStart[0] - hSecondStart[0]) < 1e-6 && Math.abs(hReloadStart[1] - hSecondStart[1]) < 1e-6 && hReloaded.patternOrigin === "file",
+      `saved start (${savedStart ? savedStart.map((v) => v.toFixed(2)).join(", ") : "?"}) mm; reloaded start (${hReloadStart.map((v) => v.toFixed(2)).join(", ")}) mm; second-drag start (${hSecondStart.map((v) => v.toFixed(2)).join(", ")}) mm; origin ${hReloaded.patternOrigin}; undo ${hReloaded.undoDepth}`);
+    // After reload: run the drape, drag the 3D handle again, and undo back to the loaded position.
+    await hp.click("#btn-run");
+    await waitStatus(hp, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps > 0; }, 180000);
+    await hp.click('.tm-view-tab[data-view="3d"]');
+    await hp.waitForTimeout(300);
+    const hHandle2 = await hp.evaluate(() => window.__muslin.drag3dHandle());
+    const hBasis2 = await hp.evaluate((id) => window.__muslin.handleBasis(id), hPiece);
+    await hp.mouse.move(hHandle2.x, hHandle2.y);
+    await hp.mouse.down();
+    await hp.mouse.move(hHandle2.x + hBasis2[0][0] * 0.03, hHandle2.y + hBasis2[1][0] * 0.03, { steps: 6 });
+    await hp.mouse.up();
+    await waitStatus(hp, () => { const s = window.__muslin.status(); return !s.hasResult && s.undoDepth === 1; });
+    const hReloadMoved = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    await hp.click("#btn-undo-edit");
+    await waitStatus(hp, () => window.__muslin.status().undoDepth === 0);
+    const hReloadBack = await hp.evaluate((id) => window.__muslin.pieceStart(id), hPiece);
+    ok("a 3D drag after reload moves the loaded piece by +30 mm and one undo restores the loaded position",
+      Math.abs(hReloadMoved[0] - hReloadStart[0] - 30) < 0.05 && Math.abs(hReloadMoved[1] - hReloadStart[1]) < 0.05
+        && Math.abs(hReloadBack[0] - hReloadStart[0]) < 1e-9 && Math.abs(hReloadBack[1] - hReloadStart[1]) < 1e-9,
+      `loaded (${hReloadStart.map((v) => v.toFixed(2)).join(", ")}) -> dragged (${hReloadMoved.map((v) => v.toFixed(2)).join(", ")}) -> undo (${hReloadBack.map((v) => v.toFixed(2)).join(", ")}) mm`);
     ok("3D drag handle check: page has no console errors", hErrors.length === 0, hErrors.join(" | "));
     numbers.drag3d = {
       piece: hPiece,
