@@ -155,3 +155,16 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - Live values recorded in docs via a docs-only PR (docs/CHANGELOG.md,
   docs/releases/web-2.7.0-web.4.md, docs/ROADMAP.md, WORKLOG.md) so Pages did
   not rebuild.
+
+## 2026-12-27 - 3D cloth drag handle (desktop + web 2.7.0-web.7), desktop first
+
+- Desktop `muslin-app`: 3D drag ring at `SimulationResult.pieces[].particle_range`
+  mean, projected with `muslin_render::project_to_viewport`; drag solved via
+  camera Jacobian (world X/Z, 0.01 m probes) to a pattern mm translation, one
+  `transform_selection` piece edit, one undo step; undo/redo/replace clear the
+  drag. New test `desktop_3d_drag_moves_selected_piece_and_undo_restores_particles_exactly`
+  (tolerances: move 0.05 mm, particle-mean move > 0.04 m, undo particle restore
+  0.0 m exact; reload case included). Workspace tests 279.
+- Web: `tm_simulate` returns `pieceRegions`; `#drag3d-handle` ring in 3D view;
+  drag sends one `transform_selection` piece edit. check-web 179/179 (+6).
+- Not done: item 4 wgpu 30 step (not started), egui 0.38, opencodepers-ui.

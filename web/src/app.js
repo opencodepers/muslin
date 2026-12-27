@@ -60,6 +60,8 @@ const state = {
   attachments: null,
   attachmentDraw: null,
   drag: null,
+  drag3d: null,
+  pieceRegions: [],
   wallMs: 0,
   view3d: null,
   view2d: null,
@@ -215,6 +217,91 @@ function cameraMatrices() {
 }
 
 // ---------------------------------------------------------------------------
+// 3D cloth drag handle: the mean cloth particle of the selected piece, projected
+// through the same camera matrices as the mesh. A screen drag is solved to a
+// world X/Z delta and mapped to a pattern-space translation in millimetres.
+// ---------------------------------------------------------------------------
+function projectWorldCss(w) {
+  const m = state.view3d;
+  if (!m || !state.gl) return null;
+  const { vp } = cameraMatrices();
+  const k = m.k, c = m.center;
+  const nx = (w[0] - c[0]) * k, ny = (w[1] - c[1]) * k, nz = (w[2] - c[2]) * k;
+  const cx = vp[0] * nx + vp[4] * ny + vp[8] * nz + vp[12];
+  const cy = vp[1] * nx + vp[5] * ny + vp[9] * nz + vp[13];
+  const cw = vp[3] * nx + vp[7] * ny + vp[11] * nz + vp[15];
+  if (!(cw > 1e-6)) return null;
+  const rect = canvas3d.getBoundingClientRect();
+  return {
+    x: rect.left + (cx / cw * 0.5 + 0.5) * rect.width,
+    y: rect.top + (1 - (cy / cw * 0.5 + 0.5)) * rect.height,
+  };
+}
+function pieceRegionMean(pieceId) {
+  const region = (state.pieceRegions || []).find((r) => r.id === pieceId);
+  if (!region || !state.positions) return null;
+  const [start, end] = region.particles;
+  if (!(end > start) || end * 3 > state.positions.length) return null;
+  const sum = [0, 0, 0];
+  for (let i = start; i < end; i++) {
+    for (let a = 0; a < 3; a++) sum[a] += state.positions[i * 3 + a];
+  }
+  const n = end - start;
+  return [sum[0] / n, sum[1] / n, sum[2] / n];
+}
+function drag3dHandle() {
+  if (state.view !== "3d" || !state.view3d) return null;
+  const piece = currentPiece();
+  if (!piece) return null;
+  const world = pieceRegionMean(piece.id);
+  if (!world) return null;
+  const css = projectWorldCss(world);
+  if (!css) return null;
+  return { piece: piece.id, x: css.x, y: css.y, world };
+}
+function drag3dBasis(world) {
+  const step = 0.01;
+  const p0 = projectWorldCss(world);
+  const px = projectWorldCss([world[0] + step, world[1], world[2]]);
+  const pz = projectWorldCss([world[0], world[1], world[2] + step]);
+  if (!p0 || !px || !pz) return null;
+  const j = [
+    [(px.x - p0.x) / step, (pz.x - p0.x) / step],
+    [(px.y - p0.y) / step, (pz.y - p0.y) / step],
+  ];
+  const det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-6) return null;
+  return j;
+}
+function drag3dTranslation(basis, dx, dy) {
+  const det = basis[0][0] * basis[1][1] - basis[0][1] * basis[1][0];
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-6) return null;
+  // Δscreen = J * [Δwx, Δwz]; pattern mm = (Δwx * 1000, -Δwz * 1000).
+  const dwx = (dx * basis[1][1] - basis[0][1] * dy) / det;
+  const dwz = (basis[0][0] * dy - dx * basis[1][0]) / det;
+  return [dwx * 1000, -dwz * 1000];
+}
+let drag3dEl = null;
+function updateDrag3dHandle() {
+  if (!drag3dEl) {
+    drag3dEl = document.createElement("div");
+    drag3dEl.id = "drag3d-handle";
+    drag3dEl.className = "tm-drag3d-handle";
+    drag3dEl.hidden = true;
+    canvas3d.parentElement.appendChild(drag3dEl);
+  }
+  const h = state.view === "3d" ? drag3dHandle() : null;
+  if (!h) { drag3dEl.hidden = true; return; }
+  const wrap = canvas3d.parentElement.getBoundingClientRect();
+  const off = state.drag3d || { dx: 0, dy: 0 };
+  drag3dEl.hidden = false;
+  drag3dEl.style.left = `${h.x - wrap.left + off.dx}px`;
+  drag3dEl.style.top = `${h.y - wrap.top + off.dy}px`;
+  drag3dEl.dataset.piece = h.piece;
+  drag3dEl.classList.toggle("active", Boolean(state.drag3d));
+}
+
+// ---------------------------------------------------------------------------
 // Cloth geometry: normalised positions, per-vertex normals and vertex colours.
 // ---------------------------------------------------------------------------
 function disposeView(view) {
@@ -349,6 +436,8 @@ function buildClothView() {
   const triIdx = new IndexArray(tris.length);
   triIdx.set(tris);
   state.view3d = make(npos, nrm, col, triIdx, use32 && can32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT);
+  state.view3d.center = center;
+  state.view3d.k = k;
   const wireArr = new IndexArray(wireIdx.length);
   wireArr.set(wireIdx);
   const wireIbo = gl.createBuffer();
@@ -1096,6 +1185,7 @@ function read2DPixels() {
 function draw() {
   if (state.view === "3d") draw3d();
   else drawPattern();
+  updateDrag3dHandle();
 }
 
 // ---------------------------------------------------------------------------
@@ -1103,12 +1193,29 @@ function draw() {
 // ---------------------------------------------------------------------------
 canvas3d.addEventListener("pointerdown", (ev) => {
   canvas3d.setPointerCapture(ev.pointerId);
+  if (state.view === "3d") {
+    const h = drag3dHandle();
+    if (h && Math.hypot(ev.clientX - h.x, ev.clientY - h.y) <= 14) {
+      const basis = drag3dBasis(h.world);
+      if (basis) {
+        state.drag3d = { piece: h.piece, startX: ev.clientX, startY: ev.clientY, dx: 0, dy: 0, basis };
+        updateDrag3dHandle();
+        return;
+      }
+    }
+  }
   const p = state.pointer;
   p.down = true;
   p.lastX = ev.clientX;
   p.lastY = ev.clientY;
 });
 canvas3d.addEventListener("pointermove", (ev) => {
+  if (state.drag3d) {
+    state.drag3d.dx = ev.clientX - state.drag3d.startX;
+    state.drag3d.dy = ev.clientY - state.drag3d.startY;
+    updateDrag3dHandle();
+    return;
+  }
   const p = state.pointer;
   if (!p.down) return;
   const dx = ev.clientX - p.lastX;
@@ -1122,6 +1229,20 @@ canvas3d.addEventListener("pointermove", (ev) => {
 function endPointer(ev) {
   state.pointer.down = false;
   try { canvas3d.releasePointerCapture(ev.pointerId); } catch (e) {}
+  const d = state.drag3d;
+  if (d) {
+    state.drag3d = null;
+    const tr = drag3dTranslation(d.basis, d.dx, d.dy);
+    if (tr && Math.hypot(d.dx, d.dy) >= 3) {
+      const r2 = (v) => Math.round(v * 100) / 100;
+      editAction(
+        { op: "transform_selection", items: [{ type: "piece", piece: d.piece }], pivot: [0, 0], translation: [tr[0], tr[1]], rotationDeg: 0 },
+        `Moved piece ${d.piece} on the 3D cloth by (${r2(tr[0]).toFixed(2)}, ${r2(tr[1]).toFixed(2)}) mm in one edit`,
+      );
+    } else {
+      updateDrag3dHandle();
+    }
+  }
 }
 canvas3d.addEventListener("pointerup", endPointer);
 canvas3d.addEventListener("pointercancel", endPointer);
@@ -1467,6 +1588,8 @@ function ensureEditSelection() {
 function applyPattern(pattern, message) {
   state.pattern = pattern;
   state.result = null;
+  state.pieceRegions = [];
+  state.drag3d = null;
   state.uv = null;
   state.uvIsland = 0;
   state.positions = null;
@@ -2265,6 +2388,8 @@ async function runSimulation(overrides) {
     state.triangles = new Uint32Array(data.triangleIndices);
     state.trims = data.trims || [];
     state.buttonholes = data.buttonholes || [];
+    state.pieceRegions = data.pieceRegions || [];
+    state.drag3d = null;
     buildClothView();
     $("canvas-msg").hidden = true;
     draw();
@@ -3898,6 +4023,10 @@ window.__muslin = {
   analyzeRun: (ops, run) => analyzeRunLink(location.href.split("#")[0], state.template, ops, run || currentRunSettings(), { fabrics: FABRIC_IDS }),
   notCarried: () => shareNotCarriedItems(),
   applyShare: (raw) => applyShareLink(raw),
+  drag3dHandle: () => drag3dHandle(),
+  handleBasis: (pieceId) => { const w = pieceRegionMean(pieceId); return w ? drag3dBasis(w) : null; },
+  pieceParticleMean: (pieceId) => pieceRegionMean(pieceId),
+  positionsSnapshot: () => (state.positions ? Array.from(state.positions) : null),
   simulateDirect: (params) => {
     const t0 = performance.now();
     const data = state.engine.simulate(params);

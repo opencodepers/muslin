@@ -407,6 +407,10 @@ pub extern "C" fn tm_simulate() -> u32 {
             "particles": result.positions_m.len(),
             "triangles": result.triangles.len(),
             "pieces": result.pieces.len(),
+            "pieceRegions": result.pieces.iter().map(|piece| json!({
+                "id": piece.id,
+                "particles": [piece.particle_range[0], piece.particle_range[1]],
+            })).collect::<Vec<Value>>(),
             "positions": positions,
             "triangleIndices": triangles,
             "trims": result.trims.iter().map(|trim| {

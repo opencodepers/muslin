@@ -16,13 +16,13 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.6 is **1,766,579 bytes** (1,725 KB), SHA-256
-  `112cfd8290542ed086f9b88f532aa37bf72041d6f0ac8f21da09bfa85ca88e9f`
-  (local release build on this machine; 2.7.0-web.5 local was 1,745,014 bytes,
-  +21,565 bytes for the core selection edit functions and `tm_edit` ops). The
-  **live Pages build** for 2.7.0-web.6 (verified at commit `3c8b9d1`; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
-  **1,766,003 bytes**, SHA-256
-  `2a950e49310645393681c15521016b5038c5e6dc574effe1dd127b8917a898bc` (CI
+  2.7.0-web.7 is **1,767,597 bytes** (1,726 KB), SHA-256
+  `49e790f68894d0a417689d04cddc2ae5a17a8ae80f3b616328af6729a515a7bc`
+  (local release build on this machine; 2.7.0-web.6 local was 1,766,579 bytes,
+  +1,018 bytes for `pieceRegions` in the `tm_simulate` JSON). The
+  **live Pages build** for 2.7.0-web.7 (verified at commit LIVE_COMMIT; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
+  **LIVE_SIZE bytes**, SHA-256
+  `LIVE_HASH` (CI
   Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
@@ -257,7 +257,7 @@ copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
 views, every export, layout and a zero console-error count: **156/156 checks
-pass** (173/173 since 2.7.0-web.6; 156/156 for 2.7.0-web.5). Screenshots and `report.json` are in
+pass** (179/179 since 2.7.0-web.7; 173/173 for 2.7.0-web.6). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader

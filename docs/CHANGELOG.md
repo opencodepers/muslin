@@ -2,7 +2,7 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased] - desktop 2D multi-select and rotation
+## [Unreleased] - desktop 3D cloth drag handle (pending release)
 
 **Desktop app: the 2D multi-select and rotation that the web build has since
 2.7.0-web.6.** Workspace version stays `2.4.0`; the web build and wasm are
@@ -37,17 +37,71 @@ unchanged in this change.
 - **Hint text:** the Select tool hint now names shift+click, the centre and
   44 px rotation handles and Delete.
 
+- **Desktop 3D cloth drag handle (`crates/muslin-app/src/app.rs`):** in the 3D
+  view a ring appears on the selected piece's cloth at the mean of its particles
+  from `SimulationResult.pieces[].particle_range`; drag it to move the piece.
+  The handle is projected with `muslin_render::project_to_viewport`; the drag
+  screen vector is solved through the camera Jacobian at world X and Z (probes
+  0.01 m apart) to a pattern-space translation in mm and applied as one
+  `transform_selection` piece move. One undo step per drag; the handle follows
+  the cloth after re-simulation. A drag within 14 px of the handle takes priority
+  over camera orbit. Tests:
+  `desktop_3d_drag_moves_selected_piece_and_undo_restores_particles_exactly`:
+  handle projects into the viewport; a screen drag for +50 mm pattern X moves
+  the piece start by +50 mm (tolerance 0.05 mm); piece particle mean X moves
+  more than 0.04 m after re-simulation (measured in the desktop test); history
+  grows by one; re-simulated particle positions after undo equal the baseline
+  exactly (0.0 m tolerance); a saved `.muslin` reloaded in a fresh app takes a
+  fresh 3D drag as one undo step and undo restores the loaded pattern with
+  particle positions equal to the baseline exactly.
+- **Web 2.7.0-web.7:** `tm_simulate` JSON adds `pieceRegions` (`id` and
+  `particles` range) and the 3D view draws the same handle on the selected
+  piece's cloth; drag solves the camera Jacobian in CSS pixels and sends one
+  `transform_selection` piece edit (one undo step). Web check adds 6 assertions
+  (handle sits at projected particle mean, +50 mm drag with one undo step,
+  cloth particle mean X moved (+0.0352 m measured), undo restores pattern and
+  re-simulated particle positions bit for bit, saved-pattern state, no console
+  errors). Local wasm 2.7.0-web.7: 1,767,597 bytes.
+
 ### Not done (honest)
 
-- Item 2 (3D drag handles on the cloth, desktop and web): not started. Desktop
-  undo therefore does not cover a 3D drag handle yet.
 - Item 4 (egui 0.31.1 → 0.38 and wgpu 24 → 30 migration for
-  `opencodepers-ui`): not started. `muslin-app` and `muslin-render` stay on
-  wgpu 24, `muslin-app` on eframe/egui 0.31.1.
+  `opencodepers-ui`): not started this turn because items 1–3 took the whole
+  budget. `muslin-app` and `muslin-render` stay on wgpu 24, `muslin-app` on
+  eframe/egui 0.31.1.
 - Item 5 (adopt `opencodepers-ui`): blocked by item 4; not started.
+- Seam-allowance undo is not separately tested. The 3D drag handle moves the
+  piece in the pattern X/Y plane only (world Z component is ignored).
 - Untested: hardware GPU, Firefox, Safari, iOS, a physical phone; the desktop
-  UI was verified by unit tests and clippy/fmt, not by a live GUI session this
-  turn.
+  3D drag was verified by unit tests (projection, start position, history,
+  particle positions) and clippy/fmt, not by a live GUI mouse drag.
+
+## [2.7.0-web.7] - 2026-12-27
+
+**3D cloth drag handle: drag the selected piece on the cloth as one edit and
+one undo step.** Web tag `web-v2.7.0-web.7`; workspace version stays `2.4.0`.
+
+- **Wasm (`crates/muslin-web/src/lib.rs`):** `tm_simulate` JSON adds
+  `pieceRegions`: one `{id, particles: [start, end)}` entry per result piece
+  region.
+- **Web (`web/src/app.js`, `web/src/app.css`):** the 3D view shows a ring
+  (`#drag3d-handle`) on the selected piece's cloth at the mean of its
+  `pieceRegions` particles, projected with the same `cameraMatrices` as the
+  mesh. A drag within 14 CSS px of the ring takes priority over orbit; the
+  screen vector is solved through the camera Jacobian at world X and Z (0.01 m
+  probes) to a pattern-space translation and sent as one
+  `transform_selection` piece edit (one undo step, clears the stale result like
+  every other edit).
+- **Check (`web/scripts/check-web.mjs`):** new section "3D cloth drag handle"
+  with 6 assertions: handle element sits at the projected particle mean (same
+  px), a real mouse drag moves `front` by (+50.00, 0.00) mm with undo depth +1
+  and the result cleared, re-simulated cloth particle mean X moves +0.0352 m
+  (threshold 0.03 m), undo restores the pattern and the re-simulated particle
+  positions bit for bit, a second 3D drag leaves a normal pattern state, no
+  console errors. Check total 179/179.
+- **Wasm size:** local release build 2.7.0-web.7 = **1,767,597 bytes**, SHA-256
+  `49e790f68894d0a417689d04cddc2ae5a17a8ae80f3b616328af6729a515a7bc`.
+  Live Pages size recorded in `README.md` after deploy.
 
 ## [2.7.0-web.6] - 2026-12-27
 
