@@ -20,7 +20,7 @@ Canvas 2D.
   `112cfd8290542ed086f9b88f532aa37bf72041d6f0ac8f21da09bfa85ca88e9f`
   (local release build on this machine; 2.7.0-web.5 local was 1,745,014 bytes,
   +21,565 bytes for the core selection edit functions and `tm_edit` ops). The
-  **live Pages build** for 2.7.0-web.6 (commit `3c8b9d1`) is a separate figure:
+  **live Pages build** for 2.7.0-web.6 (verified at commit `3c8b9d1`; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
   **1,766,003 bytes**, SHA-256
   `2a950e49310645393681c15521016b5038c5e6dc574effe1dd127b8917a898bc` (CI
   Pages toolchain, same source).
