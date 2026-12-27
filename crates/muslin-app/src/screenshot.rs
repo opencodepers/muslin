@@ -72,11 +72,11 @@ pub fn render_screenshot(
     };
     // Run one warm-up pass so anchored windows and scroll-to-focus requests settle, then run the
     // pass whose paint jobs are captured.
-    let warmup = ctx.run(raw_input.clone(), |ctx| {
-        app.ui(ctx);
+    let mut warmup = ctx.run_ui(raw_input.clone(), |ui| {
+        app.ui(ui);
     });
-    let full_output = ctx.run(raw_input, |ctx| {
-        app.ui(ctx);
+    let mut full_output = ctx.run_ui(raw_input, |ui| {
+        app.ui(ui);
     });
     let paint_jobs = ctx.tessellate(full_output.shapes, 1.0);
 
@@ -87,15 +87,37 @@ pub fn render_screenshot(
         adapter_info.name, adapter_info.backend, adapter_info.device_type
     );
     let format = wgpu::TextureFormat::Rgba8Unorm;
-    let mut renderer = egui_wgpu::Renderer::new(&device, format, None, 1, false);
-    for (id, delta) in warmup
+    let mut renderer = egui_wgpu::Renderer::new(
+        &device,
+        format,
+        egui_wgpu::RendererOptions {
+            msaa_samples: 1,
+            depth_stencil_format: None,
+            dithering: false,
+            predictable_texture_filtering: false,
+        },
+    );
+    for (id, deltas) in warmup
         .textures_delta
         .set
         .iter()
         .chain(full_output.textures_delta.set.iter())
     {
-        renderer.update_texture(&device, &queue, *id, delta);
+        for delta in deltas {
+            renderer.update_texture(&device, &queue, *id, delta);
+        }
     }
+    for id in warmup
+        .textures_delta
+        .free
+        .iter()
+        .chain(full_output.textures_delta.free.iter())
+    {
+        renderer.free_texture(id);
+    }
+    // epaint 0.38 panics when a TexturesDelta with unapplied entries is dropped.
+    warmup.textures_delta.clear();
+    full_output.textures_delta.clear();
     let screen_descriptor = egui_wgpu::ScreenDescriptor {
         size_in_pixels: [width, height],
         pixels_per_point: 1.0,
@@ -128,8 +150,10 @@ pub fn render_screenshot(
     {
         let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("muslin-screenshot-pass"),
+            multiview_mask: None,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: &view,
+                depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -187,11 +211,13 @@ pub fn render_screenshot(
     slice.map_async(wgpu::MapMode::Read, move |result| {
         let _ = tx.send(result);
     });
-    let _ = device.poll(wgpu::Maintain::wait());
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
     rx.recv()
         .map_err(|err| format!("screenshot readback channel: {err}"))?
         .map_err(|err| format!("screenshot readback: {err}"))?;
-    let mapped = slice.get_mapped_range();
+    let mapped = slice
+        .get_mapped_range()
+        .map_err(|err| format!("screenshot readback map: {err}"))?;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for row in 0..height as usize {
         let start = row * padded as usize;

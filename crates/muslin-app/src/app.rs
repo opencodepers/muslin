@@ -5301,10 +5301,10 @@ impl MuslinApp {
             ModalKind::ImportPattern => "Import SVG or DXF pattern",
             ModalKind::ConfirmDiscard => "Unsaved changes",
         };
-        let screen = ctx.screen_rect();
+        let screen = ctx.content_rect();
         ctx.layer_painter(egui::LayerId::new(
             egui::Order::Middle,
-            egui::Id::new("muslin-modal-backdrop"),
+            egui::Id::unique("muslin-modal-backdrop"),
         ))
         .rect_filled(screen, 0.0, overlay_backdrop());
         egui::Window::new(title)
@@ -5985,15 +5985,15 @@ impl MuslinApp {
         }
     }
 
-    fn draw_top_bar(&mut self, ctx: &egui::Context, central_width: f32) {
-        egui::TopBottomPanel::top("muslin-top")
-            .exact_height(TOP_BAR_HEIGHT)
+    fn draw_top_bar(&mut self, ui: &mut egui::Ui, central_width: f32) {
+        egui::Panel::top("muslin-top")
+            .exact_size(TOP_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(bg())
                     .inner_margin(egui::Margin::symmetric(16, 0)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
                     Vec2::new(central_width, TOP_BAR_HEIGHT),
                     Layout::left_to_right(Align::Center),
@@ -6131,15 +6131,15 @@ impl MuslinApp {
             });
     }
 
-    fn draw_status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("muslin-status")
-            .exact_height(BOTTOM_BAR_HEIGHT)
+    fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("muslin-status")
+            .exact_size(BOTTOM_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
                     .fill(bg())
                     .inner_margin(egui::Margin::symmetric(16, 0)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
                     Vec2::new(ui.available_width(), BOTTOM_BAR_HEIGHT),
                     Layout::left_to_right(Align::Center),
@@ -6170,16 +6170,16 @@ impl MuslinApp {
             });
     }
 
-    fn draw_rail(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("muslin-rail")
-            .exact_width(RAIL_WIDTH)
+    fn draw_rail(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::left("muslin-rail")
+            .exact_size(RAIL_WIDTH)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(surface())
                     .inner_margin(egui::Margin::symmetric(8, 10)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     let tools = [
                         Tool::Select,
@@ -6239,16 +6239,16 @@ impl MuslinApp {
             });
     }
 
-    fn draw_inspector(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("muslin-inspector")
-            .exact_width(INSPECTOR_WIDTH)
+    fn draw_inspector(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::right("muslin-inspector")
+            .exact_size(INSPECTOR_WIDTH)
             .resizable(false)
             .frame(
                 egui::Frame::new()
                     .fill(surface())
                     .inner_margin(egui::Margin::symmetric(12, 12)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let mut area = egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .max_width(INSPECTOR_WIDTH - 36.0);
@@ -10568,14 +10568,14 @@ impl MuslinApp {
         }
     }
 
-    fn draw_central(&mut self, ctx: &egui::Context) {
+    fn draw_central(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(bg())
                     .inner_margin(egui::Margin::same(0)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let avail = ui.available_size();
                 match self.mode {
                     ViewMode::Studio => {
@@ -10892,7 +10892,7 @@ impl MuslinApp {
         for (index, (icon, tip)) in buttons.iter().enumerate() {
             let button_rect =
                 Rect::from_min_size(Pos2::new(bx, rect.top() + 12.0), Vec2::splat(28.0));
-            let id = ui.id().with(("viewport-toggle", index));
+            let id = ui.scope_id().with(("viewport-toggle", index));
             let resp = ui.interact(button_rect, id, Sense::click());
             let bg = if resp.hovered() {
                 alpha(surface_3(), 230)
@@ -13307,7 +13307,7 @@ impl MuslinApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.modal.is_some() || ctx.wants_keyboard_input() || self.headless {
+        if self.modal.is_some() || ctx.egui_wants_keyboard_input() || self.headless {
             return;
         }
         let (undo, redo, play, key) = ctx.input(|i| {
@@ -13376,25 +13376,26 @@ impl MuslinApp {
     }
 
     /// Draw and update the whole editor for one frame.
-    pub fn ui(&mut self, ctx: &egui::Context) {
-        crate::primer::apply(ctx, self.theme_mode);
-        self.poll_simulation(ctx);
-        self.poll_ai(ctx);
-        self.tick_playback(ctx);
-        self.handle_shortcuts(ctx);
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        crate::primer::apply(&ctx, self.theme_mode);
+        self.poll_simulation(&ctx);
+        self.poll_ai(&ctx);
+        self.tick_playback(&ctx);
+        self.handle_shortcuts(&ctx);
         let close_requested = ctx.input(|i| i.viewport().close_requested());
         if close_requested && self.dirty && self.pending_action != Some(PendingAction::Quit) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending_action = Some(PendingAction::Quit);
             self.modal = Some(ModalKind::ConfirmDiscard);
         }
-        let central_width = ctx.screen_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
-        self.draw_modal(ctx);
-        self.draw_top_bar(ctx, central_width);
-        self.draw_status_bar(ctx);
-        self.draw_rail(ctx);
-        self.draw_inspector(ctx);
-        self.draw_central(ctx);
+        let central_width = ctx.content_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
+        self.draw_modal(&ctx);
+        self.draw_top_bar(ui, central_width);
+        self.draw_status_bar(ui);
+        self.draw_rail(ui);
+        self.draw_inspector(ui);
+        self.draw_central(ui);
         if self.sim_running() || self.playing {
             ctx.request_repaint_after(Duration::from_millis(30));
         }
@@ -13402,8 +13403,8 @@ impl MuslinApp {
 }
 
 impl eframe::App for MuslinApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.ui(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui(ui);
     }
 }
 
@@ -15687,6 +15688,67 @@ mod tests {
         assert_eq!(
             r_restored.positions_m, baseline.positions_m,
             "reloaded undo particles match the baseline exactly (0.0 m tolerance)"
+        );
+    }
+
+    #[test]
+    fn seam_allowance_edits_are_one_undo_step_each() {
+        let mut app = selection_test_app(TemplateKind::Panel);
+        let before = app.pattern.clone();
+        let piece_id = app.pattern.pieces[0].id.clone();
+        let seg = app.pattern.pieces[0].outline.segments[0].id.clone();
+        assert!(set_piece_seam_allowance(&mut app.pattern, &piece_id, 12.5).is_ok());
+        app.on_pattern_edited(&format!("Set seam allowance on '{piece_id}' to 12.5 mm"));
+        assert_eq!(
+            app.history.len(),
+            2,
+            "piece seam allowance is one undo step"
+        );
+        assert!(set_edge_seam_allowance(&mut app.pattern, &piece_id, &seg, 16.0).is_ok());
+        app.on_pattern_edited(&format!(
+            "Set edge allowance on '{piece_id}.{seg}' to 16.0 mm"
+        ));
+        assert_eq!(app.history.len(), 3, "edge seam allowance is one undo step");
+        assert_eq!(app.pattern.seam_allowances.len(), 2);
+        assert!(app.pattern.seam_allowances.iter().any(|r| {
+            r.piece == piece_id && r.segment.is_none() && (r.allow_mm - 12.5).abs() < 1e-9
+        }));
+        assert!(app.pattern.seam_allowances.iter().any(|r| {
+            r.piece == piece_id
+                && r.segment.as_deref() == Some(seg.as_str())
+                && (r.allow_mm - 16.0).abs() < 1e-9
+        }));
+        app.undo();
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            1,
+            "undo removes the edge rule"
+        );
+        assert!(app.pattern.seam_allowances[0].segment.is_none());
+        app.undo();
+        assert_eq!(
+            app.pattern, before,
+            "two undos restore the pattern before both seam allowance edits"
+        );
+        app.redo();
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            1,
+            "redo restores the piece rule"
+        );
+        app.redo();
+        assert_eq!(
+            app.pattern.seam_allowances.len(),
+            2,
+            "redo restores the edge rule"
+        );
+        let history_len = app.history.len();
+        let rejected = set_edge_seam_allowance(&mut app.pattern, &piece_id, "no-such-edge", 10.0);
+        assert!(rejected.is_err(), "an unknown edge rule is rejected");
+        assert_eq!(
+            app.history.len(),
+            history_len,
+            "a rejected seam allowance is not an undo step"
         );
     }
 }
