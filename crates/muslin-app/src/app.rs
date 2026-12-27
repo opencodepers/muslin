@@ -275,6 +275,17 @@ enum SelDragKind {
     Rotate,
 }
 
+/// A live drag of the 3D cloth handle: moves the selected piece in the pattern by a
+/// translation solved from the screen drag through the 3D camera projection.
+struct Drag3d {
+    piece: String,
+    start_screen: Pos2,
+    /// Columns: screen pixels per metre of world X and world Z at the handle anchor.
+    basis: [[f64; 2]; 2],
+    before: Pattern,
+    translation_mm: PVec2,
+}
+
 /// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
 pub const SELECTION_KNOB_OFFSET_PX: f32 = 44.0;
 const SELECTION_ITEM_RADIUS_PX: f32 = 14.0;
@@ -671,6 +682,7 @@ pub struct MuslinApp {
     drag_handle: Option<DragHandle>,
     selection: Vec<SelectionItem>,
     sel_drag: Option<SelDrag>,
+    drag3d: Option<Drag3d>,
     line_drag_start: Option<PVec2>,
     line_drag_preview: Option<PVec2>,
     modal: Option<ModalKind>,
@@ -870,6 +882,7 @@ impl MuslinApp {
             drag_handle: None,
             selection: Vec::new(),
             sel_drag: None,
+            drag3d: None,
             line_drag_start: None,
             line_drag_preview: None,
             modal: None,
@@ -4634,6 +4647,7 @@ impl MuslinApp {
                 .selected_piece
                 .map(|i| i.min(self.pattern.pieces.len().saturating_sub(1)));
             self.sel_drag = None;
+            self.drag3d = None;
             self.retain_valid_selection();
             self.status_message = "Undo".to_owned();
             self.viewport_dirty = true;
@@ -4654,6 +4668,7 @@ impl MuslinApp {
                 .selected_piece
                 .map(|i| i.min(self.pattern.pieces.len().saturating_sub(1)));
             self.sel_drag = None;
+            self.drag3d = None;
             self.retain_valid_selection();
             self.status_message = "Redo".to_owned();
             self.viewport_dirty = true;
@@ -4666,6 +4681,7 @@ impl MuslinApp {
         self.history_index = 0;
         self.selection.clear();
         self.sel_drag = None;
+        self.drag3d = None;
         self.selected_piece = Some(0);
         self.selected_vertex = None;
         self.selected_sewing = None;
@@ -10598,6 +10614,192 @@ impl MuslinApp {
             });
     }
 
+    // ------------------------------------------------------------------ 3D drag handle on the cloth
+    /// Particle positions currently shown in the 3D view (playback frame, else final result).
+    fn cloth_frame_positions(&self) -> Option<&[Vec3]> {
+        if let Some(frame) = self.frames.get(self.current_frame) {
+            if !frame.positions_m.is_empty() {
+                return Some(&frame.positions_m);
+            }
+        }
+        self.result
+            .as_ref()
+            .map(|result| result.positions_m.as_slice())
+    }
+
+    /// Mean world position (metres) of the selected piece's cloth particles.
+    fn piece_region_mean(&self, piece_id: &str) -> Option<[f32; 3]> {
+        let result = self.result.as_ref()?;
+        let region = result.pieces.iter().find(|region| region.id == piece_id)?;
+        let positions = self.cloth_frame_positions()?;
+        let start = region.particle_range[0];
+        let end = region.particle_range[1].min(positions.len());
+        if start >= end {
+            return None;
+        }
+        let mut sum = [0.0_f64; 3];
+        for p in &positions[start..end] {
+            sum[0] += p.x;
+            sum[1] += p.y;
+            sum[2] += p.z;
+        }
+        let n = (end - start) as f64;
+        Some([
+            (sum[0] / n) as f32,
+            (sum[1] / n) as f32,
+            (sum[2] / n) as f32,
+        ])
+    }
+
+    fn project_local(&self, rect: Rect, point: [f32; 3]) -> Option<[f32; 2]> {
+        muslin_render::project_to_viewport(&self.camera, rect.width(), rect.height(), point)
+    }
+
+    /// Screen position of the 3D drag handle: the cloth region mean of the selected piece.
+    fn drag3d_handle_screen(&self, rect: Rect) -> Option<Pos2> {
+        let piece = self.selected_piece?;
+        let piece_id = self.pattern.pieces.get(piece)?.id.clone();
+        let anchor = self.piece_region_mean(&piece_id)?;
+        let local = self.project_local(rect, anchor)?;
+        Some(Pos2::new(rect.left() + local[0], rect.top() + local[1]))
+    }
+
+    /// Screen-pixel Jacobian of world X and world Z (metres) at a world anchor point.
+    fn drag3d_basis(&self, rect: Rect, anchor: [f32; 3]) -> Option<[[f64; 2]; 2]> {
+        let step = 0.01_f32;
+        let p0 = self.project_local(rect, anchor)?;
+        let px = self.project_local(rect, [anchor[0] + step, anchor[1], anchor[2]])?;
+        let pz = self.project_local(rect, [anchor[0], anchor[1], anchor[2] + step])?;
+        let j = [
+            [
+                (px[0] - p0[0]) as f64 / step as f64,
+                (pz[0] - p0[0]) as f64 / step as f64,
+            ],
+            [
+                (px[1] - p0[1]) as f64 / step as f64,
+                (pz[1] - p0[1]) as f64 / step as f64,
+            ],
+        ];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        if !det.is_finite() || det.abs() < 1e-6 {
+            return None;
+        }
+        Some(j)
+    }
+
+    /// Solve screen delta (px) to a pattern-space translation (mm) using a saved basis.
+    fn drag3d_translation_mm(basis: [[f64; 2]; 2], dx: f64, dy: f64) -> Option<PVec2> {
+        let det = basis[0][0] * basis[1][1] - basis[0][1] * basis[1][0];
+        if !det.is_finite() || det.abs() < 1e-6 {
+            return None;
+        }
+        // Δscreen = J * [Δwx, Δwz]; pattern mm = (Δwx * 1000, -Δwz * 1000).
+        let dwx = (dx * basis[1][1] - basis[0][1] * dy) / det;
+        let dwz = (basis[0][0] * dy - dx * basis[1][0]) / det;
+        Some(PVec2::new(dwx * 1000.0, -dwz * 1000.0))
+    }
+
+    /// Start a 3D handle drag when the pointer is within 14 px of the handle.
+    fn begin_drag3d(&mut self, rect: Rect, pos: Pos2) -> bool {
+        let Some(piece) = self.selected_piece else {
+            return false;
+        };
+        let Some(piece_id) = self.pattern.pieces.get(piece).map(|p| p.id.clone()) else {
+            return false;
+        };
+        let Some(anchor) = self.piece_region_mean(&piece_id) else {
+            return false;
+        };
+        let Some(local) = self.project_local(rect, anchor) else {
+            return false;
+        };
+        let handle = Pos2::new(rect.left() + local[0], rect.top() + local[1]);
+        if pos.distance(handle) > 14.0 {
+            return false;
+        }
+        let Some(basis) = self.drag3d_basis(rect, anchor) else {
+            return false;
+        };
+        self.drag3d = Some(Drag3d {
+            piece: piece_id.clone(),
+            start_screen: pos,
+            basis,
+            before: self.pattern.clone(),
+            translation_mm: PVec2::zero(),
+        });
+        self.status_message = format!("Dragging piece '{piece_id}' on the 3D cloth");
+        true
+    }
+
+    /// One 3D drag frame: one `transform_selection` piece move from the pointer-down pattern.
+    fn update_drag3d(&mut self, pos: Pos2) {
+        let Some(drag) = self.drag3d.as_ref() else {
+            return;
+        };
+        let dx = (pos.x - drag.start_screen.x) as f64;
+        let dy = (pos.y - drag.start_screen.y) as f64;
+        let Some(translation) = Self::drag3d_translation_mm(drag.basis, dx, dy) else {
+            return;
+        };
+        let piece = drag.piece.clone();
+        let before = drag.before.clone();
+        let mut candidate = before.clone();
+        let transform = SelectionTransform {
+            pivot: PVec2::zero(),
+            translation,
+            rotation_deg: 0.0,
+        };
+        let items = [SelectionItem::Piece {
+            piece: piece.clone(),
+        }];
+        match transform_selection(&mut candidate, &items, &transform) {
+            Ok(_) => {
+                self.pattern = candidate;
+                if let Some(drag) = self.drag3d.as_mut() {
+                    drag.translation_mm = translation;
+                }
+                self.sim_stale = self.result.is_some();
+                self.status_message = format!(
+                    "Moving piece '{piece}' on the 3D cloth by ({:.1}, {:.1}) mm",
+                    translation.x, translation.y
+                );
+            }
+            Err(err) => {
+                self.pattern = before;
+                if let Some(drag) = self.drag3d.as_mut() {
+                    drag.translation_mm = PVec2::zero();
+                }
+                self.status_message = format!("Edit rejected: {err}");
+            }
+        }
+    }
+
+    /// Release the 3D drag: one undo step for the whole move.
+    fn finish_drag3d(&mut self) {
+        let Some(drag) = self.drag3d.take() else {
+            return;
+        };
+        if self.pattern == drag.before {
+            return;
+        }
+        let message = format!(
+            "Moved piece '{}' on the 3D cloth by ({:.2}, {:.2}) mm in one edit",
+            drag.piece, drag.translation_mm.x, drag.translation_mm.y
+        );
+        self.on_pattern_edited(&message);
+    }
+
+    fn draw_drag3d_handle(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(pos) = self.drag3d_handle_screen(rect) else {
+            return;
+        };
+        let active = self.drag3d.is_some();
+        let color = if active { success() } else { info() };
+        painter.circle_filled(pos, 7.5, alpha(bg(), 220));
+        painter.circle_stroke(pos, 7.5, Stroke::new(2.2_f32, color));
+        painter.circle_filled(pos, 2.6, color);
+    }
+
     fn draw_3d_column(&mut self, ui: &mut Ui, size: Vec2) {
         let view_size = Vec2::new(size.x, (size.y - TIMELINE_HEIGHT).max(1.0));
         let (rect, response) = ui.allocate_exact_size(view_size, Sense::click_and_drag());
@@ -10629,6 +10831,7 @@ impl MuslinApp {
                 muted(),
             );
         }
+        self.draw_drag3d_handle(&painter, rect);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, line()), StrokeKind::Inside);
         // Top-left chip with viewport label.
         let chip_label = if self.show_retopo_overlay {
@@ -10772,8 +10975,22 @@ impl MuslinApp {
                 }
             }
         }
-        // Orbit and zoom interaction.
-        if response.dragged() {
+        // 3D cloth drag handle first, then orbit and zoom.
+        if response.drag_started() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.begin_drag3d(rect, pos);
+            }
+        }
+        if self.drag3d.is_some() {
+            if response.dragged() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    self.update_drag3d(pos);
+                }
+            }
+            if response.drag_stopped() {
+                self.finish_drag3d();
+            }
+        } else if response.dragged() {
             let delta = response.drag_delta();
             self.camera.yaw_deg -= delta.x * 0.35;
             self.camera.pitch_deg = (self.camera.pitch_deg + delta.y * 0.25).clamp(-12.0, 65.0);
@@ -10833,7 +11050,7 @@ impl MuslinApp {
                 Pos2::new(rect.left() + 14.0, rect.bottom() - 14.0),
                 Align2::LEFT_BOTTOM,
                 format!(
-                    "Drag to orbit  |  Scroll to zoom  |  {}",
+                    "Drag the ring on the cloth to move the selected piece  |  Drag to orbit  |  Scroll to zoom  |  {}",
                     self.viewport_adapter
                 ),
                 FontId::new(11.0, FontFamily::Monospace),
@@ -15291,6 +15508,133 @@ mod tests {
             reloaded.selection.len(),
             1,
             "selection survives undo after reload"
+        );
+    }
+
+    #[test]
+    fn desktop_3d_drag_moves_selected_piece_and_undo_restores_particles_exactly() {
+        let mut app = selection_test_app(TemplateKind::Panel);
+        let config = SimConfig {
+            avatar: false,
+            steps: 6,
+            spacing_mm: 45.0,
+            substeps: 1,
+            iterations: 4,
+            ..SimConfig::default()
+        };
+        let baseline = muslin_core::simulate(&app.pattern, &config).expect("baseline simulate");
+        let piece_id = baseline.pieces[0].id.clone();
+        let piece_index = app
+            .pattern
+            .pieces
+            .iter()
+            .position(|p| p.id == piece_id)
+            .expect("piece id from result pieces exists in pattern");
+        let old_start = app.pattern.pieces[piece_index].outline.segments[0]
+            .geometry
+            .to();
+        app.selected_piece = Some(piece_index);
+        app.result = Some(baseline.clone());
+        app.frames.clear();
+        app.current_frame = 0;
+        app.mode = ViewMode::View3d;
+        app.camera = Camera::default();
+        let rect = Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(900.0, 620.0));
+        app.canvas_rect = rect;
+        let history_before = app.history.len();
+        let _ = &mut app;
+
+        let handle = app
+            .drag3d_handle_screen(rect)
+            .expect("3D handle projects into the viewport");
+        let anchor = app.piece_region_mean(&piece_id).expect("piece region mean");
+        let basis = app.drag3d_basis(rect, anchor).expect("camera basis");
+        // Screen delta for a +50 mm pattern X move = +0.05 m world X through the camera.
+        let drag_to = Pos2::new(
+            handle.x + (basis[0][0] * 0.05) as f32,
+            handle.y + (basis[1][0] * 0.05) as f32,
+        );
+        assert!(
+            app.begin_drag3d(rect, handle),
+            "pointer on handle starts drag"
+        );
+        assert!(app.drag3d.is_some());
+        app.update_drag3d(drag_to);
+        app.finish_drag3d();
+        assert!(app.drag3d.is_none(), "drag cleared on release");
+        assert_eq!(app.history.len(), history_before + 1, "one undo step");
+        assert!(
+            app.status_message.contains("Moved piece") && app.status_message.contains("3D cloth"),
+            "status: {}",
+            app.status_message
+        );
+        let new_start = app.pattern.pieces[piece_index].outline.segments[0]
+            .geometry
+            .to();
+        let move_tol_mm = 0.05;
+        assert!(
+            (new_start.x - old_start.x - 50.0).abs() < move_tol_mm
+                && (new_start.y - old_start.y).abs() < move_tol_mm,
+            "piece start moved by ({:.4}, {:.4}) mm, expected (+50, 0) within {} mm",
+            new_start.x - old_start.x,
+            new_start.y - old_start.y,
+            move_tol_mm
+        );
+
+        let after_move = muslin_core::simulate(&app.pattern, &config).expect("simulate after move");
+        let region_mean = |result: &muslin_core::SimulationResult| -> [f64; 3] {
+            let region = result
+                .pieces
+                .iter()
+                .find(|r| r.id == piece_id)
+                .expect("piece region in result");
+            let slice = &result.positions_m[region.particle_range[0]..region.particle_range[1]];
+            let n = slice.len() as f64;
+            let mut sum = [0.0_f64; 3];
+            for p in slice {
+                sum[0] += p.x;
+                sum[1] += p.y;
+                sum[2] += p.z;
+            }
+            [sum[0] / n, sum[1] / n, sum[2] / n]
+        };
+        let base_mean = region_mean(&baseline);
+        let moved_mean = region_mean(&after_move);
+        let moved_tolerance_m = 0.04;
+        assert!(
+            moved_mean[0] - base_mean[0] > moved_tolerance_m,
+            "piece particle mean moved in X by {:.4} m, must exceed {} m",
+            moved_mean[0] - base_mean[0],
+            moved_tolerance_m
+        );
+        let particle_count_changed = after_move.positions_m.len() != baseline.positions_m.len();
+        assert!(
+            particle_count_changed || moved_mean != base_mean,
+            "particle positions changed after the move"
+        );
+
+        app.result = Some(after_move);
+        let moved_handle = app
+            .drag3d_handle_screen(rect)
+            .expect("moved handle projects");
+        assert!(
+            moved_handle.distance(handle) > 5.0,
+            "handle follows the moved cloth: {:.2} px from {:.2?}",
+            moved_handle.distance(handle),
+            handle
+        );
+
+        app.undo();
+        assert_eq!(
+            app.pattern,
+            selection_test_app(TemplateKind::Panel).pattern,
+            "undo restores the pattern"
+        );
+        assert!(app.drag3d.is_none());
+        let restored = muslin_core::simulate(&app.pattern, &config).expect("simulate after undo");
+        assert_eq!(
+            restored.positions_m, baseline.positions_m,
+            "particles after undo match the baseline exactly (0.0 m tolerance)"
         );
     }
 }
