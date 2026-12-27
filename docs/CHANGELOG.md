@@ -101,7 +101,8 @@ one undo step.** Web tag `web-v2.7.0-web.7`; workspace version stays `2.4.0`.
   console errors. Check total 179/179.
 - **Wasm size:** local release build 2.7.0-web.7 = **1,767,597 bytes**, SHA-256
   `49e790f68894d0a417689d04cddc2ae5a17a8ae80f3b616328af6729a515a7bc`.
-  Live Pages size recorded in `README.md` after deploy.
+  Live Pages build (CI toolchain, verified at commit `5f06e51`): **1,767,021 bytes**,
+  SHA-256 `209daaa5c747ce0e9290bf6b99714b360a594a1e84c2926342209360ab70e395`.
 
 ## [2.7.0-web.6] - 2026-12-27
 

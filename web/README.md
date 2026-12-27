@@ -20,9 +20,9 @@ Canvas 2D.
   `49e790f68894d0a417689d04cddc2ae5a17a8ae80f3b616328af6729a515a7bc`
   (local release build on this machine; 2.7.0-web.6 local was 1,766,579 bytes,
   +1,018 bytes for `pieceRegions` in the `tm_simulate` JSON). The
-  **live Pages build** for 2.7.0-web.7 (verified at commit LIVE_COMMIT; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
-  **LIVE_SIZE bytes**, SHA-256
-  `LIVE_HASH` (CI
+  **live Pages build** for 2.7.0-web.7 (verified at commit `5f06e51`; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit) is a separate figure:
+  **1,767,021 bytes**, SHA-256
+  `209daaa5…70e395` (CI
   Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
