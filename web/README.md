@@ -16,12 +16,13 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.5 is 1,745,014 bytes (1,704 KB), SHA-256
-  `18d5e13bd8eb1764b441d6e1ff772f41eb19ca66a8b3b37960b3413cdc63c666b`
-  (2.7.0-web.4 was 1,744,053 bytes; +961 bytes for trim `material`/`color` in
-  `tm_attachments` and `color` in the simulated trim JSON). The live Pages
-  build is 1,743,477 bytes for 2.7.0-web.4, SHA-256
-  `e7c1d337e185d7cb396a01e6762ce456418c64c2a3ee73522023c52e64ede2a6` (CI
+  2.7.0-web.6 is **1,766,579 bytes** (1,725 KB), SHA-256
+  `112cfd8290542ed086f9b88f532aa37bf72041d6f0ac8f21da09bfa85ca88e9f`
+  (local release build on this machine; 2.7.0-web.5 local was 1,745,014 bytes,
+  +21,565 bytes for the core selection edit functions and `tm_edit` ops). The
+  **live Pages build** for 2.7.0-web.6 (commit `3c8b9d1`) is a separate figure:
+  **1,766,003 bytes**, SHA-256
+  `2a950e49310645393681c15521016b5038c5e6dc574effe1dd127b8917a898bc` (CI
   Pages toolchain, same source).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
@@ -256,7 +257,7 @@ copy for both links with the contributor breakdown, the named not-carried list
 at copy press, the single-setting cap warning before a change and the measured
 no-risk statement, undo restoring the links), the 3D drape and 2D pattern
 views, every export, layout and a zero console-error count: **156/156 checks
-pass** (152/152 before 2.7.0-web.5). Screenshots and `report.json` are in
+pass** (173/173 since 2.7.0-web.6; 156/156 for 2.7.0-web.5). Screenshots and `report.json` are in
 [checks/](checks/report.json).
 
 Numbers from the check run on this machine (headless Chromium, SwiftShader

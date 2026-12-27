@@ -43,8 +43,10 @@ functions used by the web build).
   `112cfd8290542ed086f9b88f532aa37bf72041d6f0ac8f21da09bfa85ca88e9f`
   (2.7.0-web.5 local build was 1,745,014 bytes; +21,565 bytes for the selection
   edit functions and `tm_edit` ops).
-- Live Pages wasm size for this release: recorded in `README.md` after the
-  Pages deploy (CI toolchain, separate figure from the local build).
+- **Live Pages wasm for this release: 1,766,003 bytes**, SHA-256
+  `2a950e49310645393681c15521016b5038c5e6dc574effe1dd127b8917a898bc`
+  (CI toolchain build, separate figure from the local build), commit `3c8b9d1`,
+  tag `web-v2.7.0-web.6`.
 - Browser check `node web/scripts/check-web.mjs`: 156 → 173 checks, all
   passing in headless Chromium with SwiftShader at 1440 and 390 px, dark and
   light, plus WebGL 1.
@@ -92,3 +94,21 @@ functions used by the web build).
 Desktop and web are reported separately: desktop version `2.4.0` (unchanged;
 `cargo test --workspace` 275 passed, clippy and fmt clean), web version
 `2.7.0-web.6` (local wasm 1,766,579 bytes; check 173/173).
+
+## Live verification (2026-12-27, headless Chromium + SwiftShader)
+
+- Live page <https://opencodepers.github.io/muslin/> read back at 1440 and
+  390 px: header and `build.json` show **2.7.0-web.6** / commit **3c8b9d1**
+  (core 2.4.0); Pages wasm **1,766,003 bytes**, SHA-256
+  `2a950e49…a898bc`. Default panel run 60 steps, 196 particles, 312 triangles
+  (43 ms at 1440, 40 ms at 390).
+- Layout: document scrollWidth 1440 = innerWidth 1440 at desktop; 390 = 390 at
+  the phone width; no sideways scroll; 0 console errors at both widths.
+- Live Status dialog has the new multi-select/move/rotate/Delete text, the new
+  limits (no 3D drag handles, bbox-centre rotation, selection covers points,
+  pieces, darts, trims, buttonholes only) and the seam-allowance-in-export
+  note; the old "Multi-select editing … not in browser" gap text is gone.
+- Live multi-select smoke on the ensemble: shift+click selects the added blank
+  piece, dragging the rotation knob 45° gives piece start (970.8, −390.0) →
+  (931.8, −324.1) mm in one edit (undo 1 → 2), undo restores (970.8, −390.0)
+  mm with undo back to 1; 0 console errors.

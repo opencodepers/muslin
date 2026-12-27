@@ -40,13 +40,16 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (1,745,014 bytes in the local release build for 2.7.0-web.5): six
+WebAssembly (local release build for 2.7.0-web.6: **1,766,579 bytes**; live Pages build for 2.7.0-web.6, commit `3c8b9d1`: **1,766,003 bytes**, SHA-256 `2a950e49…a898bc` — two separate figures, CI toolchain vs this machine): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
 material from 20 presets and kind-specific controls, buttonholes, pins and
-tacks, plus draggable trim and buttonhole ring handles in the 2D pattern
-view and trims painted in their chosen fabric colour in 2D and 3D), a UV seam
+tacks, draggable trim and buttonhole ring handles in the 2D pattern view,
+shift+click multi-select of points, pieces, darts, trims and buttonholes with
+a centre move handle, a rotation handle and Delete/Backspace — each one core
+edit and one undo step — trims painted in their chosen fabric colour in 2D and
+3D, and seam allowances carried into the 3D drape and glTF/GLB export), a UV seam
 and packing editor, share links (pattern and full-settings
 run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
 pattern view, and OBJ, glTF, GLB, SVG, simulation JSON, pattern JSON and PNG
@@ -58,9 +61,9 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-156 checks, all passing. Screenshots and the JSON report are in
+173 checks, all passing. Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.7.0-web.5.md](docs/releases/web-2.7.0-web.5.md) for the
+[docs/releases/web-2.7.0-web.6.md](docs/releases/web-2.7.0-web.6.md) for the
 numbers from this machine. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar

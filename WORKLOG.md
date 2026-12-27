@@ -22,6 +22,10 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - Local wasm 1,745,014 -> 1,766,579 bytes (+21,565). Workspace tests 271 -> 275.
 - Not done: 3D drag handles, desktop halves of multi-select/rotation/undo,
   opencodepers-ui adoption.
+- Merged PR #5 (3c8b9d1), tag web-v2.7.0-web.6. Live verify at 1440 and 390:
+  build 2.7.0-web.6 / 3c8b9d1, live wasm 1,766,003 bytes SHA-256 2a950e49…a898bc
+  (local 1,766,579 / 112cfd82…), scroll 1440/1440 and 390/390, dialog/limits
+  text new, live select+rotate 45°+undo ok, 0 console errors.
 
 ## 2026-12-26 - web 2.7.0-web.5
 
