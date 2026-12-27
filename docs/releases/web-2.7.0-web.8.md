@@ -39,6 +39,10 @@ kittest window snapshots in the same turn).
   Selected piece card `Duplicate` (new-name field) and `Mirror`, Grading panel
   `Grade all six sizes`, Export dialog Mesh state selector, and four
   `egui_kittest` window snapshots (`window_tests.rs`).
+- **Window snapshots:** four `egui_kittest` snapshots (pattern list, 2D view,
+  3D view with drape, properties panel) compare on Linux; Windows CI measured
+  2,881 to 3,317 changed pixels against the Linux references and macOS/Windows
+  skip with a printed line unless platform references are generated there.
 - **Check:** 14 new assertions in `web/scripts/check-web.mjs`; total
   **194/194** pass. Workspace tests 281 -> 295 (0 failed).
 
