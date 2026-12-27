@@ -2,6 +2,20 @@
 
 Short notes from the Freebuff Muslin chats. Newest first.
 
+## 2026-12-27 - desktop 2D multi-select and rotation
+
+- Desktop first this time: `crates/muslin-app/src/app.rs` + new
+  `crates/muslin-app/src/selection.rs`. Shift+click selects points, darts,
+  trims, buttonholes and pieces; centre handle moves; rotation knob 44 px above
+  the centre rotates around the selection box centre; Delete/Backspace deletes
+  all; one `transform_selection`/`delete_selection` edit and one undo step per
+  action; undo/redo prune the selection; `.muslin` reload then move + undo
+  tested.
+- 3 new tests in `muslin-app` (2 app tests + 1 selection helper test).
+- Not done: 3D drag handles (item 2), so desktop undo does not cover them;
+  egui 0.38 / wgpu 30 migration (item 4) and opencodepers-ui adoption
+  (item 5) not started. Web build/wasm unchanged (still 2.7.0-web.6).
+
 ## 2026-12-27 - core selection + web 2.7.0-web.6
 
 - `crates/muslin-core/src/edit.rs`: `SelectionItem`, `SelectionTransform`,

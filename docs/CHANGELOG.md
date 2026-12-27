@@ -2,6 +2,53 @@
 
 All notable changes to Muslin are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased] - desktop 2D multi-select and rotation
+
+**Desktop app: the 2D multi-select and rotation that the web build has since
+2.7.0-web.6.** Workspace version stays `2.4.0`; the web build and wasm are
+unchanged in this change.
+
+### Added
+
+- **Desktop 2D multi-select (`crates/muslin-app/src/app.rs`,
+  `crates/muslin-app/src/selection.rs`):** shift+click toggles outline points,
+  darts (apex or leg midpoint), trims (2D mesh centre), buttonholes (2D mesh
+  centre) and pieces (interior hit). The selection draws a ring on each selected
+  item, a centre handle (drag = move) and a rotation knob **44 px** above the
+  centre (drag = rotate around the selection bounding-box centre). Delete or
+  Backspace deletes the whole selection. Each action is one core
+  `transform_selection` or `delete_selection` call and one undo step; undo and
+  redo keep a valid selection; opening a `.muslin` file clears the selection and
+  resets history, and a move after reload undoes back to the loaded geometry.
+- **Tests (`crates/muslin-app/src/app.rs` and `selection.rs`):**
+  `desktop_selection_rotates_and_moves_points_with_one_undo_step_each` (two
+  shift-clicked points, knob at centre − 44 px, rotation by 40.00°, geometry
+  equals the rotated coordinates within 0.001 mm, undo restores and redo
+  re-applies; centre drag by (+40, −25) px at zoom 0.5 moves both points by
+  (+80, +50) mm, undo restores; history grows by one per action);
+  `desktop_selection_deletes_trim_buttonhole_point_and_piece_with_undo_and_reload`
+  (trim + buttonhole + point + piece selected by hit tests, Delete removes 4 in
+  one edit (trims 3 → 2, buttonholes 5 → 4, pieces 6 → 5, pocket 4 → 3
+  segments), undo restores all in one step; deleting a point on a seam line is
+  refused with no change and no history entry; a saved `.muslin` reloaded with
+  `replace_pattern`, one point moved 60 mm at zoom 0.5 and undone back to the
+  loaded pattern with the selection still valid);
+  `selection_helpers_cover_trim_and_buttonhole_centres_and_validity`.
+- **Hint text:** the Select tool hint now names shift+click, the centre and
+  44 px rotation handles and Delete.
+
+### Not done (honest)
+
+- Item 2 (3D drag handles on the cloth, desktop and web): not started. Desktop
+  undo therefore does not cover a 3D drag handle yet.
+- Item 4 (egui 0.31.1 → 0.38 and wgpu 24 → 30 migration for
+  `opencodepers-ui`): not started. `muslin-app` and `muslin-render` stay on
+  wgpu 24, `muslin-app` on eframe/egui 0.31.1.
+- Item 5 (adopt `opencodepers-ui`): blocked by item 4; not started.
+- Untested: hardware GPU, Firefox, Safari, iOS, a physical phone; the desktop
+  UI was verified by unit tests and clippy/fmt, not by a live GUI session this
+  turn.
+
 ## [2.7.0-web.6] - 2026-12-27
 
 **2D multi-select, rotation handles, move and delete as one edit; seam
