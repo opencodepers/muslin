@@ -6,8 +6,8 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 Five roadmap gaps in one branch (desktop and web in the same turn). Workspace tests 295 -> 305 (0 failed);
 cargo fmt --check and clippy `-D warnings` clean; local wasm 1,795,590 -> 1,987,161 bytes (+191,571), SHA-256
-`fbbff4d1…f05ac9`; web check 194 -> 228 (all passing). Live Pages figure for 2.7.0-web.9 is recorded in the
-follow-up docs/version commit after deploy.
+`fbbff4d1…f05ac9`; live Pages build for 2.7.0-web.9 (CI toolchain, `build.json` at commit `d7dcc33`)
+1,986,585 bytes, SHA-256 `b6baf09f…944f9fe`; web check 194 -> 228 (all passing).
 
 - **3D drag handles for individual points, trims and buttonholes (desktop and web).** The 3D view now places one
   drag handle per selected `Point`, `Trim` or `Buttonhole` (web `#drag3d-items .tm-drag3d-item`, desktop

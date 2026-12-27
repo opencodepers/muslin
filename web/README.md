@@ -21,9 +21,11 @@ Canvas 2D.
   (local release build on this machine; round 6 local was 1,795,590 bytes,
   +191,571 bytes for 3D item handles, the extra multi-select kinds, edge-target
   tacks, manual UV with decimation/remesh and the FBX/textured exports). The
-  **live Pages build** for 2.7.0-web.8 is a separate figure: **1,795,014 bytes**,
-  SHA-256 `21b8c97ea7233d1b8aef047d977429d9d256d3db7caec1aa7dfd998ea64eb6d8`
-  (CI Pages toolchain, `build.json` at commit `dbc239f`).
+  **live Pages build** for 2.7.0-web.9 is a separate figure: **1,986,585 bytes**,
+  SHA-256 `b6baf09fb3ee7191464dc3334f23be12f81c786c7bd1ed95deac2eb19344f9fe`
+  (CI Pages toolchain, `build.json` at commit `d7dcc33`, +191,571 bytes vs the
+  live 2.7.0-web.8 build; the docs/version commit that sets 2.7.0-web.9 does
+  not change the wasm).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
