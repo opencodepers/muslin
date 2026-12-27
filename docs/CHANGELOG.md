@@ -4,6 +4,18 @@ All notable changes to Muslin are documented here. The format follows [Keep a Ch
 
 ## [Unreleased] - desktop eframe/egui 0.38 and wgpu 30
 
+- CI follow-up on the same PR:
+  - wgpu 30 is declared with `default-features = false` and the backend list minus `dx12`
+    in both `muslin-app` and `muslin-render`. `wgpu-hal 30.0.2` (Windows, `dx12`) does not
+    compile with `gpu-allocator 0.28.0`: `wgpu-hal` resolves `windows 0.62` while
+    `gpu-allocator` resolves `windows 0.58` (`error[E0308]: mismatched types ID3D12Device`
+    at `wgpu-hal-30.0.2/src/dx12/suballocation.rs:83`). Without `dx12`, Windows uses the
+    Vulkan/GLES backends.
+  - `screenshot.rs` calls `free_texture` for `textures_delta.free` and `clear()` on both
+    `TexturesDelta` values. epaint 0.38 panics on drop with unapplied deltas
+    (`Dropped TexturesDelta with 71 unapplied deltas`), which failed the Linux screenshot
+    job and the editor `--screenshot` run.
+
 **Desktop dependency upgrade (item 4): `muslin-app` eframe/egui/egui-wgpu 0.31.1 → 0.38.1 and
 wgpu 24 → 30, together with `muslin-render` wgpu 24 → 30.** Workspace version stays `2.4.0`;
 the web build and wasm are unchanged.

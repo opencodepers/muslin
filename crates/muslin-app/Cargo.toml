@@ -23,4 +23,12 @@ muslin-render.workspace = true
 png = "0.17"
 pollster = "0.4"
 serde_json.workspace = true
-wgpu = "30"
+wgpu = { version = "30", default-features = false, features = [
+    "std",
+    "parking_lot",
+    "metal",
+    "gles",
+    "vulkan",
+    "wgsl",
+    "webgpu",
+] }
