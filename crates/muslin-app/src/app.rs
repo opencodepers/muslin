@@ -111,7 +111,7 @@ impl Tool {
     }
     fn hint(self) -> &'static str {
         match self {
-            Tool::Select => "Drag a point to move it. Drag a piece to select it.",
+            Tool::Select => "Drag a point or piece, or a selection centre/rotation handle (44 px above it). Shift+click adds points, pieces, darts, trims and buttonholes; Delete removes the selection.",
             Tool::Pan => "Drag to pan the pattern. Scroll to zoom.",
             Tool::AddPoint => "Click an outline segment to insert a point.",
             Tool::RemovePoint => "Click a point to remove it from the outline.",
