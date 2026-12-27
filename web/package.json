@@ -11,5 +11,8 @@
   },
   "devDependencies": {
     "playwright": "1.66.1"
+  },
+  "dependencies": {
+    "@opencodepers/ui-web": "github:opencodepers/opencodepers-ui#9c74a6e5ae0f511935242ab5908f6a51d3b35ee5"
   }
 }
