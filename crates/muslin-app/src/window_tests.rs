@@ -20,7 +20,7 @@
 //! Machines without a Vulkan/Metal/DX12 adapter (no wgpu adapter) skip with a printed message.
 
 use crate::app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
-use crate::primer::{self, ThemeMode};
+use crate::spectrum::{self, ThemeMode};
 use egui_kittest::Harness;
 
 const WIDTH: f32 = 1440.0;
@@ -70,7 +70,7 @@ fn build_harness(
         .with_render_cursor(false)
         .wgpu()
         .build_eframe(move |cc| {
-            primer::setup(&cc.egui_ctx, ThemeMode::Light);
+            spectrum::setup(&cc.egui_ctx, ThemeMode::Light);
             let mut app = MuslinApp::new(None, false);
             app.set_theme_mode(ThemeMode::Light);
             app.prepare_headless(

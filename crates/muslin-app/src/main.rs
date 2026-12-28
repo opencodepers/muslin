@@ -2,9 +2,11 @@
 
 mod app;
 mod icons;
-mod primer;
 mod screenshot;
 mod selection;
+mod spectrum;
+#[allow(dead_code)]
+mod spectrum_tokens;
 #[cfg(test)]
 mod window_tests;
 
@@ -14,7 +16,7 @@ use muslin_core::{
     AvatarMeasurements, BodyPose, BodySize, FabricKind, PoseBlend, PressureMode, SolverKind,
 };
 use muslin_render::{BackgroundStyle, Camera, CameraPreset, FloorStyle, LightingPreset};
-use primer::ThemeMode;
+use spectrum::ThemeMode;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -445,7 +447,7 @@ fn main() -> ExitCode {
             args.camera,
             args.pattern,
             &args.headless,
-            args.theme.unwrap_or_else(primer::load_theme_preference),
+            args.theme.unwrap_or_else(spectrum::load_theme_preference),
         ) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(err) => {
@@ -463,13 +465,13 @@ fn main() -> ExitCode {
         ..Default::default()
     };
     let initial = args.pattern;
-    let theme_mode = args.theme.unwrap_or_else(primer::load_theme_preference);
+    let theme_mode = args.theme.unwrap_or_else(spectrum::load_theme_preference);
     let live_demo = args.headless.ui_demo.clone();
     let result = eframe::run_native(
         "Muslin",
         options,
         Box::new(move |cc| {
-            primer::setup(&cc.egui_ctx, theme_mode);
+            spectrum::setup(&cc.egui_ctx, theme_mode);
             let mut app = MuslinApp::new(initial.clone(), live_demo.is_none());
             app.set_theme_mode(theme_mode);
             if let Some(demo) = &live_demo {
