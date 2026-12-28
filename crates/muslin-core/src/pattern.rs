@@ -375,6 +375,57 @@ pub struct SewingRelation {
     /// are active for `start_step <= step < release_step`; useful for basting or temporary tacks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_step: Option<usize>,
+    /// Which seam absorbs a length difference and how (ease or gathering). Chosen in the seam
+    /// mapping UI before the relation is added; `None` means not chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<SeamEase>,
+}
+
+/// How the length difference between two sewn seams is absorbed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeamEase {
+    /// Seam A absorbs the difference as ease (distributed fullness).
+    AEase,
+    /// Seam A absorbs the difference as gathering.
+    AGather,
+    /// Seam B absorbs the difference as ease.
+    BEase,
+    /// Seam B absorbs the difference as gathering.
+    BGather,
+}
+
+impl SeamEase {
+    /// Stable identifier used in files and the UI.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AEase => "a_ease",
+            Self::AGather => "a_gather",
+            Self::BEase => "b_ease",
+            Self::BGather => "b_gather",
+        }
+    }
+
+    /// Human-readable label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AEase => "A seam: ease",
+            Self::AGather => "A seam: gathering",
+            Self::BEase => "B seam: ease",
+            Self::BGather => "B seam: gathering",
+        }
+    }
+
+    /// Parse a stable identifier.
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim() {
+            "a_ease" => Some(Self::AEase),
+            "a_gather" => Some(Self::AGather),
+            "b_ease" => Some(Self::BEase),
+            "b_gather" => Some(Self::BGather),
+            _ => None,
+        }
+    }
 }
 
 /// A group of particles pinned in the initial simulation state.

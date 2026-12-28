@@ -1083,6 +1083,7 @@ pub fn sew_seams(
             seam: seam_b.to_owned(),
         },
         reverse_b,
+        ease: None,
         stage: 0,
         start_step: None,
         release_step: None,

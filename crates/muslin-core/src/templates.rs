@@ -145,6 +145,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                     // The front's right edge runs bottom-to-top; the back's left edge runs
                     // top-to-bottom. Reverse the back seam so the endpoints match.
                     reverse_b: true,
+                    ease: None,
                     stage: 0,
                     start_step: None,
                     release_step: None,
@@ -518,6 +519,7 @@ fn tee_sewing(
             seam: seam_b.to_owned(),
         },
         reverse_b,
+        ease: None,
         stage: 0,
         start_step: None,
         release_step: None,
