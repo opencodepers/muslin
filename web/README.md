@@ -15,17 +15,15 @@ Canvas 2D.
   pattern JSON). It exposes a plain C ABI (`tm_templates`, `tm_new`, `tm_edit`,
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
-  `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  2.7.0-web.10 is **1,987,161 bytes** (1,941 KB), SHA-256
-  `40b3feceac8ff0cedc0bbcede45e15e9f1c9d152e6574ce54e6aa1b0b147ee3e`
-  (local release build on this machine; same size as round 7 because the
-  version string `2.5.0` has the same length as `2.4.0` and the core API did
-  not change). The **live Pages build** for 2.7.0-web.10 is a separate figure:
-  **1,986,585 bytes**, SHA-256
-  `21dc7802fc60947d5409ef766b8ccf660fe2adf20c230a304424638d72cb04a5`
-  (CI Pages toolchain, `build.json` at commit `17fd6d3`, version
-  `2.7.0-web.10`, core `2.5.0`; the docs/version commit that sets
-  2.7.0-web.10 does not change the wasm).
+  `tm_attachments`, `tm_validation`, `tm_seam_preview`, `tm_collision_overlay`,
+  `tm_fabrics`, `tm_fabric_preview`, `tm_avatar_options`, `tm_avatar_import`,
+  `tm_avatar_clear`) and needs no wasm-bindgen. The local release build for
+  2.7.0-web.12 is **2,162,072 bytes** (2,111 KB), SHA-256
+  `3077b6a7a391673043e20e4a9882a5e240ab9f73163ac37faddeeaf79bd4b036`,
+  core `2.7.0`. GitHub Pages rebuilds from `main` on merge; the **live Pages
+  build** is reported by `build.json` on the site (deployed commit, wasm size
+  and SHA-256), and earlier live numbers are kept in the release notes and
+  measurement reports.
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
