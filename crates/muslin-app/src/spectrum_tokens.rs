@@ -4459,6 +4459,14 @@ pub mod density_comfortable {
     pub const COMPONENT_SPLIT_MIN_PANE: f32 = 192.0;
     pub const COMPONENT_LIST_ROW_HEIGHT: f32 = 32.0;
     pub const COMPONENT_LIST_PADDING_X: f32 = 8.0;
+    pub const TOP_BAR_HEIGHT: f32 = 48.0;
+    pub const BOTTOM_BAR_HEIGHT: f32 = 32.0;
+    pub const RAIL_WIDTH: f32 = 48.0;
+    pub const INSPECTOR_WIDTH: f32 = 320.0;
+    pub const TIMELINE_HEIGHT: f32 = 48.0;
+    pub const STUDIO_SPLIT: f32 = 0.44;
+    pub const INSPECTOR_HEADER_HEIGHT: f32 = 136.0;
+    pub const CALLOUT_BAND_HEIGHT: f32 = 64.0;
 }
 
 /// Density: compact (S2 size S controls).
@@ -4546,6 +4554,14 @@ pub mod density_compact {
     pub const COMPONENT_SPLIT_MIN_PANE: f32 = 144.0;
     pub const COMPONENT_LIST_ROW_HEIGHT: f32 = 24.0;
     pub const COMPONENT_LIST_PADDING_X: f32 = 8.0;
+    pub const TOP_BAR_HEIGHT: f32 = 40.0;
+    pub const BOTTOM_BAR_HEIGHT: f32 = 24.0;
+    pub const RAIL_WIDTH: f32 = 40.0;
+    pub const INSPECTOR_WIDTH: f32 = 288.0;
+    pub const TIMELINE_HEIGHT: f32 = 40.0;
+    pub const STUDIO_SPLIT: f32 = 0.4;
+    pub const INSPECTOR_HEADER_HEIGHT: f32 = 112.0;
+    pub const CALLOUT_BAND_HEIGHT: f32 = 52.0;
 }
 
 /// Motion durations (seconds) and easing curves. @adobe/spectrum-tokens

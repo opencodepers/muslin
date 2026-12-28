@@ -791,6 +791,7 @@ fn find_matching_edges(pieces: &mut [PatternPiece], sewing: &mut Vec<SewingRelat
                 seam: seam_b,
             },
             reverse_b,
+            ease: None,
             stage: 0,
             start_step: None,
             release_step: None,

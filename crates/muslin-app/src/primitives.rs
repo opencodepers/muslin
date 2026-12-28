@@ -1564,3 +1564,213 @@ pub fn heading(ui: &mut Ui, title: &str, note: &str) {
         ui.label(RichText::new(note).size(TEXT_MICRO).color(p.fg_muted));
     });
 }
+
+// ---------------------------------------------------------------- Callout layout
+// Measured label layout for the 2D canvas (seam length hints, validation labels).
+// Labels are stacked in a reserved band above the pieces, with one leader line per
+// label. When the band is full the rest collapse into a single count badge so labels
+// can never overprint each other at any zoom.
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalloutItem {
+    pub anchor: Pos2,
+    pub text: String,
+    pub color: Color32,
+    pub width: f32,
+    pub height: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlacedCallout {
+    pub rect: Rect,
+    pub anchor: Pos2,
+    pub text: String,
+    pub color: Color32,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CalloutLayout {
+    pub labels: Vec<PlacedCallout>,
+    pub more: Option<PlacedCallout>,
+    pub hidden_count: usize,
+}
+
+/// Pack measured callouts into a band of `max_rows` rows, left to right. The returned
+/// rects never intersect and never leave `rect`. `more_width` is the measured width of
+/// the count badge (for example "3 more").
+pub struct CalloutBand {
+    pub band_top: f32,
+    pub row_height: f32,
+    pub row_gap: f32,
+    pub gap: f32,
+    pub max_rows: usize,
+    pub more_width: f32,
+}
+
+pub fn layout_callout_band(rect: Rect, band: &CalloutBand, items: &[CalloutItem]) -> CalloutLayout {
+    let CalloutBand {
+        band_top,
+        row_height,
+        row_gap,
+        gap,
+        max_rows,
+        more_width,
+    } = *band;
+    let left = rect.left() + SPACE_SM;
+    let right = rect.right() - SPACE_SM;
+    let usable = (right - left).max(0.0);
+    let mut layout = CalloutLayout::default();
+    if items.is_empty() || max_rows == 0 || usable <= 0.0 {
+        layout.hidden_count = items.len();
+        return layout;
+    }
+    // row cursor: (next free x, row end x)
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    let row_y = |row: usize| band_top + row as f32 * (row_height + row_gap);
+    let place = |width: f32, rows: &mut Vec<(f32, f32)>| -> Option<Rect> {
+        let w = width.min(usable);
+        for (row, slot) in rows.iter_mut().enumerate() {
+            let x = slot.0;
+            if x + w <= slot.1 + 0.01 {
+                slot.0 = x + w + gap;
+                return Some(Rect::from_min_size(
+                    Pos2::new(x, row_y(row)),
+                    Vec2::new(w, row_height),
+                ));
+            }
+        }
+        if rows.len() < max_rows {
+            let row = rows.len();
+            rows.push((left + w + gap, right));
+            return Some(Rect::from_min_size(
+                Pos2::new(left, row_y(row)),
+                Vec2::new(w, row_height),
+            ));
+        }
+        None
+    };
+    let mut hidden = 0usize;
+    for item in items {
+        match place(item.width, &mut rows) {
+            Some(rect) => layout.labels.push(PlacedCallout {
+                rect,
+                anchor: item.anchor,
+                text: item.text.clone(),
+                color: item.color,
+            }),
+            None => hidden += 1,
+        }
+    }
+    if hidden > 0 {
+        // The badge takes the next free slot, or replaces the last label in the band
+        // when no slot is left; its count then includes the replaced label.
+        let mut badge_text = format!("{hidden} more");
+        let mut badge = place(more_width, &mut rows);
+        if badge.is_none() {
+            if let Some(last) = layout.labels.pop() {
+                hidden += 1;
+                badge_text = format!("{hidden} more");
+                let row = layout.labels.len().min(max_rows.saturating_sub(1));
+                let _ = row;
+                // Reuse the popped label's row slot exactly where it was.
+                badge = Some(last.rect);
+            }
+        }
+        if let Some(rect) = badge {
+            layout.more = Some(PlacedCallout {
+                rect,
+                anchor: Pos2::ZERO,
+                text: badge_text,
+                color: palette().fg_muted,
+            });
+        }
+        layout.hidden_count = hidden;
+    }
+    layout
+}
+
+#[cfg(test)]
+mod callout_tests {
+    use super::*;
+
+    fn item(index: usize, width: f32, x: f32) -> CalloutItem {
+        CalloutItem {
+            anchor: Pos2::new(x, 400.0),
+            text: format!("seam-{index}: 239.1 / 240.0 mm -0.9 mm (-0.4%)"),
+            color: palette().fg_default,
+            width,
+            height: 18.0,
+        }
+    }
+
+    fn assert_no_overlap(layout: &CalloutLayout, rect: Rect) {
+        let all: Vec<&PlacedCallout> = layout.labels.iter().chain(layout.more.iter()).collect();
+        for (i, a) in all.iter().enumerate() {
+            assert!(
+                rect.contains_rect(a.rect),
+                "callout leaves band: {:?}",
+                a.rect
+            );
+            for b in all.iter().skip(i + 1) {
+                assert!(
+                    !a.rect.intersects(b.rect),
+                    "callouts overlap: {:?} and {:?}",
+                    a.rect,
+                    b.rect
+                );
+            }
+        }
+    }
+
+    fn test_band(rect: Rect) -> CalloutBand {
+        CalloutBand {
+            band_top: rect.top() + 48.0,
+            row_height: 18.0,
+            row_gap: 2.0,
+            gap: 4.0,
+            max_rows: 3,
+            more_width: 64.0,
+        }
+    }
+
+    #[test]
+    fn callouts_stack_without_overlap_and_collapse_to_more_badge() {
+        let rect = Rect::from_min_size(Pos2::new(40.0, 120.0), Vec2::new(620.0, 500.0));
+        let items: Vec<CalloutItem> = (0..10)
+            .map(|i| item(i, 210.0, 80.0 + i as f32 * 40.0))
+            .collect();
+        let layout = layout_callout_band(rect, &test_band(rect), &items);
+        assert_eq!(layout.labels.len() + layout.hidden_count, items.len());
+        assert_eq!(layout.hidden_count, items.len() - layout.labels.len());
+        let more = layout.more.as_ref().expect("overflow badge");
+        assert!(more.text.ends_with(" more"));
+        assert_no_overlap(&layout, rect);
+    }
+
+    #[test]
+    fn callout_layout_does_not_depend_on_anchor_zoom() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(700.0, 520.0));
+        let base: Vec<CalloutItem> = (0..6)
+            .map(|i| item(i, 180.0, 100.0 + i as f32 * 25.0))
+            .collect();
+        let zoomed: Vec<CalloutItem> = base
+            .iter()
+            .map(|it| CalloutItem {
+                anchor: Pos2::new(it.anchor.x * 2.7, it.anchor.y * 2.7),
+                ..it.clone()
+            })
+            .collect();
+        let a = layout_callout_band(rect, &test_band(rect), &base);
+        let b = layout_callout_band(rect, &test_band(rect), &zoomed);
+        assert_eq!(
+            a.labels.iter().map(|l| l.rect).collect::<Vec<_>>(),
+            b.labels.iter().map(|l| l.rect).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            a.more.as_ref().map(|m| m.rect),
+            b.more.as_ref().map(|m| m.rect)
+        );
+        assert_no_overlap(&a, rect);
+        assert_no_overlap(&b, rect);
+    }
+}

@@ -8,6 +8,7 @@ pub mod avatar;
 pub mod bench;
 pub mod blocks;
 pub mod body;
+pub mod collision;
 pub mod decimate;
 pub mod design;
 pub mod edge_loops;
@@ -62,6 +63,10 @@ pub use body::{
     import_avatar_gltf_bytes, import_avatar_obj_str, load_avatar_file, load_avatar_file_with_clip,
     AvatarAnimation, AvatarChannel, AvatarCollider, AvatarInterpolation, AvatarNode, AvatarPath,
     AvatarSkin, ImportedAvatar, DEFAULT_AVATAR_HEIGHT_M,
+};
+pub use collision::{
+    collision_overlay, collision_overlay_from_ranges, collision_overlay_vec3, CollisionContact,
+    CollisionOverlay, MAX_OVERLAY_CONTACTS,
 };
 pub use decimate::{
     process_manual_layout, process_mesh, MeshProcessOptions, MeshProcessReport, MeshStats,
@@ -144,8 +149,8 @@ pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
     BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, Notch, NotchKind,
     PathSegment, Pattern, PatternPiece, PatternSummary, PinGroup, PinTarget, Pleat, PleatKind,
-    SeamAllowanceRule, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack, TackTarget, Trim,
-    TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
+    SeamAllowanceRule, SeamEase, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack,
+    TackTarget, Trim, TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pattern_export::{export_pattern_dxf, export_pattern_svg, write_pattern_file};
 pub use pattern_import::{
@@ -172,8 +177,9 @@ pub use rig::{
     RigJoint, RigTrack, RIG_SCHEMA_VERSION,
 };
 pub use sewing::{
-    apply_sewing_plan, propose_sewing, propose_sewing_with_tolerance, seam_length_report,
-    LengthMismatch, SeamLengthReport, SewingPlan, SewingProposal, UnpairedSeam,
+    apply_sewing_plan, preview_seam_mapping, propose_sewing, propose_sewing_with_tolerance,
+    seam_length_report, LengthMismatch, SeamLengthReport, SeamMappingPreview, SewingPlan,
+    SewingProposal, UnpairedSeam, DEFAULT_TOLERANCE_PERCENT,
 };
 pub use sim::{
     simulate, simulate_with_frames, LayerSetting, PressureMode, ResultButtonhole,
@@ -184,7 +190,7 @@ pub use sim::{
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};
 pub use texture::{
-    bake_fabric_texture, bake_fabric_texture_with_layout, fabric_paint_mtl,
+    bake_fabric_texture, bake_fabric_texture_with_layout, fabric_paint_mtl, solid_fabric_texture,
     textured_retopo_obj_string, write_texture_png, write_textured_retopo_obj, BakedTexture,
     FabricPaint, FabricPattern,
 };

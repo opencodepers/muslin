@@ -715,6 +715,7 @@ pub fn sew_block(
                 a,
                 b,
                 reverse_b,
+                ease: None,
                 stage: 0,
                 start_step: None,
                 release_step: None,

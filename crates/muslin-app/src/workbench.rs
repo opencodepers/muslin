@@ -11,7 +11,9 @@
 
 use crate::primitives::{self as prim, State, *};
 use crate::spectrum::*;
-use eframe::egui::{self, Align, CornerRadius, Layout, Margin, RichText, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Align, CornerRadius, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 
 fn card(ui: &mut Ui, title: &str, note: &str, body: impl FnOnce(&mut Ui)) {
     let p = palette();
@@ -479,6 +481,57 @@ pub fn draw(ui: &mut Ui, scroll_offset: f32) {
                                         ui.add_space(control_gap());
                                         note(ui, "Status bar");
                                         status_bar(ui, &format!("Muslin core {TOKEN_VERSION} (primitives)"), "compact density when --density compact");
+                                    },
+                                );
+
+                                card(
+                                    &mut cols[1],
+                                    "Shell layout chrome",
+                                    "Density tokens: top bar, rail, inspector, header, timeline, bottom bar, callout band",
+                                    |ui| {
+                                        state_row(ui, "tokens", |ui| {
+                                            note(
+                                                ui,
+                                                &format!(
+                                                    "top bar {:.0} · rail {:.0} · inspector {:.0} · header {:.0} · timeline {:.0} · bottom bar {:.0} · callout band {:.0} · studio split {:.2}",
+                                                    top_bar_height(),
+                                                    rail_width(),
+                                                    inspector_width(),
+                                                    inspector_header_height(),
+                                                    timeline_height(),
+                                                    bottom_bar_height(),
+                                                    callout_band_height(),
+                                                    studio_split()
+                                                ),
+                                            );
+                                        });
+                                        state_row(ui, "shell", |ui| {
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new((ui.available_width()).max(120.0), top_bar_height() + timeline_height() + bottom_bar_height()),
+                                                Layout::left_to_right(Align::Center),
+                                                |ui| {
+                                                    let (rail, _) = ui.allocate_exact_size(Vec2::new(rail_width(), top_bar_height() + timeline_height() + bottom_bar_height()), Sense::hover());
+                                                    ui.painter().rect_filled(rail, CornerRadius::same(RADIUS_SMALL as u8), surface_3());
+                                                    ui.painter().rect_stroke(rail, CornerRadius::same(RADIUS_SMALL as u8), Stroke::new(BORDER_DEFAULT, p.border_default), StrokeKind::Inside);
+                                                    ui.allocate_ui_with_layout(Vec2::new((ui.available_width()).max(40.0), top_bar_height() + timeline_height() + bottom_bar_height()), Layout::top_down(Align::Min), |ui| {
+                                                        let (top, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), top_bar_height()), Sense::hover());
+                                                        ui.painter().rect_filled(top, CornerRadius::same(RADIUS_SMALL as u8), surface_2());
+                                                        let (timeline, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), timeline_height()), Sense::hover());
+                                                        ui.painter().rect_filled(timeline, CornerRadius::same(RADIUS_SMALL as u8), surface_2());
+                                                        let (bottom, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), bottom_bar_height()), Sense::hover());
+                                                        ui.painter().rect_filled(bottom, CornerRadius::same(RADIUS_SMALL as u8), surface_3());
+                                                    });
+                                                },
+                                            );
+                                        });
+                                        state_row(ui, "validation", |ui| {
+                                            badge(ui, "1 validation error", "negative");
+                                            badge(ui, "no errors", "positive");
+                                        });
+                                        state_row(ui, "collision", |ui| {
+                                            badge(ui, "Collision overlay off", "neutral");
+                                            badge(ui, "3 contact pairs · 0.4 mm", "notice");
+                                        });
                                     },
                                 );
                             });

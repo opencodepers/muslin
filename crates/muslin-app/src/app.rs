@@ -31,24 +31,25 @@ use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
-    default_library_dir, duplicate_piece, fasten_button, generate_rig, get_block, grade_nest,
-    grade_pattern, grade_set, import_motion_file, import_pattern_file, insert_block, list_library,
-    load_from_library, measurement_table, mirror_piece, move_dart, move_joint, move_pleat,
-    remove_buttonhole, remove_dart, remove_from_library, remove_internal_line, remove_joint,
-    remove_piece, remove_pleat, remove_point, remove_seam, remove_sewing, remove_tack, remove_trim,
-    rename_joint, rename_piece, resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig,
-    rotate_dart, save_to_library, seam_length_report, set_joint_parent, set_outline_point,
-    set_piece_layer, set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind,
-    set_sewing_stage, set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block, sew_seams,
-    simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams, update_dart,
-    validation_issues, write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements,
-    AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole,
-    DesignDraft, FabricKind, GradeSize, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
-    MotionRetime, ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat,
-    PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigData, SeamRef,
-    SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult,
-    SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind,
-    ValidationIssue, Vec2 as PVec2, Vec3,
+    collision_overlay_vec3, default_library_dir, duplicate_piece, fasten_button, generate_rig,
+    get_block, grade_nest, grade_pattern, grade_set, import_motion_file, import_pattern_file,
+    insert_block, list_library, load_from_library, measurement_table, mirror_piece, move_dart,
+    move_joint, move_pleat, preview_seam_mapping, remove_buttonhole, remove_dart,
+    remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
+    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
+    resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
+    seam_length_report, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
+    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
+    set_tack, set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames,
+    sketch_to_draft, unsew_block, unsew_seams, update_dart, validation_issues, write_pattern_file,
+    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
+    BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, GradeSize,
+    InternalLineKind, LayerSetting, LibraryEntry, MotionClip, MotionRetime, ObjOptions,
+    PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind, PointField, PoseBlend,
+    PressureMode, RetopoOptions, RigClip, RigData, SeamEase, SeamRef, SegmentGeometry, SegmentKind,
+    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
+    TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+    DEFAULT_TOLERANCE_PERCENT,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -66,13 +67,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
-
-pub const TOP_BAR_HEIGHT: f32 = 48.0;
-pub const BOTTOM_BAR_HEIGHT: f32 = 32.0;
-pub const RAIL_WIDTH: f32 = 48.0;
-pub const INSPECTOR_WIDTH: f32 = 320.0;
-pub const TIMELINE_HEIGHT: f32 = 48.0;
-pub const STUDIO_SPLIT: f32 = 0.44;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -423,6 +417,7 @@ struct SewingForm {
     stage: String,
     start_step: String,
     release_step: String,
+    ease: Option<SeamEase>,
 }
 
 /// Physics and avatar controls edited in the inspector and by headless screenshot flags.
@@ -2014,7 +2009,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.ai_prompt)
                 .hint_text("long sleeve dress in denim")
-                .desired_width(INSPECTOR_WIDTH - 68.0),
+                .desired_width(inspector_width() - 68.0),
         );
         ui.label(
             RichText::new("Sketch path (.svg / .png), optional")
@@ -2024,7 +2019,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.ai_sketch)
                 .hint_text("examples/sketch-dress.svg")
-                .desired_width(INSPECTOR_WIDTH - 68.0),
+                .desired_width(inspector_width() - 68.0),
         );
         ui.add_space(6.0);
         egui::Grid::new("ai-studio-controls")
@@ -2405,11 +2400,11 @@ impl MuslinApp {
             if self.headless_ui.as_deref() == Some("generate-uv-edit")
                 && self.headless_scroll_offset == 0.0
             {
-                self.headless_scroll_offset = (uv_panel_top - TOP_BAR_HEIGHT - 16.0).max(0.0);
+                self.headless_scroll_offset = (uv_panel_top - top_bar_height() - 16.0).max(0.0);
             } else if self.headless_ui.as_deref() == Some("generate-retopo")
                 && self.headless_scroll_offset == 0.0
             {
-                self.headless_scroll_offset = (uv_panel_bottom - TOP_BAR_HEIGHT - 2.0).max(0.0);
+                self.headless_scroll_offset = (uv_panel_bottom - top_bar_height() - 2.0).max(0.0);
             }
             ui.add_space(6.0);
             section_label(ui, "Pipeline steps");
@@ -2711,11 +2706,11 @@ impl MuslinApp {
     pub fn viewport_pixel_size(&self, width: u32, height: u32) -> Option<[u32; 2]> {
         let w = width as f32;
         let h = height as f32;
-        let central_w = (w - RAIL_WIDTH - INSPECTOR_WIDTH).max(0.0);
-        let view_h = (h - TOP_BAR_HEIGHT - BOTTOM_BAR_HEIGHT - TIMELINE_HEIGHT).max(0.0);
+        let central_w = (w - rail_width() - inspector_width()).max(0.0);
+        let view_h = (h - top_bar_height() - bottom_bar_height() - timeline_height()).max(0.0);
         match self.mode {
             ViewMode::Studio => {
-                let w2d = (central_w * STUDIO_SPLIT).floor();
+                let w2d = (central_w * studio_split()).floor();
                 let w3d = (central_w - w2d).floor();
                 Some([w3d.max(1.0) as u32, view_h.max(1.0) as u32])
             }
@@ -3820,7 +3815,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_prompt)
                 .hint_text("pleated midi skirt in denim")
-                .desired_width(INSPECTOR_WIDTH - 68.0),
+                .desired_width(inspector_width() - 68.0),
         );
         ui.add_space(2.0);
         ui.label(
@@ -3831,7 +3826,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_sketch)
                 .hint_text("examples/sketch-dress.png")
-                .desired_width(INSPECTOR_WIDTH - 68.0),
+                .desired_width(inspector_width() - 68.0),
         );
         ui.add_space(4.0);
         if action_button(ui, "sparkles", "Generate draft", true, true).clicked() {
@@ -5411,6 +5406,7 @@ impl MuslinApp {
                 seam: form.seam_b.trim().to_owned(),
             },
             reverse_b: form.reverse_b,
+            ease: form.ease,
             stage,
             start_step,
             release_step,
@@ -6556,9 +6552,92 @@ impl MuslinApp {
                                 );
                             });
                         });
+                        let seam_refs = {
+                            let a = SeamRef {
+                                piece: self.sewing_form.piece_a.trim().to_owned(),
+                                seam: self.sewing_form.seam_a.trim().to_owned(),
+                            };
+                            let b = SeamRef {
+                                piece: self.sewing_form.piece_b.trim().to_owned(),
+                                seam: self.sewing_form.seam_b.trim().to_owned(),
+                            };
+                            (a, b)
+                        };
+                        let preview = preview_seam_mapping(
+                            &self.pattern,
+                            &seam_refs.0,
+                            &seam_refs.1,
+                            DEFAULT_TOLERANCE_PERCENT,
+                        );
+                        let mut can_add = false;
+                        match &preview {
+                            Ok(preview) => {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Seam A: {:.1} mm   Seam B: {:.1} mm   Difference: {:+.1} mm ({:+.1}%)",
+                                        preview.length_a_mm,
+                                        preview.length_b_mm,
+                                        preview.diff_mm,
+                                        preview.diff_percent
+                                    ))
+                                    .size(TEXT_CAPTION)
+                                    .color(muted()),
+                                );
+                                let warning_color = if preview.over_tolerance { danger() } else { muted() };
+                                ui.label(
+                                    RichText::new(&preview.warning)
+                                        .size(TEXT_CAPTION)
+                                        .color(warning_color),
+                                );
+                                ui.label(
+                                    RichText::new("Who absorbs the difference?")
+                                        .size(TEXT_CAPTION)
+                                        .color(faint()),
+                                );
+                                egui::ComboBox::from_id_salt("sewing-ease")
+                                    .selected_text(
+                                        self.sewing_form
+                                            .ease
+                                            .map(SeamEase::label)
+                                            .unwrap_or("Not chosen"),
+                                    )
+                                    .width(f32::INFINITY)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut self.sewing_form.ease, None, "Not chosen");
+                                        for ease in [
+                                            SeamEase::AEase,
+                                            SeamEase::AGather,
+                                            SeamEase::BEase,
+                                            SeamEase::BGather,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.sewing_form.ease,
+                                                Some(ease),
+                                                ease.label(),
+                                            );
+                                        }
+                                    });
+                                can_add = !preview.over_tolerance || self.sewing_form.ease.is_some();
+                                if preview.over_tolerance && self.sewing_form.ease.is_none() {
+                                    ui.label(
+                                        RichText::new("Pick a side and method before adding this relation.")
+                                            .size(TEXT_CAPTION)
+                                            .color(danger()),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                ui.label(
+                                    RichText::new(format!("Check the seam references: {err}"))
+                                        .size(TEXT_CAPTION)
+                                        .color(danger()),
+                                );
+                            }
+                        }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
-                            if action_button(ui, "scissors", "Add sewing", true, true).clicked() {
+                            if action_button(ui, "scissors", "Add sewing", true, can_add).clicked() {
                                 action = Action::AddSewing;
                             }
                             if action_button(ui, "x", "Cancel", false, true).clicked() {
@@ -6664,7 +6743,7 @@ impl MuslinApp {
 
     fn draw_top_bar(&mut self, ui: &mut egui::Ui, _central_width: f32) {
         egui::Panel::top("muslin-top")
-            .exact_size(TOP_BAR_HEIGHT)
+            .exact_size(top_bar_height())
             .frame(
                 egui::Frame::new()
                     .fill(surface())
@@ -6672,7 +6751,7 @@ impl MuslinApp {
             )
             .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), TOP_BAR_HEIGHT),
+                    Vec2::new(ui.available_width(), top_bar_height()),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         // Left: brand and the small document actions.
@@ -6844,7 +6923,7 @@ impl MuslinApp {
 
     fn draw_status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("muslin-status")
-            .exact_size(BOTTOM_BAR_HEIGHT)
+            .exact_size(bottom_bar_height())
             .frame(
                 egui::Frame::new()
                     .fill(bg())
@@ -6852,26 +6931,44 @@ impl MuslinApp {
             )
             .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
-                    Vec2::new(ui.available_width(), BOTTOM_BAR_HEIGHT),
-                    Layout::left_to_right(Align::Center),
+                    Vec2::new(ui.available_width(), bottom_bar_height()),
+                    Layout::right_to_left(Align::Center),
                     |ui| {
+                        let adapter = if self.viewport_adapter.is_empty() {
+                            "wgpu viewport"
+                        } else {
+                            self.viewport_adapter.as_str()
+                        };
+                        ui.label(RichText::new(adapter).size(TEXT_CAPTION).color(faint()));
+                        ui.add_space(12.0);
+                        let error_count = self
+                            .validation_issues
+                            .iter()
+                            .chain(self.validation_issue.iter())
+                            .count();
                         ui.label(
-                            RichText::new(&self.status_message)
+                            RichText::new(format!("{error_count} validation error(s)"))
                                 .size(TEXT_CAPTION)
-                                .color(muted()),
+                                .color(if error_count > 0 { danger() } else { faint() }),
                         );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let adapter = if self.viewport_adapter.is_empty() {
-                                "wgpu viewport"
-                            } else {
-                                self.viewport_adapter.as_str()
-                            };
-                            ui.label(RichText::new(adapter).size(TEXT_CAPTION).color(faint()));
-                            ui.add_space(12.0);
-                            ui.label(
+                        ui.add_space(12.0);
+                        ui.add(
+                            egui::Label::new(
                                 RichText::new(self.tool.hint())
                                     .size(TEXT_CAPTION)
                                     .color(faint()),
+                            )
+                            .truncate(),
+                        );
+                        ui.add_space(12.0);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&self.status_message)
+                                        .size(TEXT_CAPTION)
+                                        .color(muted()),
+                                )
+                                .truncate(),
                             );
                         });
                     },
@@ -6887,7 +6984,7 @@ impl MuslinApp {
 
     fn draw_rail(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("muslin-rail")
-            .exact_size(RAIL_WIDTH)
+            .exact_size(rail_width())
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -7032,7 +7129,7 @@ impl MuslinApp {
 
     fn draw_inspector(&mut self, ui: &mut egui::Ui) {
         egui::Panel::right("muslin-inspector")
-            .exact_size(INSPECTOR_WIDTH)
+            .exact_size(inspector_width())
             .resizable(false)
             .frame(
                 egui::Frame::new()
@@ -7041,76 +7138,110 @@ impl MuslinApp {
             )
             .show(ui, |ui| {
                 let content_w = ui.available_width().max(100.0);
-                // Header block: square icon tile, title, context badge and subtitle.
-                ui.horizontal(|ui| {
-                    let (tile, _) = ui.allocate_exact_size(Vec2::splat(SPACE_XL), Sense::hover());
-                    ui.painter().rect_filled(
-                        tile,
-                        CornerRadius::same(RADIUS_SMALL as u8),
-                        alpha(info(), 30),
-                    );
-                    draw_icon(ui.painter(), tile.shrink(SPACE_XS), "settings", info(), 1.5);
-                    ui.label(
-                        RichText::new("Inspector")
-                            .size(TEXT_BODY_LARGE)
-                            .strong()
-                            .color(text()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        pill(ui, view_mode_tab(self.mode), info());
-                    });
-                });
-                ui.label(
-                    RichText::new(format!(
-                        "{} · {}",
-                        self.pattern.name,
-                        self.settings.fabric.label()
-                    ))
-                    .size(TEXT_CAPTION)
-                    .color(muted()),
+                // Fixed-height header from the density tokens: title, subtitle, quick
+                // actions and the search field never scroll. Only the list below scrolls.
+                let header_h = inspector_header_height();
+                let header_top = ui.cursor().top();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(content_w, header_h),
+                    Layout::top_down(Align::LEFT),
+                    |ui| {
+                        ui.set_width(content_w);
+                        // Header block: square icon tile, title, context badge and subtitle.
+                        ui.horizontal(|ui| {
+                            let (tile, _) =
+                                ui.allocate_exact_size(Vec2::splat(SPACE_XL), Sense::hover());
+                            ui.painter().rect_filled(
+                                tile,
+                                CornerRadius::same(RADIUS_SMALL as u8),
+                                alpha(info(), 30),
+                            );
+                            draw_icon(ui.painter(), tile.shrink(SPACE_XS), "settings", info(), 1.5);
+                            ui.label(
+                                RichText::new("Inspector")
+                                    .size(TEXT_BODY_LARGE)
+                                    .strong()
+                                    .color(text()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                pill(ui, view_mode_tab(self.mode), info());
+                            });
+                        });
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {}",
+                                self.pattern.name,
+                                self.settings.fabric.label()
+                            ))
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                        );
+                        ui.add_space(SPACE_SM);
+                        // Row of small icon buttons.
+                        ui.horizontal(|ui| {
+                            if icon_button(
+                                ui,
+                                "undo-2",
+                                "Undo (Ctrl+Z)",
+                                false,
+                                self.history_index > 0,
+                            )
+                            .clicked()
+                            {
+                                self.undo();
+                            }
+                            if icon_button(
+                                ui,
+                                "redo-2",
+                                "Redo (Ctrl+Shift+Z)",
+                                false,
+                                self.history_index + 1 < self.history.len(),
+                            )
+                            .clicked()
+                            {
+                                self.redo();
+                            }
+                            if icon_button(ui, "maximize-2", "Fit pattern", false, true).clicked() {
+                                self.view.initialized = false;
+                            }
+                            if icon_button(ui, "rotate-ccw", "Reset camera", false, true).clicked()
+                            {
+                                self.camera = Camera::default();
+                                self.viewport_dirty = true;
+                            }
+                            if icon_button(
+                                ui,
+                                "magnet",
+                                "Snap to 5 mm grid",
+                                self.snap_enabled,
+                                true,
+                            )
+                            .clicked()
+                            {
+                                self.snap_enabled = !self.snap_enabled;
+                            }
+                        });
+                        ui.add_space(SPACE_XS);
+                        // Long field: filter pieces and jump to controls.
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.inspector_search)
+                                .hint_text("Search pieces and controls")
+                                .desired_width(content_w)
+                                .font(FontId::new(TEXT_BODY_MEDIUM, FontFamily::Proportional)),
+                        );
+                    },
                 );
-                ui.add_space(SPACE_SM);
-                // Row of small icon buttons.
-                ui.horizontal(|ui| {
-                    if icon_button(ui, "undo-2", "Undo (Ctrl+Z)", false, self.history_index > 0)
-                        .clicked()
-                    {
-                        self.undo();
-                    }
-                    if icon_button(
-                        ui,
-                        "redo-2",
-                        "Redo (Ctrl+Shift+Z)",
-                        false,
-                        self.history_index + 1 < self.history.len(),
-                    )
-                    .clicked()
-                    {
-                        self.redo();
-                    }
-                    if icon_button(ui, "maximize-2", "Fit pattern", false, true).clicked() {
-                        self.view.initialized = false;
-                    }
-                    if icon_button(ui, "rotate-ccw", "Reset camera", false, true).clicked() {
-                        self.camera = Camera::default();
-                        self.viewport_dirty = true;
-                    }
-                    if icon_button(ui, "magnet", "Snap to 5 mm grid", self.snap_enabled, true)
-                        .clicked()
-                    {
-                        self.snap_enabled = !self.snap_enabled;
-                    }
-                });
+                // Opaque separator: the scrolling list is clipped to the area below it.
+                let header_bottom = header_top + header_h + SPACE_XS;
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    header_bottom,
+                    Stroke::new(BORDER_DEFAULT, line()),
+                );
                 ui.add_space(SPACE_XS);
-                // Long field: filter pieces and jump to controls.
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.inspector_search)
-                        .hint_text("Search pieces and controls")
-                        .desired_width(content_w)
-                        .font(FontId::new(TEXT_BODY_MEDIUM, FontFamily::Proportional)),
-                );
-                ui.add_space(SPACE_SM);
-                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
+                let mut area = egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(ui.available_height().max(0.0));
                 if self.headless_scroll_offset > 0.0 {
                     area = area.vertical_scroll_offset(self.headless_scroll_offset);
                 }
@@ -7253,7 +7384,7 @@ impl MuslinApp {
         let mut remove_hole_id: Option<String> = None;
         let mut fasten_action: Option<(String, Option<String>, bool)> = None;
         let mut zipper_change: Option<(String, f64)> = None;
-        let trim_content_w = (INSPECTOR_WIDTH - 58.0).max(140.0);
+        let trim_content_w = (inspector_width() - 58.0).max(140.0);
         let trim_frame = egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -7729,7 +7860,7 @@ impl MuslinApp {
             });
         if self.headless_ui.as_deref() == Some("trim") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
-                (trim_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                (trim_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
         }
         if add_hole_requested {
             let n = self.pattern.buttonholes.len() + 1;
@@ -7874,7 +8005,7 @@ impl MuslinApp {
             .selected_piece
             .and_then(|index| self.pattern.pieces.get(index))
             .map(|piece| piece.id.clone());
-        let block_content_w = (INSPECTOR_WIDTH - 58.0).max(160.0);
+        let block_content_w = (inspector_width() - 58.0).max(160.0);
         let block_frame = egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -8110,7 +8241,7 @@ impl MuslinApp {
             });
         if self.headless_ui.as_deref() == Some("blocks") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
-                (block_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                (block_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
         }
         if sew_seams_requested {
             let form = self.sewing_form.clone();
@@ -8199,7 +8330,7 @@ impl MuslinApp {
 
     fn rig_panel(&mut self, ui: &mut Ui) {
         section_label(ui, "Rig");
-        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let content_w = (inspector_width() - 58.0).max(180.0);
         let rig_snapshot = self.result.as_ref().and_then(|result| result.rig.clone());
         if let Some(rig) = &rig_snapshot {
             if !rig.joints.is_empty() {
@@ -8497,7 +8628,7 @@ impl MuslinApp {
             });
         if self.headless_ui.as_deref() == Some("rig") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
-                (rig_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                (rig_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
         }
         let Some(action) = action else {
             return;
@@ -8571,7 +8702,7 @@ impl MuslinApp {
             Export,
         }
         section_label(ui, "Grading");
-        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let content_w = (inspector_width() - 58.0).max(180.0);
         let table = measurement_table();
         let base = self.grade_base;
         let mut action: Option<GradeAction> = None;
@@ -8736,7 +8867,7 @@ impl MuslinApp {
             });
         if self.headless_ui.as_deref() == Some("grading") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
-                (frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                (frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
         }
         let base = self.grade_base;
         let target = self.grade_target;
@@ -8773,7 +8904,7 @@ impl MuslinApp {
             Blend,
         }
         section_label(ui, "Motion capture");
-        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let content_w = (inspector_width() - 58.0).max(180.0);
         let rig_clips: Vec<String> = self
             .result
             .as_ref()
@@ -9015,7 +9146,7 @@ impl MuslinApp {
             && self.headless_scroll_offset == 0.0
         {
             self.headless_scroll_offset =
-                (frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                (frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
         }
         match action {
             Some(MotionAction::Import) => {
@@ -9037,7 +9168,7 @@ impl MuslinApp {
 
     fn layer_panel(&mut self, ui: &mut Ui) {
         section_label(ui, "Layer stack");
-        let content_w = (INSPECTOR_WIDTH - 58.0).max(180.0);
+        let content_w = (inspector_width() - 58.0).max(180.0);
         egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -9232,7 +9363,7 @@ impl MuslinApp {
                             );
                             ui.add_space(18.0);
                             ui.label(
-                                RichText::new(format!("{} validation issue(s)", issues.len()))
+                                RichText::new(format!("{} validation error(s)", issues.len()))
                                     .size(TEXT_CAPTION)
                                     .color(danger()),
                             );
@@ -9705,7 +9836,7 @@ impl MuslinApp {
                         && self.headless_scroll_offset == 0.0
                     {
                         self.headless_scroll_offset =
-                            (markings_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                            (markings_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
                     }
                 }
             }
@@ -9902,6 +10033,7 @@ impl MuslinApp {
                                 stage: "0".to_owned(),
                                 start_step: String::new(),
                                 release_step: String::new(),
+                                ease: None,
                             };
                         }
                         self.modal = Some(ModalKind::AddSewing);
@@ -10052,7 +10184,7 @@ impl MuslinApp {
                 && self.headless_scroll_offset == 0.0
             {
                 if let Some(top) = sewing_timing_top {
-                    self.headless_scroll_offset = (top - TOP_BAR_HEIGHT - 390.0).max(0.0);
+                    self.headless_scroll_offset = (top - top_bar_height() - 390.0).max(0.0);
                 }
             }
 
@@ -10131,7 +10263,7 @@ impl MuslinApp {
                     });
                     ui.add(
                         egui::TextEdit::singleline(&mut self.fabric_search)
-                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .desired_width(inspector_width() - 68.0)
                             .hint_text("Search presets by name, category, or tag"),
                     );
                     let matches = muslin_core::search_fabrics(&self.fabric_search);
@@ -10392,7 +10524,7 @@ impl MuslinApp {
             ) && self.headless_scroll_offset == 0.0
             {
                 self.headless_scroll_offset =
-                    (physics_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                    (physics_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
 
             ui.add_space(10.0);
@@ -10558,13 +10690,13 @@ impl MuslinApp {
                     });
                     ui.add(
                         egui::TextEdit::singleline(&mut self.turntable_dir)
-                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .desired_width(inspector_width() - 68.0)
                             .hint_text("Turntable output folder"),
                     );
                 });
             if self.headless_ui.as_deref() == Some("studio") && self.headless_scroll_offset == 0.0 {
                 self.headless_scroll_offset =
-                    (studio_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                    (studio_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
 
             ui.add_space(10.0);
@@ -10576,8 +10708,8 @@ impl MuslinApp {
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_width((INSPECTOR_WIDTH - 58.0).max(180.0));
-                    ui.set_max_width((INSPECTOR_WIDTH - 58.0).max(180.0));
+                    ui.set_width((inspector_width() - 58.0).max(180.0));
+                    ui.set_max_width((inspector_width() - 58.0).max(180.0));
                     ui.spacing_mut().item_spacing.y = 5.0;
                     let selected_piece = self
                         .selected_piece
@@ -10855,7 +10987,7 @@ impl MuslinApp {
                     ) && self.headless_scroll_offset == 0.0
                     {
                         self.headless_scroll_offset =
-                            (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
+                            (internal_lines_top - top_bar_height() - 24.0).max(0.0);
                     }
                     let mut remove_tack_id: Option<String> = None;
                     let mut edit_tack_id: Option<String> = None;
@@ -11210,8 +11342,8 @@ impl MuslinApp {
                 .corner_radius(CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_width(INSPECTOR_WIDTH - 56.0);
-                    ui.set_max_width(INSPECTOR_WIDTH - 56.0);
+                    ui.set_width(inspector_width() - 56.0);
+                    ui.set_max_width(inspector_width() - 56.0);
                     ui.spacing_mut().item_spacing.y = 5.0;
                     let mut changed = false;
                     let mut size_changed = false;
@@ -11437,7 +11569,7 @@ impl MuslinApp {
                     });
                     ui.add(
                         egui::TextEdit::singleline(&mut self.avatar_import_path)
-                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .desired_width(inspector_width() - 68.0)
                             .hint_text("path/to/avatar.obj or avatar.glb"),
                     );
                     let import_clicked = action_button(
@@ -11530,7 +11662,7 @@ impl MuslinApp {
             ) && self.headless_scroll_offset == 0.0
             {
                 self.headless_scroll_offset =
-                    (avatar_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                    (avatar_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
 
             ui.add_space(10.0);
@@ -11696,7 +11828,7 @@ impl MuslinApp {
             if self.headless_ui.as_deref() == Some("settings") && self.headless_scroll_offset == 0.0
             {
                 self.headless_scroll_offset =
-                    (settings_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                    (settings_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
         }
     }
@@ -11734,7 +11866,7 @@ impl MuslinApp {
                                 (inner_h - header_h - SPACE_SM - previews_h - SPACE_SM).max(120.0);
                             match self.mode {
                                 ViewMode::Studio => {
-                                    let left_w = (inner_w * STUDIO_SPLIT).floor();
+                                    let left_w = (inner_w * studio_split()).floor();
                                     let right_w = inner_w - left_w - SPACE_SM;
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = SPACE_SM;
@@ -12614,6 +12746,93 @@ impl MuslinApp {
         self.on_pattern_edited(&message);
     }
 
+    /// Draw self-collision contact pairs for the current frame, coloured by depth, with the
+    /// pair count, deepest depth and overlay build time. Off by default (`show_collision`).
+    fn draw_collision_overlay(&self, painter: &egui::Painter, rect: Rect) {
+        let Some(result) = &self.result else {
+            return;
+        };
+        let (frame_index, frame_count, positions): (usize, usize, &[Vec3]) =
+            if self.frames.is_empty() {
+                (0, 1, result.positions_m.as_slice())
+            } else {
+                let index = self.current_frame.min(self.frames.len() - 1);
+                (
+                    index,
+                    self.frames.len(),
+                    self.frames[index].positions_m.as_slice(),
+                )
+            };
+        if positions.len() != result.positions_m.len() {
+            return;
+        }
+        let overlay = collision_overlay_vec3(result, positions);
+        for contact in &overlay.contacts {
+            let [x, y, z] = contact.point_m;
+            let Some(local) = self.project_local(rect, [x as f32, y as f32, z as f32]) else {
+                continue;
+            };
+            let pos = Pos2::new(rect.left() + local[0], rect.top() + local[1]);
+            let ratio = if overlay.max_depth_mm > 0.0 {
+                (contact.depth_mm / overlay.max_depth_mm).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            let color = if ratio > 0.5 { danger() } else { warning() };
+            let radius = SPACE_XS + SPACE_SM * ratio;
+            painter.circle_filled(pos, radius, alpha(color, 170));
+            painter.circle_stroke(pos, radius, Stroke::new(1.0_f32, alpha(color, 230)));
+        }
+        let label = format!(
+            "{} self-collision contact pair(s) · deepest {:.2} mm · overlay {:.2} ms · frame {}/{}",
+            overlay.contact_pairs,
+            overlay.max_depth_mm,
+            overlay.elapsed_ms,
+            frame_index + 1,
+            frame_count
+        );
+        // Sit above the viewport hint strip (SPACE_XL tall at the bottom) so the badge
+        // never overprints the drag/orbit hint text.
+        let text_pos = Pos2::new(rect.left() + SPACE_MD, rect.bottom() - SPACE_XL - SPACE_MD);
+        let galley =
+            painter.layout_no_wrap(label, FontId::new(12.0, FontFamily::Proportional), text());
+        let badge = Rect::from_min_size(
+            Pos2::new(
+                text_pos.x - SPACE_SM,
+                text_pos.y - galley.size().y - SPACE_XS,
+            ),
+            galley.size() + Vec2::new(SPACE_SM * 2.0, SPACE_XS * 2.0),
+        );
+        painter.rect_filled(badge, RADIUS_SMALL, alpha(bg(), 210));
+        painter.rect_stroke(
+            badge,
+            RADIUS_SMALL,
+            Stroke::new(1.0_f32, alpha(line_strong(), 220)),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            Pos2::new(text_pos.x, text_pos.y - galley.size().y),
+            galley,
+            text(),
+        );
+        // Depth legend: shallow (warning) to deep (danger).
+        let legend_y = badge.top() - SPACE_SM;
+        for (index, (color, caption)) in [(warning(), "shallow"), (danger(), "deep")]
+            .into_iter()
+            .enumerate()
+        {
+            let x = rect.left() + SPACE_MD + index as f32 * (SPACE_XL * 2.0);
+            painter.circle_filled(Pos2::new(x, legend_y), SPACE_XS, color);
+            painter.text(
+                Pos2::new(x + SPACE_SM, legend_y),
+                Align2::LEFT_CENTER,
+                caption,
+                FontId::new(10.0, FontFamily::Proportional),
+                muted(),
+            );
+        }
+    }
+
     fn draw_drag3d_handle(&self, painter: &egui::Painter, rect: Rect) {
         let Some(pos) = self.drag3d_handle_screen(rect) else {
             return;
@@ -12659,7 +12878,7 @@ impl MuslinApp {
     }
 
     fn draw_3d_column(&mut self, ui: &mut Ui, size: Vec2) {
-        let view_size = Vec2::new(size.x, (size.y - TIMELINE_HEIGHT).max(1.0));
+        let view_size = Vec2::new(size.x, (size.y - timeline_height()).max(1.0));
         let (rect, response) = ui.allocate_exact_size(view_size, Sense::click_and_drag());
         let ppp = ui.ctx().pixels_per_point();
         let px = [
@@ -12688,6 +12907,9 @@ impl MuslinApp {
                 FontId::new(12.0, FontFamily::Proportional),
                 muted(),
             );
+        }
+        if self.show_collision {
+            self.draw_collision_overlay(&painter, rect);
         }
         self.draw_drag3d_handle(&painter, rect);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, line()), StrokeKind::Inside);
@@ -12951,7 +13173,7 @@ impl MuslinApp {
             )
             .on_hover_text(full);
         }
-        self.draw_timeline(ui, Vec2::new(size.x, TIMELINE_HEIGHT));
+        self.draw_timeline(ui, Vec2::new(size.x, timeline_height()));
     }
 
     fn ensure_viewport_texture(&mut self, ctx: &egui::Context, px: [u32; 2]) {
@@ -13177,7 +13399,7 @@ impl MuslinApp {
             let label_w = label_galley.size().x + 16.0;
             let remaining = (ui.available_width() - label_w - 10.0).max(40.0);
             let (track_rect, response) = ui.allocate_exact_size(
-                Vec2::new(remaining, TIMELINE_HEIGHT),
+                Vec2::new(remaining, timeline_height()),
                 Sense::click_and_drag(),
             );
             let painter = ui.painter();
@@ -13818,8 +14040,11 @@ impl MuslinApp {
             let w = (max.x - min.x).max(1.0);
             let h = (max.y - min.y).max(1.0);
             let avail_w = (rect.width() - 92.0).max(80.0) as f64;
-            let avail_h = (rect.height() - 92.0).max(80.0) as f64;
+            let band = callout_band_height() as f64;
+            let avail_h = (rect.height() - 92.0 - band as f32).max(80.0) as f64;
             self.view.zoom = (avail_w / w).min(avail_h / h).clamp(0.03, 3.0) as f32;
+            // Keep the reserved callout band clear above the pieces.
+            self.view.center.y = (min.y + max.y) * 0.5 + band * 0.5 / self.view.zoom as f64;
         }
         self.view.initialized = true;
     }
@@ -14300,7 +14525,12 @@ impl MuslinApp {
             return;
         }
         let report = seam_length_report(&self.pattern, 2.0);
-        for (index, item) in report.iter().enumerate() {
+        if report.is_empty() {
+            return;
+        }
+        let font = FontId::new(TEXT_MICRO, FontFamily::Monospace);
+        let mut items: Vec<crate::primitives::CalloutItem> = Vec::new();
+        for item in &report {
             let color = if item.over_tolerance {
                 warning()
             } else {
@@ -14333,39 +14563,97 @@ impl MuslinApp {
                     }
                 }
             }
-            if let Some(mut pos) = anchor {
+            if let Some(anchor) = anchor {
                 let label = format!(
                     "{}: {:.1} / {:.1} mm  {:+.1} mm ({:+.1}%)",
                     item.id, item.length_a_mm, item.length_b_mm, item.diff_mm, item.diff_percent
                 );
-                let font = FontId::new(11.0, FontFamily::Monospace);
-                let width = painter
+                let measured = painter
                     .layout_no_wrap(label.clone(), font.clone(), color)
-                    .size()
-                    .x
-                    + 16.0;
-                pos.y -= 18.0 + (index % 5) as f32 * 16.0;
-                pos.x = pos.x.clamp(
-                    rect.left() + width * 0.5 + 8.0,
-                    rect.right() - width * 0.5 - 8.0,
-                );
-                pos.y = pos.y.clamp(rect.top() + 64.0, rect.bottom() - 16.0);
-                let bg_rect = Rect::from_center_size(pos, Vec2::new(width, 18.0));
-                painter.rect_filled(bg_rect, CornerRadius::same(5), alpha(bg(), 225));
-                painter.rect_stroke(
-                    bg_rect,
-                    CornerRadius::same(5),
-                    Stroke::new(1.0_f32, alpha(color, 220)),
-                    StrokeKind::Inside,
-                );
-                painter.text(
-                    pos,
-                    Align2::CENTER_CENTER,
-                    label,
-                    FontId::new(11.0, FontFamily::Monospace),
+                    .size();
+                items.push(crate::primitives::CalloutItem {
+                    anchor,
+                    text: label,
                     color,
-                );
+                    width: measured.x + SPACE_LG,
+                    height: measured.y.max(TEXT_MICRO),
+                });
             }
+        }
+        if items.is_empty() {
+            return;
+        }
+        let row_height = items
+            .iter()
+            .map(|item| item.height + SPACE_XS)
+            .fold(SPACE_LG, f32::max);
+        let badge_width = painter
+            .layout_no_wrap("999 more".to_owned(), font.clone(), muted())
+            .size()
+            .x
+            + SPACE_LG;
+        // Reserved band below the rulers and the view chip, above the pieces.
+        let band_top = rect.top() + SPACE_XL * 2.0;
+        let layout = crate::primitives::layout_callout_band(
+            rect,
+            &crate::primitives::CalloutBand {
+                band_top,
+                row_height,
+                row_gap: SPACE_XXS,
+                gap: SPACE_XS,
+                max_rows: 3,
+                more_width: badge_width,
+            },
+            &items,
+        );
+        // Leader lines first so labels always paint on top of them.
+        for callout in &layout.labels {
+            let start = Pos2::new(callout.rect.center().x, callout.rect.bottom());
+            painter.line_segment(
+                [start, callout.anchor],
+                Stroke::new(BORDER_DEFAULT, alpha(callout.color, 150)),
+            );
+            painter.circle_filled(callout.anchor, SPACE_XXS, alpha(callout.color, 220));
+        }
+        for callout in &layout.labels {
+            painter.rect_filled(
+                callout.rect,
+                CornerRadius::same(RADIUS_SMALL as u8),
+                alpha(bg(), 240),
+            );
+            painter.rect_stroke(
+                callout.rect,
+                CornerRadius::same(RADIUS_SMALL as u8),
+                Stroke::new(BORDER_DEFAULT, alpha(callout.color, 220)),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                callout.rect.center(),
+                Align2::CENTER_CENTER,
+                &callout.text,
+                font.clone(),
+                callout.color,
+            );
+        }
+        if let Some(more) = &layout.more {
+            painter.rect_filled(
+                more.rect,
+                CornerRadius::same(RADIUS_SMALL as u8),
+                surface_3(),
+            );
+            painter.rect_stroke(
+                more.rect,
+                CornerRadius::same(RADIUS_SMALL as u8),
+                Stroke::new(BORDER_DEFAULT, line_strong()),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                more.rect.center(),
+                Align2::CENTER_CENTER,
+                &more.text,
+                font,
+                muted(),
+            );
         }
     }
 
@@ -15526,7 +15814,7 @@ impl MuslinApp {
             crate::workbench::draw(ui, offset);
             return;
         }
-        let central_width = ctx.content_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
+        let central_width = ctx.content_rect().width() - rail_width() - inspector_width();
         self.draw_modal(&ctx);
         self.draw_top_bar(ui, central_width);
         self.draw_status_bar(ui);

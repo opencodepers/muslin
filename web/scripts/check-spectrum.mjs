@@ -189,7 +189,7 @@ for (const [htmlName, htmlText] of [["index.html", html], ["workbench.html", wbH
       if (type === "file" || type === "hidden") continue;
     }
     const cls = (/class="([^"]*)"/.exec(attrs) || [])[1] || "";
-    if (!/\bspectrum-(Button|ActionButton|Picker-input|NumberField-input|Slider-input|Tabs-item|Switch-input|Checkbox-input|Link|Menu-item|FieldLabel)\b/.test(cls)) {
+    if (!/\bspectrum-(Button|ActionButton|TextField-input|Picker-input|NumberField-input|Slider-input|Tabs-item|Switch-input|Checkbox-input|Link|Menu-item|FieldLabel)\b/.test(cls)) {
       fail("s2-class", `${htmlName} <${tag} ${(attrs.match(/id="[^"]*"/) || [""])[0]}> has no Spectrum 2 component class (class="${cls}")`);
     }
   }

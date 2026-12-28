@@ -702,6 +702,73 @@ pub fn split_min_pane() -> f32 {
     }
 }
 
+/// Layout chrome heights, from the generated density tokens.
+pub fn top_bar_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::TOP_BAR_HEIGHT
+    } else {
+        t::density_comfortable::TOP_BAR_HEIGHT
+    }
+}
+
+pub fn bottom_bar_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::BOTTOM_BAR_HEIGHT
+    } else {
+        t::density_comfortable::BOTTOM_BAR_HEIGHT
+    }
+}
+
+pub fn rail_width() -> f32 {
+    if is_compact_density() {
+        t::density_compact::RAIL_WIDTH
+    } else {
+        t::density_comfortable::RAIL_WIDTH
+    }
+}
+
+pub fn inspector_width() -> f32 {
+    if is_compact_density() {
+        t::density_compact::INSPECTOR_WIDTH
+    } else {
+        t::density_comfortable::INSPECTOR_WIDTH
+    }
+}
+
+pub fn timeline_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::TIMELINE_HEIGHT
+    } else {
+        t::density_comfortable::TIMELINE_HEIGHT
+    }
+}
+
+pub fn studio_split() -> f32 {
+    if is_compact_density() {
+        t::density_compact::STUDIO_SPLIT
+    } else {
+        t::density_comfortable::STUDIO_SPLIT
+    }
+}
+
+/// Reserved 2D label band height above the pattern pieces.
+pub fn callout_band_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::CALLOUT_BAND_HEIGHT
+    } else {
+        t::density_comfortable::CALLOUT_BAND_HEIGHT
+    }
+}
+
+/// Fixed inspector header height: title, subtitle, quick actions and search field.
+pub fn inspector_header_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::INSPECTOR_HEADER_HEIGHT
+    } else {
+        t::density_comfortable::INSPECTOR_HEADER_HEIGHT
+    }
+}
+
 pub fn icon_size() -> f32 {
     if is_compact_density() {
         t::density_compact::ICON_SIZE

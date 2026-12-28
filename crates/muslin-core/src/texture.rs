@@ -318,6 +318,70 @@ pub fn bake_fabric_texture(
     })
 }
 
+/// Paint a full-square swatch from a fabric preset's material colours, using the same
+/// texel painter as the UV-baked texture. Used by the browser fabric preview.
+pub fn solid_fabric_texture(
+    kind: crate::fabric::FabricKind,
+    pattern: FabricPattern,
+    size: u32,
+) -> Result<BakedTexture> {
+    let size = size.clamp(64, 1024);
+    let material = kind.material();
+    let to_srgb = |c: f32| -> u8 {
+        let c = c as f64;
+        let s = if c <= 0.0031308 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    let base_color = [
+        to_srgb(material.base_color[0]),
+        to_srgb(material.base_color[1]),
+        to_srgb(material.base_color[2]),
+    ];
+    let accent_color = [
+        to_srgb(material.sheen_color[0]),
+        to_srgb(material.sheen_color[1]),
+        to_srgb(material.sheen_color[2]),
+    ];
+    let paint = FabricPaint {
+        pattern,
+        base_color,
+        accent_color,
+        stripe_width: 0.30,
+        stripe_spacing: 0.60,
+        size,
+    };
+    paint.validate()?;
+    let side = size as usize;
+    let mut pixels = vec![0u8; side * side * 4];
+    let mut rgb_png = Vec::with_capacity(side * side * 3 + side);
+    for y in 0..size {
+        rgb_png.push(0);
+        for x in 0..size {
+            let rgb = paint_texel(&paint, x, y, size, size);
+            let idx = (y as usize * side + x as usize) * 4;
+            pixels[idx] = rgb[0];
+            pixels[idx + 1] = rgb[1];
+            pixels[idx + 2] = rgb[2];
+            pixels[idx + 3] = 255;
+            rgb_png.extend_from_slice(&rgb);
+        }
+    }
+    Ok(BakedTexture {
+        width: size,
+        height: size,
+        pattern,
+        base_color,
+        accent_color,
+        pixels,
+        png_rgb: encode_png_rgb(size, size, &rgb_png),
+        covered_fraction: 1.0,
+    })
+}
+
 /// Compute the layout for the requested UV method and bake the texture from it.
 pub fn bake_fabric_texture_with_layout(
     result: &SimulationResult,

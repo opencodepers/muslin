@@ -51,6 +51,7 @@ const UNDO_DEPTH: usize = 8;
 struct State {
     pattern: Option<Pattern>,
     result: Option<SimulationResult>,
+    imported_avatar: Option<muslin_core::ImportedAvatar>,
     undo: Vec<Pattern>,
     redo: Vec<Pattern>,
     uv_doc: Option<UvEditDocument>,
@@ -65,6 +66,7 @@ impl State {
         State {
             pattern: None,
             result: None,
+            imported_avatar: None,
             undo: Vec::new(),
             redo: Vec::new(),
             uv_doc: None,
@@ -399,6 +401,25 @@ pub extern "C" fn tm_simulate() -> u32 {
             .get("selfCollision")
             .and_then(Value::as_bool)
             .unwrap_or(config.self_collision);
+        if let Some(size) = input.get("bodySize").and_then(Value::as_str) {
+            config.body_size = muslin_core::BodySize::from_str(size)
+                .map_err(|e| format!("body size error: {e}"))?;
+        }
+        if let Some(pose) = input.get("bodyPose").and_then(Value::as_str) {
+            config.body_pose = muslin_core::BodyPose::from_str(pose)
+                .map_err(|e| format!("body pose error: {e}"))?;
+        }
+        let imported = match input.get("importedAvatar") {
+            Some(Value::Null) | None => s.imported_avatar.clone(),
+            Some(value) => Some(
+                serde_json::from_value::<muslin_core::ImportedAvatar>(value.clone())
+                    .map_err(|e| format!("imported avatar error: {e}"))?,
+            ),
+        };
+        if let Some(avatar) = imported {
+            config.imported_avatar = Some(avatar);
+            config.avatar = true;
+        }
         config
             .validate()
             .map_err(|e| format!("simulation config error: {e}"))?;
@@ -516,6 +537,292 @@ pub extern "C" fn tm_pattern_json() -> u32 {
         let text = serde_json::to_string_pretty(pattern).map_err(|e| e.to_string())?;
         s.output = text.into_bytes();
         s.message = format!("Pattern JSON ({} bytes)", s.output.len());
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Structured validation issues for the current pattern (`muslin_core::validation_issues`).
+/// Output is a JSON array of `{ message, piece_id, segment_id }`. The wording is the core
+/// validator's wording, the same that the desktop app shows.
+#[no_mangle]
+pub extern "C" fn tm_validation() -> u32 {
+    let r = with_state(|s| {
+        let pattern = s
+            .pattern
+            .as_ref()
+            .ok_or_else(|| "no pattern yet: build one first".to_string())?;
+        let issues = muslin_core::validation_issues(pattern);
+        let text = serde_json::to_string(&issues).map_err(|e| e.to_string())?;
+        let count = issues.len();
+        s.output = text.into_bytes();
+        s.message = format!("{count} validation issue(s)");
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Fabric preset catalogue from `muslin_core::FabricKind::ALL` and each preset's material.
+#[no_mangle]
+pub extern "C" fn tm_fabrics() -> u32 {
+    let r = with_state(|s| {
+        let list: Vec<Value> = muslin_core::FabricKind::ALL
+            .iter()
+            .map(|kind| {
+                let info = kind.info();
+                let mat = kind.material();
+                json!({
+                    "id": info.id,
+                    "name": info.name,
+                    "category": info.category,
+                    "description": info.description,
+                    "base_color": mat.base_color,
+                    "roughness": mat.roughness,
+                    "thickness_mm": info.params.thickness_mm,
+                    "density_g_m2": info.params.density_g_m2,
+                    "stretch": info.params.stretch_stiffness,
+                    "bend": info.params.bend_stiffness,
+                    "shear": info.params.shear_stiffness,
+                    "friction": info.params.friction,
+                })
+            })
+            .collect();
+        let text = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+        s.message = format!("{} fabric presets", list.len());
+        s.output = text.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Full-square fabric texture preview baked by `muslin_core::solid_fabric_texture`.
+/// Input is JSON `{ "fabric": id, "pattern"?: "plain"|..., "size"?: px }`; output is PNG bytes.
+#[no_mangle]
+pub extern "C" fn tm_fabric_preview() -> u32 {
+    let r = with_state(|s| {
+        let input: Value = if s.input.trim_ascii().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&s.input).map_err(|e| format!("bad preview input: {e}"))?
+        };
+        let fabric_id = input
+            .get("fabric")
+            .and_then(Value::as_str)
+            .unwrap_or("cotton_poplin");
+        let kind = muslin_core::FabricKind::from_str(fabric_id)
+            .map_err(|e| format!("fabric error: {e}"))?;
+        let pattern_name = input
+            .get("pattern")
+            .and_then(Value::as_str)
+            .unwrap_or("plain");
+        let pattern = muslin_core::FabricPattern::parse(pattern_name)
+            .map_err(|e| format!("texture pattern error: {e}"))?;
+        let size = input.get("size").and_then(Value::as_u64).unwrap_or(256) as u32;
+        let texture = muslin_core::solid_fabric_texture(kind, pattern, size)
+            .map_err(|e| format!("texture error: {e}"))?;
+        s.message = format!(
+            "{} x {} PNG, {} bytes, pattern {}",
+            texture.width,
+            texture.height,
+            texture.png_rgb.len(),
+            pattern
+        );
+        s.output = texture.png_rgb;
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Avatar size and pose presets from the same core enums as the desktop editor.
+#[no_mangle]
+pub extern "C" fn tm_avatar_options() -> u32 {
+    let r = with_state(|s| {
+        let sizes: Vec<Value> = muslin_core::BodySize::ALL
+            .iter()
+            .map(|v| json!({ "id": v.as_str(), "label": v.label() }))
+            .collect();
+        let poses: Vec<Value> = muslin_core::BodyPose::ALL
+            .iter()
+            .map(|v| json!({ "id": v.as_str(), "label": v.label() }))
+            .collect();
+        let text = serde_json::to_string(&json!({ "sizes": sizes, "poses": poses }))
+            .map_err(|e| e.to_string())?;
+        s.message = format!("{} sizes, {} poses", sizes.len(), poses.len());
+        s.output = text.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Import an avatar file from the input bytes (OBJ text, glTF JSON, or GLB binary) through the
+/// core importer. Output is JSON `{ "summary": {...}, "avatar": ImportedAvatar }`.
+#[no_mangle]
+pub extern "C" fn tm_avatar_import() -> u32 {
+    let r = with_state(|s| {
+        let bytes = s.input.clone();
+        if bytes.is_empty() {
+            return Err("choose an avatar file first".to_string());
+        }
+        let is_gltf = bytes.len() >= 12 && &bytes[0..4] == b"glTF";
+        let trimmed = bytes
+            .iter()
+            .position(|b| !b.is_ascii_whitespace())
+            .and_then(|start| bytes.get(start))
+            .copied()
+            .unwrap_or(0);
+        let avatar = if is_gltf || trimmed == b'{' {
+            muslin_core::import_avatar_gltf_bytes(&bytes, "avatar", 1.78, None, None)
+                .map_err(|e| format!("avatar import error: {e}"))?
+        } else {
+            let text = String::from_utf8(bytes)
+                .map_err(|e| format!("avatar OBJ is not valid UTF-8 text: {e}"))?;
+            muslin_core::import_avatar_obj_str(&text, "avatar", 1.78)
+                .map_err(|e| format!("avatar import error: {e}"))?
+        };
+        avatar
+            .validate()
+            .map_err(|e| format!("avatar import error: {e}"))?;
+        let summary = json!({
+            "name": avatar.name,
+            "sourceFormat": avatar.source_format,
+            "vertices": avatar.vertices_m.len(),
+            "triangles": avatar.triangles.len(),
+            "animated": avatar.is_animated(),
+            "durationS": avatar.duration_s(),
+            "clip": avatar.animation_name(),
+        });
+        let text = serde_json::to_string(&json!({ "summary": summary, "avatar": avatar }))
+            .map_err(|e| e.to_string())?;
+        s.message = format!(
+            "Avatar imported: {} vertices, {} triangles",
+            avatar.vertices_m.len(),
+            avatar.triangles.len()
+        );
+        s.imported_avatar = Some(avatar);
+        s.output = text.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Forget the imported avatar held on the main engine.
+#[no_mangle]
+pub extern "C" fn tm_avatar_clear() -> u32 {
+    let r = with_state(|s| {
+        s.imported_avatar = None;
+        s.output = b"{}".to_vec();
+        s.message = "Imported avatar cleared".to_owned();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Self-collision contact overlay for one simulation frame. Input is JSON
+/// `{ "frame"?: number }`; without `frame` the final positions are used. Output is
+/// `{ frame, frameCount, overlay }` where `overlay` is `muslin_core::CollisionOverlay`.
+#[no_mangle]
+pub extern "C" fn tm_collision_overlay() -> u32 {
+    let r = with_state(|s| {
+        let result = s
+            .result
+            .as_ref()
+            .ok_or_else(|| "no simulation result yet: run the simulation first".to_string())?;
+        let input: Value = if s.input.trim_ascii().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&s.input).map_err(|e| format!("bad overlay input: {e}"))?
+        };
+        let requested = input
+            .get("frame")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize);
+        let frames = &result.frames;
+        let frame_count = frames.len().max(1);
+        let (frame_index, positions) = if frames.is_empty() {
+            (0usize, result.positions_m.as_slice())
+        } else {
+            let index = requested.unwrap_or(0).min(frames.len() - 1);
+            (index, frames[index].positions_m.as_slice())
+        };
+        let overlay = muslin_core::collision_overlay_vec3(result, positions);
+        let text = serde_json::to_string(&json!({
+            "frame": frame_index,
+            "frameCount": frame_count,
+            "overlay": overlay,
+        }))
+        .map_err(|e| e.to_string())?;
+        s.message = format!(
+            "{} self-collision contact pair(s), frame {}/{}",
+            overlay.contact_pairs,
+            frame_index + 1,
+            frame_count
+        );
+        s.output = text.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Preview one seam mapping before the relation is added: lengths, difference in millimetres
+/// and the warning text, all from `muslin_core::preview_seam_mapping`. Input is JSON
+/// `{ "pieceA", "seamA", "pieceB", "seamB", "tolerancePercent"? }`.
+#[no_mangle]
+pub extern "C" fn tm_seam_preview() -> u32 {
+    let r = with_state(|s| {
+        let pattern = s
+            .pattern
+            .as_ref()
+            .ok_or_else(|| "no pattern yet: build one first".to_string())?;
+        let input: Value =
+            serde_json::from_slice(&s.input).map_err(|e| format!("bad seam preview input: {e}"))?;
+        let str_field = |key: &str| {
+            input
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("missing field '{key}'"))
+        };
+        let a = muslin_core::SeamRef {
+            piece: str_field("pieceA")?,
+            seam: str_field("seamA")?,
+        };
+        let b = muslin_core::SeamRef {
+            piece: str_field("pieceB")?,
+            seam: str_field("seamB")?,
+        };
+        let tolerance = input
+            .get("tolerancePercent")
+            .and_then(Value::as_f64)
+            .unwrap_or(muslin_core::DEFAULT_TOLERANCE_PERCENT);
+        let preview = muslin_core::preview_seam_mapping(pattern, &a, &b, tolerance)
+            .map_err(|e| format!("seam preview error: {e}"))?;
+        let text = serde_json::to_string(&preview).map_err(|e| e.to_string())?;
+        s.message = preview.warning.clone();
+        s.output = text.into_bytes();
         Ok(())
     });
     match r {
@@ -1067,6 +1374,15 @@ pub extern "C" fn tm_edit() -> u32 {
                     reverse_b,
                 )
                 .map_err(|e| format!("edit error: {e}"))?;
+                if let Some(ease) = input
+                    .get("ease")
+                    .and_then(Value::as_str)
+                    .and_then(muslin_core::SeamEase::from_str)
+                {
+                    if let Some(relation) = candidate.sewing.last_mut() {
+                        relation.ease = Some(ease);
+                    }
+                }
             }
             "remove_sewing" => {
                 let sewing = str_field(&input, "sewing", "remove_sewing")?;
@@ -1947,13 +2263,18 @@ pub extern "C" fn tm_load_pattern() -> u32 {
     let r = with_state(|s| {
         let text = String::from_utf8(s.input.clone())
             .map_err(|e| format!("pattern file is not UTF-8: {e}"))?;
-        let pattern = Pattern::from_json(&text).map_err(|e| format!("pattern load failed: {e}"))?;
+        // Lenient reader, like the desktop Open dialog: keep a malformed-semantics file so
+        // the validation panel can list every issue and highlight the geometry.
+        let pattern =
+            Pattern::from_json_lenient(&text).map_err(|e| format!("pattern load failed: {e}"))?;
+        let issues = muslin_core::validation_issues(&pattern);
         let out = serde_json::to_string(&pattern).map_err(|e| e.to_string())?;
         s.message = format!(
-            "Pattern '{}' loaded from .muslin: {} pieces, {} bytes",
+            "Pattern '{}' loaded from .muslin: {} pieces, {} bytes, {} validation issue(s)",
             pattern.name,
             pattern.pieces.len(),
-            out.len()
+            out.len(),
+            issues.len()
         );
         s.pattern = Some(pattern);
         s.result = None;
@@ -2663,5 +2984,51 @@ mod tests {
             with_state(|s| Ok(s.message.clone())).unwrap()
         );
         assert_eq!(tm_undo(), 0);
+    }
+
+    #[test]
+    fn collision_overlay_and_fabric_preview_and_avatar_import_work() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        send(
+            r#"{"template":"drape","steps":4,"substeps":1,"iterations":4,"spacingMm":80,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        send(r#"{"frame":0}"#);
+        assert_eq!(tm_collision_overlay(), 0);
+        let out = out_json();
+        assert!(out["overlay"]["contact_pairs"].is_u64());
+        assert_eq!(out["frameCount"], 1);
+
+        send("");
+        assert_eq!(tm_fabrics(), 0);
+        let fabrics = out_json();
+        assert_eq!(fabrics.as_array().unwrap().len(), 20);
+        assert_eq!(fabrics[0]["id"], "cotton_poplin");
+
+        send(r#"{"fabric":"denim","pattern":"denim_twill","size":128}"#);
+        assert_eq!(tm_fabric_preview(), 0);
+        let png = with_state(|s| Ok(s.output.clone())).unwrap();
+        assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+
+        send("");
+        assert_eq!(tm_avatar_options(), 0);
+        let options = out_json();
+        assert_eq!(options["sizes"].as_array().unwrap().len(), 3);
+        assert_eq!(options["poses"].as_array().unwrap().len(), 4);
+
+        let obj = std::fs::read("../../examples/avatar-body.obj").unwrap();
+        with_state(|s| {
+            s.input = obj;
+            Ok(())
+        });
+        assert_eq!(
+            tm_avatar_import(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let imported = out_json();
+        assert!(imported["summary"]["vertices"].as_u64().unwrap() > 0);
+        assert_eq!(tm_avatar_clear(), 0);
     }
 }

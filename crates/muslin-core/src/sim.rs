@@ -4395,6 +4395,55 @@ mod tests {
     }
 
     #[test]
+    fn preview_seam_mapping_warns_before_adding_and_stores_ease_choice() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let a = pattern.sewing[0].a.clone();
+        let b = pattern.sewing[0].b.clone();
+        let preview = crate::sewing::preview_seam_mapping(&pattern, &a, &b, 15.0).unwrap();
+        assert!(preview.length_a_mm > 1.0 && preview.length_b_mm > 1.0);
+        assert!((preview.diff_mm - (preview.length_a_mm - preview.length_b_mm)).abs() < 1e-9);
+        let mut modified = pattern.clone();
+        let relation = modified.sewing[0].clone();
+        let piece_idx = modified
+            .pieces
+            .iter()
+            .position(|piece| piece.id == relation.b.piece)
+            .unwrap();
+        let piece_id = relation.b.piece.clone();
+        let seam_id = relation.b.seam.clone();
+        let segment_id = modified.pieces[piece_idx]
+            .seam_lines
+            .iter()
+            .find(|seam| seam.id == seam_id)
+            .and_then(|seam| seam.segment_ids.first().cloned())
+            .unwrap();
+        let segment_index = modified.pieces[piece_idx]
+            .outline
+            .segment_index(&segment_id)
+            .unwrap();
+        let end = modified.pieces[piece_idx].outline.segments[segment_index]
+            .geometry
+            .to();
+        crate::edit::set_outline_point(
+            &mut modified,
+            &piece_id,
+            Some(&segment_id),
+            crate::edit::PointField::To,
+            Vec2::new(end.x + 120.0, end.y + 120.0),
+        )
+        .unwrap();
+        let warned = crate::sewing::preview_seam_mapping(&modified, &a, &b, 15.0).unwrap();
+        assert!(warned.over_tolerance);
+        assert!(warned.warning.contains("pick which side absorbs"));
+        modified.sewing[0].ease = Some(crate::pattern::SeamEase::AGather);
+        assert_eq!(modified.sewing[0].ease.unwrap().as_str(), "a_gather");
+        let json = serde_json::to_string(&modified.sewing[0]).unwrap();
+        assert!(json.contains("\"a_gather\""));
+        let round: crate::pattern::SewingRelation = serde_json::from_str(&json).unwrap();
+        assert_eq!(round.ease, Some(crate::pattern::SeamEase::AGather));
+    }
+
+    #[test]
     fn config_validates_measurements_blends_and_pressure_mode_parsing() {
         let base = SimConfig::default();
         let mut bad_measure = base.clone();

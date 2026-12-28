@@ -717,6 +717,7 @@ mod tests {
                 seam: "bottom".to_owned(),
             },
             reverse_b: false,
+            ease: None,
             stage: 0,
             start_step: None,
             release_step: None,
@@ -726,5 +727,76 @@ mod tests {
         assert!(issues.iter().any(|issue| issue.message.contains("name")));
         assert!(issues.iter().any(|issue| issue.message.contains("ghost")));
         assert!(issues.iter().any(|issue| issue.message.contains("nope")));
+    }
+
+    #[test]
+    fn open_outline_is_reported_with_piece() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let piece_id = pattern.pieces[0].id.clone();
+        pattern.pieces[0].outline.closed = false;
+        let issues = validation_issues(&pattern);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.message.contains("must be closed"))
+            .expect("open outline issue");
+        assert_eq!(issue.piece_id.as_deref(), Some(piece_id.as_str()));
+    }
+
+    #[test]
+    fn bad_sewing_relation_is_reported_with_piece() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let piece_id = pattern.pieces[0].id.clone();
+        pattern.sewing.push(crate::pattern::SewingRelation {
+            id: "bad-sew".to_owned(),
+            name: "Bad relation".to_owned(),
+            a: crate::pattern::SeamRef {
+                piece: piece_id.clone(),
+                seam: "missing_seam".to_owned(),
+            },
+            b: crate::pattern::SeamRef {
+                piece: piece_id.clone(),
+                seam: "missing_other".to_owned(),
+            },
+            reverse_b: false,
+            ease: None,
+            stage: 0,
+            start_step: None,
+            release_step: None,
+        });
+        let issues = validation_issues(&pattern);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.message.contains("unknown seam 'missing_seam'"))
+            .expect("bad sewing issue");
+        assert_eq!(issue.piece_id.as_deref(), Some(piece_id.as_str()));
+        assert!(issues
+            .iter()
+            .any(|issue| issue.message.contains("unknown seam 'missing_other'")));
+    }
+
+    #[test]
+    fn invalid_internal_line_is_reported_with_piece() {
+        let mut pattern = create_pattern(TemplateKind::Panel, None);
+        let piece_id = pattern.pieces[0].id.clone();
+        pattern.pieces[0]
+            .internal_lines
+            .push(crate::pattern::InternalLine {
+                id: "empty-line".to_owned(),
+                name: "Empty line".to_owned(),
+                kind: crate::pattern::InternalLineKind::Guide,
+                path: crate::pattern::BezierPath {
+                    start: crate::math::Vec2::new(0.0, 0.0),
+                    segments: Vec::new(),
+                    closed: false,
+                },
+                dart: None,
+            });
+        let issues = validation_issues(&pattern);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.message.contains("internal line 'empty-line'"))
+            .expect("invalid internal line issue");
+        assert!(issue.message.contains("has no segments"));
+        assert_eq!(issue.piece_id.as_deref(), Some(piece_id.as_str()));
     }
 }

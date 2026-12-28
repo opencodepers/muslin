@@ -1510,6 +1510,7 @@ impl McpServer {
                         seam: args.seam_b,
                     },
                     reverse_b: args.reverse_b.unwrap_or(false),
+                    ease: None,
                     stage: args.stage.unwrap_or(0),
                     start_step: args.start_step,
                     release_step: args.release_step,

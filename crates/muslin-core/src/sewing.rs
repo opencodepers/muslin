@@ -674,6 +674,7 @@ pub fn apply_sewing_plan(pattern: &mut Pattern, plan: &SewingPlan) -> Result<usi
             a: pair.a.clone(),
             b: pair.b.clone(),
             reverse_b: pair.reverse_b,
+            ease: None,
             stage: 0,
             start_step: None,
             release_step: None,
@@ -715,6 +716,93 @@ pub struct SeamLengthReport {
     pub diff_percent: f64,
     /// True when absolute difference exceeds the tolerance.
     pub over_tolerance: bool,
+}
+
+/// Live preview of one seam mapping before the sewing relation is added.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeamMappingPreview {
+    /// First seam reference.
+    pub a: SeamRef,
+    /// Second seam reference.
+    pub b: SeamRef,
+    /// Length of seam A in millimetres.
+    pub length_a_mm: f64,
+    /// Length of seam B in millimetres.
+    pub length_b_mm: f64,
+    /// Signed difference (A minus B) in millimetres.
+    pub diff_mm: f64,
+    /// Signed difference as a percentage of the longer seam.
+    pub diff_percent: f64,
+    /// Tolerance used for the warning, in percent.
+    pub tolerance_percent: f64,
+    /// True when the absolute difference is past the tolerance.
+    pub over_tolerance: bool,
+    /// Longer seam (`"a"` or `"b"`), the natural gathering side.
+    pub longer_side: String,
+    /// Warning or confirmation text shown before the relation is added.
+    pub warning: String,
+}
+
+/// Measure both seams and warn about a length mismatch before the relation exists.
+pub fn preview_seam_mapping(
+    pattern: &Pattern,
+    a: &SeamRef,
+    b: &SeamRef,
+    tolerance_percent: f64,
+) -> crate::error::Result<SeamMappingPreview> {
+    let length = |seam_ref: &SeamRef| -> crate::error::Result<f64> {
+        let piece = pattern.piece(&seam_ref.piece).ok_or_else(|| {
+            MuslinError::InvalidPattern(format!(
+                "piece '{}' not found for seam '{}'",
+                seam_ref.piece, seam_ref.seam
+            ))
+        })?;
+        seam_length_mm(piece, &seam_ref.seam).ok_or_else(|| {
+            MuslinError::InvalidPattern(format!(
+                "piece '{}' has no seam line '{}'",
+                seam_ref.piece, seam_ref.seam
+            ))
+        })
+    };
+    let length_a = length(a)?;
+    let length_b = length(b)?;
+    let tolerance = tolerance_percent.abs();
+    let diff = length_a - length_b;
+    let longer = length_a.abs().max(length_b.abs()).max(1e-9);
+    let diff_percent = diff / longer * 100.0;
+    let over_tolerance = diff.abs() / longer * 100.0 > tolerance;
+    let longer_side = if diff >= 0.0 { "a" } else { "b" };
+    let longer_name = if diff >= 0.0 { "A" } else { "B" };
+    let warning = if over_tolerance {
+        format!(
+            "Seams differ by {:.1} mm ({:+.1}%, tolerance {:.0}%). Seam {} is longer; pick which side absorbs the difference (ease or gathering) before adding the relation.",
+            diff.abs(),
+            diff_percent,
+            tolerance,
+            longer_name
+        )
+    } else {
+        format!(
+            "Seams match within {:.0}% (A {:.1} mm, B {:.1} mm, difference {:.1} mm).",
+            tolerance,
+            length_a,
+            length_b,
+            diff.abs()
+        )
+    };
+    Ok(SeamMappingPreview {
+        a: a.clone(),
+        b: b.clone(),
+        length_a_mm: length_a,
+        length_b_mm: length_b,
+        diff_mm: diff,
+        diff_percent,
+        tolerance_percent: tolerance,
+        over_tolerance,
+        longer_side: longer_side.to_owned(),
+        warning,
+    })
 }
 
 /// Interactive seam mismatch report for all sewing relations in a pattern.

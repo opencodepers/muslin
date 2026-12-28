@@ -21,8 +21,19 @@ const state = {
   view: "3d",
   panel: "pattern",
   wireframe: false,
+  showCollision: false,
+  collision: null,
   template: "drape",
   fabric: "cotton_poplin",
+  fabricPattern: "plain",
+  fabrics: [],
+  fabricPreviewImg: null,
+  fabricPreviewUrl: "",
+  bodySize: "m",
+  bodyPose: "a_pose",
+  avatarOptions: { sizes: [], poses: [] },
+  importedAvatar: null,
+  importedAvatarSummary: null,
   steps: 60,
   spacingMm: 45,
   substeps: 1,
@@ -30,6 +41,7 @@ const state = {
   avatar: false,
   windSpeedMS: 0,
   selfCollision: false,
+  validation: [],
   pattern: null,
   patternOrigin: "template",
   editLog: [],
@@ -104,6 +116,32 @@ function pieceAlpha(idx, alpha) {
 }
 const canvas3d = $("viewport3d");
 const canvas2d = $("viewport2d");
+function fabricList() {
+  return state.fabrics.length ? state.fabrics.map((f) => [f.id, f.name]) : FABRICS;
+}
+function fabricInfo(id) {
+  return state.fabrics.find((f) => f.id === id) || null;
+}
+function fabricLabel(id) {
+  const info = fabricInfo(id);
+  if (info) return info.name;
+  const legacy = FABRICS.find(([fid]) => fid === id);
+  return legacy ? legacy[1] : id;
+}
+function avatarSizes() {
+  return state.avatarOptions.sizes.length ? state.avatarOptions.sizes.map((v) => [v.id, v.label]) : [["s", "S"], ["m", "M"], ["l", "L"]];
+}
+function avatarPoses() {
+  return state.avatarOptions.poses.length ? state.avatarOptions.poses.map((v) => [v.id, v.label]) : [["a_pose", "A-pose"], ["t_pose", "T-pose"], ["arms_down", "Arms down"], ["sitting", "Sitting"]];
+}
+function linearBaseToSrgb(info) {
+  const c = info && info.base_color ? info.base_color : [0.87, 0.82, 0.74];
+  const convert = (v) => {
+    const x = Math.max(0, Math.min(1, v));
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055;
+  };
+  return [convert(c[0]), convert(c[1]), convert(c[2])];
+}
 const FABRICS = [
   ["cotton_poplin", "Cotton poplin"], ["denim", "Denim"], ["silk", "Silk"], ["knit_jersey", "Knit jersey"],
   ["wool", "Wool"], ["leather", "Leather"], ["organza", "Organza"], ["neoprene", "Neoprene"],
@@ -603,7 +641,7 @@ function buildClothView() {
 
 function draw3d(onlyOverlays = false) {
   const gl = state.gl;
-  if (!gl) return;
+  if (!gl) { drawCollisionOverlayCanvas(); return; }
   resizeCanvases();
   gl.viewport(0, 0, canvas3d.width, canvas3d.height);
   gl.clearColor(0.018, 0.025, 0.036, 1);
@@ -611,7 +649,7 @@ function draw3d(onlyOverlays = false) {
   gl.disable(gl.DEPTH_TEST);
   for (let i = 0; i < 8; i++) gl.disableVertexAttribArray(i);
   const mesh = state.view3d;
-  if (!mesh) return;
+  if (!mesh) { drawCollisionOverlayCanvas(); return; }
   const { vp } = cameraMatrices();
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
@@ -673,6 +711,80 @@ function draw3d(onlyOverlays = false) {
     threadTriangles: o.thread ? o.thread.count / 3 : 0,
   }));
   state.overlayDraw = { draws: overlayDraws, triangles: Math.round(overlayTriangles) };
+  drawCollisionOverlayCanvas();
+}
+
+// Self-collision overlay: contacts from muslin_core::collision_overlay_vec3, projected
+// through the same camera as the cloth and drawn on a 2D canvas above the WebGL view.
+function refreshCollisionOverlay() {
+  if (!state.showCollision || !state.result) { state.collision = null; return null; }
+  try {
+    state.collision = state.engine.collisionOverlay({});
+  } catch (err) {
+    state.collision = null;
+    state.collisionError = err.message || String(err);
+  }
+  return state.collision;
+}
+function collisionReadoutText() {
+  const box = $("collision-readout");
+  const panelLine = $("collision-readout-panel");
+  if (!state.showCollision) {
+    if (box) box.hidden = true;
+    if (panelLine) panelLine.textContent = "Overlay is off.";
+    return;
+  }
+  if (!state.collision) {
+    if (box) box.hidden = true;
+    if (panelLine) panelLine.textContent = state.collisionError ? `Overlay unavailable: ${state.collisionError}` : "Run a simulation to count contacts.";
+    return;
+  }
+  const o = state.collision.overlay;
+  const frameText = state.collision.frameCount > 1 ? `frame ${state.collision.frame + 1}/${state.collision.frameCount}` : "final frame";
+  const text = `${o.contact_pairs} self-collision contact pair(s) · deepest ${o.max_depth_mm.toFixed(2)} mm · overlay ${o.elapsed_ms.toFixed(2)} ms · ${frameText}`;
+  if (box) { box.textContent = text; box.hidden = state.view !== "3d"; }
+  if (panelLine) panelLine.textContent = text;
+}
+function drawCollisionOverlayCanvas() {
+  const overlay = $("collision-overlay");
+  if (!overlay) return;
+  collisionReadoutText();
+  const rect = canvas3d.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+  const ctx = overlay.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  const data = state.collision;
+  const mesh = state.view3d;
+  if (state.view !== "3d" || !state.showCollision || !data || !mesh) { overlay.hidden = true; return; }
+  overlay.hidden = false;
+  const { vp } = cameraMatrices();
+  const k = mesh.k, c = mesh.center;
+  const shallow = tok("--spectrum-notice-visual-color");
+  const deep = tok("--spectrum-negative-visual-color");
+  const maxDepth = data.overlay.max_depth_mm || 1;
+  for (const contact of data.overlay.contacts) {
+    const [x, y, z] = contact.point_m;
+    const nx = (x - c[0]) * k, ny = (y - c[1]) * k, nz = (z - c[2]) * k;
+    const cx = vp[0] * nx + vp[4] * ny + vp[8] * nz + vp[12];
+    const cy = vp[1] * nx + vp[5] * ny + vp[9] * nz + vp[13];
+    const cw = vp[3] * nx + vp[7] * ny + vp[11] * nz + vp[15];
+    if (!(cw > 1e-6)) continue;
+    const sx = (cx / cw * 0.5 + 0.5) * rect.width;
+    const sy = (1 - (cy / cw * 0.5 + 0.5)) * rect.height;
+    const ratio = Math.max(0, Math.min(1, contact.depth_mm / maxDepth));
+    const radius = 2.5 + 4.5 * ratio;
+    ctx.beginPath();
+    ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+    ctx.fillStyle = tokAlpha(ratio > 0.5 ? "--spectrum-negative-visual-color" : "--spectrum-notice-visual-color", 0.72);
+    ctx.fill();
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = ratio > 0.5 ? deep : shallow;
+    ctx.stroke();
+  }
 }
 
 // Draws only the trim and buttonhole overlays into the 3D canvas and counts the pixels they
@@ -1206,6 +1318,86 @@ function drawPattern() {
     ctx.fillText(`${pts.length} pts · layer ${piece.layer ?? 0} · ${allowanceLabel(pattern, piece)}`, tx, ty + 8 * dpr);
     ctx.restore();
   });
+  // Validation highlights: the offending piece outline and segment in the S2 negative colour.
+  if ((state.validation || []).length) {
+    const neg = tok("--spectrum-negative-visual-color");
+    const flattenSegment = (piece, segmentId) => {
+      const outline = piece.outline;
+      if (!outline || !outline.start) return [];
+      let cur = xy(outline.start);
+      for (const seg of outline.segments || []) {
+        const pts = [cur];
+        if (seg.kind === "cubic") {
+          const c1 = xy(seg.c1), c2 = xy(seg.c2), to = xy(seg.to);
+          for (let i = 1; i <= 10; i++) {
+            const t = i / 10, mt = 1 - t;
+            pts.push([
+              mt * mt * mt * cur[0] + 3 * mt * mt * t * c1[0] + 3 * mt * t * t * c2[0] + t * t * t * to[0],
+              mt * mt * mt * cur[1] + 3 * mt * mt * t * c1[1] + 3 * mt * t * t * c2[1] + t * t * t * to[1],
+            ]);
+          }
+          cur = to;
+        } else if (seg.to) {
+          cur = xy(seg.to);
+          pts.push(cur);
+        } else continue;
+        if (seg.id === segmentId) return pts;
+      }
+      return [];
+    };
+    const highlighted = new Set();
+    for (const issue of state.validation || []) {
+      const idx = pattern.pieces.findIndex((pc) => pc.id === issue.piece_id);
+      if (idx < 0) continue;
+      const piece = pattern.pieces[idx];
+      const pts = polys[idx];
+      const key = `${piece.id}|${issue.segment_id || ""}`;
+      if (highlighted.has(key)) continue;
+      highlighted.add(key);
+      ctx.save();
+      ctx.lineJoin = "round";
+      if (!issue.segment_id) {
+        if (pts.length >= 2) {
+          ctx.beginPath();
+          ctx.moveTo(ox + pts[0][0] * scale, oy - pts[0][1] * scale);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(ox + pts[i][0] * scale, oy - pts[i][1] * scale);
+          ctx.closePath();
+          ctx.strokeStyle = neg;
+          ctx.lineWidth = Math.max(2.6, 3.2 * dpr);
+          ctx.stroke();
+        }
+      } else {
+        const segPts = flattenSegment(piece, issue.segment_id);
+        if (segPts.length >= 2) {
+          ctx.beginPath();
+          ctx.moveTo(ox + segPts[0][0] * scale, oy - segPts[0][1] * scale);
+          for (let i = 1; i < segPts.length; i++) ctx.lineTo(ox + segPts[i][0] * scale, oy - segPts[i][1] * scale);
+          ctx.strokeStyle = neg;
+          ctx.lineWidth = Math.max(3.4, 4.4 * dpr);
+          ctx.stroke();
+          const mid = segPts[Math.floor(segPts.length / 2)];
+          const mx = ox + mid[0] * scale, my = oy - mid[1] * scale;
+          ctx.beginPath();
+          ctx.arc(mx, my, 9 * dpr, 0, Math.PI * 2);
+          ctx.fillStyle = neg;
+          ctx.fill();
+          ctx.fillStyle = tok("--spectrum-white");
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("!", mx, my + 0.5 * dpr);
+        } else {
+          // Zero-length segment: ring its start point.
+          const start = xy(piece.outline.start);
+          ctx.beginPath();
+          ctx.arc(ox + start[0] * scale, oy - start[1] * scale, 10 * dpr, 0, Math.PI * 2);
+          ctx.strokeStyle = neg;
+          ctx.lineWidth = Math.max(2.4, 2.8 * dpr);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
   // Trims and buttonholes: the core-built 2D meshes from tm_attachments.
   const att = state.attachments;
   const attDrawn = [];
@@ -2014,6 +2206,7 @@ function ensureEditSelection() {
 function applyPattern(pattern, message) {
   state.pattern = pattern;
   state.result = null;
+  state.collision = null;
   state.pieceRegions = [];
   state.drag3d = null;
   state.uv = null;
@@ -2027,6 +2220,7 @@ function applyPattern(pattern, message) {
   state.drag3dItems = null;
   state.wallMs = 0;
   try { state.attachments = state.engine.attachments(); } catch (e) { state.attachments = null; }
+  try { state.validation = state.engine.validation(); } catch (e) { state.validation = []; }
   pruneSelection();
   ensureEditSelection();
   try {
@@ -2257,7 +2451,9 @@ function openMuslinFile(file) {
       state.uvIsland = 0;
       state.undoDepth = 0;
       state.redoDepth = 0;
-      applyPattern(pattern, `Opened ${file.name} (${pattern.pieces.length} pieces) through muslin-core Pattern::from_json in ${(performance.now() - t0).toFixed(1)} ms. Press Run simulation to drape the loaded pattern.`);
+      let openIssues = 0;
+      try { openIssues = state.engine.validation().length; } catch (e) {}
+      applyPattern(pattern, `Opened ${file.name} (${pattern.pieces.length} pieces, ${openIssues} validation error(s)) through muslin-core in ${(performance.now() - t0).toFixed(1)} ms. Press Run simulation to drape the loaded pattern.`);
     } catch (err) {
       setMessage(String(err.message || err), true);
     } finally {
@@ -2310,14 +2506,54 @@ function applySeamAllowance(edge) {
     editAction({ op: "set_seam_allowance", piece: piece.id, mm }, `Set ${piece.id} seam allowance to ${mm} mm`);
   }
 }
-function sewSeamsAction() {
+function easeLabel(ease) {
+  return { a_ease: "A seam: ease", a_gather: "A seam: gathering", b_ease: "B seam: ease", b_gather: "B seam: gathering" }[ease] || "";
+}
+function seamPreviewInput() {
   const pieceA = currentPiece();
-  const seamA = $("sew-seam-a").value;
-  const other = $("sew-seam-b").value;
-  if (!pieceA || !seamA || !other) { setMessage("Add seam lines on both pieces before sewing.", true); return; }
+  const seamA = $("sew-seam-a") ? $("sew-seam-a").value : "";
+  const other = $("sew-seam-b") ? $("sew-seam-b").value : "";
+  if (!pieceA || !seamA || !other) return null;
   const [pieceB, seamB] = other.split("|");
+  return { pieceA: pieceA.id, seamA, pieceB, seamB };
+}
+function updateSewPreview() {
+  const box = $("sew-preview");
+  const button = $("btn-sew-seams");
+  if (!box) return null;
+  const input = seamPreviewInput();
+  if (!input) {
+    box.textContent = "Pick a seam line on both pieces to see the lengths before sewing.";
+    box.className = "tm-seam-preview";
+    if (button) button.disabled = true;
+    return null;
+  }
+  try {
+    const preview = state.engine.seamPreview(input);
+    const ease = $("sew-ease") ? $("sew-ease").value : "";
+    const over = preview.over_tolerance;
+    box.innerHTML = `<strong>Seam A ${preview.length_a_mm.toFixed(1)} mm · Seam B ${preview.length_b_mm.toFixed(1)} mm · difference ${preview.diff_mm >= 0 ? "+" : ""}${preview.diff_mm.toFixed(1)} mm (${preview.diff_percent >= 0 ? "+" : ""}${preview.diff_percent.toFixed(1)}%)</strong><br>${esc(preview.warning)}${over && !ease ? "<br>Pick a side and method before adding this relation." : ""}`;
+    box.className = `tm-seam-preview${over ? (ease ? " is-acknowledged" : " is-warning") : " is-ok"}`;
+    if (button) button.disabled = over && !ease;
+    return preview;
+  } catch (err) {
+    box.textContent = `Check the seam references: ${err.message || err}`;
+    box.className = "tm-seam-preview is-warning";
+    if (button) button.disabled = true;
+    return null;
+  }
+}
+function sewSeamsAction() {
+  const input = seamPreviewInput();
+  if (!input) { setMessage("Add seam lines on both pieces before sewing.", true); return; }
+  const preview = updateSewPreview();
+  const ease = $("sew-ease") ? $("sew-ease").value : "";
+  if (preview && preview.over_tolerance && !ease) {
+    setMessage("Seams differ past the tolerance. Pick which side absorbs the difference (ease or gathering) before adding the relation.", true);
+    return;
+  }
   const reverseB = $("sew-reverse").checked;
-  editAction({ op: "sew_seams", pieceA: pieceA.id, seamA, pieceB, seamB, reverseB }, `Sewn ${pieceA.id}/${seamA} to ${pieceB}/${seamB}${reverseB ? " (reversed)" : ""}`);
+  editAction({ op: "sew_seams", ...input, reverseB, ease: ease || undefined }, `Sewn ${input.pieceA}/${input.seamA} to ${input.pieceB}/${input.seamB}${reverseB ? " (reversed)" : ""}${ease ? ` · ${easeLabel(ease)}` : ""}`);
 }
 function removeSelectedSewing() {
   const id = $("edit-sewing").value;
@@ -2867,7 +3103,10 @@ async function runSimulation(overrides) {
       spacingMm: state.spacingMm,
       substeps: state.substeps,
       iterations: state.iterations,
-      avatar: state.avatar,
+      avatar: state.avatar || Boolean(state.importedAvatar),
+      bodySize: state.bodySize,
+      bodyPose: state.bodyPose,
+      importedAvatar: state.importedAvatar || undefined,
       windSpeedMS: state.windSpeedMS,
       selfCollision: state.selfCollision,
     };
@@ -2888,6 +3127,8 @@ async function runSimulation(overrides) {
     }
     state.wallMs = wall;
     state.result = data;
+    state.collision = null;
+    if (state.showCollision) refreshCollisionOverlay();
     state.positions = new Float32Array(data.positions);
     state.patternPositions = data.patternPositions ? new Float32Array(data.patternPositions) : null;
     state.triangles = new Uint32Array(data.triangleIndices);
@@ -2931,8 +3172,7 @@ function updateChrome() {
   updateDrag3dHandle();
   updateDrag3dItemHandles();
   const info = currentTemplateInfo();
-  const fab = FABRICS.find(([id]) => id === state.fabric);
-  const fabric = fab ? fab[1] : state.fabric;
+  const fabric = fabricLabel(state.fabric);
   const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
   setText("chip-template", `template ${state.template}`);
   setText("chip-fabric", `fabric ${fabric}`);
@@ -3033,21 +3273,49 @@ function drawPreviews() {
       }
     }
   }
-  // Texture card: a swatch of the current fabric in S2 tones with a weave.
+  // Texture card: the current fabric pattern baked by muslin_core::solid_fabric_texture.
   p = prepPreview("preview-texture");
   if (p) {
     const { ctx, w, h } = p;
     ctx.fillStyle = tok("--spectrum-gray-200");
     ctx.fillRect(0, 0, w, h);
-    ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.45);
-    ctx.lineWidth = 1;
-    for (let x = 3; x < w; x += 6) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
-    for (let y = 3; y < h; y += 6) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
+    if (state.fabricPreviewImg && state.fabricPreviewImg.complete && state.fabricPreviewImg.naturalWidth > 0) {
+      ctx.drawImage(state.fabricPreviewImg, 0, 0, w, h);
+    } else {
+      ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.45);
+      ctx.lineWidth = 1;
+      for (let x = 3; x < w; x += 6) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
+      for (let y = 3; y < h; y += 6) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
+    }
+    const info = fabricInfo(state.fabric);
+    const material = info ? linearBaseToSrgb(info) : [0.87, 0.82, 0.74];
+    ctx.fillStyle = tokAlpha("--spectrum-background-layer-1-color", 0.82);
+    ctx.fillRect(0, h - 16, w, 16);
     ctx.fillStyle = tok("--spectrum-neutral-content-color-default");
     ctx.font = `600 ${tok("--spectrum-font-size-50")} "Source Sans 3", "Inter", sans-serif`;
     ctx.textAlign = "right"; ctx.textBaseline = "bottom";
-    const fab = FABRICS.find(([id]) => id === state.fabric);
-    ctx.fillText(fab ? fab[1] : state.fabric, w - 6, h - 5);
+    ctx.fillText(`${fabricLabel(state.fabric)} · ${state.fabricPattern}`, w - 6, h - 5);
+    void material;
+  }
+}
+
+// Bakes the selected fabric's preview texture through the core and redraws the thumbnails.
+function refreshFabricPreview() {
+  if (!state.engine) return;
+  try {
+    const png = state.engine.fabricPreviewPng({ fabric: state.fabric, pattern: state.fabricPattern, size: 256 });
+    if (!png || !png.length) return;
+    if (state.fabricPreviewUrl) URL.revokeObjectURL(state.fabricPreviewUrl);
+    state.fabricPreviewUrl = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+    const img = new Image();
+    img.onload = () => {
+      state.fabricPreviewImg = img;
+      drawPreviews();
+    };
+    img.src = state.fabricPreviewUrl;
+  } catch (err) {
+    state.fabricPreviewImg = null;
+    drawPreviews();
   }
 }
 
@@ -3063,9 +3331,18 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
+  const validation = state.validation || [];
+  const valEl = $("status-validation");
+  if (valEl) {
+    valEl.textContent = `${validation.length} validation error(s)`;
+    valEl.classList.toggle("is-error", validation.length > 0);
+    valEl.title = validation.length
+      ? validation.map((issue) => validationIssueText(issue)).join("\n")
+      : "muslin-core validator: no pattern issues";
+  }
   updateChrome();
-  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
-  $("status-limits").textContent = "limits: 6 built-in templates · pattern editor · UV editor · exports · share links · full list in Status (hover for the full text)";
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · no avatar mesh drawing, animation playback or texture mapping on the 3D cloth in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").textContent = "limits: full list in Status (hover)";
   $("status-limits").title = fullLimits;
 }
 
@@ -3529,6 +3806,14 @@ function bindRange(id, obj, key, onChange) {
   num.addEventListener("change", () => set(num.value));
 }
 
+function syncSwatchActive() {
+  for (const sw of document.querySelectorAll(".tm-swatch")) {
+    const active = sw.dataset.fabric === state.fabric;
+    sw.classList.toggle("is-active", active);
+    sw.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+}
+
 function renderPanelBody() {
   const panel = state.panel;
   const meta = PANEL_META[panel];
@@ -3559,9 +3844,30 @@ function renderPanelBody() {
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="image"></span> Pattern</button>
         <p class="tm-section-note">Templates come from <code>muslin_core::templates::create_pattern</code> in WebAssembly. Changing the template rebuilds the pattern; press Run simulation to drape it.</p>
         ${rowSelect("sim-template", "Template", state.template, templateOptions)}
-        ${rowSelect("sim-fabric", "Fabric", state.fabric, FABRICS, "core preset")}
+        ${rowSelect("sim-fabric", "Fabric", state.fabric, fabricList(), `${state.fabrics.length || FABRICS.length} core presets`)}
+        <div class="tm-fabric-block">
+          <div class="tm-row-head"><span>Fabric swatches</span><span class="tm-row-hint">click to choose · colours from muslin-core</span></div>
+          <div class="tm-swatches" id="fabric-swatches" role="group" aria-label="Fabric swatches">
+            ${fabricList().map(([id, name]) => {
+              const info = fabricInfo(id);
+              const color = rgbAlpha(linearBaseToSrgb(info), 1);
+              return `<button type="button" class="spectrum-ActionButton tm-swatch${id === state.fabric ? " is-active" : ""}" data-fabric="${esc(id)}" aria-pressed="${id === state.fabric}" title="${esc(info ? `${name} — ${info.category}: ${info.description}` : name)}"><span class="tm-swatch-chip" style="background:${color}"></span><span class="tm-swatch-name">${esc(name)}</span></button>`;
+            }).join("")}
+          </div>
+          <label class="tm-edit-field"><span>Texture preview pattern</span><select class="spectrum-Picker-input" id="fabric-preview-pattern">
+            ${[["plain", "Plain weave"], ["stripes", "Stripes"], ["checks", "Checks"], ["denim_twill", "Denim twill"]].map(([id, label]) => `<option value="${id}"${id === state.fabricPattern ? " selected" : ""}>${label}</option>`).join("")}
+          </select></label>
+          <p class="tm-section-note" id="fabric-preview-note">The texture preview thumbnail is baked by <code>muslin_core::solid_fabric_texture</code> from the preset's material colour and the chosen paint pattern; it is a 2D preview, the 3D view uses the solver's fabric material.</p>
+        </div>
         <div class="tm-row-toggle"><label for="sim-avatar">Avatar placement and body collision</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="sim-avatar"${state.avatar ? " checked" : ""}></div>
         <p class="tm-section-note">${info.name}: ${info.avatar ? "built for avatar placement; the mannequin collides with the cloth." : "built for flat simulation on the ground."}</p>
+        <div class="tm-avatar-block">
+          ${rowSelect("sim-body-size", "Avatar size", state.bodySize, avatarSizes(), "desktop sizes")}
+          ${rowSelect("sim-body-pose", "Avatar pose", state.bodyPose, avatarPoses(), "desktop poses")}
+          <label class="tm-edit-field"><span>Import avatar (OBJ, glTF or GLB)</span><input class="spectrum-TextField-input" type="file" id="avatar-file" accept=".obj,.gltf,.glb"></label>
+          <p class="tm-section-note" id="avatar-import-status">${state.importedAvatarSummary ? `Imported ${esc(state.importedAvatarSummary.name)} (${esc(state.importedAvatarSummary.sourceFormat)}): ${state.importedAvatarSummary.vertices.toLocaleString("en-US")} vertices, ${state.importedAvatarSummary.triangles.toLocaleString("en-US")} triangles. Used for body collision in the next run.${state.importedAvatarSummary.animated ? " Animation clips are not played in the browser." : ""}` : "No avatar file imported. Import uses the core OBJ/glTF/GLB reader; the imported mesh is used for body collision in the drape. The browser does not draw the avatar or play animation clips."}</p>
+          <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-avatar-clear" type="button"${state.importedAvatar ? "" : " disabled"}>Remove imported avatar</button></div>
+        </div>
       </div>
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="zap"></span> Edit pattern</button>
@@ -3710,7 +4016,7 @@ function renderPanelBody() {
         }</p>
         <div class="tm-subhead">Sewing relations</div>
         <p class="tm-section-note">Sew one seam line to another through <code>muslin_core::edit::sew_seams</code>; each relation can be removed again.</p>
-        ${rowSelect("edit-sewing", "Sewing relation", pickOption(state.pattern ? (state.pattern.sewing || []) : [], state.editSel.sewing, "id"), (state.pattern ? (state.pattern.sewing || []) : []).map((sw) => [sw.id, `${sw.name || sw.id} (${sw.id}) · ${sw.a.piece}/${sw.a.seam} ↔ ${sw.b.piece}/${sw.b.seam}${sw.reverse_b ? " reversed" : ""}`]))}
+        ${rowSelect("edit-sewing", "Sewing relation", pickOption(state.pattern ? (state.pattern.sewing || []) : [], state.editSel.sewing, "id"), (state.pattern ? (state.pattern.sewing || []) : []).map((sw) => [sw.id, `${sw.name || sw.id} (${sw.id}) · ${sw.a.piece}/${sw.a.seam} ↔ ${sw.b.piece}/${sw.b.seam}${sw.reverse_b ? " reversed" : ""}${sw.ease ? " · " + easeLabel(sw.ease) : ""}`]))}
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-sewing" type="button">Remove sewing relation</button>
         </div>
@@ -3719,6 +4025,14 @@ function renderPanelBody() {
           <label class="tm-edit-field"><span>Seam B (any piece)</span><select class="spectrum-Picker-input" id="sew-seam-b">${(state.pattern ? state.pattern.pieces : []).flatMap((pc) => (pc.seam_lines || []).map((sm) => `<option value="${esc(pc.id)}|${esc(sm.id)}">${esc(pc.name)} / ${esc(sm.name)} (${esc(sm.id)})</option>`)).join("")}</select></label>
           <div class="tm-row-toggle"><label for="sew-reverse">Reverse seam B</label><input class="spectrum-Checkbox-input tm-checkbox-input" type="checkbox" id="sew-reverse"></div>
         </div>
+        <div class="tm-seam-preview" id="sew-preview" role="status">Pick a seam line on both pieces to see the lengths before sewing.</div>
+        <label class="tm-edit-field"><span>Who absorbs the difference?</span><select class="spectrum-Picker-input" id="sew-ease">
+          <option value="">Not chosen</option>
+          <option value="a_ease">A seam: ease</option>
+          <option value="a_gather">A seam: gathering</option>
+          <option value="b_ease">B seam: ease</option>
+          <option value="b_gather">B seam: gathering</option>
+        </select></label>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-sew-seams" type="button">Sew seams</button>
         </div>
@@ -3954,7 +4268,53 @@ function renderPanelBody() {
       await loadPattern();
       renderPanel();
     });
-    $("sim-fabric").addEventListener("change", (ev) => { state.fabric = ev.target.value; scheduleCapWarning(); });
+    $("sim-fabric").addEventListener("change", (ev) => {
+      state.fabric = ev.target.value;
+      syncSwatchActive();
+      drawPreviews();
+      refreshFabricPreview();
+      scheduleCapWarning();
+    });
+    for (const sw of document.querySelectorAll(".tm-swatch")) {
+      sw.addEventListener("click", () => {
+        state.fabric = sw.dataset.fabric;
+        const fab = $("sim-fabric");
+        if (fab) fab.value = state.fabric;
+        syncSwatchActive();
+        updateStatus();
+        drawPreviews();
+        refreshFabricPreview();
+        scheduleCapWarning();
+      });
+    }
+    $("fabric-preview-pattern").addEventListener("change", (ev) => {
+      state.fabricPattern = ev.target.value;
+      refreshFabricPreview();
+    });
+    $("sim-body-size").addEventListener("change", (ev) => { state.bodySize = ev.target.value; scheduleCapWarning(); });
+    $("sim-body-pose").addEventListener("change", (ev) => { state.bodyPose = ev.target.value; scheduleCapWarning(); });
+    $("avatar-file").addEventListener("change", async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const imported = state.engine.avatarImport(bytes);
+        state.importedAvatar = imported.avatar;
+        state.importedAvatarSummary = imported.summary;
+        state.avatar = true;
+        renderPanel();
+        setMessage(`Imported ${imported.summary.name}: ${imported.summary.vertices.toLocaleString("en-US")} vertices, ${imported.summary.triangles.toLocaleString("en-US")} triangles (${imported.summary.sourceFormat}). Run the simulation to drape over it.`);
+      } catch (err) {
+        setMessage(String(err.message || err), true);
+      }
+    });
+    $("btn-avatar-clear").addEventListener("click", () => {
+      try { state.engine.avatarClear(); } catch (e) {}
+      state.importedAvatar = null;
+      state.importedAvatarSummary = null;
+      renderPanel();
+      setMessage("Removed the imported avatar; the next run uses the parametric mannequin.");
+    });
     $("sim-avatar").addEventListener("change", (ev) => { state.avatar = ev.target.checked; scheduleCapWarning(); });
     $("sim-self").addEventListener("change", (ev) => { state.selfCollision = ev.target.checked; scheduleCapWarning(); });
     bindRange("sim-steps", state, "steps", scheduleCapWarning);
@@ -4025,6 +4385,11 @@ function renderPanelBody() {
     $("btn-set-edge-allowance").addEventListener("click", () => applySeamAllowance(true));
     $("btn-sew-seams").addEventListener("click", () => sewSeamsAction());
     $("btn-remove-sewing").addEventListener("click", () => removeSelectedSewing());
+    $("sew-seam-a").addEventListener("change", () => updateSewPreview());
+    $("sew-seam-b").addEventListener("change", () => updateSewPreview());
+    $("sew-ease").addEventListener("change", () => updateSewPreview());
+    $("sew-reverse").addEventListener("change", () => updateSewPreview());
+    updateSewPreview();
     $("btn-add-blank-piece").addEventListener("click", () => addBlankPiece());
     bindSel("edit-trim", "trim");
     bindSel("edit-buttonhole", "buttonhole");
@@ -4127,6 +4492,8 @@ function renderPanelBody() {
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-view-2d" type="button">2D Pattern</button>
         </div>
         <div class="tm-row-toggle"><label for="view-wire">Wireframe overlay in 3D</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="view-wire"${state.wireframe ? " checked" : ""}></div>
+        <div class="tm-row-toggle"><label for="view-collision">Collision overlay in 3D</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="view-collision"${state.showCollision ? " checked" : ""}></div>
+        <p class="tm-section-note" id="collision-readout-panel" role="status">Overlay is off.</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-reset-cam2" type="button"><span data-icon="sync"></span> Reset camera</button>
         </div>
@@ -4147,6 +4514,13 @@ function renderPanelBody() {
     $("btn-view-3d").addEventListener("click", () => switchView("3d"));
     $("btn-view-2d").addEventListener("click", () => switchView("2d"));
     $("view-wire").addEventListener("change", (ev) => { state.wireframe = ev.target.checked; draw(); });
+    $("view-collision").addEventListener("change", (ev) => {
+      state.showCollision = ev.target.checked;
+      state.collisionError = null;
+      if (state.showCollision) refreshCollisionOverlay();
+      draw();
+    });
+    collisionReadoutText();
     $("btn-reset-cam2").addEventListener("click", () => resetCamera());
     return;
   }
@@ -4248,7 +4622,7 @@ function renderPanelBody() {
       </div>
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="alert"></span> Not in the browser build</button>
-        <p class="tm-section-note">Animated morph targets, rig export, avatar OBJ/glTF import, validation reports, library management (saving a single pattern file works), and the desktop wgpu studio renderer. FBX, textured OBJ/MTL/PNG, textured glTF/GLB and mesh-density (decimation/remesh) exports are written by the core here; OBJ and FBX can be parsed back through the core importers.</p>
+        <p class="tm-section-note">Animated morph targets, rig export, avatar mesh drawing, animation/timeline playback, texture mapping on the 3D cloth, library management (saving a single pattern file works), and the desktop wgpu studio renderer. (OBJ/glTF/GLB avatar import for body collision and validation reports are now in the browser.) FBX, textured OBJ/MTL/PNG, textured glTF/GLB and mesh-density (decimation/remesh) exports are written by the core here; OBJ and FBX can be parsed back through the core importers.</p>
         <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove, blank polygon piece), full darts (add, set intake, remove, rotate, move, transfer), pleats (resize, add, remove), notches, seam lines, seam allowance rules and sewing relations. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
       </div>`;
     $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
@@ -4294,10 +4668,74 @@ function wirePanelDisclosures() {
     });
   }
 }
+function validationIssueText(issue) {
+  const piece = issue.piece_id || "pattern";
+  const segment = issue.segment_id ? ` · segment ${issue.segment_id}` : "";
+  return `${piece}${segment}: ${issue.message}`;
+}
+
+/** Validation panel at the top of the inspector: every core issue, click to select. */
+function renderValidationSection() {
+  const body = $("panel-body");
+  if (!body) return;
+  for (const el of body.querySelectorAll(".tm-validation-section")) el.remove();
+  const issues = state.validation || [];
+  if (!issues.length) return;
+  body.insertAdjacentHTML(
+    "afterbegin",
+    `<section class="tm-section tm-validation-section" aria-label="Pattern validation">
+      <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="triangle-alert"></span> ${issues.length} validation error(s)</button>
+      <div class="tm-section-body">
+        ${issues
+          .map(
+            (issue, index) =>
+              `<button type="button" class="tm-validation-issue spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" data-validation-index="${index}" data-validation-piece="${esc(issue.piece_id || "")}" data-validation-segment="${esc(issue.segment_id || "")}">${esc(validationIssueText(issue))}</button>`,
+          )
+          .join("")}
+      </div>
+    </section>`,
+  );
+  for (const btn of body.querySelectorAll("[data-validation-index]")) {
+    btn.addEventListener("click", () => {
+      const issue = (state.validation || [])[Number(btn.dataset.validationIndex)];
+      if (!issue) return;
+      const piece = (state.pattern ? state.pattern.pieces || [] : []).find((pc) => pc.id === issue.piece_id);
+      if (piece) {
+        state.edit.piece = piece.id;
+        state.editSel.segment = issue.segment_id || "";
+        state.edit.point = issue.segment_id || "start";
+        state.editSel.point = state.edit.point;
+      }
+      if (state.view !== "2d") switchView("2d");
+      renderPanel();
+      drawPattern();
+      updateReadout();
+    });
+  }
+}
+
 function renderPanel() {
   renderPanelBody();
+  renderValidationSection();
   wirePanelDisclosures();
   syncAllSliderFills($("panel-body"));
+  applyPanelSearch();
+  const searchEl = $("inspector-search");
+  if (searchEl && !searchEl.dataset.bound) {
+    searchEl.dataset.bound = "1";
+    searchEl.addEventListener("input", applyPanelSearch);
+  }
+}
+
+/** Search filters visible rows in the inspector; empty query shows everything. */
+function applyPanelSearch() {
+  const q = (($("inspector-search") || {}).value || "").trim().toLowerCase();
+  const body = $("panel-body");
+  if (!body) return;
+  for (const row of body.querySelectorAll(".tm-row, .tm-edit-field")) {
+    if (!q) row.hidden = false;
+    else row.hidden = !(row.textContent || "").toLowerCase().includes(q);
+  }
 }
 
 function selectPanel(name) {
@@ -4319,6 +4757,8 @@ function switchView(view) {
   }
   $("canvas-wrap").dataset.view = view;
   canvas3d.hidden = view !== "3d";
+  $("collision-overlay").hidden = view !== "3d" || !state.showCollision;
+  $("collision-readout").hidden = view !== "3d" || !state.showCollision;
   canvas2d.hidden = view !== "2d";
   $("canvas-hint").hidden = view !== "3d";
   $("canvas-hint").textContent = "Drag to orbit · wheel to zoom · double-click to reset camera";
@@ -4483,6 +4923,7 @@ function buildStatusBody() {
       <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, shift+click and rubber-band drag-select to select points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances together (markers drawn from the core anchors), drag the selection centre handle to move them, drag the rotation handle (44 px above the centre) to rotate them around the selection centre, or press Delete/Backspace or the panel button to delete them — each action is one <code>muslin_core::edit::transform_selection</code> or <code>delete_selection</code> call and one undo step; in the 3D view the selected piece has a move ring and rotation knob and each selected point, trim or buttonhole has its own drag handle that moves only that item in the pattern plane; a tack can target a point, a line, a whole outline segment or a whole seam line (edge target); undo also works after a saved <code>.muslin</code> file is opened — and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits are carried through decimation and remesh: the Export panel's mesh-density controls (decimate triangle target, uniform remesh, target edge mm) apply the core's QEM decimation/uniform remesh on the split manual-UV mesh, and the core report lists before/after counts and UV stretch and area distortion.</li>
       <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The core reports each preset's base colour (linear RGB); the 2D view fills the trim mesh with its sRGB value and the 3D view uploads the linear value and lights it with the same shader as the cloth. Only the base colour is drawn: no texture, sheen or roughness, so very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle look close. No colour is invented: all 20 presets have a base colour in <code>muslin_core::fabric</code>. Buttonholes stay red and thread/teeth keep the accent colour. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
+      <li><strong>Validation, seam hints, collision and fabric/avatar:</strong> every pattern validation error from the core validator is listed with the offending piece and segment highlighted in the 2D view, selected on click, and counted in the status bar. Seam preview shows both seam lengths, the difference in millimetres and percent, warns past 15% before the relation exists, and asks which side absorbs the difference as ease or gathering (stored on the relation; the solver still pairs equal fractions). A toggleable collision overlay (off by default) draws self-collision contacts coloured shallow/deep from <code>muslin_core::collision_overlay_vec3</code> with pair count, deepest depth, build time and final-frame index. Fabric swatches, the 20 fabric presets and core-baked 2D texture preview come from the core; avatar S/M/L sizes and A/T/arms-down/sitting poses come from the core enums; OBJ, glTF and GLB avatars import through the core parser and feed body collision on the next run. Not drawn in the browser: the avatar mesh itself, animation playback, and texture mapping on the 3D cloth.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Share link (no backend):</strong> the Share button builds a versioned link (<code>#pattern=v1z...</code> or <code>v1p...</code>) in the URL fragment with the template id and the edit operations, compressed with deflate-raw and base64url where the browser supports it. Opening the link rebuilds the pattern by replaying the edits through <code>muslin_core::edit</code>. The whole URL must be at or under 8,000 characters; a longer link is refused before copy, with the length and cap shown. A link does not carry the simulated mesh/drape or manual UV edits, and an opened <code>.muslin</code> file has no share link.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
@@ -4494,13 +4935,13 @@ function buildStatusBody() {
     <ul>
       <li>Multi-select covers points, pieces, darts, trims, buttonholes, pins (point targets only; a seam pin has no free 2D position), tacks, pleats and piece seam allowances; a seam allowance has no 2D position, so a move leaves it unchanged while Delete removes its rules. Drag-select takes anchors inside the band. Deleting a point that a seam line uses is refused by the core with an error while nothing changes. A share link does not carry a .muslin file, the simulated mesh, manual UV edits or the last simulation result.</li>
       <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. Rotation is around the selection's bounding-box centre only (or 90° steps with the panel button); the 3D drag ring moves the selected piece in the pattern X/Y plane only (world Z is ignored) and needs a simulated cloth. Trim colour limits: only the flat base colour of the fabric preset is drawn (no texture, sheen or roughness); light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle are close; buttonholes stay red and thread/teeth keep the accent. The 3D item handles move one selected point, trim or buttonhole at a time in the pattern plane (world Z is ignored); a line-target tack stays a line when edited, and an edge target follows a whole outline segment or seam line. Textured exports bake the fabric-paint PNG only for the cloth (no trim materials in the texture atlas).</li>
-      <li>The wgpu studio renderer, textures and fabric paint, fabric swatches on the 3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import, animation clips, rigs, body motion and timeline playback.</li>
-      <li>Animated morph targets, validation reports, library save/load and the AI prompt/spec/sketch workflows (FBX, textured OBJ/MTL/PNG and textured glTF/GLB exports are in the Export panel).</li>
+      <li>The wgpu studio renderer, textures and fabric paint on the 3D cloth, fabric swatches on the 3D view, drawing an imported avatar mesh in the 3D view, animation clips, rigs, body motion and timeline playback.</li>
+      <li>Animated morph targets, library save/load and the AI prompt/spec/sketch workflows (FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports and validation reports are in the Export/Inspector panels).</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
     </ul>
     <h3>Not tested</h3>
     <ul>
-      <li>A hardware GPU, Firefox, Safari, iOS or a physical phone. The browser check runs in headless Chromium with SwiftShader (software GL).</li>
+      <li>A hardware GPU, Safari, iOS or a physical phone. The browser check runs in headless Chromium with SwiftShader (software GL). Headless Firefox 162 was also run for the core/UI features (web/checks/firefox-report.json), but WebGL did not start in that headless environment, so the 3D WebGL view was not exercised in Firefox.</li>
       <li>Large garments: the UI caps steps at 300 and mesh spacing at 20 mm. The solver runs single-threaded in a Web Worker, so the page stays animated but a very large run takes as long as the core takes; the core itself allows up to 1,000 steps and 5 mm spacing.</li>
       <li>Pattern edits and undo history are in memory only; saving to a <code>.muslin</code> file keeps the pattern across reloads, but the undo stack and last simulation result are not saved.</li>
     </ul>`;
@@ -4618,7 +5059,10 @@ async function boot() {
     const build = await fetch("build.json").then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (build) $("build-id").textContent = `${build.version} · ${build.commit}`;
     state.templates = state.engine.templates();
+    state.fabrics = state.engine.fabrics();
+    state.avatarOptions = state.engine.avatarOptions();
     state.avatar = currentTemplateInfo().avatar;
+    refreshFabricPreview();
     setMessage("Building the opening drape pattern with muslin-core…");
     await loadPattern();
     if (location.hash.startsWith("#pattern=") || location.hash.startsWith("#run=")) state.shareBoot = await applyShareLink(location.hash, { autoRun: false });
@@ -4670,6 +5114,18 @@ window.__muslin = {
     shareBoot: state.shareBoot ? { ...state.shareBoot } : null,
     shareLast: state.shareLast ? { ...state.shareLast } : null,
     fabric: state.fabric,
+    fabricPattern: state.fabricPattern,
+    fabrics: state.fabrics.length,
+    fabricPreviewLoaded: Boolean(state.fabricPreviewImg),
+    bodySize: state.bodySize,
+    bodyPose: state.bodyPose,
+    bodySizes: state.avatarOptions.sizes.length,
+    bodyPoses: state.avatarOptions.poses.length,
+    importedAvatar: state.importedAvatarSummary ? { ...state.importedAvatarSummary } : null,
+    validationCount: (state.validation || []).length,
+    validation: (state.validation || []).map((v) => ({ ...v })),
+    showCollision: state.showCollision,
+    collision: state.collision ? { frame: state.collision.frame, frameCount: state.collision.frameCount, contactPairs: state.collision.overlay.contact_pairs, maxDepthMm: state.collision.overlay.max_depth_mm, elapsedMs: state.collision.overlay.elapsed_ms } : null,
     stepsSetting: state.steps,
     spacingMm: state.spacingMm,
     substeps: state.substeps,
@@ -4762,6 +5218,7 @@ window.__muslin = {
   renderNow: () => (state.view === "3d" ? readGLPixels() : read2DPixels()),
   overlayNow: () => readOverlayPixels(),
   attachments: () => state.attachments,
+  validation: () => (state.validation || []).map((issue) => ({ ...issue, text: validationIssueText(issue) })),
   attachmentDraw: () => state.attachmentDraw,
   handleDraw: () => state.handleDraw || null,
   markerPositions: () => state.markerDraw || [],

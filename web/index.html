@@ -137,6 +137,8 @@
           <div class="tm-canvas-wrap" id="canvas-wrap" data-view="3d">
             <span class="tm-view-chip spectrum-Badge spectrum-Badge--accent" id="view-chip">3D Drape</span>
             <canvas id="viewport3d" class="tm-canvas" aria-label="3D cloth viewport"></canvas>
+            <canvas id="collision-overlay" class="tm-canvas tm-collision-overlay" aria-hidden="true" hidden></canvas>
+            <div class="tm-collision-readout" id="collision-readout" role="status" hidden></div>
             <canvas id="viewport2d" class="tm-canvas" aria-label="2D pattern viewport" hidden></canvas>
             <div class="tm-canvas-hint" id="canvas-hint">Drag to orbit · wheel to zoom · double-click to reset camera</div>
             <div class="tm-zoom-btns" aria-label="Camera zoom">
@@ -195,6 +197,7 @@
             <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-reset" type="button" title="Reset the camera" aria-label="Reset the camera"><span data-icon="sync"></span></button>
             <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-run" type="button" title="Run the cloth simulation" aria-label="Run the cloth simulation"><span data-icon="play"></span></button>
           </div>
+          <label class="tm-inspector-search" for="inspector-search"><span class="tm-visually-hidden">Search pieces and controls</span><input class="spectrum-TextField spectrum-TextField-input tm-inspector-search-input" id="inspector-search" type="search" placeholder="Search pieces and controls" autocomplete="off"></label>
         </div>
         <div class="tm-panel-scroll spectrum-ScrollList" id="panel-body"></div>
       </div>
@@ -211,6 +214,7 @@
       <span class="tm-status-item" id="status-backend">renderer —</span>
     </span>
     <span class="tm-status-group tm-status-group-end">
+      <span class="tm-status-item tm-status-validation" id="status-validation">0 validation error(s)</span>
       <span class="tm-status-item tm-status-limits" id="status-limits">limits —</span>
     </span>
   </footer>

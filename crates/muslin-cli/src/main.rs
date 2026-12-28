@@ -908,6 +908,7 @@ fn run() -> Result<()> {
                     seam: args.seam_b.clone(),
                 },
                 reverse_b: args.reverse_b,
+                ease: None,
                 stage: args.stage,
                 start_step: args.start_step,
                 release_step: args.release_step,
