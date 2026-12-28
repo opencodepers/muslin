@@ -20,8 +20,6 @@ egui = "0.38"
 egui-wgpu = "0.38"
 muslin-core.workspace = true
 muslin-render.workspace = true
-# OpenCodePers design system v0.2.0 (23 components), pinned to the pushed commit for tag v0.2.0.
-opencodepers-ui = { git = "https://github.com/opencodepers/opencodepers-ui", rev = "f01f0e1047a3a6d803ffadadde6b02ff4daf5216" }
 png = "0.17"
 pollster = "0.4"
 serde_json.workspace = true

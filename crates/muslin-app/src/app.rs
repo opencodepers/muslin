@@ -1,7 +1,7 @@
 //! The Muslin desktop editor: state, 2D pattern canvas, 3D viewport, timeline, and inspector.
 
 use crate::icons::draw_icon;
-use crate::primer::*;
+use crate::spectrum::*;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, PointerButton, Pos2,
     Rect, RichText, Sense, Shape, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
@@ -781,6 +781,11 @@ pub struct MuslinApp {
     band_additive: bool,
     headless_ui: Option<String>,
     headless_scroll_offset: f32,
+    inspector_search: String,
+    section_layer_open: bool,
+    section_grading_open: bool,
+    section_design_open: bool,
+    section_pieces_open: bool,
     sewing_form: SewingForm,
     status_message: String,
     mode: ViewMode,
@@ -993,6 +998,11 @@ impl MuslinApp {
             band_additive: false,
             headless_ui: None,
             headless_scroll_offset: 0.0,
+            inspector_search: String::new(),
+            section_layer_open: true,
+            section_grading_open: true,
+            section_design_open: true,
+            section_pieces_open: true,
             sewing_form: SewingForm::default(),
             status_message: "T-shirt example ready. Pattern and 3D viewport are live.".to_owned(),
             mode: ViewMode::Studio,
@@ -1021,7 +1031,7 @@ impl MuslinApp {
             piece_duplicate_name: String::new(),
             piece_name_for: None,
             fit_metrics: None,
-            theme_mode: crate::primer::load_theme_preference(),
+            theme_mode: crate::spectrum::load_theme_preference(),
             grade_base: GradeSize::M,
             grade_target: GradeSize::M,
             grade_nest_spacing: 40.0,
@@ -2004,7 +2014,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.ai_prompt)
                 .hint_text("long sleeve dress in denim")
-                .desired_width(INSPECTOR_WIDTH - 36.0),
+                .desired_width(INSPECTOR_WIDTH - 68.0),
         );
         ui.label(
             RichText::new("Sketch path (.svg / .png), optional")
@@ -2014,7 +2024,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.ai_sketch)
                 .hint_text("examples/sketch-dress.svg")
-                .desired_width(INSPECTOR_WIDTH - 36.0),
+                .desired_width(INSPECTOR_WIDTH - 68.0),
         );
         ui.add_space(6.0);
         egui::Grid::new("ai-studio-controls")
@@ -2188,7 +2198,7 @@ impl MuslinApp {
                 for (key, value) in info.fields.iter().take(8) {
                     let label = format!("{key}: {value}");
                     if label.len() <= 30 {
-                        pill(ui, &label, crate::primer::info());
+                        pill(ui, &label, crate::spectrum::info());
                     }
                 }
             });
@@ -2406,7 +2416,7 @@ impl MuslinApp {
                     ),
                     ai_step_icon(&step.id),
                     if step.status == "ready" {
-                        crate::primer::info()
+                        crate::spectrum::info()
                     } else {
                         success()
                     },
@@ -2425,7 +2435,7 @@ impl MuslinApp {
                     if step.status == "ready" { "ready" } else { "" },
                     FontId::new(10.5, FontFamily::Monospace),
                     if step.status == "ready" {
-                        crate::primer::info()
+                        crate::spectrum::info()
                     } else {
                         faint()
                     },
@@ -3786,7 +3796,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_prompt)
                 .hint_text("pleated midi skirt in denim")
-                .desired_width(INSPECTOR_WIDTH - 36.0),
+                .desired_width(INSPECTOR_WIDTH - 68.0),
         );
         ui.add_space(2.0);
         ui.label(
@@ -3797,7 +3807,7 @@ impl MuslinApp {
         ui.add(
             egui::TextEdit::singleline(&mut self.design_sketch)
                 .hint_text("examples/sketch-dress.png")
-                .desired_width(INSPECTOR_WIDTH - 36.0),
+                .desired_width(INSPECTOR_WIDTH - 68.0),
         );
         ui.add_space(4.0);
         if action_button(ui, "sparkles", "Generate draft", true, true).clicked() {
@@ -6628,37 +6638,117 @@ impl MuslinApp {
         }
     }
 
-    fn draw_top_bar(&mut self, ui: &mut egui::Ui, central_width: f32) {
+    fn draw_top_bar(&mut self, ui: &mut egui::Ui, _central_width: f32) {
         egui::Panel::top("muslin-top")
             .exact_size(TOP_BAR_HEIGHT)
             .frame(
                 egui::Frame::new()
-                    .fill(bg())
-                    .inner_margin(egui::Margin::symmetric(16, 0)),
+                    .fill(surface())
+                    .inner_margin(egui::Margin::symmetric(12, 0)),
             )
             .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
-                    Vec2::new(central_width, TOP_BAR_HEIGHT),
+                    Vec2::new(ui.available_width(), TOP_BAR_HEIGHT),
                     Layout::left_to_right(Align::Center),
                     |ui| {
+                        // Left: brand and the small document actions.
                         let (mark_rect, _) =
-                            ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-                        draw_mark(ui.painter(), mark_rect.center(), 10.5);
+                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+                        draw_mark(ui.painter(), mark_rect.center(), 10.0);
                         ui.add_space(2.0);
-                        ui.label(RichText::new("Muslin").size(16.0).strong().color(text()));
+                        ui.label(
+                            RichText::new("Muslin")
+                                .size(TEXT_BODY_LARGE)
+                                .strong()
+                                .color(text()),
+                        );
                         pill(ui, &format!("v{}", env!("CARGO_PKG_VERSION")), muted());
-                        ui.add_space(12.0);
+                        ui.add_space(4.0);
                         ui.separator();
+                        ui.add_space(4.0);
+                        if icon_button(ui, "file-plus", "New pattern", false, true).clicked() {
+                            self.modal = Some(ModalKind::New);
+                        }
+                        if icon_button(ui, "folder-open", "Open pattern", false, true).clicked() {
+                            self.modal = Some(ModalKind::Open);
+                            self.modal_path = "examples/tshirt.muslin".to_owned();
+                        }
+                        if icon_button(ui, "save", "Save pattern (Save As)", false, true).clicked()
+                        {
+                            self.modal = Some(ModalKind::Save);
+                            self.modal_path = self
+                                .pattern_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "examples/tshirt.muslin".to_owned());
+                            self.library_name = self.pattern.name.clone();
+                        }
+                        if icon_button(ui, "upload", "Import SVG or DXF pattern", false, true)
+                            .clicked()
+                        {
+                            self.modal = Some(ModalKind::ImportPattern);
+                            self.pattern_import_error = None;
+                        }
+                        if icon_button(ui, "library", "Pattern library", false, true).clicked() {
+                            self.library_dir = default_library_dir();
+                            self.library_name = self.pattern.name.clone();
+                            self.refresh_library();
+                            self.modal = Some(ModalKind::Library);
+                        }
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        if icon_button(ui, "undo-2", "Undo (Ctrl+Z)", false, self.history_index > 0)
+                            .clicked()
+                        {
+                            self.undo();
+                        }
+                        if icon_button(
+                            ui,
+                            "redo-2",
+                            "Redo (Ctrl+Shift+Z)",
+                            false,
+                            self.history_index + 1 < self.history.len(),
+                        )
+                        .clicked()
+                        {
+                            self.redo();
+                        }
+
+                        // Title block: document name, tab chip and state badges.
                         ui.add_space(12.0);
-                        ui.label(RichText::new(&self.pattern.name).size(14.0).color(text()));
-                        if self.dirty {
-                            pill(ui, "unsaved", warning());
-                        } else if self.pattern_path.is_some() {
-                            ui.label(RichText::new("saved").size(12.0).color(faint()));
-                        }
-                        if self.design_draft.is_some() {
-                            pill(ui, "DESIGN DRAFT", warning());
-                        }
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&self.pattern.name)
+                                        .size(TEXT_BODY_MEDIUM)
+                                        .strong()
+                                        .color(text()),
+                                );
+                                chip(ui, "pen-line", view_mode_tab(self.mode));
+                                if self.dirty {
+                                    pill(ui, "unsaved", warning());
+                                } else if self.pattern_path.is_some() {
+                                    pill(ui, "saved", success());
+                                }
+                                if self.design_draft.is_some() {
+                                    pill(ui, "DESIGN DRAFT", warning());
+                                }
+                            });
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} piece(s) · {} · {:.0}% zoom",
+                                    self.pattern.pieces.len(),
+                                    self.settings.fabric.label(),
+                                    self.view.zoom * 100.0
+                                ))
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                            );
+                        });
+
+                        // Right: status badge, Simulate, scheme field, view segmented control.
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             match self.sim_status {
                                 SimStatus::Running => {
@@ -6689,76 +6779,30 @@ impl MuslinApp {
                             {
                                 self.start_simulation();
                             }
-                            ui.add_space(6.0);
-                            if icon_button(
-                                ui,
-                                "redo-2",
-                                "Redo (Ctrl+Shift+Z)",
-                                false,
-                                self.history_index + 1 < self.history.len(),
-                            )
-                            .clicked()
-                            {
-                                self.redo();
-                            }
-                            if icon_button(
-                                ui,
-                                "undo-2",
-                                "Undo (Ctrl+Z)",
-                                false,
-                                self.history_index > 0,
-                            )
-                            .clicked()
-                            {
-                                self.undo();
-                            }
-                            ui.add_space(6.0);
-                            if icon_button(ui, "library", "Pattern library", false, true).clicked()
-                            {
-                                self.library_dir = default_library_dir();
-                                self.library_name = self.pattern.name.clone();
-                                self.refresh_library();
-                                self.modal = Some(ModalKind::Library);
-                            }
-                            if icon_button(ui, "save", "Save pattern (Save As)", false, true)
+                            ui.add_space(4.0);
+                            let scheme_label = format!("Scheme: {}", self.theme_mode.label());
+                            let scheme_tip = self.theme_mode.hint();
+                            if action_button(ui, "gear", &scheme_label, false, true)
+                                .on_hover_text(scheme_tip)
                                 .clicked()
                             {
-                                self.modal = Some(ModalKind::Save);
-                                self.modal_path = self
-                                    .pattern_path
-                                    .as_ref()
-                                    .map(|p| p.display().to_string())
-                                    .unwrap_or_else(|| "examples/tshirt.muslin".to_owned());
-                                self.library_name = self.pattern.name.clone();
-                            }
-                            if icon_button(ui, "upload", "Import SVG or DXF pattern", false, true)
-                                .clicked()
-                            {
-                                self.modal = Some(ModalKind::ImportPattern);
-                                self.pattern_import_error = None;
-                            }
-                            if icon_button(ui, "folder-open", "Open pattern", false, true).clicked()
-                            {
-                                self.modal = Some(ModalKind::Open);
-                                self.modal_path = "examples/tshirt.muslin".to_owned();
-                            }
-                            if icon_button(ui, "file-plus", "New pattern", false, true).clicked() {
-                                self.modal = Some(ModalKind::New);
-                            }
-                            if icon_button(
-                                ui,
-                                "sparkles",
-                                "AI Studio offline workflow",
-                                self.mode == ViewMode::Ai,
-                                true,
-                            )
-                            .clicked()
-                            {
-                                self.mode = if self.mode == ViewMode::Ai {
-                                    ViewMode::Studio
-                                } else {
-                                    ViewMode::Ai
+                                self.theme_mode = match self.theme_mode {
+                                    ThemeMode::System => ThemeMode::Dark,
+                                    ThemeMode::Dark => ThemeMode::Light,
+                                    ThemeMode::Light => ThemeMode::System,
                                 };
+                                save_theme_preference(self.theme_mode);
+                                crate::spectrum::apply(ui.ctx(), self.theme_mode);
+                            }
+                            ui.add_space(4.0);
+                            let view_options = [
+                                (ViewMode::Studio, "Studio"),
+                                (ViewMode::Ai, "AI Studio"),
+                                (ViewMode::View2d, "2D"),
+                                (ViewMode::View3d, "3D"),
+                            ];
+                            if let Some(mode) = segmented(ui, &view_options, self.mode) {
+                                self.mode = mode;
                                 self.ai_preview_dirty = true;
                                 self.viewport_dirty = true;
                             }
@@ -6769,7 +6813,7 @@ impl MuslinApp {
                 ui.painter().hline(
                     panel.x_range(),
                     panel.bottom() - 0.5,
-                    Stroke::new(1.0_f32, line()),
+                    Stroke::new(BORDER_DEFAULT, line()),
                 );
             });
     }
@@ -6824,6 +6868,7 @@ impl MuslinApp {
             )
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
+                    // Tool group.
                     let tools = [
                         Tool::Select,
                         Tool::Pan,
@@ -6844,9 +6889,13 @@ impl MuslinApp {
                         }
                         ui.add_space(2.0);
                     }
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(10.0);
+                    // Plus button: add a rectangle panel to the pattern.
+                    ui.add_space(4.0);
+                    if icon_button(ui, "plus", "Add rectangle panel", false, true).clicked() {
+                        self.add_panel_quick();
+                    }
+                    // Lower group: zoom and fit.
+                    ui.add_space(6.0);
                     if icon_button(ui, "zoom-in", "Zoom in", false, true).clicked() {
                         self.view.zoom = (self.view.zoom * 1.2).clamp(0.05, 8.0);
                     }
@@ -6856,28 +6905,99 @@ impl MuslinApp {
                     if icon_button(ui, "maximize-2", "Fit pattern", false, true).clicked() {
                         self.view.initialized = false;
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(8.0);
                     ui.separator();
-                    ui.add_space(10.0);
-                    let snap_tip = if self.snap_enabled {
-                        "Snap to 5 mm grid: on (N)"
-                    } else {
-                        "Snap to 5 mm grid: off (N)"
-                    };
-                    if icon_button(ui, "magnet", snap_tip, self.snap_enabled, true).clicked() {
-                        self.snap_enabled = !self.snap_enabled;
-                        self.status_message = if self.snap_enabled {
-                            "Snap on: points and lines snap to 5 mm.".to_owned()
+                    ui.add_space(8.0);
+                    // View icons: 2D pattern view and 3D drape view.
+                    if icon_button(
+                        ui,
+                        "table",
+                        "2D pattern view",
+                        self.mode == ViewMode::View2d,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.mode = if self.mode == ViewMode::View2d {
+                            ViewMode::Studio
                         } else {
-                            "Snap off: free placement.".to_owned()
+                            ViewMode::View2d
                         };
                     }
+                    if icon_button(
+                        ui,
+                        "rotate-3d",
+                        "3D drape view",
+                        self.mode == ViewMode::View3d,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.mode = if self.mode == ViewMode::View3d {
+                            ViewMode::Studio
+                        } else {
+                            ViewMode::View3d
+                        };
+                        self.viewport_dirty = true;
+                    }
+                    ui.add_space(3.0);
+                    if icon_button(
+                        ui,
+                        "sparkles",
+                        "AI Studio offline workflow",
+                        self.mode == ViewMode::Ai,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        self.mode = if self.mode == ViewMode::Ai {
+                            ViewMode::Studio
+                        } else {
+                            ViewMode::Ai
+                        };
+                        self.ai_preview_dirty = true;
+                        self.viewport_dirty = true;
+                    }
+
+                    // Bottom group: expand and grid (snap).
+                    ui.with_layout(Layout::bottom_up(Align::Center), |ui| {
+                        let snap_tip = if self.snap_enabled {
+                            "Snap to 5 mm grid: on (N)"
+                        } else {
+                            "Snap to 5 mm grid: off (N)"
+                        };
+                        if icon_button(ui, "table", snap_tip, self.snap_enabled, true).clicked() {
+                            self.snap_enabled = !self.snap_enabled;
+                            self.status_message = if self.snap_enabled {
+                                "Snap on: points and lines snap to 5 mm.".to_owned()
+                            } else {
+                                "Snap off: free placement.".to_owned()
+                            };
+                        }
+                        ui.add_space(2.0);
+                        if icon_button(
+                            ui,
+                            "screen-full",
+                            "Expand the 3D viewport",
+                            self.mode == ViewMode::View3d,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            self.mode = if self.mode == ViewMode::View3d {
+                                ViewMode::Studio
+                            } else {
+                                ViewMode::View3d
+                            };
+                            self.viewport_dirty = true;
+                        }
+                    });
                 });
                 let panel = ui.max_rect();
                 ui.painter().vline(
                     panel.right() - 0.5,
                     panel.y_range(),
-                    Stroke::new(1.0_f32, line()),
+                    Stroke::new(BORDER_DEFAULT, line()),
                 );
             });
     }
@@ -6889,18 +7009,86 @@ impl MuslinApp {
             .frame(
                 egui::Frame::new()
                     .fill(surface())
-                    .inner_margin(egui::Margin::symmetric(12, 12)),
+                    .inner_margin(egui::Margin::symmetric(SPACE_MD as i8, SPACE_MD as i8)),
             )
             .show(ui, |ui| {
-                let mut area = egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_width(INSPECTOR_WIDTH - 36.0);
+                let content_w = ui.available_width().max(100.0);
+                // Header block: square icon tile, title, context badge and subtitle.
+                ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(Vec2::splat(SPACE_XL), Sense::hover());
+                    ui.painter().rect_filled(
+                        tile,
+                        CornerRadius::same(RADIUS_SMALL as u8),
+                        alpha(info(), 30),
+                    );
+                    draw_icon(ui.painter(), tile.shrink(SPACE_XS), "settings", info(), 1.5);
+                    ui.label(
+                        RichText::new("Inspector")
+                            .size(TEXT_BODY_LARGE)
+                            .strong()
+                            .color(text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        pill(ui, view_mode_tab(self.mode), info());
+                    });
+                });
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {}",
+                        self.pattern.name,
+                        self.settings.fabric.label()
+                    ))
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+                );
+                ui.add_space(SPACE_SM);
+                // Row of small icon buttons.
+                ui.horizontal(|ui| {
+                    if icon_button(ui, "undo-2", "Undo (Ctrl+Z)", false, self.history_index > 0)
+                        .clicked()
+                    {
+                        self.undo();
+                    }
+                    if icon_button(
+                        ui,
+                        "redo-2",
+                        "Redo (Ctrl+Shift+Z)",
+                        false,
+                        self.history_index + 1 < self.history.len(),
+                    )
+                    .clicked()
+                    {
+                        self.redo();
+                    }
+                    if icon_button(ui, "maximize-2", "Fit pattern", false, true).clicked() {
+                        self.view.initialized = false;
+                    }
+                    if icon_button(ui, "rotate-ccw", "Reset camera", false, true).clicked() {
+                        self.camera = Camera::default();
+                        self.viewport_dirty = true;
+                    }
+                    if icon_button(ui, "magnet", "Snap to 5 mm grid", self.snap_enabled, true)
+                        .clicked()
+                    {
+                        self.snap_enabled = !self.snap_enabled;
+                    }
+                });
+                ui.add_space(SPACE_XS);
+                // Long field: filter pieces and jump to controls.
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.inspector_search)
+                        .hint_text("Search pieces and controls")
+                        .desired_width(content_w)
+                        .font(FontId::new(TEXT_BODY_MEDIUM, FontFamily::Proportional)),
+                );
+                ui.add_space(SPACE_SM);
+                let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
                 if self.headless_scroll_offset > 0.0 {
                     area = area.vertical_scroll_offset(self.headless_scroll_offset);
                 }
                 area.show(ui, |ui| {
-                    ui.set_width(INSPECTOR_WIDTH - 36.0);
-                    ui.set_max_width(INSPECTOR_WIDTH - 36.0);
+                    ui.set_width(content_w);
+                    ui.set_max_width(content_w);
                     if self.mode == ViewMode::Ai {
                         self.draw_ai_inspector(ui);
                     } else {
@@ -6911,7 +7099,7 @@ impl MuslinApp {
                 ui.painter().vline(
                     panel.left() + 0.5,
                     panel.y_range(),
-                    Stroke::new(1.0_f32, line()),
+                    Stroke::new(BORDER_DEFAULT, line()),
                 );
             });
     }
@@ -8891,480 +9079,348 @@ impl MuslinApp {
 
     fn inspector_contents(&mut self, ui: &mut Ui) {
         self.sync_layer_settings();
-        self.layer_panel(ui);
-        ui.add_space(10.0);
-        self.grading_panel(ui);
-        ui.add_space(10.0);
-        self.design_panel(ui);
-        let selected_key = self
-            .selected_piece
-            .and_then(|index| self.pattern.pieces.get(index))
-            .map(|piece| piece.id.clone());
-        if self.piece_name_for != selected_key {
-            self.piece_name_for = selected_key;
-            self.piece_name_edit = self
+        let mut layer_open = self.section_layer_open;
+        let layer_now = section_header(ui, "layers", "Layer stack", None, &mut layer_open);
+        self.section_layer_open = layer_now;
+        if layer_now {
+            self.layer_panel(ui);
+        }
+        ui.add_space(6.0);
+        let mut grading_open = self.section_grading_open;
+        let grading_now = section_header(
+            ui,
+            "ruler",
+            "Grading",
+            Some("size table"),
+            &mut grading_open,
+        );
+        self.section_grading_open = grading_now;
+        if grading_now {
+            self.grading_panel(ui);
+        }
+        ui.add_space(6.0);
+        let mut design_open = self.section_design_open;
+        let design_now = section_header(
+            ui,
+            "sparkles",
+            "Design assistant",
+            Some("offline"),
+            &mut design_open,
+        );
+        self.section_design_open = design_now;
+        if design_now {
+            self.design_panel(ui);
+        }
+        ui.add_space(6.0);
+        let mut pieces_open = self.section_pieces_open;
+        let pieces_value = format!("{} piece(s)", self.pattern.pieces.len());
+        let pieces_now = section_header(
+            ui,
+            "pen-line",
+            "Pattern and pieces",
+            Some(&pieces_value),
+            &mut pieces_open,
+        );
+        self.section_pieces_open = pieces_now;
+        if pieces_now {
+            let selected_key = self
                 .selected_piece
                 .and_then(|index| self.pattern.pieces.get(index))
-                .map(|piece| piece.name.clone())
-                .unwrap_or_default();
-        }
-        let issues: Vec<ValidationIssue> = self
-            .validation_issues
-            .iter()
-            .chain(self.validation_issue.iter())
-            .cloned()
-            .collect();
-        if !issues.is_empty() {
-            section_label(ui, "Validation");
-            let mut select: Option<(Option<String>, Option<String>)> = None;
-            egui::Frame::new()
-                .fill(alpha(danger(), 26))
-                .stroke(Stroke::new(1.0_f32, danger()))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(egui::Margin::same(8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        draw_icon(
-                            ui.painter(),
-                            Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                            "triangle-alert",
-                            danger(),
-                            1.5,
-                        );
-                        ui.add_space(18.0);
-                        ui.label(
-                            RichText::new(format!("{} validation issue(s)", issues.len()))
-                                .size(12.0)
-                                .color(danger()),
-                        );
-                    });
-                    for issue in &issues {
-                        let piece = issue.piece_id.as_deref().unwrap_or("pattern");
-                        let segment = issue
-                            .segment_id
-                            .as_deref()
-                            .map(|id| format!(" · segment {id}"))
-                            .unwrap_or_default();
-                        let issue_text = format!("{piece}{segment}: {}", issue.message);
-                        let response = ui.add(
-                            egui::Label::new(RichText::new(issue_text).size(12.0).color(text()))
-                                .sense(Sense::click()),
-                        );
-                        if response.clicked() {
-                            select = Some((issue.piece_id.clone(), issue.segment_id.clone()));
-                        }
-                    }
-                });
-            if let Some((Some(piece_id), segment_id)) = select {
-                if let Some(index) = self
-                    .pattern
-                    .pieces
-                    .iter()
-                    .position(|piece| piece.id == piece_id)
-                {
-                    self.selected_piece = Some(index);
-                    self.selected_vertex = segment_id.map(|segment| VertexSel {
-                        piece: index,
-                        segment: Some(segment),
-                        field: PointField::To,
-                    });
-                    self.selected_sewing = None;
-                }
+                .map(|piece| piece.id.clone());
+            if self.piece_name_for != selected_key {
+                self.piece_name_for = selected_key;
+                self.piece_name_edit = self
+                    .selected_piece
+                    .and_then(|index| self.pattern.pieces.get(index))
+                    .map(|piece| piece.name.clone())
+                    .unwrap_or_default();
             }
-            ui.add_space(10.0);
-        }
-        section_label(ui, "Pieces");
-        let pieces: Vec<(String, String, Color32, bool)> = self
-            .pattern
-            .pieces
-            .iter()
-            .enumerate()
-            .map(|(i, piece)| {
-                (
-                    piece.name.clone(),
-                    piece.id.clone(),
-                    piece_color(i),
-                    self.selected_piece == Some(i),
-                )
-            })
-            .collect();
-        let mut clicked_piece = None;
-        egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(6))
-            .show(ui, |ui| {
-                for (index, (name, id, color, selected)) in pieces.iter().enumerate() {
-                    let (rect, response) = ui
-                        .allocate_exact_size(Vec2::new(ui.available_width(), 32.0), Sense::click());
-                    let painter = ui.painter();
-                    if *selected {
-                        painter.rect_filled(rect, CornerRadius::same(6), surface_3());
-                    } else if response.hovered() {
-                        painter.rect_filled(rect, CornerRadius::same(6), alpha(surface_3(), 140));
-                    }
-                    painter.circle_filled(
-                        Pos2::new(rect.left() + 14.0, rect.center().y),
-                        5.0,
-                        *color,
-                    );
-                    painter.text(
-                        Pos2::new(rect.left() + 28.0, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        name,
-                        FontId::new(12.0, FontFamily::Proportional),
-                        if *selected { text() } else { muted() },
-                    );
-                    let layer = self
+            let issues: Vec<ValidationIssue> = self
+                .validation_issues
+                .iter()
+                .chain(self.validation_issue.iter())
+                .cloned()
+                .collect();
+            if !issues.is_empty() {
+                section_label(ui, "Validation");
+                let mut select: Option<(Option<String>, Option<String>)> = None;
+                egui::Frame::new()
+                    .fill(alpha(danger(), 26))
+                    .stroke(Stroke::new(1.0_f32, danger()))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::same(8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_icon(
+                                ui.painter(),
+                                Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                                "triangle-alert",
+                                danger(),
+                                1.5,
+                            );
+                            ui.add_space(18.0);
+                            ui.label(
+                                RichText::new(format!("{} validation issue(s)", issues.len()))
+                                    .size(12.0)
+                                    .color(danger()),
+                            );
+                        });
+                        for issue in &issues {
+                            let piece = issue.piece_id.as_deref().unwrap_or("pattern");
+                            let segment = issue
+                                .segment_id
+                                .as_deref()
+                                .map(|id| format!(" · segment {id}"))
+                                .unwrap_or_default();
+                            let issue_text = format!("{piece}{segment}: {}", issue.message);
+                            let response = ui.add(
+                                egui::Label::new(
+                                    RichText::new(issue_text).size(12.0).color(text()),
+                                )
+                                .sense(Sense::click()),
+                            );
+                            if response.clicked() {
+                                select = Some((issue.piece_id.clone(), issue.segment_id.clone()));
+                            }
+                        }
+                    });
+                if let Some((Some(piece_id), segment_id)) = select {
+                    if let Some(index) = self
                         .pattern
                         .pieces
-                        .get(index)
-                        .map(|piece| piece.layer)
-                        .unwrap_or(0);
-                    painter.text(
-                        Pos2::new(rect.right() - 8.0, rect.center().y),
-                        Align2::RIGHT_CENTER,
-                        format!("{id} · L{layer}"),
-                        FontId::new(11.0, FontFamily::Monospace),
-                        faint(),
-                    );
-                    if response.clicked() {
-                        clicked_piece = Some(index);
+                        .iter()
+                        .position(|piece| piece.id == piece_id)
+                    {
+                        self.selected_piece = Some(index);
+                        self.selected_vertex = segment_id.map(|segment| VertexSel {
+                            piece: index,
+                            segment: Some(segment),
+                            field: PointField::To,
+                        });
+                        self.selected_sewing = None;
                     }
                 }
-                if action_button(ui, "plus", "Add rectangle panel", false, true).clicked() {
-                    self.add_panel_quick();
-                }
-            });
-        if let Some(index) = clicked_piece {
-            self.selected_piece = Some(index);
-            self.selected_vertex = None;
-            self.selected_sewing = None;
-        }
-        if let Some(index) = self.selected_piece {
-            if let Some(piece) = self.pattern.pieces.get(index) {
-                let piece_id = piece.id.clone();
-                let current_layer = piece.layer;
-                let can_delete = self.pattern.pieces.len() > 1;
-                let mut rename = false;
-                let mut delete = false;
-                let mut duplicate = false;
-                let mut mirror = false;
-                let mut layer_delta: Option<i32> = None;
-                egui::Frame::new()
-                    .fill(surface_2())
-                    .stroke(Stroke::new(1.0_f32, line()))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("Selected piece · {piece_id}"))
-                                .size(12.0)
-                                .color(faint()),
+                ui.add_space(10.0);
+            }
+            section_label(ui, "Pieces");
+            let pieces: Vec<(String, String, Color32, bool)> = self
+                .pattern
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(i, piece)| {
+                    (
+                        piece.name.clone(),
+                        piece.id.clone(),
+                        piece_color(i),
+                        self.selected_piece == Some(i),
+                    )
+                })
+                .collect();
+            let mut clicked_piece = None;
+            egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    for (index, (name, id, color, selected)) in pieces.iter().enumerate() {
+                        let (rect, response) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 32.0),
+                            Sense::click(),
                         );
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.piece_name_edit)
-                                    .desired_width(150.0),
+                        let painter = ui.painter();
+                        if *selected {
+                            painter.rect_filled(rect, CornerRadius::same(6), surface_3());
+                        } else if response.hovered() {
+                            painter.rect_filled(
+                                rect,
+                                CornerRadius::same(6),
+                                alpha(surface_3(), 140),
                             );
-                            if ui.small_button("Rename").clicked() {
-                                rename = true;
-                            }
-                        });
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Layer").size(12.0).color(muted()));
-                            if icon_button(ui, "minus", "Move layer inward", false, true).clicked()
-                            {
-                                layer_delta = Some(-1);
-                            }
+                        }
+                        painter.circle_filled(
+                            Pos2::new(rect.left() + 14.0, rect.center().y),
+                            5.0,
+                            *color,
+                        );
+                        painter.text(
+                            Pos2::new(rect.left() + 28.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            name,
+                            FontId::new(12.0, FontFamily::Proportional),
+                            if *selected { text() } else { muted() },
+                        );
+                        let layer = self
+                            .pattern
+                            .pieces
+                            .get(index)
+                            .map(|piece| piece.layer)
+                            .unwrap_or(0);
+                        painter.text(
+                            Pos2::new(rect.right() - 8.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            format!("{id} · L{layer}"),
+                            FontId::new(11.0, FontFamily::Monospace),
+                            faint(),
+                        );
+                        if response.clicked() {
+                            clicked_piece = Some(index);
+                        }
+                    }
+                    if action_button(ui, "plus", "Add rectangle panel", false, true).clicked() {
+                        self.add_panel_quick();
+                    }
+                });
+            if let Some(index) = clicked_piece {
+                self.selected_piece = Some(index);
+                self.selected_vertex = None;
+                self.selected_sewing = None;
+            }
+            if let Some(index) = self.selected_piece {
+                if let Some(piece) = self.pattern.pieces.get(index) {
+                    let piece_id = piece.id.clone();
+                    let current_layer = piece.layer;
+                    let can_delete = self.pattern.pieces.len() > 1;
+                    let mut rename = false;
+                    let mut delete = false;
+                    let mut duplicate = false;
+                    let mut mirror = false;
+                    let mut layer_delta: Option<i32> = None;
+                    egui::Frame::new()
+                        .fill(surface_2())
+                        .stroke(Stroke::new(1.0_f32, line()))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
                             ui.label(
-                                RichText::new(format!("{current_layer}"))
-                                    .size(12.0)
-                                    .color(text()),
-                            );
-                            if icon_button(ui, "plus", "Move layer outward", false, true).clicked()
-                            {
-                                layer_delta = Some(1);
-                            }
-                            ui.label(
-                                RichText::new("higher sits outside")
+                                RichText::new(format!("Selected piece · {piece_id}"))
                                     .size(12.0)
                                     .color(faint()),
                             );
-                        });
-                        ui.add_space(2.0);
-                        ui.horizontal(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.piece_name_edit)
+                                        .desired_width(150.0),
+                                );
+                                if ui.small_button("Rename").clicked() {
+                                    rename = true;
+                                }
+                            });
+                            ui.add_space(2.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Layer").size(12.0).color(muted()));
+                                if icon_button(ui, "minus", "Move layer inward", false, true)
+                                    .clicked()
+                                {
+                                    layer_delta = Some(-1);
+                                }
+                                ui.label(
+                                    RichText::new(format!("{current_layer}"))
+                                        .size(12.0)
+                                        .color(text()),
+                                );
+                                if icon_button(ui, "plus", "Move layer outward", false, true)
+                                    .clicked()
+                                {
+                                    layer_delta = Some(1);
+                                }
+                                ui.label(
+                                    RichText::new("higher sits outside")
+                                        .size(12.0)
+                                        .color(faint()),
+                                );
+                            });
+                            ui.add_space(2.0);
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.piece_duplicate_name)
-                                    .desired_width(118.0)
+                                    .desired_width(ui.available_width())
                                     .hint_text("New piece name"),
                             );
-                            if action_button(ui, "file-plus", "Duplicate", false, true).clicked() {
-                                duplicate = true;
-                            }
-                            if action_button(ui, "rotate-3d", "Mirror", false, true).clicked() {
-                                mirror = true;
+                            ui.horizontal(|ui| {
+                                if action_button(ui, "file-plus", "Duplicate", false, true)
+                                    .clicked()
+                                {
+                                    duplicate = true;
+                                }
+                                if action_button(ui, "rotate-3d", "Mirror", false, true).clicked() {
+                                    mirror = true;
+                                }
+                            });
+                            ui.add_space(2.0);
+                            if danger_button(ui, "trash-2", "Delete piece", can_delete).clicked() {
+                                delete = true;
                             }
                         });
-                        ui.add_space(2.0);
-                        if danger_button(ui, "trash-2", "Delete piece", can_delete).clicked() {
-                            delete = true;
-                        }
-                    });
-                if rename {
-                    self.rename_selected_piece();
-                }
-                if delete {
-                    self.delete_selected_piece();
-                }
-                if duplicate {
-                    self.duplicate_selected_piece();
-                }
-                if mirror {
-                    self.mirror_selected_piece();
-                }
-                if let Some(delta) = layer_delta {
-                    self.set_selected_piece_layer(current_layer + delta);
+                    if rename {
+                        self.rename_selected_piece();
+                    }
+                    if delete {
+                        self.delete_selected_piece();
+                    }
+                    if duplicate {
+                        self.duplicate_selected_piece();
+                    }
+                    if mirror {
+                        self.mirror_selected_piece();
+                    }
+                    if let Some(delta) = layer_delta {
+                        self.set_selected_piece_layer(current_layer + delta);
+                    }
                 }
             }
-        }
-        if let Some(index) = self.selected_piece {
-            let piece_info = self.pattern.pieces.get(index).map(|piece| {
-                (
-                    piece.id.clone(),
-                    piece
-                        .outline
-                        .segments
-                        .iter()
-                        .map(|segment| segment.id.clone())
-                        .collect::<Vec<_>>(),
-                )
-            });
-            if let Some((piece_id, segment_ids)) = piece_info {
-                let piece_default = muslin_core::piece_allowance(&self.pattern, &piece_id);
-                if !segment_ids.contains(&self.mark_segment) {
-                    self.mark_segment = segment_ids.first().cloned().unwrap_or_default();
-                }
-                ui.add_space(10.0);
-                section_label(ui, "Notches & seam allowance");
-                let markings_frame = egui::Frame::new()
-                    .fill(surface_2())
-                    .stroke(Stroke::new(1.0_f32, line()))
-                    .corner_radius(CornerRadius::same(6))
-                    .inner_margin(egui::Margin::same(8))
-                    .show(ui, |ui| {
-                        ui.label(
-                            RichText::new(format!("Piece seam allowance · {piece_id}"))
-                                .size(11.5)
-                                .color(muted()),
-                        );
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.mark_piece_allowance_mm)
-                                    .speed(0.5)
-                                    .range(0.0..=100.0)
-                                    .suffix(" mm"),
-                            );
-                            if action_button(ui, "check", "Set piece", false, true).clicked() {
-                                let before = self.pattern.clone();
-                                match set_piece_seam_allowance(
-                                    &mut self.pattern,
-                                    &piece_id,
-                                    self.mark_piece_allowance_mm,
-                                ) {
-                                    Ok(()) => self.on_pattern_edited(&format!(
-                                        "Set seam allowance on '{piece_id}' to {:.1} mm",
-                                        self.mark_piece_allowance_mm
-                                    )),
-                                    Err(err) => {
-                                        self.pattern = before;
-                                        self.reject_edit(
-                                            format!("Seam allowance: {err}"),
-                                            Some(piece_id.clone()),
-                                            None,
-                                        );
-                                    }
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Edge").size(11.5).color(muted()));
-                            egui::ComboBox::from_id_salt("mark-segment-combo")
-                                .selected_text(self.mark_segment.clone())
-                                .width(120.0)
-                                .show_ui(ui, |ui| {
-                                    for seg in &segment_ids {
-                                        ui.selectable_value(
-                                            &mut self.mark_segment,
-                                            seg.clone(),
-                                            seg,
-                                        );
-                                    }
-                                });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.mark_edge_allowance_mm)
-                                    .speed(0.5)
-                                    .range(0.0..=100.0)
-                                    .suffix(" mm"),
-                            );
-                            if action_button(ui, "check", "Set edge", false, true).clicked() {
-                                let before = self.pattern.clone();
-                                match set_edge_seam_allowance(
-                                    &mut self.pattern,
-                                    &piece_id,
-                                    &self.mark_segment,
-                                    self.mark_edge_allowance_mm,
-                                ) {
-                                    Ok(()) => self.on_pattern_edited(&format!(
-                                        "Set edge allowance on '{piece_id}.{}' to {:.1} mm",
-                                        self.mark_segment, self.mark_edge_allowance_mm
-                                    )),
-                                    Err(err) => {
-                                        self.pattern = before;
-                                        self.reject_edit(
-                                            format!("Edge allowance: {err}"),
-                                            Some(piece_id.clone()),
-                                            Some(self.mark_segment.clone()),
-                                        );
-                                    }
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.label(RichText::new("Notch on edge").size(11.5).color(muted()));
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut self.mark_notch_t)
-                                    .speed(0.02)
-                                    .range(0.0..=1.0)
-                                    .prefix("t "),
-                            );
-                            egui::ComboBox::from_id_salt("mark-notch-kind")
-                                .selected_text(match self.mark_notch_kind {
-                                    NotchKind::Single => "Single",
-                                    NotchKind::Double => "Double",
-                                    NotchKind::V => "V",
-                                })
-                                .width(72.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut self.mark_notch_kind,
-                                        NotchKind::Single,
-                                        "Single",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.mark_notch_kind,
-                                        NotchKind::Double,
-                                        "Double",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.mark_notch_kind,
-                                        NotchKind::V,
-                                        "V",
-                                    );
-                                });
-                            ui.add(
-                                egui::DragValue::new(&mut self.mark_notch_depth)
-                                    .speed(0.5)
-                                    .range(0.5..=100.0)
-                                    .suffix(" mm"),
-                            );
-                        });
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.mark_notch_label)
-                                    .hint_text("label (optional)")
-                                    .desired_width(96.0),
-                            );
-                            if action_button(ui, "plus", "Add notch", false, true).clicked() {
-                                let label = if self.mark_notch_label.trim().is_empty() {
-                                    None
-                                } else {
-                                    Some(self.mark_notch_label.trim().to_owned())
-                                };
-                                let before = self.pattern.clone();
-                                match add_notch(
-                                    &mut self.pattern,
-                                    &piece_id,
-                                    &self.mark_segment,
-                                    self.mark_notch_t,
-                                    self.mark_notch_kind,
-                                    self.mark_notch_depth,
-                                    label,
-                                    None,
-                                ) {
-                                    Ok(notch) => {
-                                        self.mark_notch_label.clear();
-                                        self.on_pattern_edited(&format!(
-                                            "Added notch '{}' on {piece_id}.{}",
-                                            notch.id, notch.segment
-                                        ));
-                                    }
-                                    Err(err) => {
-                                        self.pattern = before;
-                                        self.reject_edit(
-                                            format!("Notch: {err}"),
-                                            Some(piece_id.clone()),
-                                            Some(self.mark_segment.clone()),
-                                        );
-                                    }
-                                }
-                            }
-                        });
-                        let notch_rows: Vec<(String, String)> = self
-                            .pattern
-                            .notches
+            if let Some(index) = self.selected_piece {
+                let piece_info = self.pattern.pieces.get(index).map(|piece| {
+                    (
+                        piece.id.clone(),
+                        piece
+                            .outline
+                            .segments
                             .iter()
-                            .filter(|notch| notch.piece == piece_id)
-                            .map(|notch| {
-                                (
-                                    notch.id.clone(),
-                                    format!(
-                                        "{} · {} · {:.2} · {:.1} mm",
-                                        notch.segment,
-                                        match notch.kind {
-                                            NotchKind::Single => "single",
-                                            NotchKind::Double => "double",
-                                            NotchKind::V => "v",
-                                        },
-                                        notch.t,
-                                        notch.depth_mm
-                                    ),
-                                )
-                            })
-                            .collect();
-                        if notch_rows.is_empty() {
+                            .map(|segment| segment.id.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                });
+                if let Some((piece_id, segment_ids)) = piece_info {
+                    let piece_default = muslin_core::piece_allowance(&self.pattern, &piece_id);
+                    if !segment_ids.contains(&self.mark_segment) {
+                        self.mark_segment = segment_ids.first().cloned().unwrap_or_default();
+                    }
+                    ui.add_space(10.0);
+                    section_label(ui, "Notches & seam allowance");
+                    let markings_frame = egui::Frame::new()
+                        .fill(surface_2())
+                        .stroke(Stroke::new(1.0_f32, line()))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::same(8))
+                        .show(ui, |ui| {
                             ui.label(
-                                RichText::new("No notches on this piece.")
-                                    .size(11.0)
-                                    .color(faint()),
+                                RichText::new(format!("Piece seam allowance · {piece_id}"))
+                                    .size(11.5)
+                                    .color(muted()),
                             );
-                        }
-                        for (notch_id, detail) in notch_rows {
                             ui.horizontal(|ui| {
-                                let text = format!("{notch_id} · {detail}");
-                                let width = (ui.available_width() - 38.0).max(60.0);
-                                ui.add_sized(
-                                    [width, 20.0],
-                                    egui::Label::new(RichText::new(text).size(10.5).color(muted()))
-                                        .truncate(),
+                                ui.add(
+                                    egui::DragValue::new(&mut self.mark_piece_allowance_mm)
+                                        .speed(0.5)
+                                        .range(0.0..=100.0)
+                                        .suffix(" mm"),
                                 );
-                                if icon_button(ui, "trash-2", "Remove notch", false, true).clicked()
-                                {
+                                if action_button(ui, "check", "Set piece", false, true).clicked() {
                                     let before = self.pattern.clone();
-                                    match remove_notch(&mut self.pattern, &notch_id) {
-                                        Ok(_) => self.on_pattern_edited(&format!(
-                                            "Removed notch '{notch_id}'"
+                                    match set_piece_seam_allowance(
+                                        &mut self.pattern,
+                                        &piece_id,
+                                        self.mark_piece_allowance_mm,
+                                    ) {
+                                        Ok(()) => self.on_pattern_edited(&format!(
+                                            "Set seam allowance on '{piece_id}' to {:.1} mm",
+                                            self.mark_piece_allowance_mm
                                         )),
                                         Err(err) => {
                                             self.pattern = before;
                                             self.reject_edit(
-                                                format!("Remove notch: {err}"),
+                                                format!("Seam allowance: {err}"),
                                                 Some(piece_id.clone()),
                                                 None,
                                             );
@@ -9372,1757 +9428,2040 @@ impl MuslinApp {
                                     }
                                 }
                             });
-                        }
-                        if piece_default > 0.0 {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Piece default allowance: {piece_default:.1} mm"
-                                ))
-                                .size(10.5)
-                                .color(faint()),
-                            );
-                        }
-                    });
-                if self.headless_ui.as_deref() == Some("pattern-markings")
-                    && self.headless_scroll_offset == 0.0
-                {
-                    self.headless_scroll_offset =
-                        (markings_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
-                }
-            }
-        }
-        let segment_info = self.selected_vertex.as_ref().and_then(|vertex| {
-            let piece = self.pattern.pieces.get(vertex.piece)?;
-            let segment_id = vertex.segment.clone()?;
-            let segment = piece
-                .outline
-                .segments
-                .iter()
-                .find(|segment| segment.id == segment_id)?;
-            Some((
-                piece.id.clone(),
-                segment_id,
-                matches!(segment.geometry, SegmentGeometry::Cubic { .. }),
-            ))
-        });
-        if let Some((piece_id, segment_id, is_cubic)) = segment_info {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("{piece_id} · {segment_id}"))
-                        .size(12.0)
-                        .color(muted()),
-                );
-                if ui.selectable_label(!is_cubic, "Line").clicked() && is_cubic {
-                    self.apply_segment_kind(SegmentKind::Line);
-                }
-                if ui.selectable_label(is_cubic, "Cubic").clicked() && !is_cubic {
-                    self.apply_segment_kind(SegmentKind::Cubic);
-                }
-            });
-        }
-
-        ui.add_space(10.0);
-        section_label(ui, "Sewing");
-        let seam_report = seam_length_report(&self.pattern, 2.0);
-        let relations: Vec<(String, String, bool, bool)> = self
-            .pattern
-            .sewing
-            .iter()
-            .enumerate()
-            .map(|(i, rel)| {
-                let detail = match seam_report.get(i) {
-                    Some(report) => format!(
-                        "{:.1}/{:.1} mm {:+.1}%",
-                        report.length_a_mm, report.length_b_mm, report.diff_percent
-                    ),
-                    None => format!(
-                        "{}.{} to {}.{}",
-                        rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam
-                    ),
-                };
-                let over = seam_report.get(i).is_some_and(|r| r.over_tolerance);
-                (
-                    rel.name.clone(),
-                    format!("S{} {}", rel.stage, detail),
-                    self.selected_sewing == Some(i),
-                    over,
-                )
-            })
-            .collect();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{} mapped seams", relations.len()))
-                    .size(12.0)
-                    .color(muted()),
-            );
-        });
-        let mut clicked_sewing = None;
-        let sewing_frame = egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(6))
-            .show(ui, |ui| {
-                if relations.is_empty() {
-                    ui.label(
-                        RichText::new("No sewing relations yet.")
-                            .size(12.0)
-                            .color(faint()),
-                    );
-                }
-                egui::ScrollArea::vertical()
-                    .id_salt("sewing-scroll")
-                    .max_height(176.0)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for (index, (name, detail, selected, over)) in relations.iter().enumerate()
-                        {
-                            let (rect, response) = ui.allocate_exact_size(
-                                Vec2::new(ui.available_width(), 34.0),
-                                Sense::click(),
-                            );
-                            let painter = ui.painter_at(rect);
-                            if *selected {
-                                painter.rect_filled(rect, CornerRadius::same(6), surface_3());
-                                painter.rect_stroke(
-                                    rect,
-                                    CornerRadius::same(6),
-                                    Stroke::new(1.0_f32, line_strong()),
-                                    StrokeKind::Inside,
-                                );
-                            } else if response.hovered() {
-                                painter.rect_filled(
-                                    rect,
-                                    CornerRadius::same(6),
-                                    alpha(surface_3(), 140),
-                                );
-                            }
-                            let icon_rect = Rect::from_center_size(
-                                Pos2::new(rect.left() + 15.0, rect.center().y),
-                                Vec2::splat(14.0),
-                            );
-                            draw_icon(
-                                &painter,
-                                icon_rect,
-                                "scissors",
-                                if *selected { info() } else { faint() },
-                                1.4,
-                            );
-                            painter.text(
-                                Pos2::new(rect.left() + 29.0, rect.center().y - 7.0),
-                                Align2::LEFT_CENTER,
-                                name,
-                                FontId::new(12.0, FontFamily::Proportional),
-                                if *selected { text() } else { muted() },
-                            );
-                            painter.text(
-                                Pos2::new(rect.left() + 29.0, rect.center().y + 8.0),
-                                Align2::LEFT_CENTER,
-                                detail,
-                                FontId::new(11.0, FontFamily::Monospace),
-                                if *over { warning() } else { faint() },
-                            );
-                            if response.clicked() {
-                                clicked_sewing = Some(index);
-                            }
-                        }
-                    });
-                if !seam_report.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Seam pair lengths and mismatch")
-                            .size(12.0)
-                            .color(faint()),
-                    );
-                    for report in &seam_report {
-                        let color = if report.over_tolerance {
-                            warning()
-                        } else {
-                            success()
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}: {:.1} / {:.1} mm",
-                                    report.name, report.length_a_mm, report.length_b_mm
-                                ))
-                                .size(12.0)
-                                .color(muted()),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!(
-                                        "{:+.1} mm ({:+.1}%)",
-                                        report.diff_mm, report.diff_percent
-                                    ))
-                                    .font(FontId::new(11.0, FontFamily::Monospace))
-                                    .color(color),
-                                );
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Edge").size(11.5).color(muted()));
+                                egui::ComboBox::from_id_salt("mark-segment-combo")
+                                    .selected_text(self.mark_segment.clone())
+                                    .width(120.0)
+                                    .show_ui(ui, |ui| {
+                                        for seg in &segment_ids {
+                                            ui.selectable_value(
+                                                &mut self.mark_segment,
+                                                seg.clone(),
+                                                seg,
+                                            );
+                                        }
+                                    });
                             });
-                        });
-                    }
-                }
-                if action_button(ui, "plus", "Sew seams", false, true).clicked() {
-                    let defaults = self
-                        .pattern
-                        .pieces
-                        .iter()
-                        .filter(|p| !p.seam_lines.is_empty())
-                        .take(2)
-                        .collect::<Vec<_>>();
-                    if !defaults.is_empty() {
-                        let first = &defaults[0];
-                        let second = defaults.get(1).unwrap_or(&defaults[0]);
-                        self.sewing_form = SewingForm {
-                            piece_a: first.id.clone(),
-                            seam_a: first.seam_lines[0].id.clone(),
-                            piece_b: second.id.clone(),
-                            seam_b: second.seam_lines[0].id.clone(),
-                            reverse_b: false,
-                            stage: "0".to_owned(),
-                            start_step: String::new(),
-                            release_step: String::new(),
-                        };
-                    }
-                    self.modal = Some(ModalKind::AddSewing);
-                }
-            });
-        if matches!(
-            self.headless_ui.as_deref(),
-            Some("sewing") | Some("sewing-timing") | Some("mismatch")
-        ) {
-            ui.scroll_to_rect(sewing_frame.response.rect, Some(Align::Min));
-        }
-        if let Some(index) = clicked_sewing {
-            self.selected_sewing = Some(index);
-            self.selected_vertex = None;
-            if let Some(rel) = self.pattern.sewing.get(index) {
-                self.selected_piece = self
-                    .pattern
-                    .pieces
-                    .iter()
-                    .position(|piece| piece.id == rel.a.piece);
-                self.status_message = format!(
-                    "Sewing '{}': {}.{} to {}.{} (reverse_b: {})",
-                    rel.name, rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam, rel.reverse_b
-                );
-            }
-        }
-        let mut sewing_timing_top: Option<f32> = None;
-        if let Some(index) = self.selected_sewing {
-            if let Some(rel) = self.pattern.sewing.get(index).cloned() {
-                ui.horizontal(|ui| {
-                    if action_button(ui, "minus", "Stage -", false, rel.stage > 0).clicked() {
-                        self.change_sewing_stage(index, rel.stage.saturating_sub(1));
-                    }
-                    ui.label(
-                        RichText::new(format!("stage {}", rel.stage))
-                            .size(12.0)
-                            .color(muted()),
-                    );
-                    if action_button(ui, "plus", "Stage +", false, rel.stage < 999).clicked() {
-                        self.change_sewing_stage(index, rel.stage + 1);
-                    }
-                });
-                let mut start_text = rel
-                    .start_step
-                    .map(|value| value.to_string())
-                    .unwrap_or_default();
-                let mut release_text = rel
-                    .release_step
-                    .map(|value| value.to_string())
-                    .unwrap_or_default();
-                let mut timing_changed = false;
-                let mut clear_timing = false;
-                sewing_timing_top = Some(ui.cursor().top());
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Start step").size(12.0).color(faint()));
-                        let start_resp = ui.add(
-                            egui::TextEdit::singleline(&mut start_text)
-                                .desired_width(84.0)
-                                .hint_text("stage"),
-                        );
-                        if start_resp.changed() {
-                            timing_changed = true;
-                        }
-                    });
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Release").size(12.0).color(faint()));
-                        let release_resp = ui.add(
-                            egui::TextEdit::singleline(&mut release_text)
-                                .desired_width(84.0)
-                                .hint_text("never"),
-                        );
-                        if release_resp.changed() {
-                            timing_changed = true;
-                        }
-                    });
-                });
-                if action_button(
-                    ui,
-                    "rotate-ccw",
-                    "Clear timing",
-                    false,
-                    rel.start_step.is_some() || rel.release_step.is_some(),
-                )
-                .clicked()
-                {
-                    clear_timing = true;
-                }
-                if clear_timing {
-                    let before = self.pattern.clone();
-                    match set_sewing_timing(&mut self.pattern, &rel.id, None, None) {
-                        Ok(()) => self
-                            .on_pattern_edited(&format!("Cleared sewing timing for '{}'", rel.id)),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not clear sewing timing: {err}");
-                        }
-                    }
-                }
-                if timing_changed {
-                    let parse_optional = |text: &str| -> Result<Option<usize>, ()> {
-                        let trimmed = text.trim();
-                        if trimmed.is_empty() {
-                            return Ok(None);
-                        }
-                        match trimmed.parse::<usize>() {
-                            Ok(value) if value >= 1 => Ok(Some(value)),
-                            _ => Err(()),
-                        }
-                    };
-                    let before = self.pattern.clone();
-                    match (parse_optional(&start_text), parse_optional(&release_text)) {
-                        (Ok(start), Ok(release)) => {
-                            match set_sewing_timing(&mut self.pattern, &rel.id, start, release) {
-                                Ok(()) => self.on_pattern_edited(&format!(
-                                    "Updated sewing timing for '{}'",
-                                    rel.id
-                                )),
-                                Err(err) => {
-                                    self.pattern = before;
-                                    self.status_message =
-                                        format!("Could not set sewing timing: {err}");
-                                }
-                            }
-                        }
-                        _ => {
-                            self.status_message =
-                                "Sewing timing values must be whole numbers of 1 or more."
-                                    .to_owned();
-                        }
-                    }
-                }
-                let label = format!("Remove sewing '{}'", rel.name);
-                if danger_button(ui, "trash-2", &label, true).clicked() {
-                    self.remove_selected_sewing();
-                }
-            }
-        }
-        if self.headless_ui.as_deref() == Some("sewing-timing")
-            && self.headless_scroll_offset == 0.0
-        {
-            if let Some(top) = sewing_timing_top {
-                self.headless_scroll_offset = (top - TOP_BAR_HEIGHT - 390.0).max(0.0);
-            }
-        }
-
-        ui.add_space(10.0);
-        section_label(ui, "Physics");
-        let physics_frame = egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.horizontal(|ui| {
-                    draw_icon(
-                        ui.painter(),
-                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                        "layers",
-                        faint(),
-                        1.5,
-                    );
-                    ui.add_space(18.0);
-                    ui.label(RichText::new("Fabric").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.settings.fabric;
-                        egui::ComboBox::from_id_salt("fabric-select")
-                            .selected_text(self.settings.fabric.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for kind in FabricKind::ALL {
-                                    ui.selectable_value(
-                                        &mut self.settings.fabric,
-                                        kind,
-                                        kind.label(),
-                                    );
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.mark_edge_allowance_mm)
+                                        .speed(0.5)
+                                        .range(0.0..=100.0)
+                                        .suffix(" mm"),
+                                );
+                                if action_button(ui, "check", "Set edge", false, true).clicked() {
+                                    let before = self.pattern.clone();
+                                    match set_edge_seam_allowance(
+                                        &mut self.pattern,
+                                        &piece_id,
+                                        &self.mark_segment,
+                                        self.mark_edge_allowance_mm,
+                                    ) {
+                                        Ok(()) => self.on_pattern_edited(&format!(
+                                            "Set edge allowance on '{piece_id}.{}' to {:.1} mm",
+                                            self.mark_segment, self.mark_edge_allowance_mm
+                                        )),
+                                        Err(err) => {
+                                            self.pattern = before;
+                                            self.reject_edit(
+                                                format!("Edge allowance: {err}"),
+                                                Some(piece_id.clone()),
+                                                Some(self.mark_segment.clone()),
+                                            );
+                                        }
+                                    }
                                 }
                             });
-                        if before != self.settings.fabric {
-                            let params = self.settings.fabric.params();
-                            self.mark_config_changed(format!(
-                                "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
-                                self.settings.fabric.label(),
-                                params.density_g_m2,
-                                params.thickness_mm
-                            ));
-                        }
-                    });
-                });
-                let params = self.settings.fabric.params();
-                ui.label(
-                    RichText::new(format!(
-                        "{:.0} g/m² · {:.2} mm · stretch {:.2} · bend {:.2} · shear {:.2}",
-                        params.density_g_m2,
-                        params.thickness_mm,
-                        params.stretch_stiffness,
-                        params.bend_stiffness,
-                        params.shear_stiffness
-                    ))
-                    .size(12.0)
-                    .color(faint()),
-                );
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    draw_icon(
-                        ui.painter(),
-                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                        "search",
-                        faint(),
-                        1.5,
-                    );
-                    ui.add_space(18.0);
-                    ui.label(RichText::new("Fabric library").size(12.0).color(muted()));
-                });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.fabric_search)
-                        .desired_width(INSPECTOR_WIDTH - 36.0)
-                        .hint_text("Search presets by name, category, or tag"),
-                );
-                let matches = muslin_core::search_fabrics(&self.fabric_search);
-                if matches.is_empty() {
-                    ui.label(
-                        RichText::new("No presets match this search.")
-                            .size(12.0)
-                            .color(faint()),
-                    );
-                } else {
-                    let mut picked: Option<FabricKind> = None;
-                    for info in matches.iter().take(5) {
-                        let selected = info.kind == self.settings.fabric;
-                        let fill = if selected { surface_3() } else { surface() };
-                        let stroke = if selected { brand() } else { line() };
-                        let card = egui::Frame::new()
-                            .fill(fill)
-                            .stroke(Stroke::new(1.0_f32, stroke))
-                            .corner_radius(CornerRadius::same(5))
-                            .inner_margin(egui::Margin::symmetric(7, 5))
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(info.name)
-                                                .size(12.0)
-                                                .color(if selected { brand() } else { text() }),
-                                        )
-                                        .sense(Sense::click()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        ui.label(
-                                            RichText::new(format!(
-                                                "{} · {:.0} g/m²",
-                                                info.category, info.params.density_g_m2
-                                            ))
-                                            .size(11.0)
-                                            .color(faint()),
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Notch on edge").size(11.5).color(muted()));
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut self.mark_notch_t)
+                                        .speed(0.02)
+                                        .range(0.0..=1.0)
+                                        .prefix("t "),
+                                );
+                                egui::ComboBox::from_id_salt("mark-notch-kind")
+                                    .selected_text(match self.mark_notch_kind {
+                                        NotchKind::Single => "Single",
+                                        NotchKind::Double => "Double",
+                                        NotchKind::V => "V",
+                                    })
+                                    .width(72.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(
+                                            &mut self.mark_notch_kind,
+                                            NotchKind::Single,
+                                            "Single",
+                                        );
+                                        ui.selectable_value(
+                                            &mut self.mark_notch_kind,
+                                            NotchKind::Double,
+                                            "Double",
+                                        );
+                                        ui.selectable_value(
+                                            &mut self.mark_notch_kind,
+                                            NotchKind::V,
+                                            "V",
                                         );
                                     });
-                                });
-                            })
-                            .response
-                            .interact(Sense::click())
-                            .on_hover_text(format!(
-                                "{} ({:.2} mm, bend {:.2}, shear {:.2})",
-                                info.description,
-                                info.params.thickness_mm,
-                                info.params.bend_stiffness,
-                                info.params.shear_stiffness
-                            ));
-                        if card.clicked() {
-                            picked = Some(info.kind);
-                        }
-                    }
-                    if matches.len() > 5 {
-                        ui.label(
-                            RichText::new(format!(
-                                "Showing 5 of {} presets. Type to narrow the list.",
-                                matches.len()
-                            ))
-                            .size(11.0)
-                            .color(faint()),
-                        );
-                    }
-                    if let Some(kind) = picked {
-                        let before = self.settings.fabric;
-                        self.settings.fabric = kind;
-                        if before != kind {
-                            let params = kind.params();
-                            self.mark_config_changed(format!(
-                                "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
-                                kind.label(),
-                                params.density_g_m2,
-                                params.thickness_mm
-                            ));
-                        }
-                    }
-                }
-                ui.add_space(2.0);
-                let mut changed = false;
-                changed |= slider(
-                    ui,
-                    &mut self.settings.wind_speed_m_s,
-                    0.0..=20.0,
-                    "Wind m/s",
-                    1,
-                )
-                .changed();
-                changed |= slider(
-                    ui,
-                    &mut self.settings.wind_gust_m_s,
-                    0.0..=20.0,
-                    "Gust m/s",
-                    1,
-                )
-                .changed();
-                let mut wind_dir = self.settings.wind_direction_deg as f64;
-                if slider(ui, &mut wind_dir, 0.0..=360.0, "Wind dir", 0).changed() {
-                    self.settings.wind_direction_deg = wind_dir as f32;
-                    changed = true;
-                }
-                changed |= slider(
-                    ui,
-                    &mut self.settings.pressure_pa,
-                    -150.0..=150.0,
-                    "Pressure Pa",
-                    0,
-                )
-                .changed();
-                changed |= checkbox(
-                    ui,
-                    &mut self.settings.pressure_selected_only,
-                    "Pressure on selected piece only",
-                )
-                .changed();
-                changed |=
-                    checkbox(ui, &mut self.settings.self_collision, "Self-collision").changed();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Layer gap").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let response = ui.add(
-                            egui::DragValue::new(&mut self.settings.layer_gap_mm)
-                                .range(0.0..=20.0)
-                                .speed(0.1)
-                                .suffix(" mm"),
-                        );
-                        changed |= response.changed();
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pressure mode").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.settings.pressure_mode;
-                        egui::ComboBox::from_id_salt("pressure-mode-select")
-                            .selected_text(match self.settings.pressure_mode {
-                                PressureMode::Direct => "Direct",
-                                PressureMode::Implicit => "Implicit (CFL)",
-                            })
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.pressure_mode,
-                                    PressureMode::Direct,
-                                    "Direct",
-                                );
-                                ui.selectable_value(
-                                    &mut self.settings.pressure_mode,
-                                    PressureMode::Implicit,
-                                    "Implicit (CFL)",
+                                ui.add(
+                                    egui::DragValue::new(&mut self.mark_notch_depth)
+                                        .speed(0.5)
+                                        .range(0.5..=100.0)
+                                        .suffix(" mm"),
                                 );
                             });
-                        changed |= before != self.settings.pressure_mode;
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Solver").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.settings.solver;
-                        egui::ComboBox::from_id_salt("solver-select")
-                            .selected_text(match self.settings.solver {
-                                SolverKind::Pbd => "PBD",
-                                SolverKind::Xpbd => "XPBD (eval)",
-                            })
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(
-                                    &mut self.settings.solver,
-                                    SolverKind::Pbd,
-                                    "PBD",
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut self.mark_notch_label)
+                                        .hint_text("label (optional)")
+                                        .desired_width(96.0),
                                 );
-                                ui.selectable_value(
-                                    &mut self.settings.solver,
-                                    SolverKind::Xpbd,
-                                    "XPBD (eval)",
-                                );
+                                if action_button(ui, "plus", "Add notch", false, true).clicked() {
+                                    let label = if self.mark_notch_label.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(self.mark_notch_label.trim().to_owned())
+                                    };
+                                    let before = self.pattern.clone();
+                                    match add_notch(
+                                        &mut self.pattern,
+                                        &piece_id,
+                                        &self.mark_segment,
+                                        self.mark_notch_t,
+                                        self.mark_notch_kind,
+                                        self.mark_notch_depth,
+                                        label,
+                                        None,
+                                    ) {
+                                        Ok(notch) => {
+                                            self.mark_notch_label.clear();
+                                            self.on_pattern_edited(&format!(
+                                                "Added notch '{}' on {piece_id}.{}",
+                                                notch.id, notch.segment
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            self.pattern = before;
+                                            self.reject_edit(
+                                                format!("Notch: {err}"),
+                                                Some(piece_id.clone()),
+                                                Some(self.mark_segment.clone()),
+                                            );
+                                        }
+                                    }
+                                }
                             });
-                        changed |= before != self.settings.solver;
-                    });
-                });
-                if let Some(piece_id) = self
-                    .selected_piece
-                    .and_then(|index| self.pattern.pieces.get(index))
-                    .map(|piece| piece.id.clone())
-                {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("Fabric · {piece_id}"))
-                                .size(12.0)
-                                .color(muted()),
-                        );
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let current = self.settings.piece_fabrics.get(&piece_id).copied();
-                            let before = current;
-                            egui::ComboBox::from_id_salt("piece-fabric-select")
-                                .selected_text(
-                                    current
-                                        .map(|kind| kind.label())
-                                        .unwrap_or("Use global fabric"),
-                                )
-                                .width(140.0)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_label(current.is_none(), "Use global fabric")
+                            let notch_rows: Vec<(String, String)> = self
+                                .pattern
+                                .notches
+                                .iter()
+                                .filter(|notch| notch.piece == piece_id)
+                                .map(|notch| {
+                                    (
+                                        notch.id.clone(),
+                                        format!(
+                                            "{} · {} · {:.2} · {:.1} mm",
+                                            notch.segment,
+                                            match notch.kind {
+                                                NotchKind::Single => "single",
+                                                NotchKind::Double => "double",
+                                                NotchKind::V => "v",
+                                            },
+                                            notch.t,
+                                            notch.depth_mm
+                                        ),
+                                    )
+                                })
+                                .collect();
+                            if notch_rows.is_empty() {
+                                ui.label(
+                                    RichText::new("No notches on this piece.")
+                                        .size(11.0)
+                                        .color(faint()),
+                                );
+                            }
+                            for (notch_id, detail) in notch_rows {
+                                ui.horizontal(|ui| {
+                                    let text = format!("{notch_id} · {detail}");
+                                    let width = (ui.available_width() - 38.0).max(60.0);
+                                    ui.add_sized(
+                                        [width, 20.0],
+                                        egui::Label::new(
+                                            RichText::new(text).size(10.5).color(muted()),
+                                        )
+                                        .truncate(),
+                                    );
+                                    if icon_button(ui, "trash-2", "Remove notch", false, true)
                                         .clicked()
                                     {
-                                        self.settings.piece_fabrics.remove(&piece_id);
-                                    }
-                                    for kind in FabricKind::ALL {
-                                        if ui
-                                            .selectable_label(current == Some(kind), kind.label())
-                                            .clicked()
-                                        {
-                                            self.settings
-                                                .piece_fabrics
-                                                .insert(piece_id.clone(), kind);
+                                        let before = self.pattern.clone();
+                                        match remove_notch(&mut self.pattern, &notch_id) {
+                                            Ok(_) => self.on_pattern_edited(&format!(
+                                                "Removed notch '{notch_id}'"
+                                            )),
+                                            Err(err) => {
+                                                self.pattern = before;
+                                                self.reject_edit(
+                                                    format!("Remove notch: {err}"),
+                                                    Some(piece_id.clone()),
+                                                    None,
+                                                );
+                                            }
                                         }
                                     }
                                 });
-                            changed |=
-                                before != self.settings.piece_fabrics.get(&piece_id).copied();
-                        });
-                    });
-                    if !self.settings.piece_fabrics.is_empty() {
-                        ui.label(
-                            RichText::new(format!(
-                                "{} per-piece override(s)",
-                                self.settings.piece_fabrics.len()
-                            ))
-                            .size(12.0)
-                            .color(faint()),
-                        );
-                    }
-                }
-                if changed {
-                    self.mark_config_changed(
-                        "Physics settings changed. Re-run to apply.".to_owned(),
-                    );
-                }
-            });
-        if matches!(
-            self.headless_ui.as_deref(),
-            Some("physics") | Some("fabric-library")
-        ) && self.headless_scroll_offset == 0.0
-        {
-            self.headless_scroll_offset =
-                (physics_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
-        }
-
-        ui.add_space(10.0);
-        section_label(ui, "Studio");
-        let viewport_aspect = if self.viewport_texture_size[0] > 0 {
-            self.viewport_texture_size[0] as f32 / self.viewport_texture_size[1].max(1) as f32
-        } else {
-            1.0
-        };
-        let studio_frame = egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 5.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Camera").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Reset").clicked() {
-                            self.camera = Camera::default();
-                            self.fit_to_garment = false;
-                            self.viewport_dirty = true;
-                        }
-                        if ui.small_button("Fit").clicked() {
-                            self.fit_camera_to_garment(viewport_aspect);
-                        }
-                        if ui.small_button("Focus").clicked() {
-                            self.focus_selected_piece(viewport_aspect);
-                        }
-                    });
-                });
-                ui.horizontal_wrapped(|ui| {
-                    for preset in CameraPreset::ALL {
-                        if ui
-                            .selectable_label(false, preset.label())
-                            .on_hover_text(format!("Camera preset: {}", preset.label()))
-                            .clicked()
-                        {
-                            self.camera.apply_preset(preset);
-                            self.fit_to_garment = false;
-                            self.viewport_dirty = true;
-                        }
-                    }
-                });
-                let mut ortho = self.camera.orthographic;
-                if checkbox(ui, &mut ortho, "Orthographic projection").changed() {
-                    self.camera.orthographic = ortho;
-                    self.viewport_dirty = true;
-                }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Lighting").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.lighting;
-                        egui::ComboBox::from_id_salt("lighting-select")
-                            .selected_text(self.lighting.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for preset in LightingPreset::ALL {
-                                    ui.selectable_value(&mut self.lighting, preset, preset.label());
-                                }
-                            });
-                        if before != self.lighting {
-                            self.viewport_dirty = true;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Background").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.background;
-                        egui::ComboBox::from_id_salt("background-select")
-                            .selected_text(self.background.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for style in BackgroundStyle::ALL {
-                                    ui.selectable_value(&mut self.background, style, style.label());
-                                }
-                            });
-                        if before != self.background {
-                            self.viewport_dirty = true;
-                        }
-                    });
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Floor").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.floor_style;
-                        egui::ComboBox::from_id_salt("floor-style-select")
-                            .selected_text(self.floor_style.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for style in FloorStyle::ALL {
-                                    ui.selectable_value(
-                                        &mut self.floor_style,
-                                        style,
-                                        style.label(),
-                                    );
-                                }
-                            });
-                        if before != self.floor_style {
-                            self.viewport_dirty = true;
-                        }
-                    });
-                });
-                ui.label(RichText::new("Overlays").size(12.0).color(muted()));
-                ui.horizontal_wrapped(|ui| {
-                    let mut changed = false;
-                    changed |= checkbox(ui, &mut self.show_selection, "Selection").changed();
-                    changed |= checkbox(ui, &mut self.show_seams, "Seams").changed();
-                    changed |= checkbox(ui, &mut self.show_pins, "Pins").changed();
-                    changed |= checkbox(ui, &mut self.show_tacks, "Tacks").changed();
-                    changed |= checkbox(ui, &mut self.show_collision, "Collision").changed();
-                    changed |= checkbox(ui, &mut self.show_wireframe, "Wireframe").changed();
-                    changed |= checkbox(ui, &mut self.show_measurements, "Measurements").changed();
-                    if changed {
-                        self.viewport_dirty = true;
-                    }
-                });
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Turntable").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button("Render").clicked() {
-                            let dir = PathBuf::from(self.turntable_dir.clone());
-                            let frames = self.turntable_frames;
-                            let px = if self.viewport_texture_size[0] > 0 {
-                                self.viewport_texture_size
-                            } else {
-                                [1400, 1400]
-                            };
-                            match self.render_turntable_to_dir(&dir, frames, "frame", px) {
-                                Ok(count) => {
-                                    self.status_message = format!(
-                                        "Rendered {count} turntable frames to {}",
-                                        dir.display()
-                                    );
-                                }
-                                Err(err) => {
-                                    self.status_message = format!("Turntable failed: {err}");
-                                }
                             }
-                        }
-                        ui.add(
-                            egui::DragValue::new(&mut self.turntable_frames)
-                                .range(1..=240)
-                                .speed(1)
-                                .suffix(" frames"),
-                        );
-                    });
+                            if piece_default > 0.0 {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Piece default allowance: {piece_default:.1} mm"
+                                    ))
+                                    .size(10.5)
+                                    .color(faint()),
+                                );
+                            }
+                        });
+                    if self.headless_ui.as_deref() == Some("pattern-markings")
+                        && self.headless_scroll_offset == 0.0
+                    {
+                        self.headless_scroll_offset =
+                            (markings_frame.response.rect.top() - TOP_BAR_HEIGHT - 28.0).max(0.0);
+                    }
+                }
+            }
+            let segment_info = self.selected_vertex.as_ref().and_then(|vertex| {
+                let piece = self.pattern.pieces.get(vertex.piece)?;
+                let segment_id = vertex.segment.clone()?;
+                let segment = piece
+                    .outline
+                    .segments
+                    .iter()
+                    .find(|segment| segment.id == segment_id)?;
+                Some((
+                    piece.id.clone(),
+                    segment_id,
+                    matches!(segment.geometry, SegmentGeometry::Cubic { .. }),
+                ))
+            });
+            if let Some((piece_id, segment_id, is_cubic)) = segment_info {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{piece_id} · {segment_id}"))
+                            .size(12.0)
+                            .color(muted()),
+                    );
+                    if ui.selectable_label(!is_cubic, "Line").clicked() && is_cubic {
+                        self.apply_segment_kind(SegmentKind::Line);
+                    }
+                    if ui.selectable_label(is_cubic, "Cubic").clicked() && !is_cubic {
+                        self.apply_segment_kind(SegmentKind::Cubic);
+                    }
                 });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.turntable_dir)
-                        .desired_width(INSPECTOR_WIDTH - 36.0)
-                        .hint_text("Turntable output folder"),
+            }
+
+            ui.add_space(10.0);
+            section_label(ui, "Sewing");
+            let seam_report = seam_length_report(&self.pattern, 2.0);
+            let relations: Vec<(String, String, bool, bool)> = self
+                .pattern
+                .sewing
+                .iter()
+                .enumerate()
+                .map(|(i, rel)| {
+                    let detail = match seam_report.get(i) {
+                        Some(report) => format!(
+                            "{:.1}/{:.1} mm {:+.1}%",
+                            report.length_a_mm, report.length_b_mm, report.diff_percent
+                        ),
+                        None => format!(
+                            "{}.{} to {}.{}",
+                            rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam
+                        ),
+                    };
+                    let over = seam_report.get(i).is_some_and(|r| r.over_tolerance);
+                    (
+                        rel.name.clone(),
+                        format!("S{} {}", rel.stage, detail),
+                        self.selected_sewing == Some(i),
+                        over,
+                    )
+                })
+                .collect();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{} mapped seams", relations.len()))
+                        .size(12.0)
+                        .color(muted()),
                 );
             });
-        if self.headless_ui.as_deref() == Some("studio") && self.headless_scroll_offset == 0.0 {
-            self.headless_scroll_offset =
-                (studio_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
-        }
+            let mut clicked_sewing = None;
+            let sewing_frame = egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    if relations.is_empty() {
+                        ui.label(
+                            RichText::new("No sewing relations yet.")
+                                .size(12.0)
+                                .color(faint()),
+                        );
+                    }
+                    egui::ScrollArea::vertical()
+                        .id_salt("sewing-scroll")
+                        .max_height(176.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            for (index, (name, detail, selected, over)) in
+                                relations.iter().enumerate()
+                            {
+                                let (rect, response) = ui.allocate_exact_size(
+                                    Vec2::new(ui.available_width(), 34.0),
+                                    Sense::click(),
+                                );
+                                let painter = ui.painter_at(rect);
+                                if *selected {
+                                    painter.rect_filled(rect, CornerRadius::same(6), surface_3());
+                                    painter.rect_stroke(
+                                        rect,
+                                        CornerRadius::same(6),
+                                        Stroke::new(1.0_f32, line_strong()),
+                                        StrokeKind::Inside,
+                                    );
+                                } else if response.hovered() {
+                                    painter.rect_filled(
+                                        rect,
+                                        CornerRadius::same(6),
+                                        alpha(surface_3(), 140),
+                                    );
+                                }
+                                let icon_rect = Rect::from_center_size(
+                                    Pos2::new(rect.left() + 15.0, rect.center().y),
+                                    Vec2::splat(14.0),
+                                );
+                                draw_icon(
+                                    &painter,
+                                    icon_rect,
+                                    "scissors",
+                                    if *selected { info() } else { faint() },
+                                    1.4,
+                                );
+                                painter.text(
+                                    Pos2::new(rect.left() + 29.0, rect.center().y - 7.0),
+                                    Align2::LEFT_CENTER,
+                                    name,
+                                    FontId::new(12.0, FontFamily::Proportional),
+                                    if *selected { text() } else { muted() },
+                                );
+                                painter.text(
+                                    Pos2::new(rect.left() + 29.0, rect.center().y + 8.0),
+                                    Align2::LEFT_CENTER,
+                                    detail,
+                                    FontId::new(11.0, FontFamily::Monospace),
+                                    if *over { warning() } else { faint() },
+                                );
+                                if response.clicked() {
+                                    clicked_sewing = Some(index);
+                                }
+                            }
+                        });
+                    if !seam_report.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Seam pair lengths and mismatch")
+                                .size(12.0)
+                                .color(faint()),
+                        );
+                        for report in &seam_report {
+                            let color = if report.over_tolerance {
+                                warning()
+                            } else {
+                                success()
+                            };
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {:.1} / {:.1} mm",
+                                        report.name, report.length_a_mm, report.length_b_mm
+                                    ))
+                                    .size(12.0)
+                                    .color(muted()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:+.1} mm ({:+.1}%)",
+                                            report.diff_mm, report.diff_percent
+                                        ))
+                                        .font(FontId::new(11.0, FontFamily::Monospace))
+                                        .color(color),
+                                    );
+                                });
+                            });
+                        }
+                    }
+                    if action_button(ui, "plus", "Sew seams", false, true).clicked() {
+                        let defaults = self
+                            .pattern
+                            .pieces
+                            .iter()
+                            .filter(|p| !p.seam_lines.is_empty())
+                            .take(2)
+                            .collect::<Vec<_>>();
+                        if !defaults.is_empty() {
+                            let first = &defaults[0];
+                            let second = defaults.get(1).unwrap_or(&defaults[0]);
+                            self.sewing_form = SewingForm {
+                                piece_a: first.id.clone(),
+                                seam_a: first.seam_lines[0].id.clone(),
+                                piece_b: second.id.clone(),
+                                seam_b: second.seam_lines[0].id.clone(),
+                                reverse_b: false,
+                                stage: "0".to_owned(),
+                                start_step: String::new(),
+                                release_step: String::new(),
+                            };
+                        }
+                        self.modal = Some(ModalKind::AddSewing);
+                    }
+                });
+            if matches!(
+                self.headless_ui.as_deref(),
+                Some("sewing") | Some("sewing-timing") | Some("mismatch")
+            ) {
+                ui.scroll_to_rect(sewing_frame.response.rect, Some(Align::Min));
+            }
+            if let Some(index) = clicked_sewing {
+                self.selected_sewing = Some(index);
+                self.selected_vertex = None;
+                if let Some(rel) = self.pattern.sewing.get(index) {
+                    self.selected_piece = self
+                        .pattern
+                        .pieces
+                        .iter()
+                        .position(|piece| piece.id == rel.a.piece);
+                    self.status_message = format!(
+                        "Sewing '{}': {}.{} to {}.{} (reverse_b: {})",
+                        rel.name, rel.a.piece, rel.a.seam, rel.b.piece, rel.b.seam, rel.reverse_b
+                    );
+                }
+            }
+            let mut sewing_timing_top: Option<f32> = None;
+            if let Some(index) = self.selected_sewing {
+                if let Some(rel) = self.pattern.sewing.get(index).cloned() {
+                    ui.horizontal(|ui| {
+                        if action_button(ui, "minus", "Stage -", false, rel.stage > 0).clicked() {
+                            self.change_sewing_stage(index, rel.stage.saturating_sub(1));
+                        }
+                        ui.label(
+                            RichText::new(format!("stage {}", rel.stage))
+                                .size(12.0)
+                                .color(muted()),
+                        );
+                        if action_button(ui, "plus", "Stage +", false, rel.stage < 999).clicked() {
+                            self.change_sewing_stage(index, rel.stage + 1);
+                        }
+                    });
+                    let mut start_text = rel
+                        .start_step
+                        .map(|value| value.to_string())
+                        .unwrap_or_default();
+                    let mut release_text = rel
+                        .release_step
+                        .map(|value| value.to_string())
+                        .unwrap_or_default();
+                    let mut timing_changed = false;
+                    let mut clear_timing = false;
+                    sewing_timing_top = Some(ui.cursor().top());
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Start step").size(12.0).color(faint()));
+                            let start_resp = ui.add(
+                                egui::TextEdit::singleline(&mut start_text)
+                                    .desired_width(84.0)
+                                    .hint_text("stage"),
+                            );
+                            if start_resp.changed() {
+                                timing_changed = true;
+                            }
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Release").size(12.0).color(faint()));
+                            let release_resp = ui.add(
+                                egui::TextEdit::singleline(&mut release_text)
+                                    .desired_width(84.0)
+                                    .hint_text("never"),
+                            );
+                            if release_resp.changed() {
+                                timing_changed = true;
+                            }
+                        });
+                    });
+                    if action_button(
+                        ui,
+                        "rotate-ccw",
+                        "Clear timing",
+                        false,
+                        rel.start_step.is_some() || rel.release_step.is_some(),
+                    )
+                    .clicked()
+                    {
+                        clear_timing = true;
+                    }
+                    if clear_timing {
+                        let before = self.pattern.clone();
+                        match set_sewing_timing(&mut self.pattern, &rel.id, None, None) {
+                            Ok(()) => self.on_pattern_edited(&format!(
+                                "Cleared sewing timing for '{}'",
+                                rel.id
+                            )),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message =
+                                    format!("Could not clear sewing timing: {err}");
+                            }
+                        }
+                    }
+                    if timing_changed {
+                        let parse_optional = |text: &str| -> Result<Option<usize>, ()> {
+                            let trimmed = text.trim();
+                            if trimmed.is_empty() {
+                                return Ok(None);
+                            }
+                            match trimmed.parse::<usize>() {
+                                Ok(value) if value >= 1 => Ok(Some(value)),
+                                _ => Err(()),
+                            }
+                        };
+                        let before = self.pattern.clone();
+                        match (parse_optional(&start_text), parse_optional(&release_text)) {
+                            (Ok(start), Ok(release)) => {
+                                match set_sewing_timing(&mut self.pattern, &rel.id, start, release)
+                                {
+                                    Ok(()) => self.on_pattern_edited(&format!(
+                                        "Updated sewing timing for '{}'",
+                                        rel.id
+                                    )),
+                                    Err(err) => {
+                                        self.pattern = before;
+                                        self.status_message =
+                                            format!("Could not set sewing timing: {err}");
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.status_message =
+                                    "Sewing timing values must be whole numbers of 1 or more."
+                                        .to_owned();
+                            }
+                        }
+                    }
+                    let label = format!("Remove sewing '{}'", rel.name);
+                    if danger_button(ui, "trash-2", &label, true).clicked() {
+                        self.remove_selected_sewing();
+                    }
+                }
+            }
+            if self.headless_ui.as_deref() == Some("sewing-timing")
+                && self.headless_scroll_offset == 0.0
+            {
+                if let Some(top) = sewing_timing_top {
+                    self.headless_scroll_offset = (top - TOP_BAR_HEIGHT - 390.0).max(0.0);
+                }
+            }
 
-        ui.add_space(10.0);
-        section_label(ui, "Layers, tacks & pleats");
-        let mut add_dart_clicked = false;
-        egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_width((INSPECTOR_WIDTH - 58.0).max(180.0));
-                ui.set_max_width((INSPECTOR_WIDTH - 58.0).max(180.0));
-                ui.spacing_mut().item_spacing.y = 5.0;
-                let selected_piece = self
-                    .selected_piece
-                    .and_then(|index| self.pattern.pieces.get(index))
-                    .map(|piece| (piece.id.clone(), piece.name.clone(), piece.layer));
-                if let Some((id, name, layer)) = selected_piece {
+            ui.add_space(10.0);
+            section_label(ui, "Physics");
+            let physics_frame = egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.horizontal(|ui| {
+                        draw_icon(
+                            ui.painter(),
+                            Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                            "layers",
+                            faint(),
+                            1.5,
+                        );
+                        ui.add_space(18.0);
+                        ui.label(RichText::new("Fabric").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.settings.fabric;
+                            egui::ComboBox::from_id_salt("fabric-select")
+                                .selected_text(self.settings.fabric.label())
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for kind in FabricKind::ALL {
+                                        ui.selectable_value(
+                                            &mut self.settings.fabric,
+                                            kind,
+                                            kind.label(),
+                                        );
+                                    }
+                                });
+                            if before != self.settings.fabric {
+                                let params = self.settings.fabric.params();
+                                self.mark_config_changed(format!(
+                                    "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
+                                    self.settings.fabric.label(),
+                                    params.density_g_m2,
+                                    params.thickness_mm
+                                ));
+                            }
+                        });
+                    });
+                    let params = self.settings.fabric.params();
+                    ui.label(
+                        RichText::new(format!(
+                            "{:.0} g/m² · {:.2} mm · stretch {:.2} · bend {:.2} · shear {:.2}",
+                            params.density_g_m2,
+                            params.thickness_mm,
+                            params.stretch_stiffness,
+                            params.bend_stiffness,
+                            params.shear_stiffness
+                        ))
+                        .size(12.0)
+                        .color(faint()),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        draw_icon(
+                            ui.painter(),
+                            Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                            "search",
+                            faint(),
+                            1.5,
+                        );
+                        ui.add_space(18.0);
+                        ui.label(RichText::new("Fabric library").size(12.0).color(muted()));
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.fabric_search)
+                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .hint_text("Search presets by name, category, or tag"),
+                    );
+                    let matches = muslin_core::search_fabrics(&self.fabric_search);
+                    if matches.is_empty() {
+                        ui.label(
+                            RichText::new("No presets match this search.")
+                                .size(12.0)
+                                .color(faint()),
+                        );
+                    } else {
+                        let mut picked: Option<FabricKind> = None;
+                        for info in matches.iter().take(5) {
+                            let selected = info.kind == self.settings.fabric;
+                            let fill = if selected { surface_3() } else { surface() };
+                            let stroke = if selected { brand() } else { line() };
+                            let card = egui::Frame::new()
+                                .fill(fill)
+                                .stroke(Stroke::new(1.0_f32, stroke))
+                                .corner_radius(CornerRadius::same(5))
+                                .inner_margin(egui::Margin::symmetric(7, 5))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(info.name)
+                                                    .size(12.0)
+                                                    .color(if selected { brand() } else { text() }),
+                                            )
+                                            .sense(Sense::click()),
+                                        );
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                ui.label(
+                                                    RichText::new(format!(
+                                                        "{} · {:.0} g/m²",
+                                                        info.category, info.params.density_g_m2
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(faint()),
+                                                );
+                                            },
+                                        );
+                                    });
+                                })
+                                .response
+                                .interact(Sense::click())
+                                .on_hover_text(format!(
+                                    "{} ({:.2} mm, bend {:.2}, shear {:.2})",
+                                    info.description,
+                                    info.params.thickness_mm,
+                                    info.params.bend_stiffness,
+                                    info.params.shear_stiffness
+                                ));
+                            if card.clicked() {
+                                picked = Some(info.kind);
+                            }
+                        }
+                        if matches.len() > 5 {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Showing 5 of {} presets. Type to narrow the list.",
+                                    matches.len()
+                                ))
+                                .size(11.0)
+                                .color(faint()),
+                            );
+                        }
+                        if let Some(kind) = picked {
+                            let before = self.settings.fabric;
+                            self.settings.fabric = kind;
+                            if before != kind {
+                                let params = kind.params();
+                                self.mark_config_changed(format!(
+                                    "Fabric: {} ({:.0} g/m², {:.2} mm thick). Re-run to apply.",
+                                    kind.label(),
+                                    params.density_g_m2,
+                                    params.thickness_mm
+                                ));
+                            }
+                        }
+                    }
+                    ui.add_space(2.0);
+                    let mut changed = false;
+                    changed |= slider(
+                        ui,
+                        &mut self.settings.wind_speed_m_s,
+                        0.0..=20.0,
+                        "Wind m/s",
+                        1,
+                    )
+                    .changed();
+                    changed |= slider(
+                        ui,
+                        &mut self.settings.wind_gust_m_s,
+                        0.0..=20.0,
+                        "Gust m/s",
+                        1,
+                    )
+                    .changed();
+                    let mut wind_dir = self.settings.wind_direction_deg as f64;
+                    if slider(ui, &mut wind_dir, 0.0..=360.0, "Wind dir", 0).changed() {
+                        self.settings.wind_direction_deg = wind_dir as f32;
+                        changed = true;
+                    }
+                    changed |= slider(
+                        ui,
+                        &mut self.settings.pressure_pa,
+                        -150.0..=150.0,
+                        "Pressure Pa",
+                        0,
+                    )
+                    .changed();
+                    changed |= checkbox(
+                        ui,
+                        &mut self.settings.pressure_selected_only,
+                        "Pressure on selected piece only",
+                    )
+                    .changed();
+                    changed |=
+                        checkbox(ui, &mut self.settings.self_collision, "Self-collision").changed();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Layer gap").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let response = ui.add(
+                                egui::DragValue::new(&mut self.settings.layer_gap_mm)
+                                    .range(0.0..=20.0)
+                                    .speed(0.1)
+                                    .suffix(" mm"),
+                            );
+                            changed |= response.changed();
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Pressure mode").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.settings.pressure_mode;
+                            egui::ComboBox::from_id_salt("pressure-mode-select")
+                                .selected_text(match self.settings.pressure_mode {
+                                    PressureMode::Direct => "Direct",
+                                    PressureMode::Implicit => "Implicit (CFL)",
+                                })
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.settings.pressure_mode,
+                                        PressureMode::Direct,
+                                        "Direct",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.settings.pressure_mode,
+                                        PressureMode::Implicit,
+                                        "Implicit (CFL)",
+                                    );
+                                });
+                            changed |= before != self.settings.pressure_mode;
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Solver").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.settings.solver;
+                            egui::ComboBox::from_id_salt("solver-select")
+                                .selected_text(match self.settings.solver {
+                                    SolverKind::Pbd => "PBD",
+                                    SolverKind::Xpbd => "XPBD (eval)",
+                                })
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.settings.solver,
+                                        SolverKind::Pbd,
+                                        "PBD",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.settings.solver,
+                                        SolverKind::Xpbd,
+                                        "XPBD (eval)",
+                                    );
+                                });
+                            changed |= before != self.settings.solver;
+                        });
+                    });
+                    if let Some(piece_id) = self
+                        .selected_piece
+                        .and_then(|index| self.pattern.pieces.get(index))
+                        .map(|piece| piece.id.clone())
+                    {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("Fabric · {piece_id}"))
+                                    .size(12.0)
+                                    .color(muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let current = self.settings.piece_fabrics.get(&piece_id).copied();
+                                let before = current;
+                                egui::ComboBox::from_id_salt("piece-fabric-select")
+                                    .selected_text(
+                                        current
+                                            .map(|kind| kind.label())
+                                            .unwrap_or("Use global fabric"),
+                                    )
+                                    .width(140.0)
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_label(
+                                                current.is_none(),
+                                                "Use global fabric",
+                                            )
+                                            .clicked()
+                                        {
+                                            self.settings.piece_fabrics.remove(&piece_id);
+                                        }
+                                        for kind in FabricKind::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    current == Some(kind),
+                                                    kind.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.settings
+                                                    .piece_fabrics
+                                                    .insert(piece_id.clone(), kind);
+                                            }
+                                        }
+                                    });
+                                changed |=
+                                    before != self.settings.piece_fabrics.get(&piece_id).copied();
+                            });
+                        });
+                        if !self.settings.piece_fabrics.is_empty() {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} per-piece override(s)",
+                                    self.settings.piece_fabrics.len()
+                                ))
+                                .size(12.0)
+                                .color(faint()),
+                            );
+                        }
+                    }
+                    if changed {
+                        self.mark_config_changed(
+                            "Physics settings changed. Re-run to apply.".to_owned(),
+                        );
+                    }
+                });
+            if matches!(
+                self.headless_ui.as_deref(),
+                Some("physics") | Some("fabric-library")
+            ) && self.headless_scroll_offset == 0.0
+            {
+                self.headless_scroll_offset =
+                    (physics_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+            }
+
+            ui.add_space(10.0);
+            section_label(ui, "Studio");
+            let viewport_aspect = if self.viewport_texture_size[0] > 0 {
+                self.viewport_texture_size[0] as f32 / self.viewport_texture_size[1].max(1) as f32
+            } else {
+                1.0
+            };
+            let studio_frame = egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Camera").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Reset").clicked() {
+                                self.camera = Camera::default();
+                                self.fit_to_garment = false;
+                                self.viewport_dirty = true;
+                            }
+                            if ui.small_button("Fit").clicked() {
+                                self.fit_camera_to_garment(viewport_aspect);
+                            }
+                            if ui.small_button("Focus").clicked() {
+                                self.focus_selected_piece(viewport_aspect);
+                            }
+                        });
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for preset in CameraPreset::ALL {
+                            if ui
+                                .selectable_label(false, preset.label())
+                                .on_hover_text(format!("Camera preset: {}", preset.label()))
+                                .clicked()
+                            {
+                                self.camera.apply_preset(preset);
+                                self.fit_to_garment = false;
+                                self.viewport_dirty = true;
+                            }
+                        }
+                    });
+                    let mut ortho = self.camera.orthographic;
+                    if checkbox(ui, &mut ortho, "Orthographic projection").changed() {
+                        self.camera.orthographic = ortho;
+                        self.viewport_dirty = true;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Lighting").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.lighting;
+                            egui::ComboBox::from_id_salt("lighting-select")
+                                .selected_text(self.lighting.label())
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for preset in LightingPreset::ALL {
+                                        ui.selectable_value(
+                                            &mut self.lighting,
+                                            preset,
+                                            preset.label(),
+                                        );
+                                    }
+                                });
+                            if before != self.lighting {
+                                self.viewport_dirty = true;
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Background").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.background;
+                            egui::ComboBox::from_id_salt("background-select")
+                                .selected_text(self.background.label())
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for style in BackgroundStyle::ALL {
+                                        ui.selectable_value(
+                                            &mut self.background,
+                                            style,
+                                            style.label(),
+                                        );
+                                    }
+                                });
+                            if before != self.background {
+                                self.viewport_dirty = true;
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Floor").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let before = self.floor_style;
+                            egui::ComboBox::from_id_salt("floor-style-select")
+                                .selected_text(self.floor_style.label())
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for style in FloorStyle::ALL {
+                                        ui.selectable_value(
+                                            &mut self.floor_style,
+                                            style,
+                                            style.label(),
+                                        );
+                                    }
+                                });
+                            if before != self.floor_style {
+                                self.viewport_dirty = true;
+                            }
+                        });
+                    });
+                    ui.label(RichText::new("Overlays").size(12.0).color(muted()));
+                    ui.horizontal_wrapped(|ui| {
+                        let mut changed = false;
+                        changed |= checkbox(ui, &mut self.show_selection, "Selection").changed();
+                        changed |= checkbox(ui, &mut self.show_seams, "Seams").changed();
+                        changed |= checkbox(ui, &mut self.show_pins, "Pins").changed();
+                        changed |= checkbox(ui, &mut self.show_tacks, "Tacks").changed();
+                        changed |= checkbox(ui, &mut self.show_collision, "Collision").changed();
+                        changed |= checkbox(ui, &mut self.show_wireframe, "Wireframe").changed();
+                        changed |=
+                            checkbox(ui, &mut self.show_measurements, "Measurements").changed();
+                        if changed {
+                            self.viewport_dirty = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Turntable").size(12.0).color(muted()));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Render").clicked() {
+                                let dir = PathBuf::from(self.turntable_dir.clone());
+                                let frames = self.turntable_frames;
+                                let px = if self.viewport_texture_size[0] > 0 {
+                                    self.viewport_texture_size
+                                } else {
+                                    [1400, 1400]
+                                };
+                                match self.render_turntable_to_dir(&dir, frames, "frame", px) {
+                                    Ok(count) => {
+                                        self.status_message = format!(
+                                            "Rendered {count} turntable frames to {}",
+                                            dir.display()
+                                        );
+                                    }
+                                    Err(err) => {
+                                        self.status_message = format!("Turntable failed: {err}");
+                                    }
+                                }
+                            }
+                            ui.add(
+                                egui::DragValue::new(&mut self.turntable_frames)
+                                    .range(1..=240)
+                                    .speed(1)
+                                    .suffix(" frames"),
+                            );
+                        });
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.turntable_dir)
+                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .hint_text("Turntable output folder"),
+                    );
+                });
+            if self.headless_ui.as_deref() == Some("studio") && self.headless_scroll_offset == 0.0 {
+                self.headless_scroll_offset =
+                    (studio_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+            }
+
+            ui.add_space(10.0);
+            section_label(ui, "Layers, tacks & pleats");
+            let mut add_dart_clicked = false;
+            egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width((INSPECTOR_WIDTH - 58.0).max(180.0));
+                    ui.set_max_width((INSPECTOR_WIDTH - 58.0).max(180.0));
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    let selected_piece = self
+                        .selected_piece
+                        .and_then(|index| self.pattern.pieces.get(index))
+                        .map(|piece| (piece.id.clone(), piece.name.clone(), piece.layer));
+                    if let Some((id, name, layer)) = selected_piece {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{name} layer"))
+                                    .size(12.0)
+                                    .color(muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let mut value = layer;
+                                let response = ui.add(
+                                    egui::DragValue::new(&mut value).range(-10..=10).speed(0.1),
+                                );
+                                if response.changed() && value != layer {
+                                    match set_piece_layer(&mut self.pattern, &id, value) {
+                                        Ok(()) => {
+                                            self.on_pattern_edited(&format!(
+                                                "Set {id} layer to {value}"
+                                            ));
+                                        }
+                                        Err(err) => {
+                                            self.status_message =
+                                                format!("Could not set layer: {err}");
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                    } else {
+                        ui.label(
+                            RichText::new("Select a piece to edit its layer.")
+                                .size(12.0)
+                                .color(faint()),
+                        );
+                    }
+                    let internal_lines_top = ui.cursor().top();
+                    let piece_id = self
+                        .selected_piece
+                        .and_then(|index| self.pattern.pieces.get(index))
+                        .map(|piece| piece.id.clone())
+                        .unwrap_or_default();
+                    let internal_lines: Vec<InternalLineRow> = self
+                        .selected_piece
+                        .and_then(|index| self.pattern.pieces.get(index))
+                        .map(|piece| {
+                            piece
+                                .internal_lines
+                                .iter()
+                                .map(|line| {
+                                    let detail = match line.dart {
+                                        Some(dart) => format!(
+                                            "Dart · {:.0}×{:.0} mm",
+                                            dart.intake_mm(),
+                                            dart.length_mm()
+                                        ),
+                                        None => format!("{:?}", line.kind),
+                                    };
+                                    (
+                                        line.id.clone(),
+                                        detail,
+                                        line.dart.map(|d| (d.intake_mm(), d.length_mm())),
+                                    )
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("{name} layer"))
+                            RichText::new(format!("{} internal lines", internal_lines.len()))
                                 .size(12.0)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let mut value = layer;
-                            let response =
-                                ui.add(egui::DragValue::new(&mut value).range(-10..=10).speed(0.1));
-                            if response.changed() && value != layer {
-                                match set_piece_layer(&mut self.pattern, &id, value) {
-                                    Ok(()) => {
-                                        self.on_pattern_edited(&format!(
-                                            "Set {id} layer to {value}"
-                                        ));
-                                    }
-                                    Err(err) => {
-                                        self.status_message = format!("Could not set layer: {err}");
-                                    }
-                                }
+                            if action_button(ui, "plus", "Place dart", false, true).clicked() {
+                                add_dart_clicked = true;
                             }
                         });
                     });
-                } else {
-                    ui.label(
-                        RichText::new("Select a piece to edit its layer.")
-                            .size(12.0)
-                            .color(faint()),
-                    );
-                }
-                let internal_lines_top = ui.cursor().top();
-                let piece_id = self
-                    .selected_piece
-                    .and_then(|index| self.pattern.pieces.get(index))
-                    .map(|piece| piece.id.clone())
-                    .unwrap_or_default();
-                let internal_lines: Vec<InternalLineRow> = self
-                    .selected_piece
-                    .and_then(|index| self.pattern.pieces.get(index))
-                    .map(|piece| {
-                        piece
-                            .internal_lines
-                            .iter()
-                            .map(|line| {
-                                let detail = match line.dart {
-                                    Some(dart) => format!(
-                                        "Dart · {:.0}×{:.0} mm",
-                                        dart.intake_mm(),
-                                        dart.length_mm()
-                                    ),
-                                    None => format!("{:?}", line.kind),
-                                };
-                                (
-                                    line.id.clone(),
-                                    detail,
-                                    line.dart.map(|d| (d.intake_mm(), d.length_mm())),
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} internal lines", internal_lines.len()))
-                            .size(12.0)
-                            .color(muted()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if action_button(ui, "plus", "Place dart", false, true).clicked() {
-                            add_dart_clicked = true;
-                        }
-                    });
-                });
-                if internal_lines.is_empty() {
-                    ui.label(
+                    if internal_lines.is_empty() {
+                        ui.label(
                         RichText::new(
                             "Use the Dart tool to drag a dart, or place one on the selected piece.",
                         )
                         .size(11.0)
                         .color(faint()),
                     );
-                }
-                let mut remove_line: Option<(String, bool)> = None;
-                let mut intake_edit: Option<(String, f64)> = None;
-                let mut length_edit: Option<(String, f64)> = None;
-                let mut move_edit: Option<(String, f64, f64)> = None;
-                let mut rotate_edit: Option<(String, f64)> = None;
-                for (id, detail, dart_metrics) in &internal_lines {
+                    }
+                    let mut remove_line: Option<(String, bool)> = None;
+                    let mut intake_edit: Option<(String, f64)> = None;
+                    let mut length_edit: Option<(String, f64)> = None;
+                    let mut move_edit: Option<(String, f64, f64)> = None;
+                    let mut rotate_edit: Option<(String, f64)> = None;
+                    for (id, detail, dart_metrics) in &internal_lines {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("{id} · {detail}"))
+                                    .size(12.0)
+                                    .color(muted()),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if icon_button(
+                                    ui,
+                                    "trash-2",
+                                    if dart_metrics.is_some() {
+                                        "Delete dart"
+                                    } else {
+                                        "Remove internal line"
+                                    },
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    remove_line = Some((id.clone(), dart_metrics.is_some()));
+                                }
+                            });
+                        });
+                        if let Some((intake, length)) = dart_metrics {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Intake").size(11.0).color(faint()));
+                                let mut intake_value = *intake;
+                                if ui
+                                    .add_sized(
+                                        [68.0, 18.0],
+                                        egui::DragValue::new(&mut intake_value)
+                                            .range(1.0..=400.0)
+                                            .speed(1.0)
+                                            .suffix(" mm"),
+                                    )
+                                    .changed()
+                                {
+                                    intake_edit = Some((id.clone(), intake_value));
+                                }
+                                ui.label(RichText::new("Length").size(11.0).color(faint()));
+                                let mut length_value = *length;
+                                if ui
+                                    .add_sized(
+                                        [76.0, 18.0],
+                                        egui::DragValue::new(&mut length_value)
+                                            .range(1.0..=600.0)
+                                            .speed(1.0)
+                                            .suffix(" mm"),
+                                    )
+                                    .changed()
+                                {
+                                    length_edit = Some((id.clone(), length_value));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                                if icon_button(ui, "minus", "Move dart -5 mm X", false, true)
+                                    .clicked()
+                                {
+                                    move_edit = Some((id.clone(), -5.0, 0.0));
+                                }
+                                if icon_button(ui, "plus", "Move dart +5 mm X", false, true)
+                                    .clicked()
+                                {
+                                    move_edit = Some((id.clone(), 5.0, 0.0));
+                                }
+                                ui.label(RichText::new("Y").size(11.0).color(faint()));
+                                if icon_button(ui, "minus", "Move dart -5 mm Y", false, true)
+                                    .clicked()
+                                {
+                                    move_edit = Some((id.clone(), 0.0, -5.0));
+                                }
+                                if icon_button(ui, "plus", "Move dart +5 mm Y", false, true)
+                                    .clicked()
+                                {
+                                    move_edit = Some((id.clone(), 0.0, 5.0));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Rotate").size(11.0).color(faint()));
+                                if icon_button(
+                                    ui,
+                                    "rotate-ccw",
+                                    "Rotate dart -5 degrees",
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    rotate_edit = Some((id.clone(), -5.0));
+                                }
+                                if icon_button(
+                                    ui,
+                                    "rotate-3d",
+                                    "Rotate dart +5 degrees",
+                                    false,
+                                    true,
+                                )
+                                .clicked()
+                                {
+                                    rotate_edit = Some((id.clone(), 5.0));
+                                }
+                            });
+                        }
+                    }
+                    if add_dart_clicked {
+                        if let Err(err) = self.add_default_dart_at_selected() {
+                            self.status_message = format!("Could not place dart: {err}");
+                        }
+                    }
+                    if let Some((line_id, is_dart)) = remove_line {
+                        if is_dart {
+                            match remove_dart(&mut self.pattern, &piece_id, &line_id) {
+                                Ok(()) => self
+                                    .on_pattern_edited_live(&format!("Deleted dart '{line_id}'")),
+                                Err(err) => {
+                                    self.status_message = format!("Could not delete dart: {err}");
+                                }
+                            }
+                        } else {
+                            self.remove_internal_line_from_selected(&line_id);
+                        }
+                    }
+                    if let Some((line_id, value)) = intake_edit {
+                        let before = self.pattern.clone();
+                        match resize_dart(&mut self.pattern, &piece_id, &line_id, Some(value), None)
+                        {
+                            Ok(()) => self.on_pattern_edited_live(&format!(
+                                "Resized dart '{line_id}' intake to {value:.0} mm"
+                            )),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message = format!("Could not resize dart: {err}");
+                            }
+                        }
+                    }
+                    if let Some((line_id, value)) = length_edit {
+                        let before = self.pattern.clone();
+                        match resize_dart(&mut self.pattern, &piece_id, &line_id, None, Some(value))
+                        {
+                            Ok(()) => self.on_pattern_edited_live(&format!(
+                                "Resized dart '{line_id}' length to {value:.0} mm"
+                            )),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message = format!("Could not resize dart: {err}");
+                            }
+                        }
+                    }
+                    if let Some((line_id, dx, dy)) = move_edit {
+                        let before = self.pattern.clone();
+                        match move_dart(&mut self.pattern, &piece_id, &line_id, dx, dy) {
+                            Ok(()) => self.on_pattern_edited_live(&format!(
+                                "Moved dart '{line_id}' by ({dx:+.0}, {dy:+.0}) mm"
+                            )),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message = format!("Could not move dart: {err}");
+                            }
+                        }
+                    }
+                    if let Some((line_id, degrees)) = rotate_edit {
+                        let before = self.pattern.clone();
+                        match rotate_dart(&mut self.pattern, &piece_id, &line_id, degrees) {
+                            Ok(()) => self.on_pattern_edited_live(&format!(
+                                "Rotated dart '{line_id}' by {degrees:+.0} degrees"
+                            )),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message = format!("Could not rotate dart: {err}");
+                            }
+                        }
+                    }
+                    if matches!(
+                        self.headless_ui.as_deref(),
+                        Some("dart") | Some("dart-pleat")
+                    ) && self.headless_scroll_offset == 0.0
+                    {
+                        self.headless_scroll_offset =
+                            (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
+                    }
+                    let mut remove_tack_id: Option<String> = None;
+                    let mut edit_tack_id: Option<String> = None;
+                    let tacks: Vec<(String, String, String)> = self
+                        .pattern
+                        .tacks
+                        .iter()
+                        .map(|tack| {
+                            let target = match &tack.target {
+                                TackTarget::Point { piece, .. } => format!("{piece} point"),
+                                TackTarget::Line { piece, .. } => format!("{piece} line"),
+                                TackTarget::Edge {
+                                    piece,
+                                    segment,
+                                    seam,
+                                } => {
+                                    if let Some(seam) = seam {
+                                        format!("{piece} seam {seam}")
+                                    } else {
+                                        format!(
+                                            "{piece} edge {}",
+                                            segment.as_deref().unwrap_or("?")
+                                        )
+                                    }
+                                }
+                            };
+                            (tack.id.clone(), tack.name.clone(), target)
+                        })
+                        .collect();
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(format!("{id} · {detail}"))
+                            RichText::new(format!("{} tacks", tacks.len()))
                                 .size(12.0)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icon_button(
+                            if action_button(
                                 ui,
-                                "trash-2",
-                                if dart_metrics.is_some() {
-                                    "Delete dart"
-                                } else {
-                                    "Remove internal line"
-                                },
+                                "plus",
+                                "Add",
                                 false,
-                                true,
+                                !self.pattern.pieces.is_empty(),
                             )
                             .clicked()
                             {
-                                remove_line = Some((id.clone(), dart_metrics.is_some()));
+                                self.open_add_tack_modal();
                             }
                         });
                     });
-                    if let Some((intake, length)) = dart_metrics {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Intake").size(11.0).color(faint()));
-                            let mut intake_value = *intake;
-                            if ui
-                                .add_sized(
-                                    [68.0, 18.0],
-                                    egui::DragValue::new(&mut intake_value)
-                                        .range(1.0..=400.0)
-                                        .speed(1.0)
-                                        .suffix(" mm"),
-                                )
-                                .changed()
-                            {
-                                intake_edit = Some((id.clone(), intake_value));
-                            }
-                            ui.label(RichText::new("Length").size(11.0).color(faint()));
-                            let mut length_value = *length;
-                            if ui
-                                .add_sized(
-                                    [76.0, 18.0],
-                                    egui::DragValue::new(&mut length_value)
-                                        .range(1.0..=600.0)
-                                        .speed(1.0)
-                                        .suffix(" mm"),
-                                )
-                                .changed()
-                            {
-                                length_edit = Some((id.clone(), length_value));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Move X").size(11.0).color(faint()));
-                            if icon_button(ui, "minus", "Move dart -5 mm X", false, true).clicked()
-                            {
-                                move_edit = Some((id.clone(), -5.0, 0.0));
-                            }
-                            if icon_button(ui, "plus", "Move dart +5 mm X", false, true).clicked() {
-                                move_edit = Some((id.clone(), 5.0, 0.0));
-                            }
-                            ui.label(RichText::new("Y").size(11.0).color(faint()));
-                            if icon_button(ui, "minus", "Move dart -5 mm Y", false, true).clicked()
-                            {
-                                move_edit = Some((id.clone(), 0.0, -5.0));
-                            }
-                            if icon_button(ui, "plus", "Move dart +5 mm Y", false, true).clicked() {
-                                move_edit = Some((id.clone(), 0.0, 5.0));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Rotate").size(11.0).color(faint()));
-                            if icon_button(ui, "rotate-ccw", "Rotate dart -5 degrees", false, true)
-                                .clicked()
-                            {
-                                rotate_edit = Some((id.clone(), -5.0));
-                            }
-                            if icon_button(ui, "rotate-3d", "Rotate dart +5 degrees", false, true)
-                                .clicked()
-                            {
-                                rotate_edit = Some((id.clone(), 5.0));
-                            }
-                        });
-                    }
-                }
-                if add_dart_clicked {
-                    if let Err(err) = self.add_default_dart_at_selected() {
-                        self.status_message = format!("Could not place dart: {err}");
-                    }
-                }
-                if let Some((line_id, is_dart)) = remove_line {
-                    if is_dart {
-                        match remove_dart(&mut self.pattern, &piece_id, &line_id) {
-                            Ok(()) => {
-                                self.on_pattern_edited_live(&format!("Deleted dart '{line_id}'"))
-                            }
-                            Err(err) => {
-                                self.status_message = format!("Could not delete dart: {err}");
-                            }
-                        }
-                    } else {
-                        self.remove_internal_line_from_selected(&line_id);
-                    }
-                }
-                if let Some((line_id, value)) = intake_edit {
-                    let before = self.pattern.clone();
-                    match resize_dart(&mut self.pattern, &piece_id, &line_id, Some(value), None) {
-                        Ok(()) => self.on_pattern_edited_live(&format!(
-                            "Resized dart '{line_id}' intake to {value:.0} mm"
-                        )),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not resize dart: {err}");
-                        }
-                    }
-                }
-                if let Some((line_id, value)) = length_edit {
-                    let before = self.pattern.clone();
-                    match resize_dart(&mut self.pattern, &piece_id, &line_id, None, Some(value)) {
-                        Ok(()) => self.on_pattern_edited_live(&format!(
-                            "Resized dart '{line_id}' length to {value:.0} mm"
-                        )),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not resize dart: {err}");
-                        }
-                    }
-                }
-                if let Some((line_id, dx, dy)) = move_edit {
-                    let before = self.pattern.clone();
-                    match move_dart(&mut self.pattern, &piece_id, &line_id, dx, dy) {
-                        Ok(()) => self.on_pattern_edited_live(&format!(
-                            "Moved dart '{line_id}' by ({dx:+.0}, {dy:+.0}) mm"
-                        )),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not move dart: {err}");
-                        }
-                    }
-                }
-                if let Some((line_id, degrees)) = rotate_edit {
-                    let before = self.pattern.clone();
-                    match rotate_dart(&mut self.pattern, &piece_id, &line_id, degrees) {
-                        Ok(()) => self.on_pattern_edited_live(&format!(
-                            "Rotated dart '{line_id}' by {degrees:+.0} degrees"
-                        )),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not rotate dart: {err}");
-                        }
-                    }
-                }
-                if matches!(
-                    self.headless_ui.as_deref(),
-                    Some("dart") | Some("dart-pleat")
-                ) && self.headless_scroll_offset == 0.0
-                {
-                    self.headless_scroll_offset =
-                        (internal_lines_top - TOP_BAR_HEIGHT - 24.0).max(0.0);
-                }
-                let mut remove_tack_id: Option<String> = None;
-                let mut edit_tack_id: Option<String> = None;
-                let tacks: Vec<(String, String, String)> = self
-                    .pattern
-                    .tacks
-                    .iter()
-                    .map(|tack| {
-                        let target = match &tack.target {
-                            TackTarget::Point { piece, .. } => format!("{piece} point"),
-                            TackTarget::Line { piece, .. } => format!("{piece} line"),
-                            TackTarget::Edge {
-                                piece,
-                                segment,
-                                seam,
-                            } => {
-                                if let Some(seam) = seam {
-                                    format!("{piece} seam {seam}")
-                                } else {
-                                    format!("{piece} edge {}", segment.as_deref().unwrap_or("?"))
-                                }
-                            }
-                        };
-                        (tack.id.clone(), tack.name.clone(), target)
-                    })
-                    .collect();
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} tacks", tacks.len()))
-                            .size(12.0)
-                            .color(muted()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if action_button(ui, "plus", "Add", false, !self.pattern.pieces.is_empty())
-                            .clicked()
-                        {
-                            self.open_add_tack_modal();
-                        }
-                    });
-                });
-                if !tacks.is_empty() {
-                    egui::ScrollArea::vertical()
-                        .id_salt("tacks-scroll")
-                        .max_height(84.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            for (id, name, target) in &tacks {
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("{name} · {target}"))
-                                            .size(12.0)
-                                            .color(muted()),
-                                    );
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if icon_button(ui, "trash-2", "Remove tack", false, true)
-                                            .clicked()
-                                        {
-                                            remove_tack_id = Some(id.clone());
-                                        }
-                                        if icon_button(ui, "pen-line", "Edit tack", false, true)
-                                            .clicked()
-                                        {
-                                            edit_tack_id = Some(id.clone());
-                                        }
+                    if !tacks.is_empty() {
+                        egui::ScrollArea::vertical()
+                            .id_salt("tacks-scroll")
+                            .max_height(84.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                for (id, name, target) in &tacks {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{name} · {target}"))
+                                                .size(12.0)
+                                                .color(muted()),
+                                        );
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if icon_button(
+                                                    ui,
+                                                    "trash-2",
+                                                    "Remove tack",
+                                                    false,
+                                                    true,
+                                                )
+                                                .clicked()
+                                                {
+                                                    remove_tack_id = Some(id.clone());
+                                                }
+                                                if icon_button(
+                                                    ui,
+                                                    "pen-line",
+                                                    "Edit tack",
+                                                    false,
+                                                    true,
+                                                )
+                                                .clicked()
+                                                {
+                                                    edit_tack_id = Some(id.clone());
+                                                }
+                                            },
+                                        );
                                     });
-                                });
+                                }
+                            });
+                    }
+                    if let Some(id) = remove_tack_id {
+                        match remove_tack(&mut self.pattern, &id) {
+                            Ok(()) => self.on_pattern_edited(&format!("Removed tack '{id}'")),
+                            Err(err) => {
+                                self.status_message = format!("Could not remove tack: {err}");
                             }
-                        });
-                }
-                if let Some(id) = remove_tack_id {
-                    match remove_tack(&mut self.pattern, &id) {
-                        Ok(()) => self.on_pattern_edited(&format!("Removed tack '{id}'")),
-                        Err(err) => {
-                            self.status_message = format!("Could not remove tack: {err}");
                         }
                     }
-                }
-                if let Some(id) = edit_tack_id {
-                    self.open_edit_tack_modal(&id);
-                }
-                enum PleatEdit {
-                    Remove(String),
-                    Resize(String, Option<f64>, Option<f64>),
-                    Spacing(String, f64),
-                    Fold(String, PleatKind, i32),
-                    Move(String, f64, f64),
-                }
-                let mut pleat_edits: Vec<PleatEdit> = Vec::new();
-                let pleats: Vec<Pleat> = self.pattern.pleats.clone();
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{} pleats", pleats.len()))
-                            .size(12.0)
-                            .color(muted()),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if action_button(ui, "plus", "Add", false, !self.pattern.pieces.is_empty())
-                            .clicked()
-                        {
-                            self.open_add_pleat_modal();
-                        }
-                    });
-                });
-                if !pleats.is_empty() {
-                    for pleat in &pleats {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} · {} ×{} · {:.0} × {:.0} mm",
-                                    pleat.piece,
-                                    pleat.kind.as_str(),
-                                    pleat.count,
-                                    pleat.width_mm,
-                                    pleat.depth_mm
-                                ))
+                    if let Some(id) = edit_tack_id {
+                        self.open_edit_tack_modal(&id);
+                    }
+                    enum PleatEdit {
+                        Remove(String),
+                        Resize(String, Option<f64>, Option<f64>),
+                        Spacing(String, f64),
+                        Fold(String, PleatKind, i32),
+                        Move(String, f64, f64),
+                    }
+                    let mut pleat_edits: Vec<PleatEdit> = Vec::new();
+                    let pleats: Vec<Pleat> = self.pattern.pleats.clone();
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{} pleats", pleats.len()))
                                 .size(12.0)
                                 .color(muted()),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icon_button(ui, "trash-2", "Remove pleat", false, true).clicked()
-                                {
-                                    pleat_edits.push(PleatEdit::Remove(pleat.id.clone()));
-                                }
-                            });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Width").size(11.0).color(faint()));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let mut width = pleat.width_mm;
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut width)
-                                            .range(1.0..=500.0)
-                                            .speed(1.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .changed()
-                                {
-                                    pleat_edits.push(PleatEdit::Resize(
-                                        pleat.id.clone(),
-                                        Some(width),
-                                        None,
-                                    ));
-                                }
-                            });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Depth").size(11.0).color(faint()));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let mut depth = pleat.depth_mm;
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut depth)
-                                            .range(1.0..=200.0)
-                                            .speed(1.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .changed()
-                                {
-                                    pleat_edits.push(PleatEdit::Resize(
-                                        pleat.id.clone(),
-                                        None,
-                                        Some(depth),
-                                    ));
-                                }
-                            });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Spacing").size(11.0).color(faint()));
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let mut spacing = pleat.spacing_mm;
-                                if ui
-                                    .add(
-                                        egui::DragValue::new(&mut spacing)
-                                            .range(0.0..=500.0)
-                                            .speed(1.0)
-                                            .suffix(" mm"),
-                                    )
-                                    .changed()
-                                {
-                                    pleat_edits.push(PleatEdit::Spacing(pleat.id.clone(), spacing));
-                                }
-                            });
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Move X").size(11.0).color(faint()));
-                            if icon_button(ui, "minus", "Move pleat -5 mm X", false, true).clicked()
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if action_button(
+                                ui,
+                                "plus",
+                                "Add",
+                                false,
+                                !self.pattern.pieces.is_empty(),
+                            )
+                            .clicked()
                             {
-                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), -5.0, 0.0));
-                            }
-                            if icon_button(ui, "plus", "Move pleat +5 mm X", false, true).clicked()
-                            {
-                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 5.0, 0.0));
+                                self.open_add_pleat_modal();
                             }
                         });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Move Y").size(11.0).color(faint()));
-                            if icon_button(ui, "minus", "Move pleat -5 mm Y", false, true).clicked()
-                            {
-                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, -5.0));
-                            }
-                            if icon_button(ui, "plus", "Move pleat +5 mm Y", false, true).clicked()
-                            {
-                                pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, 5.0));
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("Fold").size(11.0).color(faint()));
-                            let mut kind = pleat.kind;
-                            egui::ComboBox::from_id_salt(("pleat-kind-edit", &pleat.id))
-                                .selected_text(match kind {
-                                    PleatKind::Knife => "Knife",
-                                    PleatKind::Box => "Box",
-                                })
-                                .width(78.0)
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut kind, PleatKind::Knife, "Knife");
-                                    ui.selectable_value(&mut kind, PleatKind::Box, "Box");
+                    });
+                    if !pleats.is_empty() {
+                        for pleat in &pleats {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {} ×{} · {:.0} × {:.0} mm",
+                                        pleat.piece,
+                                        pleat.kind.as_str(),
+                                        pleat.count,
+                                        pleat.width_mm,
+                                        pleat.depth_mm
+                                    ))
+                                    .size(12.0)
+                                    .color(muted()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if icon_button(ui, "trash-2", "Remove pleat", false, true)
+                                        .clicked()
+                                    {
+                                        pleat_edits.push(PleatEdit::Remove(pleat.id.clone()));
+                                    }
                                 });
-                            if kind != pleat.kind {
-                                pleat_edits.push(PleatEdit::Fold(
-                                    pleat.id.clone(),
-                                    kind,
-                                    pleat.fold_direction,
-                                ));
-                            }
-                            if kind == PleatKind::Knife {
-                                let mut fold = pleat.fold_direction;
-                                egui::ComboBox::from_id_salt(("pleat-fold-edit", &pleat.id))
-                                    .selected_text(if fold >= 0 { "+ side" } else { "- side" })
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Width").size(11.0).color(faint()));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let mut width = pleat.width_mm;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut width)
+                                                .range(1.0..=500.0)
+                                                .speed(1.0)
+                                                .suffix(" mm"),
+                                        )
+                                        .changed()
+                                    {
+                                        pleat_edits.push(PleatEdit::Resize(
+                                            pleat.id.clone(),
+                                            Some(width),
+                                            None,
+                                        ));
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Depth").size(11.0).color(faint()));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let mut depth = pleat.depth_mm;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut depth)
+                                                .range(1.0..=200.0)
+                                                .speed(1.0)
+                                                .suffix(" mm"),
+                                        )
+                                        .changed()
+                                    {
+                                        pleat_edits.push(PleatEdit::Resize(
+                                            pleat.id.clone(),
+                                            None,
+                                            Some(depth),
+                                        ));
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Spacing").size(11.0).color(faint()));
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let mut spacing = pleat.spacing_mm;
+                                    if ui
+                                        .add(
+                                            egui::DragValue::new(&mut spacing)
+                                                .range(0.0..=500.0)
+                                                .speed(1.0)
+                                                .suffix(" mm"),
+                                        )
+                                        .changed()
+                                    {
+                                        pleat_edits
+                                            .push(PleatEdit::Spacing(pleat.id.clone(), spacing));
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                                if icon_button(ui, "minus", "Move pleat -5 mm X", false, true)
+                                    .clicked()
+                                {
+                                    pleat_edits.push(PleatEdit::Move(pleat.id.clone(), -5.0, 0.0));
+                                }
+                                if icon_button(ui, "plus", "Move pleat +5 mm X", false, true)
+                                    .clicked()
+                                {
+                                    pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 5.0, 0.0));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Move Y").size(11.0).color(faint()));
+                                if icon_button(ui, "minus", "Move pleat -5 mm Y", false, true)
+                                    .clicked()
+                                {
+                                    pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, -5.0));
+                                }
+                                if icon_button(ui, "plus", "Move pleat +5 mm Y", false, true)
+                                    .clicked()
+                                {
+                                    pleat_edits.push(PleatEdit::Move(pleat.id.clone(), 0.0, 5.0));
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Fold").size(11.0).color(faint()));
+                                let mut kind = pleat.kind;
+                                egui::ComboBox::from_id_salt(("pleat-kind-edit", &pleat.id))
+                                    .selected_text(match kind {
+                                        PleatKind::Knife => "Knife",
+                                        PleatKind::Box => "Box",
+                                    })
                                     .width(78.0)
                                     .show_ui(ui, |ui| {
-                                        ui.selectable_value(&mut fold, 1, "+ side");
-                                        ui.selectable_value(&mut fold, -1, "- side");
+                                        ui.selectable_value(&mut kind, PleatKind::Knife, "Knife");
+                                        ui.selectable_value(&mut kind, PleatKind::Box, "Box");
                                     });
-                                if fold != pleat.fold_direction {
-                                    pleat_edits.push(PleatEdit::Fold(pleat.id.clone(), kind, fold));
+                                if kind != pleat.kind {
+                                    pleat_edits.push(PleatEdit::Fold(
+                                        pleat.id.clone(),
+                                        kind,
+                                        pleat.fold_direction,
+                                    ));
                                 }
-                            } else {
-                                ui.label(RichText::new("Both sides").size(11.0).color(faint()));
+                                if kind == PleatKind::Knife {
+                                    let mut fold = pleat.fold_direction;
+                                    egui::ComboBox::from_id_salt(("pleat-fold-edit", &pleat.id))
+                                        .selected_text(if fold >= 0 { "+ side" } else { "- side" })
+                                        .width(78.0)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut fold, 1, "+ side");
+                                            ui.selectable_value(&mut fold, -1, "- side");
+                                        });
+                                    if fold != pleat.fold_direction {
+                                        pleat_edits.push(PleatEdit::Fold(
+                                            pleat.id.clone(),
+                                            kind,
+                                            fold,
+                                        ));
+                                    }
+                                } else {
+                                    ui.label(RichText::new("Both sides").size(11.0).color(faint()));
+                                }
+                            });
+                            ui.add_space(4.0);
+                            ui.separator();
+                        }
+                    }
+                    for edit in pleat_edits {
+                        let before = self.pattern.clone();
+                        let outcome: Result<String, String> = match edit {
+                            PleatEdit::Remove(id) => remove_pleat(&mut self.pattern, &id)
+                                .map(|()| format!("Removed pleat '{id}'"))
+                                .map_err(|err| err.to_string()),
+                            PleatEdit::Resize(id, width, depth) => {
+                                resize_pleat(&mut self.pattern, &id, width, depth)
+                                    .map(|()| format!("Resized pleat '{id}'"))
+                                    .map_err(|err| err.to_string())
                             }
-                        });
-                        ui.add_space(4.0);
-                        ui.separator();
-                    }
-                }
-                for edit in pleat_edits {
-                    let before = self.pattern.clone();
-                    let outcome: Result<String, String> = match edit {
-                        PleatEdit::Remove(id) => remove_pleat(&mut self.pattern, &id)
-                            .map(|()| format!("Removed pleat '{id}'"))
-                            .map_err(|err| err.to_string()),
-                        PleatEdit::Resize(id, width, depth) => {
-                            resize_pleat(&mut self.pattern, &id, width, depth)
-                                .map(|()| format!("Resized pleat '{id}'"))
-                                .map_err(|err| err.to_string())
-                        }
-                        PleatEdit::Spacing(id, spacing) => {
-                            set_pleat_spacing(&mut self.pattern, &id, spacing)
-                                .map(|()| format!("Set pleat '{id}' spacing to {spacing:.0} mm"))
-                                .map_err(|err| err.to_string())
-                        }
-                        PleatEdit::Fold(id, kind, direction) => {
-                            set_pleat_fold(&mut self.pattern, &id, kind, direction)
-                                .map(|()| {
-                                    format!(
-                                        "Set pleat '{id}' to {} fold ({direction:+})",
-                                        kind.as_str()
-                                    )
-                                })
-                                .map_err(|err| err.to_string())
-                        }
-                        PleatEdit::Move(id, dx, dy) => move_pleat(&mut self.pattern, &id, dx, dy)
-                            .map(|()| format!("Moved pleat '{id}' by ({dx:+.0}, {dy:+.0}) mm"))
-                            .map_err(|err| err.to_string()),
-                    };
-                    match outcome {
-                        Ok(message) => self.on_pattern_edited_live(&message),
-                        Err(err) => {
-                            self.pattern = before;
-                            self.status_message = format!("Could not edit pleat: {err}");
-                        }
-                    }
-                }
-            });
-
-        ui.add_space(10.0);
-        self.trim_panel(ui);
-
-        ui.add_space(10.0);
-        self.blocks_panel(ui);
-
-        ui.add_space(10.0);
-        self.motion_panel(ui);
-
-        ui.add_space(10.0);
-        self.rig_panel(ui);
-
-        ui.add_space(10.0);
-        section_label(ui, "Avatar");
-        let avatar_frame = egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.set_width(INSPECTOR_WIDTH - 56.0);
-                ui.set_max_width(INSPECTOR_WIDTH - 56.0);
-                ui.spacing_mut().item_spacing.y = 5.0;
-                let mut changed = false;
-                let mut size_changed = false;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Size").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.settings.body_size;
-                        egui::ComboBox::from_id_salt("body-size-select")
-                            .selected_text(self.settings.body_size.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for size in [BodySize::Small, BodySize::Medium, BodySize::Large] {
-                                    ui.selectable_value(
-                                        &mut self.settings.body_size,
-                                        size,
-                                        size.label(),
-                                    );
-                                }
-                            });
-                        size_changed = before != self.settings.body_size;
-                        changed |= size_changed;
-                    });
-                });
-                if size_changed {
-                    self.settings.avatar_measurements = None;
-                }
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Pose").size(12.0).color(muted()));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let before = self.settings.body_pose;
-                        egui::ComboBox::from_id_salt("body-pose-select")
-                            .selected_text(self.settings.body_pose.label())
-                            .width(140.0)
-                            .show_ui(ui, |ui| {
-                                for pose in BodyPose::ALL {
-                                    ui.selectable_value(
-                                        &mut self.settings.body_pose,
-                                        pose,
-                                        pose.label(),
-                                    );
-                                }
-                            });
-                        changed |= before != self.settings.body_pose;
-                    });
-                });
-                let current = AvatarSpec::resolve_with(
-                    self.settings.body_size,
-                    self.settings.body_pose,
-                    self.settings.avatar_measurements,
-                    self.settings.pose_blend,
-                )
-                .map(|spec| spec.measurements)
-                .unwrap_or_else(|_| AvatarMeasurements::for_size(self.settings.body_size));
-                ui.add_space(2.0);
-                ui.label(
-                    RichText::new("Custom measurements (cm)")
-                        .size(12.0)
-                        .color(faint()),
-                );
-                let labels = ["Height", "Chest", "Waist", "Hip"];
-                let ranges = [
-                    (120.0_f64, 230.0_f64),
-                    (60.0, 170.0),
-                    (45.0, 160.0),
-                    (65.0, 180.0),
-                ];
-                let mut values = [
-                    current.height_cm,
-                    current.chest_cm,
-                    current.waist_cm,
-                    current.hip_cm,
-                ];
-                let original = values;
-                for (index, label) in labels.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(*label).size(12.0).color(muted()));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.add(
-                                egui::DragValue::new(&mut values[index])
-                                    .range(ranges[index].0..=ranges[index].1)
-                                    .speed(0.2)
-                                    .suffix(" cm"),
-                            );
-                        });
-                    });
-                }
-                if values != original {
-                    let candidate = AvatarMeasurements {
-                        height_cm: values[0],
-                        chest_cm: values[1],
-                        waist_cm: values[2],
-                        hip_cm: values[3],
-                    };
-                    if candidate.validate().is_ok() {
-                        self.settings.avatar_measurements = Some(candidate);
-                        changed = true;
-                    }
-                }
-                if self.settings.avatar_measurements.is_some()
-                    && action_button(ui, "rotate-ccw", "Use size preset", false, true).clicked()
-                {
-                    self.settings.avatar_measurements = None;
-                    changed = true;
-                }
-                ui.add_space(2.0);
-                let blend_enabled = self.settings.pose_blend.is_some();
-                if checkbox(ui, &mut { blend_enabled }, "Blend two poses").changed() {
-                    if self.settings.pose_blend.is_some() {
-                        self.settings.pose_blend = None;
-                    } else {
-                        let from = self.settings.body_pose;
-                        let to = if from == BodyPose::TPose {
-                            BodyPose::APose
-                        } else {
-                            BodyPose::TPose
+                            PleatEdit::Spacing(id, spacing) => {
+                                set_pleat_spacing(&mut self.pattern, &id, spacing)
+                                    .map(|()| {
+                                        format!("Set pleat '{id}' spacing to {spacing:.0} mm")
+                                    })
+                                    .map_err(|err| err.to_string())
+                            }
+                            PleatEdit::Fold(id, kind, direction) => {
+                                set_pleat_fold(&mut self.pattern, &id, kind, direction)
+                                    .map(|()| {
+                                        format!(
+                                            "Set pleat '{id}' to {} fold ({direction:+})",
+                                            kind.as_str()
+                                        )
+                                    })
+                                    .map_err(|err| err.to_string())
+                            }
+                            PleatEdit::Move(id, dx, dy) => {
+                                move_pleat(&mut self.pattern, &id, dx, dy)
+                                    .map(|()| {
+                                        format!("Moved pleat '{id}' by ({dx:+.0}, {dy:+.0}) mm")
+                                    })
+                                    .map_err(|err| err.to_string())
+                            }
                         };
-                        self.settings.pose_blend = Some(PoseBlend { from, to, t: 0.5 });
+                        match outcome {
+                            Ok(message) => self.on_pattern_edited_live(&message),
+                            Err(err) => {
+                                self.pattern = before;
+                                self.status_message = format!("Could not edit pleat: {err}");
+                            }
+                        }
                     }
-                    changed = true;
-                }
-                if let Some(blend) = &mut self.settings.pose_blend {
+                });
+
+            ui.add_space(10.0);
+            self.trim_panel(ui);
+
+            ui.add_space(10.0);
+            self.blocks_panel(ui);
+
+            ui.add_space(10.0);
+            self.motion_panel(ui);
+
+            ui.add_space(10.0);
+            self.rig_panel(ui);
+
+            ui.add_space(10.0);
+            section_label(ui, "Avatar");
+            let avatar_frame = egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.set_width(INSPECTOR_WIDTH - 56.0);
+                    ui.set_max_width(INSPECTOR_WIDTH - 56.0);
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    let mut changed = false;
+                    let mut size_changed = false;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("From").size(12.0).color(muted()));
+                        ui.label(RichText::new("Size").size(12.0).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            egui::ComboBox::from_id_salt("pose-blend-from")
-                                .selected_text(blend.from.label())
-                                .width(120.0)
+                            let before = self.settings.body_size;
+                            egui::ComboBox::from_id_salt("body-size-select")
+                                .selected_text(self.settings.body_size.label())
+                                .width(140.0)
                                 .show_ui(ui, |ui| {
-                                    for pose in BodyPose::ALL {
-                                        if ui
-                                            .selectable_value(&mut blend.from, pose, pose.label())
-                                            .changed()
-                                        {
-                                            changed = true;
-                                        }
+                                    for size in [BodySize::Small, BodySize::Medium, BodySize::Large]
+                                    {
+                                        ui.selectable_value(
+                                            &mut self.settings.body_size,
+                                            size,
+                                            size.label(),
+                                        );
                                     }
                                 });
+                            size_changed = before != self.settings.body_size;
+                            changed |= size_changed;
                         });
                     });
+                    if size_changed {
+                        self.settings.avatar_measurements = None;
+                    }
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("To").size(12.0).color(muted()));
+                        ui.label(RichText::new("Pose").size(12.0).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            egui::ComboBox::from_id_salt("pose-blend-to")
-                                .selected_text(blend.to.label())
-                                .width(120.0)
+                            let before = self.settings.body_pose;
+                            egui::ComboBox::from_id_salt("body-pose-select")
+                                .selected_text(self.settings.body_pose.label())
+                                .width(140.0)
                                 .show_ui(ui, |ui| {
                                     for pose in BodyPose::ALL {
-                                        if ui
-                                            .selectable_value(&mut blend.to, pose, pose.label())
-                                            .changed()
-                                        {
-                                            changed = true;
-                                        }
+                                        ui.selectable_value(
+                                            &mut self.settings.body_pose,
+                                            pose,
+                                            pose.label(),
+                                        );
                                     }
                                 });
+                            changed |= before != self.settings.body_pose;
                         });
                     });
-                    let mut blend_t = blend.t;
-                    if slider(ui, &mut blend_t, 0.0..=1.0, "Blend", 2).changed() {
-                        blend.t = blend_t;
+                    let current = AvatarSpec::resolve_with(
+                        self.settings.body_size,
+                        self.settings.body_pose,
+                        self.settings.avatar_measurements,
+                        self.settings.pose_blend,
+                    )
+                    .map(|spec| spec.measurements)
+                    .unwrap_or_else(|_| AvatarMeasurements::for_size(self.settings.body_size));
+                    ui.add_space(2.0);
+                    ui.label(
+                        RichText::new("Custom measurements (cm)")
+                            .size(12.0)
+                            .color(faint()),
+                    );
+                    let labels = ["Height", "Chest", "Waist", "Hip"];
+                    let ranges = [
+                        (120.0_f64, 230.0_f64),
+                        (60.0, 170.0),
+                        (45.0, 160.0),
+                        (65.0, 180.0),
+                    ];
+                    let mut values = [
+                        current.height_cm,
+                        current.chest_cm,
+                        current.waist_cm,
+                        current.hip_cm,
+                    ];
+                    let original = values;
+                    for (index, label) in labels.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(*label).size(12.0).color(muted()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(
+                                    egui::DragValue::new(&mut values[index])
+                                        .range(ranges[index].0..=ranges[index].1)
+                                        .speed(0.2)
+                                        .suffix(" cm"),
+                                );
+                            });
+                        });
+                    }
+                    if values != original {
+                        let candidate = AvatarMeasurements {
+                            height_cm: values[0],
+                            chest_cm: values[1],
+                            waist_cm: values[2],
+                            hip_cm: values[3],
+                        };
+                        if candidate.validate().is_ok() {
+                            self.settings.avatar_measurements = Some(candidate);
+                            changed = true;
+                        }
+                    }
+                    if self.settings.avatar_measurements.is_some()
+                        && action_button(ui, "rotate-ccw", "Use size preset", false, true).clicked()
+                    {
+                        self.settings.avatar_measurements = None;
                         changed = true;
                     }
+                    ui.add_space(2.0);
+                    let blend_enabled = self.settings.pose_blend.is_some();
+                    if checkbox(ui, &mut { blend_enabled }, "Blend two poses").changed() {
+                        if self.settings.pose_blend.is_some() {
+                            self.settings.pose_blend = None;
+                        } else {
+                            let from = self.settings.body_pose;
+                            let to = if from == BodyPose::TPose {
+                                BodyPose::APose
+                            } else {
+                                BodyPose::TPose
+                            };
+                            self.settings.pose_blend = Some(PoseBlend { from, to, t: 0.5 });
+                        }
+                        changed = true;
+                    }
+                    if let Some(blend) = &mut self.settings.pose_blend {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("From").size(12.0).color(muted()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                egui::ComboBox::from_id_salt("pose-blend-from")
+                                    .selected_text(blend.from.label())
+                                    .width(120.0)
+                                    .show_ui(ui, |ui| {
+                                        for pose in BodyPose::ALL {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut blend.from,
+                                                    pose,
+                                                    pose.label(),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("To").size(12.0).color(muted()));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                egui::ComboBox::from_id_salt("pose-blend-to")
+                                    .selected_text(blend.to.label())
+                                    .width(120.0)
+                                    .show_ui(ui, |ui| {
+                                        for pose in BodyPose::ALL {
+                                            if ui
+                                                .selectable_value(&mut blend.to, pose, pose.label())
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+                        let mut blend_t = blend.t;
+                        if slider(ui, &mut blend_t, 0.0..=1.0, "Blend", 2).changed() {
+                            blend.t = blend_t;
+                            changed = true;
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "{} -> {} at {:.2}",
+                                blend.from.label(),
+                                blend.to.label(),
+                                blend.t
+                            ))
+                            .size(12.0)
+                            .color(faint()),
+                        );
+                    }
+                    let spec = AvatarSpec::resolve_with(
+                        self.settings.body_size,
+                        self.settings.body_pose,
+                        self.settings.avatar_measurements,
+                        self.settings.pose_blend,
+                    )
+                    .unwrap_or_else(|_| {
+                        AvatarSpec::resolve(self.settings.body_size, self.settings.body_pose)
+                    });
                     ui.label(
                         RichText::new(format!(
-                            "{} -> {} at {:.2}",
-                            blend.from.label(),
-                            blend.to.label(),
-                            blend.t
+                            "{:.0} cm · chest {:.0} · waist {:.0} · hip {:.0} cm{}",
+                            spec.measurements.height_cm,
+                            spec.measurements.chest_cm,
+                            spec.measurements.waist_cm,
+                            spec.measurements.hip_cm,
+                            match self.settings.pose_blend {
+                                Some(blend) => format!(
+                                    " · {} {}% -> {}",
+                                    blend.from.label(),
+                                    (blend.t * 100.0).round() as i32,
+                                    blend.to.label()
+                                ),
+                                None => String::new(),
+                            }
                         ))
                         .size(12.0)
                         .color(faint()),
                     );
-                }
-                let spec = AvatarSpec::resolve_with(
-                    self.settings.body_size,
-                    self.settings.body_pose,
-                    self.settings.avatar_measurements,
-                    self.settings.pose_blend,
-                )
-                .unwrap_or_else(|_| {
-                    AvatarSpec::resolve(self.settings.body_size, self.settings.body_pose)
-                });
-                ui.label(
-                    RichText::new(format!(
-                        "{:.0} cm · chest {:.0} · waist {:.0} · hip {:.0} cm{}",
-                        spec.measurements.height_cm,
-                        spec.measurements.chest_cm,
-                        spec.measurements.waist_cm,
-                        spec.measurements.hip_cm,
-                        match self.settings.pose_blend {
-                            Some(blend) => format!(
-                                " · {} {}% -> {}",
-                                blend.from.label(),
-                                (blend.t * 100.0).round() as i32,
-                                blend.to.label()
-                            ),
-                            None => String::new(),
-                        }
-                    ))
-                    .size(12.0)
-                    .color(faint()),
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    draw_icon(
-                        ui.painter(),
-                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        draw_icon(
+                            ui.painter(),
+                            Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                            "upload",
+                            faint(),
+                            1.5,
+                        );
+                        ui.add_space(18.0);
+                        ui.label(
+                            RichText::new("Imported avatar (OBJ, glTF, GLB)")
+                                .size(12.0)
+                                .color(muted()),
+                        );
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.avatar_import_path)
+                            .desired_width(INSPECTOR_WIDTH - 68.0)
+                            .hint_text("path/to/avatar.obj or avatar.glb"),
+                    );
+                    let import_clicked = action_button(
+                        ui,
                         "upload",
-                        faint(),
-                        1.5,
-                    );
-                    ui.add_space(18.0);
-                    ui.label(
-                        RichText::new("Imported avatar (OBJ, glTF, GLB)")
-                            .size(12.0)
-                            .color(muted()),
-                    );
-                });
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.avatar_import_path)
-                        .desired_width(INSPECTOR_WIDTH - 36.0)
-                        .hint_text("path/to/avatar.obj or avatar.glb"),
-                );
-                let import_clicked = action_button(
-                    ui,
-                    "upload",
-                    "Import avatar",
-                    true,
-                    !self.avatar_import_path.trim().is_empty(),
-                )
-                .clicked();
-                if import_clicked {
-                    let path = PathBuf::from(self.avatar_import_path.trim());
-                    match muslin_core::load_avatar_file(&path, 1.78) {
-                        Ok(avatar) => {
-                            self.avatar_import_error = None;
-                            self.settings.imported_avatar = Some(avatar);
-                            self.mark_config_changed(format!(
-                                "Avatar imported from {}. Re-run to drape over it.",
-                                path.display()
-                            ));
-                        }
-                        Err(err) => {
-                            self.avatar_import_error = Some(err.to_string());
+                        "Import avatar",
+                        true,
+                        !self.avatar_import_path.trim().is_empty(),
+                    )
+                    .clicked();
+                    if import_clicked {
+                        let path = PathBuf::from(self.avatar_import_path.trim());
+                        match muslin_core::load_avatar_file(&path, 1.78) {
+                            Ok(avatar) => {
+                                self.avatar_import_error = None;
+                                self.settings.imported_avatar = Some(avatar);
+                                self.mark_config_changed(format!(
+                                    "Avatar imported from {}. Re-run to drape over it.",
+                                    path.display()
+                                ));
+                            }
+                            Err(err) => {
+                                self.avatar_import_error = Some(err.to_string());
+                            }
                         }
                     }
-                }
-                if let Some(err) = &self.avatar_import_error {
-                    ui.label(RichText::new(err).size(12.0).color(danger()));
-                }
-                if let Some(avatar) = &self.settings.imported_avatar {
-                    let summary = if avatar.is_animated() {
-                        format!(
-                            "{} · {} · animated clip '{}' ({:.2} s)",
-                            avatar.name,
-                            avatar.source_format,
-                            avatar.animation_name().unwrap_or("clip"),
-                            avatar.duration_s()
-                        )
-                    } else {
-                        format!("{} · {} · static mesh", avatar.name, avatar.source_format)
-                    };
-                    egui::Frame::new()
-                        .fill(surface())
-                        .stroke(Stroke::new(1.0_f32, line()))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(egui::Margin::symmetric(7, 5))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                draw_icon(
-                                    ui.painter(),
-                                    Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
-                                    "media",
-                                    muted(),
-                                    1.5,
+                    if let Some(err) = &self.avatar_import_error {
+                        ui.label(RichText::new(err).size(12.0).color(danger()));
+                    }
+                    if let Some(avatar) = &self.settings.imported_avatar {
+                        let summary = if avatar.is_animated() {
+                            format!(
+                                "{} · {} · animated clip '{}' ({:.2} s)",
+                                avatar.name,
+                                avatar.source_format,
+                                avatar.animation_name().unwrap_or("clip"),
+                                avatar.duration_s()
+                            )
+                        } else {
+                            format!("{} · {} · static mesh", avatar.name, avatar.source_format)
+                        };
+                        egui::Frame::new()
+                            .fill(surface())
+                            .stroke(Stroke::new(1.0_f32, line()))
+                            .corner_radius(CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(7, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    draw_icon(
+                                        ui.painter(),
+                                        Rect::from_min_size(ui.cursor().min, Vec2::splat(14.0)),
+                                        "media",
+                                        muted(),
+                                        1.5,
+                                    );
+                                    ui.add_space(18.0);
+                                    ui.label(RichText::new(summary).size(12.0).color(text()));
+                                });
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} vertices · {} triangles · timeline scrubs the clip",
+                                        avatar.vertices_m.len(),
+                                        avatar.triangles.len()
+                                    ))
+                                    .size(11.0)
+                                    .color(faint()),
                                 );
-                                ui.add_space(18.0);
-                                ui.label(RichText::new(summary).size(12.0).color(text()));
                             });
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} vertices · {} triangles · timeline scrubs the clip",
-                                    avatar.vertices_m.len(),
-                                    avatar.triangles.len()
-                                ))
-                                .size(11.0)
-                                .color(faint()),
+                        if danger_button(ui, "trash-2", "Remove imported avatar", true).clicked() {
+                            self.settings.imported_avatar = None;
+                            self.avatar_import_error = None;
+                            self.mark_config_changed(
+                                "Removed the imported avatar. Re-run to use the mannequin."
+                                    .to_owned(),
                             );
-                        });
-                    if danger_button(ui, "trash-2", "Remove imported avatar", true).clicked() {
-                        self.settings.imported_avatar = None;
-                        self.avatar_import_error = None;
+                        }
+                    }
+                    if changed {
                         self.mark_config_changed(
-                            "Removed the imported avatar. Re-run to use the mannequin.".to_owned(),
+                            "Avatar size, measurements, or pose changed. Re-run to apply."
+                                .to_owned(),
                         );
                     }
-                }
-                if changed {
-                    self.mark_config_changed(
-                        "Avatar size, measurements, or pose changed. Re-run to apply.".to_owned(),
-                    );
-                }
-            });
-        if matches!(
-            self.headless_ui.as_deref(),
-            Some("measurements") | Some("avatar-import")
-        ) && self.headless_scroll_offset == 0.0
-        {
-            self.headless_scroll_offset =
-                (avatar_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
-        }
+                });
+            if matches!(
+                self.headless_ui.as_deref(),
+                Some("measurements") | Some("avatar-import")
+            ) && self.headless_scroll_offset == 0.0
+            {
+                self.headless_scroll_offset =
+                    (avatar_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+            }
 
-        ui.add_space(10.0);
-        section_label(ui, "Simulation");
-        let fit_rows: Vec<(String, String)> = self
-            .fit_metrics
-            .as_ref()
-            .map(|fit| {
-                vec![
-                    ("Fit score".to_owned(), format!("{:.0}/100", fit.fit_score)),
-                    ("Fit ok".to_owned(), format!("{}", fit.fit_ok)),
-                    (
-                        "Body penetration".to_owned(),
-                        format!(
-                            "{} ({:.1}%)",
-                            fit.body_penetration_count,
-                            fit.body_penetration_ratio * 100.0
+            ui.add_space(10.0);
+            section_label(ui, "Simulation");
+            let fit_rows: Vec<(String, String)> = self
+                .fit_metrics
+                .as_ref()
+                .map(|fit| {
+                    vec![
+                        ("Fit score".to_owned(), format!("{:.0}/100", fit.fit_score)),
+                        ("Fit ok".to_owned(), format!("{}", fit.fit_ok)),
+                        (
+                            "Body penetration".to_owned(),
+                            format!(
+                                "{} ({:.1}%)",
+                                fit.body_penetration_count,
+                                fit.body_penetration_ratio * 100.0
+                            ),
                         ),
-                    ),
-                    (
-                        "Silhouette coverage".to_owned(),
-                        format!("{:.0}%", fit.silhouette_coverage * 100.0),
-                    ),
-                ]
-            })
-            .unwrap_or_default();
-        egui::Frame::new()
+                        (
+                            "Silhouette coverage".to_owned(),
+                            format!("{:.0}%", fit.silhouette_coverage * 100.0),
+                        ),
+                    ]
+                })
+                .unwrap_or_default();
+            egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
             .corner_radius(CornerRadius::same(6))
@@ -11230,35 +11569,39 @@ impl MuslinApp {
                 }
             });
 
-        ui.add_space(10.0);
-        section_label(ui, "Settings");
-        let settings_frame = egui::Frame::new()
-            .fill(surface_2())
-            .stroke(Stroke::new(1.0_f32, line()))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::same(10))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new("Theme").size(12.0).color(muted()));
-                ui.label(
-                    RichText::new("Follow the system by default, or pick a light or dark theme.")
+            ui.add_space(10.0);
+            section_label(ui, "Settings");
+            let settings_frame = egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(RichText::new("Theme").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new(
+                            "Follow the system by default, or pick a light or dark theme.",
+                        )
                         .size(12.0)
                         .color(faint()),
-                );
-                let options = [
-                    (ThemeMode::System, "System"),
-                    (ThemeMode::Light, "Light"),
-                    (ThemeMode::Dark, "Dark"),
-                ];
-                if let Some(mode) = segmented(ui, &options, self.theme_mode) {
-                    self.theme_mode = mode;
-                    save_theme_preference(mode);
-                    crate::primer::apply(ui.ctx(), mode);
-                }
-            });
-        if self.headless_ui.as_deref() == Some("settings") && self.headless_scroll_offset == 0.0 {
-            self.headless_scroll_offset =
-                (settings_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+                    );
+                    let options = [
+                        (ThemeMode::System, "System"),
+                        (ThemeMode::Light, "Light"),
+                        (ThemeMode::Dark, "Dark"),
+                    ];
+                    if let Some(mode) = segmented(ui, &options, self.theme_mode) {
+                        self.theme_mode = mode;
+                        save_theme_preference(mode);
+                        crate::spectrum::apply(ui.ctx(), mode);
+                    }
+                });
+            if self.headless_ui.as_deref() == Some("settings") && self.headless_scroll_offset == 0.0
+            {
+                self.headless_scroll_offset =
+                    (settings_frame.response.rect.top() - TOP_BAR_HEIGHT - 8.0).max(0.0);
+            }
         }
     }
 
@@ -11271,40 +11614,516 @@ impl MuslinApp {
             )
             .show(ui, |ui| {
                 let avail = ui.available_size();
-                match self.mode {
-                    ViewMode::Studio => {
-                        let left_w = (avail.x * STUDIO_SPLIT).floor();
-                        let right_w = avail.x - left_w;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(left_w, avail.y),
-                                Layout::top_down(Align::Min),
-                                |ui| self.draw_2d(ui, Vec2::new(left_w, avail.y)),
-                            );
-                            ui.allocate_ui_with_layout(
-                                Vec2::new(right_w, avail.y),
-                                Layout::top_down(Align::Min),
-                                |ui| self.draw_3d_column(ui, Vec2::new(right_w, avail.y)),
-                            );
-                        });
+                if self.mode == ViewMode::Ai {
+                    ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Min), |ui| {
+                        self.draw_ai_studio(ui, avail)
+                    });
+                    return;
+                }
+                // Single inset main column: workspace card, the big view, three preview cards.
+                let pad = SPACE_MD;
+                ui.add_space(pad);
+                let inner_w = (avail.x - pad * 2.0).max(120.0);
+                let inner_h = (avail.y - pad * 2.0).max(160.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(pad);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(inner_w, inner_h),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            let header_h = self.draw_workspace_header(ui, inner_w);
+                            ui.add_space(SPACE_SM);
+                            let previews_h = 128.0;
+                            let view_h =
+                                (inner_h - header_h - SPACE_SM - previews_h - SPACE_SM).max(120.0);
+                            match self.mode {
+                                ViewMode::Studio => {
+                                    let left_w = (inner_w * STUDIO_SPLIT).floor();
+                                    let right_w = inner_w - left_w - SPACE_SM;
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = SPACE_SM;
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(left_w, view_h),
+                                            Layout::top_down(Align::Min),
+                                            |ui| self.draw_2d(ui, Vec2::new(left_w, view_h)),
+                                        );
+                                        ui.allocate_ui_with_layout(
+                                            Vec2::new(right_w, view_h),
+                                            Layout::top_down(Align::Min),
+                                            |ui| {
+                                                self.draw_3d_column(ui, Vec2::new(right_w, view_h))
+                                            },
+                                        );
+                                    });
+                                }
+                                ViewMode::View3d => {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(inner_w, view_h),
+                                        Layout::top_down(Align::Min),
+                                        |ui| self.draw_3d_column(ui, Vec2::new(inner_w, view_h)),
+                                    );
+                                }
+                                ViewMode::View2d => {
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(inner_w, view_h),
+                                        Layout::top_down(Align::Min),
+                                        |ui| self.draw_2d(ui, Vec2::new(inner_w, view_h)),
+                                    );
+                                }
+                                ViewMode::Ai => {}
+                            }
+                            ui.add_space(SPACE_SM);
+                            self.draw_preview_cards(ui, inner_w, previews_h);
+                        },
+                    );
+                });
+            });
+    }
+
+    /// Spectrum 2 workspace card above the main view: header row, view tabs and
+    /// the rows of chips that summarise the pattern, simulation and view.
+    fn draw_workspace_header(&mut self, ui: &mut Ui, width: f32) -> f32 {
+        let start_y = ui.cursor().top();
+        egui::Frame::new()
+            .fill(surface())
+            .stroke(Stroke::new(BORDER_DEFAULT, line()))
+            .corner_radius(CornerRadius::same(RADIUS_PANEL as u8))
+            .inner_margin(egui::Margin::symmetric(SPACE_MD as i8, SPACE_SM as i8))
+            .show(ui, |ui| {
+                ui.set_width((width - SPACE_MD * 2.0 - 2.0).max(80.0));
+                ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(Vec2::splat(SPACE_XL), Sense::hover());
+                    ui.painter().rect_filled(
+                        tile,
+                        CornerRadius::same(RADIUS_SMALL as u8),
+                        alpha(info(), 30),
+                    );
+                    let icon = match self.mode {
+                        ViewMode::View3d => "rotate-3d",
+                        ViewMode::Studio => "layers",
+                        _ => "pen-line",
+                    };
+                    draw_icon(ui.painter(), tile.shrink(SPACE_XS), icon, info(), 1.5);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} · {}",
+                            self.pattern.name,
+                            view_mode_tab(self.mode)
+                        ))
+                        .size(TEXT_BODY_MEDIUM)
+                        .strong()
+                        .color(text()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let adapter = if self.viewport_adapter.is_empty() {
+                            "wgpu viewport"
+                        } else {
+                            self.viewport_adapter.as_str()
+                        };
+                        ui.label(RichText::new(adapter).size(TEXT_CAPTION).color(faint()));
+                        ui.add_space(SPACE_MD);
+                        ui.label(
+                            RichText::new(self.tool.hint().split('.').next().unwrap_or(""))
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                        );
+                    });
+                });
+                ui.add_space(SPACE_XS);
+                let options = [
+                    (ViewMode::View2d, "2D Pattern"),
+                    (ViewMode::View3d, "3D Drape"),
+                    (ViewMode::Studio, "Studio"),
+                    (ViewMode::Ai, "AI Studio"),
+                ];
+                if let Some(mode) = tabs(ui, &options, self.mode) {
+                    self.mode = mode;
+                    self.ai_preview_dirty = true;
+                    self.viewport_dirty = true;
+                }
+                ui.add_space(SPACE_XXS);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::new(SPACE_XS, SPACE_XS);
+                    chip(ui, "file-plus", &format!("Pattern · {}", self.pattern.name));
+                    chip(
+                        ui,
+                        "layers",
+                        &format!("Fabric · {}", self.settings.fabric.label()),
+                    );
+                    chip(
+                        ui,
+                        "pen-line",
+                        &format!("{} piece(s)", self.pattern.pieces.len()),
+                    );
+                    if let Some(result) = &self.result {
+                        chip(
+                            ui,
+                            "graph",
+                            &format!("{} particles", result.summary.particle_count),
+                        );
+                        chip(
+                            ui,
+                            "triangle",
+                            &format!("{} triangles", result.summary.triangle_count),
+                        );
                     }
-                    ViewMode::View3d => {
-                        ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Min), |ui| {
-                            self.draw_3d_column(ui, avail)
-                        });
-                    }
-                    ViewMode::View2d => {
-                        ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Min), |ui| {
-                            self.draw_2d(ui, avail)
-                        });
-                    }
-                    ViewMode::Ai => {
-                        ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Min), |ui| {
-                            self.draw_ai_studio(ui, avail)
-                        });
+                    chip(
+                        ui,
+                        "maximize-2",
+                        &format!("Zoom · {:.0}%", self.view.zoom * 100.0),
+                    );
+                    chip(
+                        ui,
+                        "table",
+                        if self.snap_enabled {
+                            "Snap · 5 mm on"
+                        } else {
+                            "Snap · off"
+                        },
+                    );
+                });
+            });
+        (ui.cursor().top() - start_y).max(0.0)
+    }
+
+    /// Three equal preview cards under the main view: Pattern, UV atlas and
+    /// Texture. Clicking one switches to the matching view.
+    fn draw_preview_cards(&mut self, ui: &mut Ui, width: f32, height: f32) {
+        let gap = SPACE_SM;
+        let card_w = ((width - gap * 2.0) / 3.0).floor().max(40.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if self
+                .draw_preview_card(ui, "Pattern", "pen-line", Vec2::new(card_w, height), 0)
+                .clicked()
+            {
+                self.mode = ViewMode::View2d;
+            }
+            if self
+                .draw_preview_card(ui, "UV atlas", "box", Vec2::new(card_w, height), 1)
+                .clicked()
+            {
+                self.mode = ViewMode::View2d;
+            }
+            if self
+                .draw_preview_card(ui, "Texture", "media", Vec2::new(card_w, height), 2)
+                .clicked()
+            {
+                self.mode = ViewMode::View3d;
+                self.viewport_dirty = true;
+            }
+        });
+    }
+
+    fn draw_preview_card(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        icon: &str,
+        size: Vec2,
+        kind: u8,
+    ) -> egui::Response {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let p = palette();
+        let painter = ui.painter();
+        let radius = CornerRadius::same(RADIUS_PANEL as u8);
+        painter.rect_filled(rect, radius, surface_2());
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(
+                BORDER_DEFAULT,
+                if response.hovered() {
+                    line_strong()
+                } else {
+                    line()
+                },
+            ),
+            StrokeKind::Inside,
+        );
+        if response.has_focus() {
+            paint_focus_ring(painter, rect, RADIUS_PANEL);
+        }
+        let active = match kind {
+            0 | 1 => self.mode == ViewMode::View2d,
+            _ => self.mode == ViewMode::View3d,
+        };
+        // Small header chip in the top-left corner.
+        let label_galley = painter.layout_no_wrap(title.to_owned(), font(TEXT_CAPTION), text());
+        let chip_rect = Rect::from_min_size(
+            Pos2::new(rect.left() + SPACE_SM, rect.top() + SPACE_SM),
+            Vec2::new(label_galley.size().x + SPACE_XL + SPACE_SM, CONTROL_SMALL),
+        );
+        painter.rect_filled(
+            chip_rect,
+            CornerRadius::same(RADIUS_CONTROL as u8),
+            if active {
+                p.bg_accent_muted
+            } else {
+                p.control_bg_rest
+            },
+        );
+        painter.rect_stroke(
+            chip_rect,
+            CornerRadius::same(RADIUS_CONTROL as u8),
+            Stroke::new(
+                BORDER_DEFAULT,
+                if active { p.focus_outline } else { line() },
+            ),
+            StrokeKind::Inside,
+        );
+        draw_icon(
+            painter,
+            Rect::from_center_size(
+                Pos2::new(chip_rect.left() + SPACE_MD, chip_rect.center().y),
+                Vec2::splat(SPACE_LG),
+            ),
+            icon,
+            if active { p.fg_accent } else { muted() },
+            1.5,
+        );
+        painter.text(
+            Pos2::new(chip_rect.left() + SPACE_MD + SPACE_SM, chip_rect.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            font(TEXT_CAPTION),
+            if active { p.fg_accent } else { text() },
+        );
+        let thumb = Rect::from_min_max(
+            Pos2::new(rect.left() + SPACE_MD, chip_rect.bottom() + SPACE_XS),
+            Pos2::new(rect.right() - SPACE_MD, rect.bottom() - SPACE_MD),
+        );
+        if thumb.width() < 8.0 || thumb.height() < 8.0 {
+            return response;
+        }
+        painter.rect_filled(thumb, CornerRadius::same(RADIUS_SMALL as u8), bg());
+        painter.rect_stroke(
+            thumb,
+            CornerRadius::same(RADIUS_SMALL as u8),
+            Stroke::new(BORDER_DEFAULT, line()),
+            StrokeKind::Inside,
+        );
+        match kind {
+            0 => {
+                // Pattern thumbnail: the real piece outlines, fitted to the card.
+                let paths: Vec<Vec<PVec2>> = self
+                    .pattern
+                    .pieces
+                    .iter()
+                    .map(|piece| sample_path(&piece.outline, 8))
+                    .collect();
+                let mut min = PVec2::new(f64::INFINITY, f64::INFINITY);
+                let mut max = PVec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+                for point in paths.iter().flatten() {
+                    min.x = min.x.min(point.x);
+                    min.y = min.y.min(point.y);
+                    max.x = max.x.max(point.x);
+                    max.y = max.y.max(point.y);
+                }
+                if min.x.is_finite() && max.x > min.x && max.y > min.y {
+                    let area = thumb.shrink(SPACE_XS);
+                    let sx = area.width() as f64 / (max.x - min.x);
+                    let sy = area.height() as f64 / (max.y - min.y);
+                    let scale = sx.min(sy);
+                    let ox = area.center().x as f64 - (min.x + max.x) * 0.5 * scale;
+                    let oy = area.center().y as f64 + (min.y + max.y) * 0.5 * scale;
+                    let to_px =
+                        |q: PVec2| Pos2::new((ox + q.x * scale) as f32, (oy - q.y * scale) as f32);
+                    for (index, path) in paths.iter().enumerate() {
+                        if path.len() < 2 {
+                            continue;
+                        }
+                        let points: Vec<Pos2> = path.iter().map(|q| to_px(*q)).collect();
+                        let color = piece_color(index);
+                        painter.add(egui::Shape::convex_polygon(
+                            points.clone(),
+                            alpha(color, 110),
+                            Stroke::new(1.2_f32, color),
+                        ));
                     }
                 }
+            }
+            1 => {
+                // UV atlas thumbnail: the 0..1 square with a grid and one cell per piece.
+                let side = thumb.width().min(thumb.height()) - SPACE_XS * 4.0;
+                let atlas = Rect::from_center_size(thumb.center(), Vec2::splat(side.max(8.0)));
+                painter.rect_filled(atlas, 0.0, surface());
+                for step in 1..4 {
+                    let t = step as f32 / 4.0;
+                    let x = atlas.left() + atlas.width() * t;
+                    let y = atlas.top() + atlas.height() * t;
+                    painter.line_segment(
+                        [Pos2::new(x, atlas.top()), Pos2::new(x, atlas.bottom())],
+                        Stroke::new(BORDER_DEFAULT, line()),
+                    );
+                    painter.line_segment(
+                        [Pos2::new(atlas.left(), y), Pos2::new(atlas.right(), y)],
+                        Stroke::new(BORDER_DEFAULT, line()),
+                    );
+                }
+                painter.rect_stroke(
+                    atlas,
+                    0.0,
+                    Stroke::new(BORDER_DEFAULT, line_strong()),
+                    StrokeKind::Inside,
+                );
+                let count = self.pattern.pieces.len().clamp(1, 16);
+                let cols = (count as f32).sqrt().ceil() as usize;
+                let cols = cols.max(1);
+                let rows = count.div_ceil(cols);
+                let cell = Vec2::new(atlas.width() / cols as f32, atlas.height() / rows as f32);
+                for index in 0..count {
+                    let col = index % cols;
+                    let row = index / cols;
+                    let cell_rect = Rect::from_min_size(
+                        Pos2::new(
+                            atlas.left() + col as f32 * cell.x + SPACE_XXS,
+                            atlas.top() + row as f32 * cell.y + SPACE_XXS,
+                        ),
+                        Vec2::new((cell.x - SPACE_XS).max(2.0), (cell.y - SPACE_XS).max(2.0)),
+                    );
+                    let color = piece_color(index);
+                    painter.rect_filled(
+                        cell_rect,
+                        CornerRadius::same(RADIUS_SMALL as u8),
+                        alpha(color, 150),
+                    );
+                    painter.rect_stroke(
+                        cell_rect,
+                        CornerRadius::same(RADIUS_SMALL as u8),
+                        Stroke::new(BORDER_DEFAULT, color),
+                        StrokeKind::Inside,
+                    );
+                }
+            }
+            _ => {
+                // Texture thumbnail: a weave checker in the piece fabric colours.
+                let cols = 10usize;
+                let rows = 5usize;
+                let cell = Vec2::new(thumb.width() / cols as f32, thumb.height() / rows as f32);
+                let pieces = self.pattern.pieces.len().max(1);
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let color = piece_color((col / 3 + row / 2) % pieces);
+                        let shade = if (row + col) % 2 == 0 {
+                            alpha(color, 170)
+                        } else {
+                            alpha(color, 90)
+                        };
+                        let cell_rect = Rect::from_min_size(
+                            Pos2::new(
+                                thumb.left() + col as f32 * cell.x,
+                                thumb.top() + row as f32 * cell.y,
+                            ),
+                            cell,
+                        );
+                        painter.rect_filled(cell_rect, 0.0, shade);
+                    }
+                }
+                painter.text(
+                    Pos2::new(thumb.right() - SPACE_XS, thumb.bottom() - SPACE_XS),
+                    Align2::RIGHT_BOTTOM,
+                    self.settings.fabric.label(),
+                    font(TEXT_CAPTION),
+                    text(),
+                );
+            }
+        }
+        response
+    }
+
+    /// Headless Spectrum 2 gallery: every desktop component and state in the
+    /// current scheme, shown through `--ui-demo spectrum-gallery`.
+    fn draw_spectrum_gallery(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(bg())
+                    .inner_margin(egui::Margin::same(SPACE_XL as i8)),
+            )
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("Muslin Spectrum 2 components")
+                                    .size(TEXT_TITLE_LARGE)
+                                    .strong()
+                                    .color(text()),
+                            );
+                            pill(
+                                ui,
+                                &format!("@adobe/spectrum-tokens {}", TOKEN_VERSION),
+                                info(),
+                            );
+                            pill(
+                                ui,
+                                &format!("{} tokens", crate::spectrum_tokens::TOKEN_COUNT),
+                                muted(),
+                            );
+                            pill(
+                                ui,
+                                if is_dark() {
+                                    "dark scheme"
+                                } else {
+                                    "light scheme"
+                                },
+                                success(),
+                            );
+                        });
+                        ui.label(
+                            RichText::new("Every control is drawn from the generated Spectrum 2 token module. Font: Source Sans 3 (bundled, SIL OFL 1.1); Inter is the fallback; Adobe Clean is used where the machine has it.")
+                                .size(TEXT_BODY_SMALL)
+                                .color(muted()),
+                        );
+                        ui.add_space(SPACE_LG);
+                        let gap = SPACE_MD;
+                        let card_w = ((ui.available_width() - gap) / 2.0).floor().max(240.0);
+                        let titles = [
+                            "BUTTON (accent fill, secondary, disabled)",
+                            "ACTIONBUTTON (quiet icon button)",
+                            "SLIDER (4 px track, 16 px handle)",
+                            "FIELDS (text field, number field, picker)",
+                            "TABS (accent underline)",
+                            "SEGMENTEDCONTROL",
+                            "SWITCH AND CHECKBOX",
+                            "BADGES, CHIPS AND TOOLTIP",
+                            "SECTION / DISCLOSURE ROWS",
+                            "FOCUS RING (2 px indicator, 2 px gap)",
+                            "TYPOGRAPHY AND SPACING",
+                            "S2 COMPONENTS NOT IN MUSLIN",
+                        ];
+                        for (row, pair) in titles.chunks(2).enumerate() {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = gap;
+                                for (col, title) in pair.iter().enumerate() {
+                                    let kind = row * 2 + col;
+                                    egui::Frame::new()
+                                        .fill(surface_2())
+                                        .stroke(Stroke::new(BORDER_DEFAULT, line()))
+                                        .corner_radius(CornerRadius::same(RADIUS_PANEL as u8))
+                                        .inner_margin(egui::Margin::same(SPACE_MD as i8))
+                                        .show(ui, |ui| {
+                                            let inner = (card_w - SPACE_XL).max(120.0);
+                                            ui.vertical(|ui| {
+                                                ui.set_width(inner);
+                                                ui.set_max_width(inner);
+                                                ui.label(
+                                                    RichText::new(*title)
+                                                        .size(TEXT_CAPTION)
+                                                        .strong()
+                                                        .color(muted()),
+                                                );
+                                                ui.add_space(SPACE_XS);
+                                                gallery_component(ui, kind);
+                                            });
+                                        });
+                                }
+                            });
+                            ui.add_space(gap);
+                        }
+                    });
             });
     }
 
@@ -14549,7 +15368,7 @@ impl MuslinApp {
     /// Draw and update the whole editor for one frame.
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        crate::primer::apply(&ctx, self.theme_mode);
+        crate::spectrum::apply(&ctx, self.theme_mode);
         self.poll_simulation(&ctx);
         self.poll_ai(&ctx);
         self.tick_playback(&ctx);
@@ -14559,6 +15378,13 @@ impl MuslinApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.pending_action = Some(PendingAction::Quit);
             self.modal = Some(ModalKind::ConfirmDiscard);
+        }
+        if self.headless_ui.as_deref() == Some("spectrum-gallery") {
+            let width = ctx.content_rect().width();
+            self.draw_top_bar(ui, width);
+            self.draw_status_bar(ui);
+            self.draw_spectrum_gallery(ui);
+            return;
         }
         let central_width = ctx.content_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
         self.draw_modal(&ctx);
@@ -15511,6 +16337,251 @@ fn ai_thumb_strip(
 fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
     Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+/// Tab label for a view mode (used by the top toolbar chip and inspector badge).
+fn view_mode_tab(mode: ViewMode) -> &'static str {
+    match mode {
+        ViewMode::Studio => "Studio",
+        ViewMode::View3d => "3D Drape",
+        ViewMode::View2d => "2D Pattern",
+        ViewMode::Ai => "AI Studio",
+    }
+}
+
+/// Paints one S2 button-like rectangle for the gallery focus sample.
+fn painter_rect_button(ui: &Ui, rect: Rect, label: &str, enabled: bool, focused: bool) {
+    let p = palette();
+    let radius = CornerRadius::same(RADIUS_CONTROL as u8);
+    let (fill, fg, border) = if enabled {
+        (p.bg_accent_emphasis, p.fg_on_emphasis, p.bg_accent_emphasis)
+    } else {
+        (p.bg_disabled, p.fg_disabled, p.border_disabled)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, radius, fill);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(BORDER_DEFAULT, border),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        font(TEXT_BODY_MEDIUM),
+        fg,
+    );
+    if focused {
+        paint_focus_ring(painter, rect, RADIUS_CONTROL);
+    }
+}
+
+/// One gallery card body for the desktop Spectrum 2 gallery (`kind` selects the
+/// component group; the order matches the card titles in `draw_spectrum_gallery`).
+fn gallery_component(ui: &mut Ui, kind: usize) {
+    match kind {
+        0 => {
+            ui.horizontal_wrapped(|ui| {
+                action_button(ui, "play", "Simulate", true, true);
+                action_button(ui, "download", "Export", false, true);
+                action_button(ui, "trash-2", "Delete", false, false);
+                action_button(ui, "play", "Disabled fill", true, false);
+            });
+        }
+        1 => {
+            ui.horizontal_wrapped(|ui| {
+                icon_button(ui, "mouse-pointer-2", "Select", true, true);
+                icon_button(ui, "hand", "Pan", false, true);
+                icon_button(ui, "plus", "Add point", false, true);
+                icon_button(ui, "scissors", "Seam", false, true);
+                icon_button(ui, "save", "Save", false, false);
+                icon_button(ui, "gear", "Settings", false, true);
+            });
+        }
+        2 => {
+            let mut wave = 0.42_f64;
+            slider(ui, &mut wave, 0.0..=1.0, "Wind", 2);
+            let mut steps = 60.0_f64;
+            slider(ui, &mut steps, 1.0..=300.0, "Steps", 0);
+            let mut bend = 0.8_f64;
+            slider(ui, &mut bend, 0.0..=1.0, "Bend", 2);
+        }
+        3 => {
+            let mut name = "Front panel".to_owned();
+            field_label(ui, "Piece name");
+            text_field(ui, &mut name, "Piece name");
+            ui.add_space(SPACE_XS);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Nest gap (mm)")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut mm = 40.0_f64;
+                    ui.add(
+                        egui::DragValue::new(&mut mm)
+                            .speed(1.0)
+                            .range(0.0..=500.0)
+                            .suffix(" mm"),
+                    );
+                });
+            });
+            ui.add_space(SPACE_XS);
+            let mut fabric = 0usize;
+            egui::ComboBox::from_id_salt("gallery-picker")
+                .selected_text(["Cotton poplin", "Denim", "Silk"][fabric])
+                .width(220.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut fabric, 0, "Cotton poplin");
+                    ui.selectable_value(&mut fabric, 1, "Denim");
+                    ui.selectable_value(&mut fabric, 2, "Silk");
+                });
+        }
+        4 => {
+            let mut tab = 0usize;
+            let options = [
+                (0usize, "2D Pattern"),
+                (1usize, "3D Drape"),
+                (2usize, "UV atlas"),
+                (3usize, "Texture"),
+            ];
+            if let Some(picked) = tabs(ui, &options, tab) {
+                tab = picked;
+            }
+            ui.label(
+                RichText::new(format!("Selected tab: {}", options[tab].1))
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+        }
+        5 => {
+            let mut mode = 1usize;
+            let options = [(0usize, "System"), (1usize, "Light"), (2usize, "Dark")];
+            if let Some(picked) = segmented(ui, &options, mode) {
+                mode = picked;
+            }
+            ui.label(
+                RichText::new(format!("Selected segment: {}", options[mode].1))
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+        }
+        6 => {
+            let mut checked = true;
+            checkbox(ui, &mut checked, "Show seam allowance");
+            let mut off = false;
+            let _ = switch(ui, &mut off, "Body collision");
+            let mut on = true;
+            let _ = switch(ui, &mut on, "Snap to grid");
+        }
+        7 => {
+            ui.horizontal_wrapped(|ui| {
+                pill(ui, "SIMULATED", success());
+                pill(ui, "UNSAVED", warning());
+                pill(ui, "ERROR", danger());
+                pill(ui, "INFO", info());
+                pill(ui, "NEUTRAL", muted());
+            });
+            ui.add_space(SPACE_XS);
+            ui.horizontal_wrapped(|ui| {
+                chip(ui, "layers", "Fabric · Cotton poplin");
+                chip(ui, "graph", "312 triangles");
+                chip(ui, "play", "Simulate");
+            });
+            ui.add_space(SPACE_XS);
+            egui::Frame::new()
+                .fill(surface_3())
+                .stroke(Stroke::new(BORDER_DEFAULT, line()))
+                .corner_radius(CornerRadius::same(RADIUS_SMALL as u8))
+                .inner_margin(egui::Margin::symmetric(SPACE_SM as i8, SPACE_XS as i8))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("Tooltip: Drag to orbit, scroll to zoom")
+                            .size(TEXT_CAPTION)
+                            .color(text()),
+                    );
+                });
+        }
+        8 => {
+            let mut open = true;
+            section_header(ui, "layers", "Layer stack", Some("2 layers"), &mut open);
+            let mut closed = false;
+            section_header(ui, "ruler", "Grading", Some("size table"), &mut closed);
+            let mut plain = true;
+            section_header(
+                ui,
+                "sparkles",
+                "Design assistant",
+                Some("offline"),
+                &mut plain,
+            );
+        }
+        9 => {
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(176.0, CONTROL_HEIGHT), Sense::hover());
+            painter_rect_button(ui, rect, "Focused button", true, true);
+            let (rect2, _) =
+                ui.allocate_exact_size(Vec2::new(176.0, CONTROL_HEIGHT), Sense::hover());
+            painter_rect_button(ui, rect2, "Secondary", false, false);
+            ui.label(
+                RichText::new("2 px indicator around the control, 2 px gap.")
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+        }
+        10 => {
+            ui.label(
+                RichText::new("Title 20 px · medium")
+                    .size(TEXT_TITLE_MEDIUM)
+                    .strong()
+                    .color(text()),
+            );
+            ui.label(
+                RichText::new("Body 14 px · neutral-content-color-default")
+                    .size(TEXT_BODY_MEDIUM)
+                    .color(text()),
+            );
+            ui.label(
+                RichText::new("Small 12 px · neutral-subdued-content-color-default")
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+            ui.monospace("Monospace 12 px · code");
+            ui.add_space(SPACE_SM);
+            ui.horizontal(|ui| {
+                for step in [
+                    SPACE_XS,
+                    SPACE_SM,
+                    SPACE_MD,
+                    SPACE_LG,
+                    SPACE_XL,
+                    SPACE_XL * 2.0,
+                ] {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(step), Sense::hover());
+                    ui.painter().rect_filled(
+                        r,
+                        CornerRadius::same(RADIUS_SMALL as u8),
+                        alpha(info(), 120),
+                    );
+                }
+            });
+            ui.label(
+                RichText::new("spacing-75, -100, -200, -300, -400, -600")
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+        }
+        _ => {
+            ui.label(
+                RichText::new("Muslin has no control for these S2 components, so they are not drawn: ColorArea, ColorSlider, ColorWheel, ColorSwatch, ColorField, DatePicker, Calendar, Meter, ProgressBar, ProgressCircle, Rating, TagGroup, TreeView, SelectBox, ListView, Breadcrumbs, AvatarGroup, CoachMark, IllustratedMessage, Toast/AlertDialog, TableView, Tooltip on all controls, DropZone, FloatingActionButton, SearchField, RadioGroup, Menu.")
+                    .size(TEXT_CAPTION)
+                    .color(muted()),
+            );
+        }
+    }
 }
 
 fn piece_color(index: usize) -> Color32 {

@@ -10,11 +10,13 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/version-v2.1.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.1.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/version-v2.5.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.5.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v2.1.0 adds a manual UV seam and packing editor, field-aligned edge-loop retopology, and pattern notches with per-piece and per-edge seam allowance.** Pick UV seams by hand in the 3D viewport and 2D atlas, move/rotate/scale/repack islands with a live overlap badge and undo/redo; follow the cloth curvature field so quads run in edge loops (target-edge mode stays available); mark single/double/V notches and seam allowance in mm, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. It builds on v2.0.0's offline prompt/spec/sketch garment workflow. Pattern and result schema stay `1`; MCP has **80 tools** (16 new), the editor panels use Primer light/dark with Octicons only, and older files still load. Measured on VM `w8f40yayit` (release CLI): field-aligned prompt workflow 1,810.0 ms wall median (4,575 quads, 898 loops, 526 boundary edges, 23.8 deg field alignment), target-edge 948.1 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
+> **v2.5.0 and web 2.7.0-web.10: full Adobe Spectrum 2 redesign of the desktop app and the web app, layout from the 25tonsna mockup, and a full visual design audit.** One pinned token source (`@adobe/spectrum-tokens` 15.9.1, Apache-2.0) and one committed generator write the web CSS token layer (`web/vendor/spectrum2.css`, 6,167 custom properties) and the desktop Rust token module (`crates/muslin-app/src/spectrum_tokens.rs`). Every web control and every egui widget is rebuilt to the S2 component spec; Primer CSS, `primer.rs` and the `opencodepers-ui` dependency are gone. Fonts: `adobe-clean` first, then bundled Source Sans 3 and Inter (SIL OFL; Adobe Clean is not copied, so Source Sans 3 draws on a machine without Adobe Clean). Read [docs/SPECTRUM2.md](docs/SPECTRUM2.md) (controls, token counts, honest unused-component list), [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) (findings, fixes, before/after) and the [component gallery](docs/spectrum2-gallery.html) ([dark](docs/measurements/gallery-dark.png), [light](docs/measurements/gallery-light.png)). Proof: 232/232 browser checks, `check-spectrum.mjs` static checks in CI, desktop fmt / clippy / 29 tests, before and after images in [docs/measurements](docs/measurements/).
+
+> **v2.1.0 adds a manual UV seam and packing editor, field-aligned edge-loop retopology, and pattern notches with per-piece and per-edge seam allowance.** Pick UV seams by hand in the 3D viewport and 2D atlas, move/rotate/scale/repack islands with a live overlap badge and undo/redo; follow the cloth curvature field so quads run in edge loops (target-edge mode stays available); mark single/double/V notches and seam allowance in mm, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. It builds on v2.0.0's offline prompt/spec/sketch garment workflow. Pattern and result schema stay `1`; MCP has **80 tools** (16 new), the editor panels use Primer light/dark with Octicons only (Primer was replaced by Spectrum 2 in v2.5.0), and older files still load. Measured on VM `w8f40yayit` (release CLI): field-aligned prompt workflow 1,810.0 ms wall median (4,575 quads, 898 loops, 526 boundary edges, 23.8 deg field alignment), target-edge 948.1 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
 ## Quick start (v2.1.0)
 
 ```sh
@@ -39,8 +41,8 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 ## Try it in your browser
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
-no install. It runs this repository's own `muslin-core` 2.4.0 compiled to
-WebAssembly (local release build at round 7: **1,987,161 bytes**, SHA-256 `fbbff4d1…f05ac9`, was 1,795,590 bytes before round 7; live Pages build for 2.7.0-web.9: **1,986,585 bytes**, SHA-256 `b6baf09f…944f9fe`, commit `d7dcc33` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
+no install. It runs this repository's own `muslin-core` 2.5.0 compiled to
+WebAssembly (local release build for 2.7.0-web.10: **1,987,161 bytes**, SHA-256 `40b3fece…47ee3e`, same size as round 7 because the version string `2.5.0` has the same length as `2.4.0` and the core API did not change; the live Pages build figure for 2.7.0-web.10 is recorded in `docs/releases/web-2.7.0-web.10.md` after the Pages deploy — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
@@ -70,9 +72,10 @@ export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
 `node web/scripts/check-web.mjs` drives headless Chromium with real pointer,
 keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
-228 checks, all passing. Screenshots and the JSON report are in
+232 checks, all passing (including Spectrum 2 runtime scans of every visible
+control). Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
-[docs/releases/web-2.7.0-web.8.md](docs/releases/web-2.7.0-web.8.md) for the
+[docs/releases/web-2.7.0-web.10.md](docs/releases/web-2.7.0-web.10.md) for the
 numbers from this machine. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar
@@ -88,6 +91,22 @@ are untested.
 
 
 ## Showcase
+
+### v2.5.0 Spectrum 2 redesign (desktop and web)
+
+Both clients now use the Spectrum 2 token layer, S2 components and the layout from the 25tonsna mockup. Before/after pairs for 1440 and 390 px, dark and light, are in [docs/measurements](docs/measurements/); the full audit is in [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md).
+
+![Muslin desktop 2.5.0 in the dark theme after the Spectrum 2 rebuild: icon rail, toolbar, main card with view tabs and 3D view, preview cards, inspector and status bar](docs/measurements/after-desktop-1440-dark.png)
+
+![Muslin desktop 2.5.0 in the light theme after the Spectrum 2 rebuild](docs/measurements/after-desktop-1440-light.png)
+
+![Muslin Web in the dark theme after the Spectrum 2 rebuild](docs/measurements/after-web-1440-dark.png)
+
+![Muslin Web in the light theme after the Spectrum 2 rebuild](docs/measurements/after-web-1440-light.png)
+
+![Muslin Web on a phone at 390 px in the dark theme after the Spectrum 2 rebuild](docs/measurements/after-web-390-dark.png)
+
+![Spectrum 2 component gallery: web components left, desktop gallery right, dark scheme](docs/measurements/gallery-dark.png)
 
 ### v2.1.0 manual UV seams, field retopology, and pattern markings
 

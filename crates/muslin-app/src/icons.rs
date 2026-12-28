@@ -1,9 +1,8 @@
-//! GitHub Primer Octicons rendered from the real `@primer/octicons` 19.44.0 SVG paths.
-//!
-//! The SVG files in `assets/octicons/` are unmodified files from `@primer/octicons` (MIT).
+//! Octicons icon set rendered from the real SVG paths in `assets/octicons/`
+//! (16 px grid, MIT licensed).
 //! Each icon is filled (not stroked): we flatten its path data, rasterise it once per
 //! context with an even-odd scanline coverage rasteriser (4x4 supersampling) and cache the
-//! resulting white-alpha texture. The painter tints that texture with the active Primer
+//! resulting white-alpha texture. The painter tints that texture with the active
 //! foreground role, so icons stay crisp in light and dark mode without glyphs or emoji.
 
 use eframe::egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureHandle, TextureOptions};

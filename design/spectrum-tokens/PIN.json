@@ -1,0 +1,9 @@
+{
+  "name": "@adobe/spectrum-tokens",
+  "version": "15.9.1",
+  "license": "Apache-2.0",
+  "tarball": "https://registry.npmjs.org/@adobe/spectrum-tokens/-/spectrum-tokens-15.9.1.tgz",
+  "repository": "git+https://github.com/adobe/spectrum-design-data.git",
+  "source": "https://github.com/adobe/spectrum-design-data packages/tokens (main), generated legacy output of packages/design-data",
+  "note": "src/*.json copied unchanged from the npm tarball; dist/ and build tooling are not vendored."
+}

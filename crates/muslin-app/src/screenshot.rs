@@ -2,7 +2,7 @@
 //! offscreen egui-wgpu render target, so showcase images come from the app without a display.
 
 use crate::app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
-use crate::primer::{self, ThemeMode};
+use crate::spectrum::{self, ThemeMode};
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use muslin_render::write_png;
 use std::path::Path;
@@ -23,7 +23,7 @@ pub fn render_screenshot(
         return Err("screenshot dimensions must be between 1 and 4096".to_owned());
     }
     let ctx = egui::Context::default();
-    primer::setup(&ctx, theme_mode);
+    spectrum::setup(&ctx, theme_mode);
     ctx.set_pixels_per_point(1.0);
     let mut app = MuslinApp::new(pattern_path, false);
     app.set_theme_mode(theme_mode);
@@ -63,6 +63,10 @@ pub fn render_screenshot(
             );
         }
     }
+    // Create the GPU device before running egui: an early return after a
+    // `ctx.run_ui` would drop an unapplied TexturesDelta and hide this error.
+    let (device, queue, adapter_info) = muslin_render::create_headless_gpu()
+        .map_err(|err| format!("creating wgpu device for screenshot: {err}"))?;
     let raw_input = egui::RawInput {
         screen_rect: Some(Rect::from_min_size(
             Pos2::ZERO,
@@ -80,8 +84,6 @@ pub fn render_screenshot(
     });
     let paint_jobs = ctx.tessellate(full_output.shapes, 1.0);
 
-    let (device, queue, adapter_info) = muslin_render::create_headless_gpu()
-        .map_err(|err| format!("creating wgpu device for screenshot: {err}"))?;
     println!(
         "screenshot device: {} ({:?}, {:?})",
         adapter_info.name, adapter_info.backend, adapter_info.device_type
@@ -157,9 +159,9 @@ pub fn render_screenshot(
                 resolve_target: None,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: primer::bg().r() as f64 / 255.0,
-                        g: primer::bg().g() as f64 / 255.0,
-                        b: primer::bg().b() as f64 / 255.0,
+                        r: spectrum::bg().r() as f64 / 255.0,
+                        g: spectrum::bg().g() as f64 / 255.0,
+                        b: spectrum::bg().b() as f64 / 255.0,
                         a: 1.0,
                     }),
                     store: wgpu::StoreOp::Store,
