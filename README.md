@@ -42,7 +42,7 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
 no install. It runs this repository's own `muslin-core` 2.6.0 compiled to
-WebAssembly (local release build for 2.7.0-web.11: **1,987,161 bytes**, SHA-256 `40b3fece…47ee3e`, same size because the version string `2.6.0` has the same length as `2.5.0` and the core API did not change; GitHub Pages rebuilds from `main` on merge and the live `build.json` reports the current version, commit and wasm hash): six
+WebAssembly (local release build for 2.7.0-web.11: **1,987,161 bytes**, SHA-256 `ef7f3717…8ff66d`, same size because the version string `2.6.0` has the same length as `2.5.0` and the core API did not change; GitHub Pages rebuilds from `main` on merge and the live `build.json` reports the current version, commit and wasm hash): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
