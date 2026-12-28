@@ -12130,6 +12130,7 @@ impl MuslinApp {
 
     /// Headless Spectrum 2 gallery: every desktop component and state in the
     /// current scheme, shown through `--ui-demo spectrum-gallery`.
+    #[allow(dead_code)]
     fn draw_spectrum_gallery(&mut self, ui: &mut egui::Ui) {
         egui::CentralPanel::default()
             .frame(
@@ -12943,8 +12944,12 @@ impl MuslinApp {
                 Pos2::new(rect.left(), rect.bottom() - SPACE_XL),
                 Pos2::new(rect.right(), rect.bottom()),
             );
-            ui.interact(hint_rect, ui.id().with("viewport-hint"), Sense::hover())
-                .on_hover_text(full);
+            ui.interact(
+                hint_rect,
+                ui.scope_id().with("viewport-hint"),
+                Sense::hover(),
+            )
+            .on_hover_text(full);
         }
         self.draw_timeline(ui, Vec2::new(size.x, TIMELINE_HEIGHT));
     }
@@ -16503,6 +16508,7 @@ fn view_mode_tab(mode: ViewMode) -> &'static str {
 }
 
 /// Paints one S2 button-like rectangle for the gallery focus sample.
+#[allow(dead_code)]
 fn painter_rect_button(ui: &Ui, rect: Rect, label: &str, enabled: bool, focused: bool) {
     let p = palette();
     let radius = CornerRadius::same(RADIUS_CONTROL as u8);
@@ -16533,6 +16539,7 @@ fn painter_rect_button(ui: &Ui, rect: Rect, label: &str, enabled: bool, focused:
 
 /// One gallery card body for the desktop Spectrum 2 gallery (`kind` selects the
 /// component group; the order matches the card titles in `draw_spectrum_gallery`).
+#[allow(dead_code)]
 fn gallery_component(ui: &mut Ui, kind: usize) {
     match kind {
         0 => {

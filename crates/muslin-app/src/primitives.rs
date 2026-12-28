@@ -428,6 +428,7 @@ pub fn picker(ui: &mut Ui, label: &str, value: &str, state: State, hint: &str) -
     whole
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn combobox(
     ui: &mut Ui,
     label: &str,
@@ -643,6 +644,7 @@ pub fn checkbox(ui: &mut Ui, label: &str, checked: bool, state: State) -> Respon
 }
 
 // ---------------------------------------------------------------- Slider with number field
+#[allow(clippy::too_many_arguments)]
 pub fn slider_field(
     ui: &mut Ui,
     label: &str,
@@ -769,10 +771,8 @@ pub fn slider_field(
         ),
         StrokeKind::Inside,
     );
-    if state == State::Focus || state == State::Error && error {
-        if state == State::Focus {
-            paint_focus_ring(painter, num_rect, RADIUS_CONTROL);
-        }
+    if state == State::Focus {
+        paint_focus_ring(painter, num_rect, RADIUS_CONTROL);
     }
     let value_text = if unit.is_empty() {
         format!("{value:.0}")
