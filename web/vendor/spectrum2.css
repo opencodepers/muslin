@@ -6372,6 +6372,14 @@
   --spectrum-component-split-min-pane: var(--spectrum-semantic-split-min-pane);
   --spectrum-component-list-row-height: var(--spectrum-semantic-control-height);
   --spectrum-component-list-padding-x: var(--spectrum-spacing-100);
+  --tm-top-bar-height: 48px;
+  --tm-bottom-bar-height: 32px;
+  --tm-rail-width: 48px;
+  --tm-inspector-width: 320px;
+  --tm-timeline-height: 48px;
+  --tm-studio-split: 0.44;
+  --tm-inspector-header-height: 136px;
+  --tm-callout-band-height: 64px;
 }
 
 /* Density: compact (S2 size S controls). */
@@ -6461,6 +6469,14 @@
   --spectrum-component-split-min-pane: var(--spectrum-semantic-split-min-pane);
   --spectrum-component-list-row-height: var(--spectrum-semantic-control-height);
   --spectrum-component-list-padding-x: var(--spectrum-spacing-100);
+  --tm-top-bar-height: 40px;
+  --tm-bottom-bar-height: 24px;
+  --tm-rail-width: 40px;
+  --tm-inspector-width: 288px;
+  --tm-timeline-height: 40px;
+  --tm-studio-split: 0.4;
+  --tm-inspector-header-height: 112px;
+  --tm-callout-band-height: 52px;
 }
 
 /* Reduced motion: motion tokens go to zero; the app also reads the OS preference. */

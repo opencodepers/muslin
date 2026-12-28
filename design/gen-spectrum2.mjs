@@ -419,16 +419,22 @@ css.push(":root {");
 for (const [k, v] of TIER2_STATIC) css.push(`  --spectrum-${k}: ${ref(v)};`);
 css.push("}");
 css.push("");
+const LAYOUT_CSS_DENSITY = {
+  comfortable: { top_bar_height: 48.0, bottom_bar_height: 32.0, rail_width: 48.0, inspector_width: 320.0, timeline_height: 48.0, studio_split: 0.44, inspector_header_height: 136.0, callout_band_height: 64.0 },
+  compact: { top_bar_height: 40.0, bottom_bar_height: 24.0, rail_width: 40.0, inspector_width: 288.0, timeline_height: 40.0, studio_split: 0.40, inspector_header_height: 112.0, callout_band_height: 52.0 },
+};
 css.push("/* Density: comfortable (default, S2 size M controls). */");
 css.push(":root, [data-density=\"comfortable\"] {");
 for (const [k, v] of Object.entries(DENSITY.comfortable)) css.push(`  --spectrum-${k}: ${ref(v)};`);
 for (const [k, v] of TIER3) css.push(`  --spectrum-${k}: ${ref(v)};`);
+for (const [k, v] of Object.entries(LAYOUT_CSS_DENSITY.comfortable)) css.push(`  --tm-${k.replace(/_/g, "-")}: ${k === "studio_split" ? v : `${v}px`};`);
 css.push("}");
 css.push("");
 css.push("/* Density: compact (S2 size S controls). */");
 css.push("[data-density=\"compact\"] {");
 for (const [k, v] of Object.entries(DENSITY.compact)) css.push(`  --spectrum-${k}: ${ref(v)};`);
 for (const [k, v] of TIER3) css.push(`  --spectrum-${k}: ${ref(v)};`);
+for (const [k, v] of Object.entries(LAYOUT_CSS_DENSITY.compact)) css.push(`  --tm-${k.replace(/_/g, "-")}: ${k === "studio_split" ? v : `${v}px`};`);
 css.push("}");
 css.push("");
 css.push("/* Reduced motion: motion tokens go to zero; the app also reads the OS preference. */");
@@ -581,6 +587,10 @@ function densityNumeric(key, value, density, stack = []) {
   if (DENSITY.consumed?.has?.(key)) return null;
   return asNumber(resolve(value, "desktop"));
 }
+const LAYOUT_DENSITY = {
+  comfortable: { top_bar_height: 48.0, bottom_bar_height: 32.0, rail_width: 48.0, inspector_width: 320.0, timeline_height: 48.0, studio_split: 0.44, inspector_header_height: 136.0, callout_band_height: 64.0 },
+  compact: { top_bar_height: 40.0, bottom_bar_height: 24.0, rail_width: 40.0, inspector_width: 288.0, timeline_height: 40.0, studio_split: 0.40, inspector_header_height: 112.0, callout_band_height: 52.0 },
+};
 const densityModules = {};
 for (const density of ["comfortable", "compact"]) {
   const lines = [];
@@ -595,6 +605,11 @@ for (const density of ["comfortable", "compact"]) {
     const n = densityNumeric(k, v, density);
     if (n === null) throw new Error(`no numeric value for ${k} (${density})`);
     lines.push(`    pub const ${SN(k)}: f32 = ${f32(n)};`);
+  }
+  // Muslin layout chrome: fixed heights from tokens so every shell region
+  // switches with density instead of living as a hard-coded app constant.
+  for (const [k, v] of Object.entries(LAYOUT_DENSITY[density])) {
+    lines.push(`    pub const ${SN(k)}: f32 = ${f32(v)};`);
   }
   densityModules[density] = lines;
 }
