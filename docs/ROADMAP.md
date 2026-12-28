@@ -1,5 +1,9 @@
 # Muslin roadmap
 
+## Engineering quality contract
+
+Root AGENTS.md defines how every feature must be implemented and verified: real pattern editing, simulation and export workflows; project-file integrity; security, reliability, performance, accessibility; and desktop/browser/CLI/MCP and Spectrum 2 visual checks. This standard does not mark any roadmap capability complete.
+
 Goal: a free, MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with wgpu and native on Linux, macOS, and Windows. The first target is a solid 60% clone of Marvelous Designer's core loop; after that, push toward full parity.
 
 `[x]` means shipped and documented. `[ ]` means planned and not built yet. Future items have no promised dates. The scope of v0.1.0 is defined in [SPEC.md](SPEC.md); choices made without Cudic are recorded in [DECISIONS.md](DECISIONS.md).
