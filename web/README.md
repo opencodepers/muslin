@@ -20,10 +20,12 @@ Canvas 2D.
   `40b3feceac8ff0cedc0bbcede45e15e9f1c9d152e6574ce54e6aa1b0b147ee3e`
   (local release build on this machine; same size as round 7 because the
   version string `2.5.0` has the same length as `2.4.0` and the core API did
-  not change). The **live Pages build** for 2.7.0-web.10 is recorded in
-  [docs/releases/web-2.7.0-web.10.md](../docs/releases/web-2.7.0-web.10.md)
-  after the Pages deploy (CI Pages toolchain, a separate figure from the local
-  build).
+  not change). The **live Pages build** for 2.7.0-web.10 is a separate figure:
+  **1,986,585 bytes**, SHA-256
+  `21dc7802fc60947d5409ef766b8ccf660fe2adf20c230a304424638d72cb04a5`
+  (CI Pages toolchain, `build.json` at commit `17fd6d3`, version
+  `2.7.0-web.10`, core `2.5.0`; the docs/version commit that sets
+  2.7.0-web.10 does not change the wasm).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
