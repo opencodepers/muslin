@@ -101,6 +101,48 @@ async function setTheme(page, want) {
   return page.evaluate(() => document.documentElement.getAttribute("data-color-mode"));
 }
 
+// Spectrum 2 runtime check: every visible interactive control must carry an
+// S2 component class, and the page must resolve its colours, type and focus
+// ring from the generated token layer.
+async function s2Scan(page) {
+  return page.evaluate(() => {
+    const missing = [];
+    let count = 0;
+    for (const el of document.querySelectorAll("button, select, input:not([type=file]):not([type=hidden]), textarea, a")) {
+      if (el.closest("[hidden]")) continue;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      count++;
+      const cls = el.getAttribute("class") || "";
+      if (!/\bspectrum-/.test(cls)) missing.push(`${el.tagName.toLowerCase()}#${el.id || "?"}.${cls.split(" ")[0] || "(no class)"}`);
+    }
+    const root = getComputedStyle(document.documentElement);
+    const body = getComputedStyle(document.body);
+    const token = (n) => root.getPropertyValue(n).trim();
+    const probe = document.createElement("div");
+    probe.style.color = "var(--spectrum-neutral-content-color-default)";
+    probe.style.backgroundColor = "var(--spectrum-background-base-color)";
+    document.body.appendChild(probe);
+    const probeCs = getComputedStyle(probe);
+    const resolved = { tokenColor: probeCs.color, tokenBg: probeCs.backgroundColor };
+    probe.remove();
+    return {
+      count,
+      missing: missing.slice(0, 10),
+      fontFamily: body.fontFamily,
+      fontSize: body.fontSize,
+      bodyBg: body.backgroundColor,
+      focusColor: token("--spectrum-focus-indicator-color"),
+      focusWidth: root.getPropertyValue("--spectrum-focus-indicator-thickness").trim(),
+      focusGap: root.getPropertyValue("--spectrum-focus-indicator-gap").trim(),
+      tokenColor: resolved.tokenColor,
+      tokenBg: resolved.tokenBg,
+    };
+  });
+}
+
 async function layoutScan(page) {
   return page.evaluate(() => {
     const w = window.innerWidth;
@@ -176,7 +218,7 @@ try {
     steps: st0.result.steps, particles: st0.result.particles, triangles: st0.result.triangles,
     wallMs: Math.round(st0.lastMs), simulatedTimeS: st0.result.simulatedTimeS, summary: st0.result.summary,
   };
-  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.4.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
+  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.5.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
     `core ${st0.coreVersion}, wasm ${(st0.wasmBytes / 1024).toFixed(0)} KB, ${st0.backend}`);
   ok("opening drape pattern comes from the core template", st0.template === "drape" && st0.pattern && st0.pattern.pieces >= 2 && st0.pattern.sewing >= 1,
     `${st0.pattern.pieces} pieces, ${st0.pattern.sewing} sewing relations`);
@@ -184,7 +226,7 @@ try {
     `${st0.result.steps} steps, ${st0.result.particles} particles, ${st0.result.triangles} triangles, ${st0.lastMs.toFixed(0)} ms, ${st0.result.simulatedTimeS.toFixed(3)} s simulated`);
   ok("summary is populated by the core (stretch, stitch gap, area, mass)", Number.isFinite(st0.result.summary.stretch_error_max_ratio) && Number.isFinite(st0.result.summary.stitch_gap_max_mm) && st0.result.summary.total_area_m2 > 0 && st0.result.summary.fabric_mass_kg > 0,
     `area ${st0.result.summary.total_area_m2.toFixed(3)} m², mass ${st0.result.summary.fabric_mass_kg.toFixed(3)} kg, stretch max ${st0.result.summary.stretch_error_max_ratio.toFixed(4)}, stitch gap max ${st0.result.summary.stitch_gap_max_mm.toFixed(2)} mm`);
-  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.4\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
+  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.5\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
     statusLine.replace(/\s+/g, " ").slice(0, 200));
   ok("3D drape viewport renders real cloth triangles", px0 && px0.mode === "3d" && px0.mean > 10 && px0.bright > 50 && px0.warm > 50,
     `mean ${px0.mean.toFixed(2)}, bright ${px0.bright}, warm fabric ${px0.warm} of ${Math.round(px0.width * px0.height / Math.max(1, Math.floor((px0.width * px0.height) / 20000)))} samples`);
@@ -193,9 +235,9 @@ try {
   // orbit drag
   const cam0 = await page.evaluate(() => window.__muslin.status().camera);
   const box = await page.locator("#viewport3d").boundingBox();
-  await page.mouse.move(box.x + box.width * 0.45, box.y + box.height * 0.5);
+  await page.mouse.move(box.x + box.width * 0.80, box.y + box.height * 0.22);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.58, box.y + box.height * 0.56, { steps: 6 });
+  await page.mouse.move(box.x + box.width * 0.92, box.y + box.height * 0.28, { steps: 6 });
   await page.mouse.up();
   await page.waitForTimeout(120);
   const cam1 = await page.evaluate(() => window.__muslin.status().camera);
@@ -244,7 +286,7 @@ try {
   const theme = await setTheme(page, "light");
   await page.waitForTimeout(150);
   const lightColors = await page.evaluate(() => ({ body: getComputedStyle(document.body).backgroundColor, fg: getComputedStyle(document.body).color, heading: getComputedStyle(document.body).color }));
-  ok("theme toggles dark and light Primer colours", theme === "light" && lightColors.body !== "rgb(13, 17, 23)" && lightColors.fg !== "rgb(230, 237, 243)",
+  ok("theme toggles dark and light Spectrum 2 colours", theme === "light" && lightColors.body !== "rgb(13, 17, 23)" && lightColors.fg !== "rgb(230, 237, 243)",
     `${theme}: bg ${lightColors.body}, fg ${lightColors.fg}`);
   const pxLight3d = await page.evaluate(() => window.__muslin.renderNow());
   await page.click('.tm-view-tab[data-view="2d"]');
@@ -258,6 +300,23 @@ try {
   const layD = await layoutScan(page);
   ok("desktop layout: no sideways scroll and no clipped text", layD.scrollWidth <= layD.innerWidth && layD.bodyScrollWidth <= layD.innerWidth && layD.bad.length === 0,
     `scrollWidth ${layD.scrollWidth}/${layD.innerWidth}, page height ${layD.scrollHeight}/${layD.innerHeight}, issues ${layD.bad.join("; ") || "none"}`);
+
+  // Spectrum 2 runtime checks: every control has an S2 class and tokens drive the page.
+  const s2d = await s2Scan(page);
+  ok("Spectrum 2: every visible control on the desktop page carries an S2 component class", s2d.missing.length === 0 && s2d.count >= 20,
+    `${s2d.count} controls, missing ${s2d.missing.join(", ") || "none"}`);
+  ok("Spectrum 2: token layer drives body type, colours and focus ring",
+    /adobe-clean/i.test(s2d.fontFamily) && /Source Sans 3/i.test(s2d.fontFamily) && /Inter/i.test(s2d.fontFamily)
+      && s2d.bodyBg === s2d.tokenBg && s2d.focusColor.length > 0 && s2d.focusWidth.length > 0 && s2d.focusGap.length > 0,
+    `font ${s2d.fontFamily.slice(0, 72)}; size ${s2d.fontSize}; bg ${s2d.bodyBg} == token ${s2d.tokenBg}; focus ${s2d.focusWidth} + gap ${s2d.focusGap} ${s2d.focusColor}`);
+  // Check the Export panel controls too, then return to the pattern panel.
+  await page.click('.tm-rail-btn[data-panel="export"]');
+  await page.waitForTimeout(120);
+  const s2e = await s2Scan(page);
+  ok("Spectrum 2: every visible control in the Export panel carries an S2 component class", s2e.missing.length === 0,
+    `${s2e.count} controls, missing ${s2e.missing.join(", ") || "none"}`);
+  await page.click('.tm-rail-btn[data-panel="pattern"]');
+  await page.waitForTimeout(120);
 
   // ------------------------------------------------------------ template run
   section("Template change and a second real run (T-shirt on avatar)");
@@ -322,7 +381,7 @@ try {
   const dlRes = await grabDownload(page, () => page.click("#btn-export-result"));
   let resJson = null;
   try { resJson = JSON.parse(dlRes.buf.toString("utf8")); } catch (e) {}
-  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.4.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
+  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.5.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
     `${dlRes.name}, ${dlRes.buf.length} bytes, steps ${resJson && resJson.summary ? resJson.summary.step_count : "?"}, muslin_version ${resJson && resJson.muslin_version}`);
   const dlPat = await grabDownload(page, () => page.click("#btn-export-pattern"));
   let patJson = null;
@@ -1460,7 +1519,10 @@ try {
   await phone.screenshot({ path: path.join(CHECKS, "phone-dark-390.png") });
   const layP = await layoutScan(phone);
   ok("phone layout: no sideways scroll and no clipped text", layP.scrollWidth <= layP.innerWidth && layP.bodyScrollWidth <= layP.innerWidth && layP.bad.length === 0,
-    `scrollWidth ${layP.scrollWidth}/${layP.innerWidth}, issues ${layP.bad.join("; ") || "none"}`);
+    `scrollWidth ${layP.scrollWidth}/${layP.innerWidth}, body ${layP.bodyScrollWidth}, issues ${layP.bad.join("; ") || "none"}`);
+  const s2p = await s2Scan(phone);
+  ok("Spectrum 2: every visible control on the phone page carries an S2 component class", s2p.missing.length === 0 && s2p.count >= 10,
+    `${s2p.count} controls, missing ${s2p.missing.join(", ") || "none"}`);
   await phone.click('.tm-view-tab[data-view="2d"]');
   await phone.waitForTimeout(200);
   const p2d = await phone.evaluate(() => window.__muslin.renderNow());
@@ -1852,9 +1914,9 @@ try {
   const ncRun = await waitStatus(nc, () => { const s = window.__muslin.status(); return s.hasResult && s.result && s.result.steps === 10 && document.getElementById("busy-msg").hidden; }, 180000);
   // Orbit the 3D viewport with a real pointer drag after the run cleared the canvas message.
   const camBox = await nc.locator("#viewport3d").boundingBox();
-  await nc.mouse.move(camBox.x + camBox.width * 0.45, camBox.y + camBox.height * 0.5);
+  await nc.mouse.move(camBox.x + camBox.width * 0.80, camBox.y + camBox.height * 0.22);
   await nc.mouse.down();
-  await nc.mouse.move(camBox.x + camBox.width * 0.58, camBox.y + camBox.height * 0.56, { steps: 6 });
+  await nc.mouse.move(camBox.x + camBox.width * 0.92, camBox.y + camBox.height * 0.28, { steps: 6 });
   await nc.mouse.up();
   await nc.waitForTimeout(120);
   const ncCam = await nc.evaluate(() => window.__muslin.status().camera);
@@ -2165,6 +2227,11 @@ try {
       undoDel.undo === baseUndo && undoDel.redo === 1 && undoDel.trims === beforeDel.trims && undoDel.holes === beforeDel.holes && undoDel.pieces === beforeDel.pieces && undoDel.segs === 4,
       `undo ${undoDel.undo}, redo ${undoDel.redo}; trims ${undoDel.trims}, buttonholes ${undoDel.holes}, pieces ${undoDel.pieces}, pocket segments ${undoDel.segs}`);
     // ---- Rotate and move: trim, buttonhole, dart and the (restored) skirt piece.
+    // Clear the previous selection first (a click on empty canvas) so its centre
+    // and rotation handles do not cover the dart apex.
+    const c2box = await mp.locator("#viewport2d").boundingBox();
+    await mp.mouse.click(c2box.x + c2box.width - 36, c2box.y + 44);
+    await mp.waitForTimeout(120);
     await mp.evaluate(() => window.__muslin.renderNow());
     const picks2 = await mp.evaluate((dartPiece) => {
       const s = window.__muslin.status();

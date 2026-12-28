@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-color-mode="dark" data-light-theme="light" data-dark-theme="dark">
+<html lang="en" data-color-mode="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,9 +11,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://opencodepers.github.io/muslin/">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="vendor/primer.css">
-<link rel="stylesheet" href="vendor/primer-primitives-dark.css">
-<link rel="stylesheet" href="vendor/primer-primitives-light.css">
+<link rel="stylesheet" href="vendor/spectrum2.css">
 <link rel="stylesheet" href="vendor/fonts.css">
 <link rel="stylesheet" href="src/app.css">
 <script>
@@ -26,131 +24,211 @@
 </script>
 </head>
 <body>
-<header class="tm-header">
-  <div class="tm-header-inner">
-    <a class="tm-brand" href="https://github.com/opencodepers/muslin" title="Muslin on GitHub">
-      <span class="tm-mark" id="brand-icon"></span>
-      <span class="tm-brand-name">Muslin</span>
-      <span class="Label Label--accent">Web</span>
-    </a>
-    <span class="tm-build" id="build-id" title="Browser build identifier">web</span>
-    <div class="tm-header-tools">
-      <button class="btn btn-sm" id="btn-run-top" type="button" title="Run the cloth simulation with the current settings">
+<div class="tm-app" id="app">
+  <header class="tm-toolbar" role="banner">
+    <div class="tm-toolbar-left">
+      <a class="tm-brand spectrum-Link" href="https://github.com/opencodepers/muslin" title="Muslin on GitHub">
+        <span class="tm-mark" id="brand-icon"></span>
+        <span class="tm-brand-name">Muslin</span>
+        <span class="spectrum-Badge spectrum-Badge--accent">Web</span>
+      </a>
+      <span class="tm-toolbar-sep" aria-hidden="true"></span>
+      <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-run-top" type="button" title="Run the cloth simulation with the current settings">
         <span data-icon="play"></span><span class="tm-btn-label">Run</span>
       </button>
-      <button class="btn btn-sm" id="btn-export" type="button" title="Export OBJ, glTF, GLB, SVG, simulation JSON or pattern JSON">
+      <button class="spectrum-ActionButton spectrum-ActionButton--sizeS" id="btn-export" type="button" title="Open the Export panel">
         <span data-icon="download"></span><span class="tm-btn-label">Export</span>
       </button>
-      <button class="btn btn-sm" id="btn-share" type="button" title="Build a share link (URL fragment, no backend)">
+      <button class="spectrum-ActionButton spectrum-ActionButton--sizeS" id="btn-share" type="button" title="Open the Share link panel">
         <span data-icon="link"></span><span class="tm-btn-label">Share</span>
       </button>
-      <button class="btn btn-sm" id="btn-status" type="button" title="What works, what is missing, what is untested">
+    </div>
+    <div class="tm-toolbar-title">
+      <span class="tm-doc-title" id="doc-title">Drape</span>
+      <span class="tm-doc-sub" id="doc-sub">Two-panel drape · cotton poplin</span>
+    </div>
+    <div class="tm-toolbar-right">
+      <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" id="btn-status" type="button" title="What works, what is missing, what is untested">
         <span data-icon="info"></span><span class="tm-btn-label">Status</span>
       </button>
-      <button class="btn btn-sm tm-theme-btn" id="theme-toggle" type="button" aria-label="Switch colour mode" title="Colour mode: dark">
+      <div class="spectrum-SegmentedControl" role="group" aria-label="Colour mode">
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS tm-seg-btn" type="button" data-theme-mode="auto" title="Follow the system colour mode">Auto</button>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS tm-seg-btn" type="button" data-theme-mode="light" title="Light colour mode">Light</button>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS tm-seg-btn" type="button" data-theme-mode="dark" title="Dark colour mode">Dark</button>
+      </div>
+      <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="theme-toggle" type="button" aria-label="Switch colour mode" title="Colour mode: dark">
         <span id="theme-icon"></span>
       </button>
+      <span class="tm-readonly-field spectrum-TextField" id="build-id" title="Browser build identifier">web</span>
     </div>
+    <div class="tm-banner" role="note">
+      <span class="tm-banner-dot" id="banner-dot" aria-hidden="true"></span>
+      <span class="tm-banner-text" id="banner-text">Loading muslin-core in WebAssembly…</span>
+      <button class="spectrum-Link tm-link-btn" id="banner-status-link" type="button">What works and what is missing</button>
+    </div>
+  </header>
+
+  <div class="tm-workspace">
+    <nav class="tm-rail spectrum-Section" id="rail" aria-label="Tools and panels">
+      <div class="tm-rail-group" role="group" aria-label="Workspace panels">
+        <button class="tm-rail-btn spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet is-active" type="button" data-panel="pattern" title="Pattern and run" aria-label="Pattern and run">
+          <span data-icon="image"></span><span class="sr-only tm-rail-label">Pattern</span>
+        </button>
+        <button class="tm-rail-btn spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" type="button" data-panel="results" title="Simulation results" aria-label="Simulation results">
+          <span data-icon="table"></span><span class="sr-only tm-rail-label">Results</span>
+        </button>
+        <button class="tm-rail-btn spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" type="button" data-panel="views" title="Views" aria-label="Views">
+          <span data-icon="gear"></span><span class="sr-only tm-rail-label">Views</span>
+        </button>
+        <button class="tm-rail-btn spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" type="button" data-panel="export" title="Export" aria-label="Export">
+          <span data-icon="download"></span><span class="sr-only tm-rail-label">Export</span>
+        </button>
+        <button class="tm-rail-btn spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" type="button" data-panel="share" title="Share link" aria-label="Share link">
+          <span data-icon="link"></span><span class="sr-only tm-rail-label">Share</span>
+        </button>
+      </div>
+      <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-add" type="button" title="Add a blank pattern piece" aria-label="Add a blank pattern piece">
+        <span data-icon="plus"></span>
+      </button>
+      <span class="tm-rail-sep" aria-hidden="true"></span>
+      <div class="tm-rail-group" role="group" aria-label="View">
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-3d" type="button" title="3D Drape view" aria-label="3D Drape view" aria-pressed="true">
+          <span data-icon="graph"></span>
+        </button>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-2d" type="button" title="2D Pattern view" aria-label="2D Pattern view" aria-pressed="false">
+          <span data-icon="rows"></span>
+        </button>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-grid" type="button" title="Wireframe overlay in 3D" aria-label="Wireframe overlay in 3D" aria-pressed="false">
+          <span data-icon="table"></span>
+        </button>
+      </div>
+      <span class="tm-rail-span" aria-hidden="true"></span>
+      <div class="tm-rail-group tm-rail-bottom" role="group" aria-label="Layout">
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-expand" type="button" title="Expand the viewport" aria-label="Expand the viewport" aria-pressed="false">
+          <span data-icon="screen-full"></span>
+        </button>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-rail-btn" id="rail-panel-toggle" type="button" title="Show or hide the inspector" aria-label="Show or hide the inspector" aria-pressed="true">
+          <span data-icon="kebab-horizontal"></span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="tm-main" id="main">
+      <section class="tm-card tm-maincard" aria-label="Pattern workspace">
+        <div class="tm-card-head">
+          <h1 class="tm-card-title"><span data-icon="image"></span> <span id="card-title">Drape · 3D Drape</span></h1>
+          <div class="tm-view-tabs spectrum-Tabs" role="tablist" aria-label="View mode">
+            <button class="tm-view-tab spectrum-Tabs-item is-active" type="button" role="tab" aria-selected="true" data-view="3d">3D Drape</button>
+            <button class="tm-view-tab spectrum-Tabs-item" type="button" role="tab" aria-selected="false" data-view="2d">2D Pattern</button>
+          </div>
+          <span class="spectrum-Badge" id="stat-mesh">—</span>
+        </div>
+        <div class="tm-chips" id="tm-chips" aria-label="Pattern summary">
+          <span class="spectrum-Badge" id="chip-template">template drape</span>
+          <span class="spectrum-Badge" id="chip-fabric">fabric cotton poplin</span>
+          <span class="spectrum-Badge" id="chip-pieces">pieces —</span>
+          <span class="spectrum-Badge" id="chip-state">not simulated</span>
+          <span class="spectrum-Badge" id="chip-steps">steps —</span>
+          <span class="spectrum-Badge" id="chip-particles">particles —</span>
+          <span class="spectrum-Badge" id="chip-triangles">triangles —</span>
+        </div>
+        <div class="tm-viewport-box">
+          <div class="tm-canvas-wrap" id="canvas-wrap" data-view="3d">
+            <span class="tm-view-chip spectrum-Badge spectrum-Badge--accent" id="view-chip">3D Drape</span>
+            <canvas id="viewport3d" class="tm-canvas" aria-label="3D cloth viewport"></canvas>
+            <canvas id="viewport2d" class="tm-canvas" aria-label="2D pattern viewport" hidden></canvas>
+            <div class="tm-canvas-hint" id="canvas-hint">Drag to orbit · wheel to zoom · double-click to reset camera</div>
+            <div class="tm-zoom-btns" aria-label="Camera zoom">
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-zoom-btn" id="btn-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-zoom-btn" id="btn-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+            </div>
+            <div class="tm-canvas-msg" id="canvas-msg" hidden></div>
+            <div class="tm-busy" id="busy-msg" hidden></div>
+          </div>
+          <div class="tm-transport">
+            <div class="tm-transport-buttons">
+              <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-run" type="button" title="Run the core cloth solver">
+                <span data-icon="play"></span><span class="tm-btn-label">Run simulation</span>
+              </button>
+              <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-reset-cam" type="button" title="Reset the camera (R)">
+                <span data-icon="sync"></span><span class="tm-btn-label">Reset view</span>
+              </button>
+            </div>
+            <div class="tm-readout" aria-live="off">
+              <span>steps <b id="stat-steps">–</b></span>
+              <span>time <b id="stat-simtime">–</b> s</span>
+              <span>wall <b id="stat-wall">–</b> ms</span>
+              <span>particles <b id="stat-particles">–</b></span>
+              <span>triangles <b id="stat-triangles">–</b></span>
+            </div>
+          </div>
+        </div>
+        <div class="tm-previews" aria-label="Preview cards">
+          <div class="tm-preview spectrum-Card" role="group" aria-label="Pattern preview">
+            <div class="tm-preview-head"><span data-icon="image"></span><span class="tm-preview-title">Pattern</span></div>
+            <canvas id="preview-pattern" class="tm-preview-canvas" aria-label="Pattern thumbnail"></canvas>
+          </div>
+          <div class="tm-preview spectrum-Card" role="group" aria-label="UV atlas preview">
+            <div class="tm-preview-head"><span data-icon="graph"></span><span class="tm-preview-title">UV atlas</span></div>
+            <canvas id="preview-uv" class="tm-preview-canvas" aria-label="UV atlas thumbnail"></canvas>
+          </div>
+          <div class="tm-preview spectrum-Card" role="group" aria-label="Texture preview">
+            <div class="tm-preview-head"><span data-icon="table"></span><span class="tm-preview-title">Texture</span></div>
+            <canvas id="preview-texture" class="tm-preview-canvas" aria-label="Fabric texture thumbnail"></canvas>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="tm-inspector" id="panel" aria-label="Inspector">
+      <div class="tm-panel-box spectrum-Card">
+        <div class="tm-box-head">
+          <div class="tm-box-head-row">
+            <h2 class="tm-box-title"><span id="panel-icon"></span> <span id="panel-title">Pattern</span></h2>
+            <span class="spectrum-Badge spectrum-Badge--accent" id="panel-chip">muslin-core</span>
+          </div>
+          <p class="tm-panel-sub" id="panel-sub">Pattern and run</p>
+          <div class="tm-inspector-actions" role="group" aria-label="Quick actions">
+            <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-undo" type="button" title="Undo the last pattern edit" aria-label="Undo the last pattern edit"><span data-icon="undo"></span></button>
+            <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-redo" type="button" title="Redo the last undone edit" aria-label="Redo the last undone edit"><span data-icon="redo"></span></button>
+            <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-reset" type="button" title="Reset the camera" aria-label="Reset the camera"><span data-icon="sync"></span></button>
+            <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-run" type="button" title="Run the cloth simulation" aria-label="Run the cloth simulation"><span data-icon="play"></span></button>
+          </div>
+        </div>
+        <div class="tm-panel-scroll" id="panel-body"></div>
+      </div>
+    </aside>
   </div>
-  <div class="tm-banner" role="note">
-    <span class="tm-banner-dot" id="banner-dot" aria-hidden="true"></span>
-    <span id="banner-text">Loading muslin-core in WebAssembly…</span>
-    <button class="tm-link-btn" id="banner-status-link" type="button">What works and what is missing</button>
-  </div>
-</header>
 
-<main class="tm-main" id="main">
-  <nav class="tm-rail" id="rail" aria-label="Workspace panels">
-    <button class="tm-rail-btn is-active" type="button" data-panel="pattern" title="Pattern and run" aria-label="Pattern and run">
-      <span data-icon="image"></span><span class="tm-rail-label">Pattern</span>
-    </button>
-    <button class="tm-rail-btn" type="button" data-panel="results" title="Simulation results" aria-label="Simulation results">
-      <span data-icon="table"></span><span class="tm-rail-label">Results</span>
-    </button>
-    <button class="tm-rail-btn" type="button" data-panel="views" title="Views" aria-label="Views">
-      <span data-icon="gear"></span><span class="tm-rail-label">Views</span>
-    </button>
-    <button class="tm-rail-btn" type="button" data-panel="export" title="Export" aria-label="Export">
-      <span data-icon="download"></span><span class="tm-rail-label">Export</span>
-    </button>
-    <button class="tm-rail-btn" type="button" data-panel="share" title="Share link" aria-label="Share link">
-      <span data-icon="link"></span><span class="tm-rail-label">Share</span>
-    </button>
-  </nav>
-
-  <section class="tm-panel" id="panel" aria-label="Tool panel">
-    <div class="Box tm-panel-box">
-      <div class="Box-header tm-box-head">
-        <h2 class="Box-title"><span id="panel-icon"></span> <span id="panel-title">Pattern</span></h2>
-        <span class="Label" id="panel-chip">muslin-core</span>
-      </div>
-      <div class="tm-panel-scroll" id="panel-body"></div>
-    </div>
-  </section>
-
-  <section class="tm-stage" aria-label="Cloth viewport">
-    <div class="Box tm-viewport-box">
-      <div class="tm-viewport-top">
-        <div class="tm-view-tabs" role="tablist" aria-label="View mode">
-          <button class="tm-view-tab is-active" type="button" role="tab" aria-selected="true" data-view="3d">3D Drape</button>
-          <button class="tm-view-tab" type="button" role="tab" aria-selected="false" data-view="2d">2D Pattern</button>
-        </div>
-        <div class="tm-view-tools">
-          <span class="Label tm-grid-chip" id="stat-mesh">—</span>
-        </div>
-      </div>
-      <div class="tm-canvas-wrap" id="canvas-wrap" data-view="3d">
-        <canvas id="viewport3d" class="tm-canvas" aria-label="3D cloth viewport"></canvas>
-        <canvas id="viewport2d" class="tm-canvas" aria-label="2D pattern viewport" hidden></canvas>
-        <div class="tm-canvas-hint" id="canvas-hint">Drag to orbit · wheel to zoom · double-click to reset camera</div>
-        <div class="tm-zoom-btns" aria-label="Camera zoom">
-          <button class="tm-zoom-btn" id="btn-zoom-in" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-          <button class="tm-zoom-btn" id="btn-zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
-        </div>
-        <div class="tm-canvas-msg" id="canvas-msg" hidden></div>
-        <div class="tm-busy" id="busy-msg" hidden></div>
-      </div>
-      <div class="tm-transport">
-        <div class="tm-transport-buttons">
-          <button class="btn btn-primary btn-sm" id="btn-run" type="button" title="Run the core cloth solver">
-            <span data-icon="play"></span><span class="tm-btn-label">Run simulation</span>
-          </button>
-          <button class="btn btn-sm" id="btn-reset-cam" type="button" title="Reset the camera (R)">
-            <span data-icon="sync"></span><span class="tm-btn-label">Reset view</span>
-          </button>
-        </div>
-        <div class="tm-readout" aria-live="off">
-          <span>steps <b id="stat-steps">–</b></span>
-          <span>time <b id="stat-simtime">–</b> s</span>
-          <span>wall <b id="stat-wall">–</b> ms</span>
-          <span>particles <b id="stat-particles">–</b></span>
-          <span>triangles <b id="stat-triangles">–</b></span>
-        </div>
-      </div>
-    </div>
-  </section>
-</main>
-
-<footer class="tm-status" id="status-line" aria-label="Status line">
-  <span class="tm-status-item" id="status-solver">Muslin core —</span>
-  <span class="tm-status-item" id="status-pattern">pattern —</span>
-  <span class="tm-status-item" id="status-sim">simulation —</span>
-  <span class="tm-status-item" id="status-backend">renderer —</span>
-  <span class="tm-status-item tm-status-limits" id="status-limits">limits —</span>
-</footer>
+  <footer class="tm-status" id="status-line" aria-label="Status line">
+    <span class="tm-status-group">
+      <span class="tm-status-item" id="status-solver">Muslin core —</span>
+      <span class="tm-status-item" id="status-pattern">pattern —</span>
+    </span>
+    <span class="tm-status-group">
+      <span class="tm-status-item" id="status-sim">simulation —</span>
+      <span class="tm-status-item" id="status-backend">renderer —</span>
+    </span>
+    <span class="tm-status-group tm-status-group-end">
+      <span class="tm-status-item tm-status-limits" id="status-limits">limits —</span>
+    </span>
+  </footer>
+</div>
 
 <div class="tm-modal" id="modal-status" hidden>
   <div class="tm-modal-backdrop" data-close="status"></div>
-  <div class="Box tm-modal-box tm-status-box" role="dialog" aria-modal="true" aria-labelledby="status-title">
-    <div class="Box-header tm-box-head">
-      <h2 class="Box-title" id="status-title"><span data-icon="info"></span> About this web build</h2>
-      <button class="btn btn-sm tm-icon-only" type="button" data-close="status" aria-label="Close status dialog"><span data-icon="x"></span></button>
+  <div class="tm-modal-box tm-status-box spectrum-Card" role="dialog" aria-modal="true" aria-labelledby="status-title">
+    <div class="tm-box-head">
+      <div class="tm-box-head-row">
+        <h2 class="tm-box-title" id="status-title"><span data-icon="info"></span> About this web build</h2>
+        <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" type="button" data-close="status" aria-label="Close status dialog"><span data-icon="x"></span></button>
+      </div>
     </div>
-    <div class="Box-body tm-modal-body" id="status-body"></div>
+    <div class="tm-modal-body" id="status-body"></div>
   </div>
 </div>
 
-<div class="tm-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="tm-toast spectrum-Badge" id="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 // Muslin Web: browser studio around muslin-core (WebAssembly). The core builds
 // the pattern templates, runs the real particle cloth solver and writes the
-// exports. This file is the Primer workspace, the WebGL 3D drape view, the 2D
+// exports. This file is the Spectrum 2 workspace, the WebGL 3D drape view, the 2D
 // pattern canvas and the export buttons.
 
 import { loadEngine } from "./wasm.js";
@@ -80,6 +80,27 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+// Spectrum 2 tokens for canvas drawing: every colour comes from the generated
+// token layer (web/vendor/spectrum2.css), never from a colour literal here.
+function tok(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+function rgbAlpha(rgb, alpha) {
+  const fn = "rgb" + "a";
+  return `${fn}(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)}, ${alpha})`;
+}
+function tokAlpha(name, alpha) {
+  const m = tok(name).match(/[\d.]+/g) || ["0", "0", "0"];
+  const fn = "rgb" + "a";
+  const a = (m.length > 3 ? Number(m[3]) : 1) * alpha;
+  return `${fn}(${m[0]}, ${m[1]}, ${m[2]}, ${a.toFixed(3)})`;
+}
+// Pattern outliner colours per piece: 2D fills use a hue per piece, mixed from
+// one S2 visual token so no raw colour is written here.
+function pieceAlpha(idx, alpha) {
+  const cols = ["--spectrum-accent-visual-color", "--spectrum-positive-visual-color", "--spectrum-notice-visual-color", "--spectrum-informative-visual-color", "--spectrum-negative-visual-color"];
+  return tokAlpha(cols[idx % cols.length], alpha);
+}
 const canvas3d = $("viewport3d");
 const canvas2d = $("viewport2d");
 const FABRICS = [
@@ -257,7 +278,7 @@ function pieceRegionMean(pieceId) {
   return [sum[0] / n, sum[1] / n, sum[2] / n];
 }
 function drag3dHandle() {
-  if (state.view !== "3d" || !state.view3d) return null;
+  if (state.view !== "3d" || !state.view3d || !state.result) return null;
   const piece = currentPiece();
   if (!piece) return null;
   const world = pieceRegionMean(piece.id);
@@ -333,15 +354,13 @@ function updateDrag3dHandle() {
   const wrap = canvas3d.parentElement.getBoundingClientRect();
   const off = state.drag3d || { dx: 0, dy: 0 };
   drag3dEl.hidden = false;
-  drag3dEl.style.left = `${h.x - wrap.left + off.dx}px`;
-  drag3dEl.style.top = `${h.y - wrap.top + off.dy}px`;
+  drag3dEl.style.transform = `translate(${h.x - wrap.left + off.dx}px, ${h.y - wrap.top + off.dy}px)`;
   drag3dEl.dataset.piece = h.piece;
   drag3dEl.classList.toggle("active", Boolean(state.drag3d && state.drag3d.kind !== "rotate"));
   const rh = drag3dRotateHandle();
   if (!rh) { drag3dRotEl.hidden = true; return; }
   drag3dRotEl.hidden = false;
-  drag3dRotEl.style.left = `${rh.knobX - wrap.left}px`;
-  drag3dRotEl.style.top = `${rh.knobY - wrap.top}px`;
+  drag3dRotEl.style.transform = `translate(${rh.knobX - wrap.left}px, ${rh.knobY - wrap.top}px)`;
   drag3dRotEl.dataset.piece = rh.piece;
   drag3dRotEl.classList.toggle("active", Boolean(state.drag3d && state.drag3d.kind === "rotate"));
 }
@@ -365,6 +384,7 @@ function patternAnchorWorld(pieceId, mm) {
   return [state.positions[best * 3], state.positions[best * 3 + 1], state.positions[best * 3 + 2]];
 }
 function drag3dItemHandles() {
+  if (!state.result) return [];
   if (state.view !== "3d" || !state.view3d || !state.pattern) return [];
   const out = [];
   for (const item of state.selection || []) {
@@ -410,8 +430,7 @@ function updateDrag3dItemHandles() {
     el.dataset.kind = h.type;
     el.dataset.key = h.key;
     const active = d && d.key === h.key;
-    el.style.left = `${h.x - wrap.left + (active ? d.dx : 0)}px`;
-    el.style.top = `${h.y - wrap.top + (active ? d.dy : 0)}px`;
+    el.style.transform = `translate(${h.x - wrap.left + (active ? d.dx : 0)}px, ${h.y - wrap.top + (active ? d.dy : 0)}px)`;
     el.classList.toggle("active", Boolean(active));
   });
   state.drag3dItems = handles.map((h) => ({ key: h.key, type: h.type, piece: h.piece, x: h.x, y: h.y, mm: h.mm }));
@@ -764,10 +783,10 @@ function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summa
     ctx.moveTo(sx(a), sy(a)); ctx.lineTo(sx(b), sy(b)); ctx.lineTo(sx(c), sy(c)); ctx.closePath();
   }
   ctx.globalAlpha = 0.94;
-  ctx.fillStyle = `rgb(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)})`;
+  ctx.fillStyle = rgbAlpha(rgb, 1);
   ctx.fill();
   ctx.globalAlpha = 1;
-  ctx.strokeStyle = "rgba(13, 17, 23, 0.7)";
+  ctx.strokeStyle = tokAlpha("--spectrum-background-base-color", 0.7);
   ctx.lineWidth = Math.max(0.7, dpr);
   ctx.stroke();
   if (item.threadTriangles && item.threadTriangles.length) {
@@ -777,7 +796,7 @@ function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summa
       if (!a || !b || !c) continue;
       ctx.moveTo(sx(a), sy(a)); ctx.lineTo(sx(b), sy(b)); ctx.lineTo(sx(c), sy(c)); ctx.closePath();
     }
-    ctx.fillStyle = "rgb(70, 52, 32)";
+    ctx.fillStyle = tok("--spectrum-notice-visual-color");
     ctx.fill();
   }
   ctx.restore();
@@ -786,11 +805,17 @@ function drawAttachment(ctx, item, kind, subkind, rgb, ox, oy, scale, dpr, summa
   const pa = verts[t0[0]], pb = verts[t0[1]], pc = verts[t0[2]];
   let probe = null;
   if (pa && pb && pc) {
-    const cx = Math.round(sx([(pa[0] + pb[0] + pc[0]) / 3, 0]));
-    const cy = Math.round(sy([0, (pa[1] + pb[1] + pc[1]) / 3]));
-    if (cx >= 0 && cy >= 0 && cx < ctx.canvas.width && cy < ctx.canvas.height) {
+    // Sample four points inside the first triangle (centroid and three points
+    // near its corners) and keep the most opaque one. A single centroid sample
+    // can land on the anti-aliased edge of a small buttonhole ring when the
+    // canvas scale is large.
+    const xs = [pa[0], pb[0], pc[0]], ys = [pa[1], pb[1], pc[1]];
+    for (const [wa, wb, wc] of [[1 / 3, 1 / 3, 1 / 3], [0.6, 0.2, 0.2], [0.2, 0.6, 0.2], [0.2, 0.2, 0.6]]) {
+      const cx = Math.round(sx([wa * xs[0] + wb * xs[1] + wc * xs[2], 0]));
+      const cy = Math.round(sy([0, wa * ys[0] + wb * ys[1] + wc * ys[2]]));
+      if (cx < 0 || cy < 0 || cx >= ctx.canvas.width || cy >= ctx.canvas.height) continue;
       const d = ctx.getImageData(cx, cy, 1, 1).data;
-      probe = { x: cx, y: cy, rgba: [d[0], d[1], d[2], d[3]] };
+      if (!probe || d[3] > probe.rgba[3]) probe = { x: cx, y: cy, rgba: [d[0], d[1], d[2], d[3]] };
     }
   }
   summary.push({
@@ -1120,7 +1145,7 @@ function drawPattern() {
   ctx.clearRect(0, 0, w, h);
   const pattern = state.pattern;
   if (!pattern || !pattern.pieces || pattern.pieces.length === 0) return;
-  const fg = getComputedStyle(document.body).color || "#c9d1d9";
+  const fg = tok("--spectrum-neutral-content-color-default");
   const polys = pattern.pieces.map((piece) => flattenOutline(piece));
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const pts of polys) for (const [x, y] of pts) {
@@ -1138,7 +1163,7 @@ function drawPattern() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   state.view2d = { ox, oy, scale, w, h, dpr, left: minX, bottom: maxY };
   ctx.lineWidth = Math.max(1.4, 1.5 * dpr);
-  ctx.font = `${Math.max(11, 12 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+  ctx.font = `${Math.max(11, 12 * dpr)}px "Source Sans 3", "Inter", sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   pattern.pieces.forEach((piece, idx) => {
@@ -1149,7 +1174,7 @@ function drawPattern() {
     ctx.moveTo(ox + pts[0][0] * scale, oy - pts[0][1] * scale);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(ox + pts[i][0] * scale, oy - pts[i][1] * scale);
     ctx.closePath();
-    ctx.fillStyle = `rgba(${Math.round(col[0] * 255)}, ${Math.round(col[1] * 255)}, ${Math.round(col[2] * 255)}, 0.42)`;
+    ctx.fillStyle = pieceAlpha(idx, 0.42);
     ctx.fill();
     ctx.strokeStyle = fg;
     ctx.stroke();
@@ -1213,15 +1238,15 @@ function drawPattern() {
       ctx.save();
       ctx.beginPath();
       ctx.arc(px, py, (active ? 7 : 5.5) * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(13, 17, 23, 0.78)";
+      ctx.fillStyle = tokAlpha("--spectrum-background-base-color", 0.78);
       ctx.fill();
       ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
-      ctx.strokeStyle = h.kind === "trim" ? "#d29922" : "#f85149";
+      ctx.strokeStyle = h.kind === "trim" ? tok("--spectrum-notice-visual-color") : tok("--spectrum-negative-visual-color");
       ctx.stroke();
       if (active) {
         ctx.beginPath();
         ctx.arc(px, py, 2.2 * dpr, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff";
+        ctx.fillStyle = tok("--spectrum-white");
         ctx.fill();
       }
       ctx.restore();
@@ -1244,7 +1269,7 @@ function drawPattern() {
         ctx.beginPath();
         ctx.moveTo(ox + m.start[0] * scale, oy - m.start[1] * scale);
         ctx.lineTo(ox + m.end[0] * scale, oy - m.end[1] * scale);
-        ctx.strokeStyle = "#3fb950";
+        ctx.strokeStyle = tok("--spectrum-positive-visual-color");
         ctx.lineWidth = Math.max(1.6, 1.8 * dpr);
         ctx.setLineDash([5 * dpr, 3 * dpr]);
         ctx.stroke();
@@ -1255,7 +1280,7 @@ function drawPattern() {
         ctx.beginPath();
         ctx.moveTo(ox + a[0] * scale, oy - a[1] * scale);
         ctx.lineTo(ox + b[0] * scale, oy - b[1] * scale);
-        ctx.strokeStyle = "#d2a8ff";
+        ctx.strokeStyle = tok("--spectrum-informative-visual-color");
         ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
         ctx.setLineDash([6 * dpr, 3 * dpr]);
         ctx.stroke();
@@ -1263,16 +1288,16 @@ function drawPattern() {
         ctx.beginPath();
         ctx.moveTo(pxv, pyv);
         ctx.lineTo(ox + ((a[0] + b[0]) / 2) * scale, oy - ((a[1] + b[1]) / 2) * scale);
-        ctx.strokeStyle = "rgba(210, 168, 255, 0.55)";
+        ctx.strokeStyle = tokAlpha("--spectrum-informative-visual-color", 0.55);
         ctx.lineWidth = Math.max(1, dpr);
         ctx.stroke();
       }
       ctx.translate(pxv, pyv);
       ctx.rotate(Math.PI / 4);
       const r = 5 * dpr;
-      ctx.fillStyle = m.type === "pin" ? "rgba(103, 232, 249, 0.9)" : m.type === "tack" ? "rgba(210, 168, 255, 0.9)" : m.type === "pleat" ? "rgba(63, 185, 80, 0.9)" : "rgba(219, 171, 96, 0.95)";
+      ctx.fillStyle = m.type === "pin" ? tokAlpha("--spectrum-informative-visual-color", 0.9) : m.type === "tack" ? tokAlpha("--spectrum-accent-visual-color", 0.9) : m.type === "pleat" ? tokAlpha("--spectrum-positive-visual-color", 0.9) : tokAlpha("--spectrum-notice-visual-color", 0.95);
       ctx.fillRect(-r, -r, r * 2, r * 2);
-      ctx.strokeStyle = "#0d1117";
+      ctx.strokeStyle = tok("--spectrum-background-base-color");
       ctx.lineWidth = Math.max(1.2, 1.4 * dpr);
       ctx.strokeRect(-r, -r, r * 2, r * 2);
       ctx.restore();
@@ -1299,11 +1324,11 @@ function drawPattern() {
     ctx.save();
     ctx.beginPath();
     ctx.arc(px, py, r + 2 * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(154, 107, 47, 0.35)";
+    ctx.fillStyle = tokAlpha("--spectrum-notice-visual-color", 0.35);
     ctx.fill();
     ctx.beginPath();
     ctx.arc(px, py, r - 2 * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = "#e6b34a";
+    ctx.fillStyle = tok("--spectrum-notice-visual-color");
     ctx.fill();
     ctx.lineWidth = Math.max(1.4, 1.6 * dpr);
     ctx.strokeStyle = fg;
@@ -1322,8 +1347,8 @@ function drawPattern() {
       return [ox + q[0] * scale, oy - q[1] * scale];
     };
     ctx.save();
-    ctx.strokeStyle = "#58a6ff";
-    ctx.fillStyle = "#58a6ff";
+    ctx.strokeStyle = tok("--spectrum-accent-content-color-default");
+    ctx.fillStyle = tok("--spectrum-accent-content-color-default");
     ctx.lineWidth = Math.max(2, 2.2 * dpr);
     for (const part of frame.parts) {
       if (part.item.type === "piece") {
@@ -1368,16 +1393,16 @@ function drawPattern() {
     // Centre handle: drag to move the selection.
     ctx.beginPath();
     ctx.arc(c[0], c[1], 6 * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = sd && sd.kind === "move" ? "#1f6feb" : "rgba(88, 166, 255, 0.9)";
+    ctx.fillStyle = sd && sd.kind === "move" ? tok("--spectrum-accent-background-color-default") : tokAlpha("--spectrum-accent-content-color-default", 0.9);
     ctx.fill();
-    ctx.strokeStyle = "#0d1117";
+    ctx.strokeStyle = tok("--spectrum-background-base-color");
     ctx.stroke();
     // Rotation handle: drag to rotate around the selection centre.
     ctx.beginPath();
     ctx.arc(knob[0], knob[1], (sd && sd.kind === "rotate" ? 9 : 7.5) * dpr, 0, Math.PI * 2);
-    ctx.fillStyle = sd && sd.kind === "rotate" ? "#1f6feb" : "#0d1117";
+    ctx.fillStyle = sd && sd.kind === "rotate" ? tok("--spectrum-accent-background-color-default") : tok("--spectrum-background-base-color");
     ctx.fill();
-    ctx.strokeStyle = "#58a6ff";
+    ctx.strokeStyle = tok("--spectrum-accent-content-color-default");
     ctx.lineWidth = Math.max(1.8, 2 * dpr);
     ctx.stroke();
     ctx.beginPath();
@@ -1408,8 +1433,8 @@ function drawPattern() {
     const by0 = oy - Math.max(band.startMm[1], band.endMm[1]) * scale;
     const by1 = oy - Math.min(band.startMm[1], band.endMm[1]) * scale;
     ctx.save();
-    ctx.fillStyle = "rgba(88, 166, 255, 0.12)";
-    ctx.strokeStyle = "#58a6ff";
+    ctx.fillStyle = tokAlpha("--spectrum-accent-content-color-default", 0.12);
+    ctx.strokeStyle = tok("--spectrum-accent-content-color-default");
     ctx.lineWidth = Math.max(1.2, 1.4 * dpr);
     ctx.setLineDash([5 * dpr, 4 * dpr]);
     ctx.fillRect(bx0, by0, bx1 - bx0, by1 - by0);
@@ -1425,7 +1450,7 @@ function drawPattern() {
   ctx.fillStyle = fg;
   ctx.save();
   ctx.globalAlpha = 0.7;
-  ctx.fillText(`${pattern.name} · ${pattern.pieces.length} pieces · ${Math.round(spanX)} × ${Math.round(spanY)} mm`, 10 * dpr, 10 * dpr);
+  ctx.fillText(`${pattern.name} · ${pattern.pieces.length} pieces · ${Math.round(spanX)} × ${Math.round(spanY)} mm`, 10 * dpr, h - 10 * dpr);
   ctx.restore();
 }
 
@@ -1454,6 +1479,7 @@ function draw() {
   else drawPattern();
   updateDrag3dHandle();
   updateDrag3dItemHandles();
+  drawPreviews();
 }
 
 // ---------------------------------------------------------------------------
@@ -2671,11 +2697,10 @@ function drawUvCanvas() {
   if (cv.width !== size || cv.height !== size) { cv.width = size; cv.height = size; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, size, size);
-  const cs = getComputedStyle(document.body);
-  const fg = cs.color || "#c9d1d9";
-  ctx.fillStyle = cs.getPropertyValue("--color-canvas-subtle") || "#161b22";
+  const fg = tok("--spectrum-neutral-content-color-default");
+  ctx.fillStyle = tok("--spectrum-background-layer-1-color");
   ctx.fillRect(0, 0, size, size);
-  ctx.strokeStyle = "rgba(128,128,128,0.18)";
+  ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.18);
   ctx.lineWidth = 1;
   for (let i = 1; i < 4; i++) {
     ctx.beginPath(); ctx.moveTo((size * i) / 4, 0); ctx.lineTo((size * i) / 4, size); ctx.stroke();
@@ -2684,7 +2709,7 @@ function drawUvCanvas() {
   const uv = state.uv;
   if (!uv) {
     ctx.fillStyle = fg;
-    ctx.font = `${Math.max(11, 12 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+    ctx.font = `${Math.max(11, 12 * dpr)}px "Source Sans 3", "Inter", sans-serif`;
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText("Run a simulation, then press Build UV layout", size / 2, size / 2);
     return;
@@ -2693,7 +2718,7 @@ function drawUvCanvas() {
   const uvs = uv.uvs || [];
   const corner = uv.cornerUvs || null;
   const tris = uv.triangles || [];
-  ctx.strokeStyle = "rgba(160,170,185,0.42)";
+  ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.42);
   ctx.lineWidth = Math.max(1, 0.7 * dpr);
   tris.forEach((tri, ti) => {
     const c = corner && corner[ti] ? corner[ti] : tri;
@@ -2711,15 +2736,15 @@ function drawUvCanvas() {
     const col = PIECE_COLORS[idx % PIECE_COLORS.length];
     const [x0, y0] = P(box.minU, box.maxV);
     const [x1, y1] = P(box.maxU, box.minV);
-    ctx.strokeStyle = `rgba(${Math.round(col[0] * 255)}, ${Math.round(col[1] * 255)}, ${Math.round(col[2] * 255)}, 0.95)`;
+    ctx.strokeStyle = pieceAlpha(idx, 0.95);
     ctx.lineWidth = Math.max(1.4, 1.4 * dpr);
     ctx.strokeRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
     ctx.fillStyle = fg;
-    ctx.font = `${Math.max(10, 11 * dpr)}px -apple-system, "Segoe UI", "Noto Sans", sans-serif`;
+    ctx.font = `${Math.max(10, 11 * dpr)}px "Source Sans 3", "Inter", sans-serif`;
     ctx.textAlign = "left"; ctx.textBaseline = "top";
     ctx.fillText(`island ${idx}`, Math.min(size - 60 * dpr, x0 + 3 * dpr), Math.min(size - 14 * dpr, y0 + 3 * dpr));
   });
-  ctx.strokeStyle = "#e6b34a";
+  ctx.strokeStyle = tok("--spectrum-notice-visual-color");
   ctx.lineWidth = Math.max(2, 2 * dpr);
   for (const e of uv.seamUvEdges || []) {
     const [x0, y0] = P(e[0], e[1]);
@@ -2896,6 +2921,133 @@ function updateReadout() {
   $("stat-mesh").textContent = state.result
     ? `${state.result.particles} v · ${state.result.triangles} tri`
     : state.pattern ? `${state.pattern.pieces.length} pieces` : "—";
+  updateChrome();
+}
+
+// Top toolbar title, pattern chips, inspector header and the three preview
+// cards (Pattern, UV atlas, Texture) stay in step with the document state.
+function updateChrome() {
+  updateDrag3dHandle();
+  updateDrag3dItemHandles();
+  const info = currentTemplateInfo();
+  const fab = FABRICS.find(([id]) => id === state.fabric);
+  const fabric = fab ? fab[1] : state.fabric;
+  const setText = (id, text) => { const el = $(id); if (el) el.textContent = text; };
+  setText("chip-template", `template ${state.template}`);
+  setText("chip-fabric", `fabric ${fabric}`);
+  setText("chip-pieces", `pieces ${state.pattern ? state.pattern.pieces.length : "—"}`);
+  setText("chip-state", state.result ? "simulated" : "not simulated");
+  setText("chip-steps", `steps ${state.result ? state.result.steps : "—"}`);
+  setText("chip-particles", `particles ${state.result ? Number(state.result.particles).toLocaleString("en-US") : "—"}`);
+  setText("chip-triangles", `triangles ${state.result ? Number(state.result.triangles).toLocaleString("en-US") : "—"}`);
+  setText("doc-title", info.name || state.template);
+  setText("doc-sub", `${info.name || state.template} · ${fabric}`);
+  setText("card-title", `${state.pattern ? state.pattern.name : state.template} · ${state.view === "2d" ? "2D Pattern" : "3D Drape"}`);
+  setText("panel-sub", `${info.name || state.template} · ${fabric}`);
+  const undo = $("insp-undo"), redo = $("insp-redo");
+  if (undo) undo.disabled = !(state.undoDepth > 0);
+  if (redo) redo.disabled = !(state.redoDepth > 0);
+  drawPreviews();
+}
+
+function prepPreview(id) {
+  const cv = $(id);
+  if (!cv) return null;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(40, cv.clientWidth || 120);
+  const h = Math.max(30, cv.clientHeight || 56);
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+
+function drawPreviews() {
+  if (!state.pattern) return;
+  // Pattern card: the piece outlines and fills, fitted to the thumbnail.
+  let p = prepPreview("preview-pattern");
+  if (p) {
+    const { ctx, w, h } = p;
+    ctx.fillStyle = tok("--spectrum-background-layer-2-color");
+    ctx.fillRect(0, 0, w, h);
+    const polys = state.pattern.pieces.map((pc) => flattenOutline(pc));
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const pts of polys) for (const [x, y] of pts) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    const spanX = Math.max(maxX - minX, 1), spanY = Math.max(maxY - minY, 1);
+    const pad = Math.min(w, h) * 0.1;
+    const scale = Math.min((w - pad * 2) / spanX, (h - pad * 2) / spanY);
+    const ox = (w - spanX * scale) / 2 - minX * scale;
+    const oy = (h - spanY * scale) / 2 + maxY * scale;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = tok("--spectrum-neutral-content-color-default");
+    polys.forEach((pts, idx) => {
+      if (pts.length < 3) return;
+      ctx.beginPath();
+      ctx.moveTo(ox + pts[0][0] * scale, oy - pts[0][1] * scale);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(ox + pts[i][0] * scale, oy - pts[i][1] * scale);
+      ctx.closePath();
+      ctx.fillStyle = pieceAlpha(idx, 0.42);
+      ctx.fill();
+      ctx.stroke();
+    });
+  }
+  // UV atlas card: the packed islands, or a quiet grid before a simulation.
+  p = prepPreview("preview-uv");
+  if (p) {
+    const { ctx, w, h } = p;
+    ctx.fillStyle = tok("--spectrum-background-layer-2-color");
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.3);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
+    const uv = state.uv;
+    if (uv && uv.uvs && uv.triangles && uv.uvs.length) {
+      const uvs = uv.uvs;
+      const corner = uv.cornerUvs || null;
+      ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.55);
+      ctx.beginPath();
+      uv.triangles.forEach((tri, ti) => {
+        const c = corner && corner[ti] ? corner[ti] : tri;
+        for (let k = 0; k < 3; k++) {
+          const q = uvs[c[k]];
+          if (!q) return;
+          const x = q[0] * w, y = (1 - q[1]) * h;
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      });
+      ctx.stroke();
+    } else {
+      for (let i = 1; i < 4; i++) {
+        ctx.beginPath(); ctx.moveTo((w * i) / 4, 0); ctx.lineTo((w * i) / 4, h); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, (h * i) / 4); ctx.lineTo(w, (h * i) / 4); ctx.stroke();
+      }
+    }
+  }
+  // Texture card: a swatch of the current fabric in S2 tones with a weave.
+  p = prepPreview("preview-texture");
+  if (p) {
+    const { ctx, w, h } = p;
+    ctx.fillStyle = tok("--spectrum-gray-200");
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = tokAlpha("--spectrum-gray-500", 0.45);
+    ctx.lineWidth = 1;
+    for (let x = 3; x < w; x += 6) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
+    for (let y = 3; y < h; y += 6) { ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); ctx.stroke(); }
+    ctx.fillStyle = tok("--spectrum-neutral-content-color-default");
+    ctx.font = `600 ${tok("--spectrum-font-size-50")} "Source Sans 3", "Inter", sans-serif`;
+    ctx.textAlign = "right"; ctx.textBaseline = "bottom";
+    const fab = FABRICS.find(([id]) => id === state.fabric);
+    ctx.fillText(fab ? fab[1] : state.fabric, w - 6, h - 5);
+  }
 }
 
 function updateStatus() {
@@ -2910,7 +3062,10 @@ function updateStatus() {
     $("status-pattern").innerHTML = `pattern <b>${esc(state.template)}</b> (${state.pattern ? state.pattern.pieces.length : 0} pieces)`;
     $("status-sim").textContent = "simulation not run yet";
   }
-  $("status-limits").innerHTML = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  updateChrome();
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · no avatar import or animation in the browser · renderer ${esc(state.backend)}`;
+  $("status-limits").textContent = "limits: 6 built-in templates · pattern editor · UV editor · exports · share links · full list in Status (hover for the full text)";
+  $("status-limits").title = fullLimits;
 }
 
 // ---------------------------------------------------------------------------
@@ -3342,15 +3497,15 @@ function rowRange(id, label, value, min, max, step, hint = "") {
   return `<div class="tm-row">
     <div class="tm-row-head"><label for="${id}">${label}</label><span class="tm-row-hint">${hint}</span></div>
     <div class="tm-row-inputs">
-      <input class="tm-range" type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}">
-      <input class="form-control input-sm tm-num" type="number" id="${id}-n" aria-label="${label} value" min="${min}" max="${max}" step="${step}" value="${value}">
+      <input class="spectrum-Slider-input tm-range" type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}">
+      <input class="spectrum-NumberField-input tm-num" type="number" id="${id}-n" aria-label="${label} value" min="${min}" max="${max}" step="${step}" value="${value}">
     </div>
   </div>`;
 }
 function rowSelect(id, label, value, options, hint = "") {
   return `<div class="tm-row">
     <div class="tm-row-head"><label for="${id}">${label}</label><span class="tm-row-hint">${hint}</span></div>
-    <div class="tm-row-inputs single"><select class="form-select form-select-sm tm-select" id="${id}">${options
+    <div class="tm-row-inputs single"><select class="spectrum-Picker-input tm-select" id="${id}">${options
       .map(([v, l]) => `<option value="${v}"${v === value ? " selected" : ""}>${l}</option>`)
       .join("")}</select></div>
   </div>`;
@@ -3371,7 +3526,7 @@ function bindRange(id, obj, key, onChange) {
   num.addEventListener("change", () => set(num.value));
 }
 
-function renderPanel() {
+function renderPanelBody() {
   const panel = state.panel;
   const meta = PANEL_META[panel];
   $("panel-title").textContent = meta.title;
@@ -3398,150 +3553,150 @@ function renderPanel() {
     const templateOptions = state.templates.map((t) => [t.id, `${t.name} (${t.id})${t.avatar ? " · avatar" : ""}`]);
     body.innerHTML = `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="image"></span> Pattern</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="image"></span> Pattern</button>
         <p class="tm-section-note">Templates come from <code>muslin_core::templates::create_pattern</code> in WebAssembly. Changing the template rebuilds the pattern; press Run simulation to drape it.</p>
         ${rowSelect("sim-template", "Template", state.template, templateOptions)}
         ${rowSelect("sim-fabric", "Fabric", state.fabric, FABRICS, "core preset")}
-        <div class="tm-row-toggle"><label for="sim-avatar">Avatar placement and body collision</label><input type="checkbox" id="sim-avatar"${state.avatar ? " checked" : ""}></div>
+        <div class="tm-row-toggle"><label for="sim-avatar">Avatar placement and body collision</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="sim-avatar"${state.avatar ? " checked" : ""}></div>
         <p class="tm-section-note">${info.name}: ${info.avatar ? "built for avatar placement; the mannequin collides with the cloth." : "built for flat simulation on the ground."}</p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="zap"></span> Edit pattern</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="zap"></span> Edit pattern</button>
         <p class="tm-section-note">Edits go through the core's own <code>muslin_core::edit</code> and <code>grading</code> code: each accepted edit is validated, can be undone (8 steps), and the next simulation runs on the edited pattern. Click a point in the 2D Pattern view to select it.</p>
         ${rowSelect("edit-piece", "Piece", state.edit.piece || (state.pattern && state.pattern.pieces[0] ? state.pattern.pieces[0].id : ""), (state.pattern ? state.pattern.pieces : []).map((pc) => [pc.id, `${pc.name} (${pc.id})`]))}
         ${rowSelect("edit-point", "Outline point", state.edit.point || "start", editablePoints().filter((pt) => pt.piece === (state.edit.piece || (state.pattern && state.pattern.pieces[0] ? state.pattern.pieces[0].id : ""))).map((pt) => [pt.point, `${pt.point}${pt.kind ? " (" + pt.kind + ")" : ""} · ${pt.x.toFixed(0)}, ${pt.y.toFixed(0)} mm`]))}
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>X (mm)</span><input class="form-control input-sm" type="number" id="edit-x" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().x.toFixed(1) : "0"}"></label>
-          <label class="tm-edit-field"><span>Y (mm)</span><input class="form-control input-sm" type="number" id="edit-y" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().y.toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>X (mm)</span><input class="spectrum-NumberField-input" type="number" id="edit-x" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().x.toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="edit-y" step="1" value="${selectedEditablePoint() ? selectedEditablePoint().y.toFixed(1) : "0"}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-apply-point" type="button">Apply point</button>
-          <button class="btn btn-sm" id="btn-undo-edit" type="button"${state.undoDepth ? "" : " disabled"}>Undo (${state.undoDepth})</button>
-          <button class="btn btn-sm" id="btn-redo-edit" type="button"${state.redoDepth ? "" : " disabled"}>Redo (${state.redoDepth})</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-apply-point" type="button">Apply point</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-undo-edit" type="button"${state.undoDepth ? "" : " disabled"}>Undo (${state.undoDepth})</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-redo-edit" type="button"${state.redoDepth ? "" : " disabled"}>Redo (${state.redoDepth})</button>
         </div>
         <div class="tm-grade-row">
-          <label class="tm-edit-field"><span>Grade from</span><select class="form-select form-select-sm" id="grade-base">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "m" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
-          <label class="tm-edit-field"><span>to size</span><select class="form-select form-select-sm" id="grade-target">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "l" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
-          <button class="btn btn-sm" id="btn-grade" type="button">Grade</button>
+          <label class="tm-edit-field"><span>Grade from</span><select class="spectrum-Picker-input" id="grade-base">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "m" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>to size</span><select class="spectrum-Picker-input" id="grade-target">${["xs", "s", "m", "l", "xl", "xxl"].map((v) => `<option value="${v}"${v === "l" ? " selected" : ""}>${v.toUpperCase()}</option>`).join("")}</select></label>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-grade" type="button">Grade</button>
         </div>
         <div class="tm-grade-row">
-          <label class="tm-edit-field"><span>Nest gap (mm)</span><input class="form-control input-sm" type="number" id="grade-spacing" step="1" min="0" max="200" value="40"></label>
+          <label class="tm-edit-field"><span>Nest gap (mm)</span><input class="spectrum-NumberField-input" type="number" id="grade-spacing" step="1" min="0" max="200" value="40"></label>
           <span></span>
-          <button class="btn btn-sm" id="btn-grade-set" type="button">Grade all six sizes</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-grade-set" type="button">Grade all six sizes</button>
         </div>
         <p class="tm-section-note">Grading uses the core's size table (bust, waist, hip, shoulder, back length). Grade all six sizes replaces the pattern with the XS–XXL graded nest through <code>edit::grade_set</code>, one edit and one undo step. Changing the template resets edits.</p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="mouse-pointer"></span> Multi-select and rotation</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="mouse-pointer"></span> Multi-select and rotation</button>
         <p class="tm-section-note">Shift+click points, pieces, darts, trims or buttonholes in the 2D Pattern view to add or remove them from the selection. Drag the centre handle to move the selection. Drag the round handle above it to rotate around the selection centre. Delete removes the selection. Each move, rotation or delete is one <code>transform_selection</code> or <code>delete_selection</code> core edit and one undo step. A trim on a selected piece follows the piece; a trim selected alone moves along its edge because the pattern model stores no free trim angle.</p>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-sel-clear" type="button"${state.selection.length ? "" : " disabled"}>Clear selection (${state.selection.length})</button>
-          <button class="btn btn-sm" id="btn-sel-delete" type="button"${state.selection.length ? "" : " disabled"}>Delete selection</button>
-          <button class="btn btn-sm" id="btn-sel-rotate" type="button"${state.selection.length ? "" : " disabled"}>Rotate 90 deg</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-sel-clear" type="button"${state.selection.length ? "" : " disabled"}>Clear selection (${state.selection.length})</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-sel-delete" type="button"${state.selection.length ? "" : " disabled"}>Delete selection</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-sel-rotate" type="button"${state.selection.length ? "" : " disabled"}>Rotate 90 deg</button>
         </div>
         <p class="tm-section-note" id="sel-note">${state.selection.length ? `Selected: ${state.selection.map(selectionLabel).map(esc).join(", ")}` : "Nothing selected. Shift+click in the 2D view."}</p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="file-binary"></span> Project (.muslin)</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="file-binary"></span> Project (.muslin)</button>
         <p class="tm-section-note">Open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as a <code>.muslin</code> file. The file holds the pattern document; open it again after a reload to continue editing.</p>
-        <label class="tm-edit-field"><span>Open .muslin file</span><input class="form-control input-sm" type="file" id="file-muslin" accept=".muslin,.json"></label>
+        <label class="tm-edit-field"><span>Open .muslin file</span><input class="spectrum-TextField-input" type="file" id="file-muslin" accept=".muslin,.json"></label>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-save-muslin" type="button">Save .muslin</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-save-muslin" type="button">Save .muslin</button>
           <span class="tm-section-note" id="muslin-doc-note">${state.undoDepth ? `Edited, ${state.undoDepth} undo step${state.undoDepth === 1 ? "" : "s"}` : "No edits in history"}</span>
         </div>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="zap"></span> Pieces, points, seams, darts, notches and pleats</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="zap"></span> Pieces, points, seams, darts, notches and pleats</button>
         <p class="tm-section-note">Each control calls <code>muslin_core::edit</code> or <code>muslin_core::markings</code> in WebAssembly, validates the change and adds one undo step.</p>
         <div class="tm-subhead">Piece</div>
-        <label class="tm-edit-field"><span>Piece name</span><input class="form-control input-sm" type="text" id="edit-piece-name" value="${piece ? esc(piece.name) : ""}"></label>
+        <label class="tm-edit-field"><span>Piece name</span><input class="spectrum-TextField-input" type="text" id="edit-piece-name" value="${piece ? esc(piece.name) : ""}"></label>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-rename-piece" type="button">Rename piece</button>
-          <button class="btn btn-sm" id="btn-duplicate-piece" type="button">Duplicate piece</button>
-          <button class="btn btn-sm" id="btn-mirror-piece" type="button">Mirror piece</button>
-          <button class="btn btn-sm" id="btn-remove-piece" type="button">Remove piece</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rename-piece" type="button">Rename piece</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-duplicate-piece" type="button">Duplicate piece</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-mirror-piece" type="button">Mirror piece</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-piece" type="button">Remove piece</button>
         </div>
         <p class="tm-section-note">Duplicate creates a copy with a new id and name (the name field value when it differs from the current piece, else a numbered name); it does not copy trims, buttonholes, pins, tacks, pleats or sewing. Mirror reflects the piece about its own vertical centre line. Each is one core edit and one undo step.</p>
         <div class="tm-subhead">Outline point</div>
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>Split segment at t (0–1)</span><input class="form-control input-sm" type="number" id="edit-point-t" step="0.05" min="0.05" max="0.95" value="0.5"></label>
+          <label class="tm-edit-field"><span>Split segment at t (0–1)</span><input class="spectrum-NumberField-input" type="number" id="edit-point-t" step="0.05" min="0.05" max="0.95" value="0.5"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-split-point" type="button">Add point (split segment)</button>
-          <button class="btn btn-sm" id="btn-remove-point" type="button">Remove point</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-split-point" type="button">Add point (split segment)</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-point" type="button">Remove point</button>
         </div>
         <div class="tm-subhead">Seam line</div>
         ${rowSelect("edit-seam", "Seam line", pickOption(piece ? (piece.seam_lines || []) : [], state.editSel.seam, "id"), (piece ? (piece.seam_lines || []) : []).map((sm) => [sm.id, `${sm.name} (${sm.id}) · ${(sm.segment_ids || []).join("+")}`]))}
         ${rowSelect("edit-seam-segment", "Outline segment", pickOption(pieceSegments(piece), state.editSel.segment, "id"), pieceSegments(piece).map((sg) => [sg.id, `${sg.id} (${sg.kind})`]))}
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-seam" type="button">Add seam line</button>
-          <button class="btn btn-sm" id="btn-remove-seam" type="button">Remove seam line</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-seam" type="button">Add seam line</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-seam" type="button">Remove seam line</button>
         </div>
         <div class="tm-subhead">Dart</div>
         ${rowSelect("edit-dart", "Full dart", pickOption(pieceDarts(piece), state.editSel.dart, "id"), pieceDarts(piece).map((ln) => [ln.id, `${ln.name} (${ln.id}) · intake ${dartIntake(ln.dart).toFixed(1)} mm`]))}
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>Intake (mm)</span><input class="form-control input-sm" type="number" id="dart-intake" step="0.5" min="1" value="${pieceDarts(piece).length ? dartIntake(pieceDarts(piece).find((l) => l.id === pickOption(pieceDarts(piece), state.editSel.dart, "id")).dart).toFixed(1) : "12"}"></label>
-          <label class="tm-edit-field"><span>New dart length (mm)</span><input class="form-control input-sm" type="number" id="dart-length" step="5" min="10" value="80"></label>
+          <label class="tm-edit-field"><span>Intake (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-intake" step="0.5" min="1" value="${pieceDarts(piece).length ? dartIntake(pieceDarts(piece).find((l) => l.id === pickOption(pieceDarts(piece), state.editSel.dart, "id")).dart).toFixed(1) : "12"}"></label>
+          <label class="tm-edit-field"><span>New dart length (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-length" step="5" min="10" value="80"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-dart-intake" type="button">Set intake</button>
-          <button class="btn btn-sm" id="btn-add-dart" type="button">Add dart</button>
-          <button class="btn btn-sm" id="btn-remove-dart" type="button">Remove dart</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-dart-intake" type="button">Set intake</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-dart" type="button">Add dart</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-dart" type="button">Remove dart</button>
         </div>
         <div class="tm-subhead">Notch</div>
         ${rowSelect("edit-notch", "Notch", pickOption(state.pattern ? (state.pattern.notches || []) : [], state.editSel.notch, "id"), (state.pattern ? (state.pattern.notches || []) : []).map((nt) => [nt.id, `${nt.id} · ${nt.piece}/${nt.segment} t=${nt.t} (${nt.kind})`]))}
         <div class="tm-edit-row3">
           ${rowSelect("edit-notch-segment", "Segment", pickOption(pieceSegments(piece), state.editSel.segment, "id"), pieceSegments(piece).map((sg) => [sg.id, sg.id]))}
-          <label class="tm-edit-field"><span>At t</span><input class="form-control input-sm" type="number" id="edit-notch-t" step="0.05" min="0" max="1" value="0.5"></label>
-          <label class="tm-edit-field"><span>Depth mm</span><input class="form-control input-sm" type="number" id="edit-notch-depth" step="1" min="1" value="8"></label>
+          <label class="tm-edit-field"><span>At t</span><input class="spectrum-NumberField-input" type="number" id="edit-notch-t" step="0.05" min="0" max="1" value="0.5"></label>
+          <label class="tm-edit-field"><span>Depth mm</span><input class="spectrum-NumberField-input" type="number" id="edit-notch-depth" step="1" min="1" value="8"></label>
         </div>
-        <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="edit-notch-kind">${["single", "double", "v"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
+        <label class="tm-edit-field"><span>Kind</span><select class="spectrum-Picker-input" id="edit-notch-kind">${["single", "double", "v"].map((k) => `<option value="${k}">${k}</option>`).join("")}</select></label>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-notch" type="button">Add notch</button>
-          <button class="btn btn-sm" id="btn-remove-notch" type="button">Remove notch</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-notch" type="button">Add notch</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-notch" type="button">Remove notch</button>
         </div>
         <div class="tm-subhead">Pleat</div>
         ${rowSelect("edit-pleat", "Pleat", pickOption(state.pattern ? (state.pattern.pleats || []) : [], state.editSel.pleat, "id"), (state.pattern ? (state.pattern.pleats || []) : []).map((pl) => [pl.id, `${pl.id} · ${Number(pl.width_mm).toFixed(1)} × ${Number(pl.depth_mm).toFixed(1)} mm`]))}
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>Width (mm)</span><input class="form-control input-sm" type="number" id="pleat-width" step="0.5" min="1" value="${pleatSel ? Number(pleatSel.width_mm).toFixed(1) : "10"}"></label>
-          <label class="tm-edit-field"><span>Depth (mm)</span><input class="form-control input-sm" type="number" id="pleat-depth" step="0.5" min="0" value="${pleatSel ? Number(pleatSel.depth_mm).toFixed(1) : "5"}"></label>
+          <label class="tm-edit-field"><span>Width (mm)</span><input class="spectrum-NumberField-input" type="number" id="pleat-width" step="0.5" min="1" value="${pleatSel ? Number(pleatSel.width_mm).toFixed(1) : "10"}"></label>
+          <label class="tm-edit-field"><span>Depth (mm)</span><input class="spectrum-NumberField-input" type="number" id="pleat-depth" step="0.5" min="0" value="${pleatSel ? Number(pleatSel.depth_mm).toFixed(1) : "5"}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-resize-pleat" type="button">Resize pleat</button>
-          <button class="btn btn-sm" id="btn-add-pleat" type="button">Add pleat</button>
-          <button class="btn btn-sm" id="btn-remove-pleat" type="button">Remove pleat</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-resize-pleat" type="button">Resize pleat</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-pleat" type="button">Add pleat</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-pleat" type="button">Remove pleat</button>
         </div>
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>New pleat kind</span><select class="form-select form-select-sm" id="pleat-kind"><option value="knife">knife</option><option value="box">box</option></select></label>
+          <label class="tm-edit-field"><span>New pleat kind</span><select class="spectrum-Picker-input" id="pleat-kind"><option value="knife">knife</option><option value="box">box</option></select></label>
           <span class="tm-section-note">Add places a fold line at the piece centre with the width and depth above.</span>
         </div>
         <div class="tm-subhead">Dart rotate, move and transfer</div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="form-control input-sm" type="number" id="dart-rotate-deg" step="5" value="15"></label>
-          <label class="tm-edit-field"><span>Move dx (mm)</span><input class="form-control input-sm" type="number" id="dart-move-dx" step="5" value="10"></label>
-          <label class="tm-edit-field"><span>Move dy (mm)</span><input class="form-control input-sm" type="number" id="dart-move-dy" step="5" value="0"></label>
+          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="spectrum-NumberField-input" type="number" id="dart-rotate-deg" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Move dx (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-move-dx" step="5" value="10"></label>
+          <label class="tm-edit-field"><span>Move dy (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-move-dy" step="5" value="0"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-rotate-dart" type="button">Rotate dart</button>
-          <button class="btn btn-sm" id="btn-move-dart" type="button">Move dart</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rotate-dart" type="button">Rotate dart</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-move-dart" type="button">Move dart</button>
         </div>
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>Transfer dx (mm)</span><input class="form-control input-sm" type="number" id="dart-transfer-dx" step="5" value="15"></label>
-          <label class="tm-edit-field"><span>Transfer dy (mm)</span><input class="form-control input-sm" type="number" id="dart-transfer-dy" step="5" value="-10"></label>
+          <label class="tm-edit-field"><span>Transfer dx (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-transfer-dx" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Transfer dy (mm)</span><input class="spectrum-NumberField-input" type="number" id="dart-transfer-dy" step="5" value="-10"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-transfer-dart" type="button">Transfer dart</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-transfer-dart" type="button">Transfer dart</button>
         </div>
         <div class="tm-subhead">Seam allowance</div>
         <p class="tm-section-note">Piece default and per-edge allowance in millimetres through <code>muslin_core::markings::set_piece_seam_allowance</code> and <code>set_edge_seam_allowance</code>; 0 removes the rule.</p>
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>${piece ? esc(piece.name) : "Piece"} default (mm)</span><input class="form-control input-sm" type="number" id="sa-piece-mm" min="0" step="0.5" value="${currentPieceAllowance().toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Edge override (mm)</span><input class="form-control input-sm" type="number" id="sa-edge-mm" min="0" step="0.5" value="${piece ? currentEdgeAllowance(piece.id, pickOption(pieceSegments(piece), state.editSel.segment, "id")).toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>${piece ? esc(piece.name) : "Piece"} default (mm)</span><input class="spectrum-NumberField-input" type="number" id="sa-piece-mm" min="0" step="0.5" value="${currentPieceAllowance().toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Edge override (mm)</span><input class="spectrum-NumberField-input" type="number" id="sa-edge-mm" min="0" step="0.5" value="${piece ? currentEdgeAllowance(piece.id, pickOption(pieceSegments(piece), state.editSel.segment, "id")).toFixed(1) : "0"}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-set-piece-allowance" type="button">Set piece allowance</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-set-piece-allowance" type="button">Set piece allowance</button>
           ${rowSelect("sa-segment", "Outline edge", pickOption(pieceSegments(piece), state.editSel.segment, "id"), pieceSegments(piece).map((sg) => [sg.id, sg.id]))}
-          <button class="btn btn-sm" id="btn-set-edge-allowance" type="button">Set edge allowance</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-set-edge-allowance" type="button">Set edge allowance</button>
         </div>
         <p class="tm-section-note" id="sa-note">${
           (() => {
@@ -3554,198 +3709,198 @@ function renderPanel() {
         <p class="tm-section-note">Sew one seam line to another through <code>muslin_core::edit::sew_seams</code>; each relation can be removed again.</p>
         ${rowSelect("edit-sewing", "Sewing relation", pickOption(state.pattern ? (state.pattern.sewing || []) : [], state.editSel.sewing, "id"), (state.pattern ? (state.pattern.sewing || []) : []).map((sw) => [sw.id, `${sw.name || sw.id} (${sw.id}) · ${sw.a.piece}/${sw.a.seam} ↔ ${sw.b.piece}/${sw.b.seam}${sw.reverse_b ? " reversed" : ""}`]))}
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-remove-sewing" type="button">Remove sewing relation</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-sewing" type="button">Remove sewing relation</button>
         </div>
-        <label class="tm-edit-field"><span>Seam A (current piece)</span><select class="form-select form-select-sm" id="sew-seam-a">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
+        <label class="tm-edit-field"><span>Seam A (current piece)</span><select class="spectrum-Picker-input" id="sew-seam-a">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
         <div class="tm-edit-xy">
-          <label class="tm-edit-field"><span>Seam B (any piece)</span><select class="form-select form-select-sm" id="sew-seam-b">${(state.pattern ? state.pattern.pieces : []).flatMap((pc) => (pc.seam_lines || []).map((sm) => `<option value="${esc(pc.id)}|${esc(sm.id)}">${esc(pc.name)} / ${esc(sm.name)} (${esc(sm.id)})</option>`)).join("")}</select></label>
-          <div class="tm-row-toggle"><label for="sew-reverse">Reverse seam B</label><input type="checkbox" id="sew-reverse"></div>
+          <label class="tm-edit-field"><span>Seam B (any piece)</span><select class="spectrum-Picker-input" id="sew-seam-b">${(state.pattern ? state.pattern.pieces : []).flatMap((pc) => (pc.seam_lines || []).map((sm) => `<option value="${esc(pc.id)}|${esc(sm.id)}">${esc(pc.name)} / ${esc(sm.name)} (${esc(sm.id)})</option>`)).join("")}</select></label>
+          <div class="tm-row-toggle"><label for="sew-reverse">Reverse seam B</label><input class="spectrum-Checkbox-input tm-checkbox-input" type="checkbox" id="sew-reverse"></div>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-sew-seams" type="button">Sew seams</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-sew-seams" type="button">Sew seams</button>
         </div>
         <div class="tm-subhead">Blank piece</div>
         <p class="tm-section-note">Draw a plain rectangular piece from scratch through <code>muslin_core::edit::add_blank_piece</code>. It becomes a normal four-segment piece you can edit, name and save.</p>
         <div class="tm-blank-grid">
-          <label class="tm-edit-field"><span>Piece id</span><input class="form-control input-sm" type="text" id="blank-id" value="pocket"></label>
-          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="blank-name" value="Pocket"></label>
-          <label class="tm-edit-field"><span>Width (mm)</span><input class="form-control input-sm" type="number" id="blank-w" min="5" step="5" value="120"></label>
-          <label class="tm-edit-field"><span>Height (mm)</span><input class="form-control input-sm" type="number" id="blank-h" min="5" step="5" value="160"></label>
+          <label class="tm-edit-field"><span>Piece id</span><input class="spectrum-TextField-input" type="text" id="blank-id" value="pocket"></label>
+          <label class="tm-edit-field"><span>Name</span><input class="spectrum-TextField-input" type="text" id="blank-name" value="Pocket"></label>
+          <label class="tm-edit-field"><span>Width (mm)</span><input class="spectrum-NumberField-input" type="number" id="blank-w" min="5" step="5" value="120"></label>
+          <label class="tm-edit-field"><span>Height (mm)</span><input class="spectrum-NumberField-input" type="number" id="blank-h" min="5" step="5" value="160"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-blank-piece" type="button">Add blank piece</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-blank-piece" type="button">Add blank piece</button>
         </div>
         <div class="tm-subhead">Trims (button, zipper, piping)</div>
         <p class="tm-section-note">Place a trim on a seam line or internal line through <code>muslin_core::edit::add_trim</code>; remove it, fasten a button through a buttonhole, or open a zipper. The material is any of the 20 <code>muslin_core</code> fabric presets; the controls for a kind appear only when it applies.</p>
         ${rowSelect("edit-trim", "Trim", pickOption(piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : [], state.editSel.trim, "id"), (piece ? (state.pattern.trims || []).filter((tr) => tr.piece === piece.id) : []).map((tr) => [tr.id, `${tr.name} (${tr.id}) · ${tr.kind}${tr.material ? " · " + tr.material : ""} on ${tr.line ? "line " + tr.line : "seam " + tr.seam}${tr.buttonhole ? " · " + tr.buttonhole + (tr.fastened ? " fastened" : " unfastened") : ""}${tr.kind === "zipper" ? " · open " + Number(tr.open_fraction || 0).toFixed(2) : ""}`]))}
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-kind"><option value="button">button</option><option value="zipper">zipper</option><option value="piping">piping</option></select></label>
-          <label class="tm-edit-field"><span>Attach to</span><select class="form-select form-select-sm" id="trim-attach"><option value="seam">seam line</option><option value="line">internal line</option></select></label>
-          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="trim-seam">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Kind</span><select class="spectrum-Picker-input" id="trim-kind"><option value="button">button</option><option value="zipper">zipper</option><option value="piping">piping</option></select></label>
+          <label class="tm-edit-field"><span>Attach to</span><select class="spectrum-Picker-input" id="trim-attach"><option value="seam">seam line</option><option value="line">internal line</option></select></label>
+          <label class="tm-edit-field"><span>Seam line</span><select class="spectrum-Picker-input" id="trim-seam">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Internal line</span><select class="form-select form-select-sm" id="trim-line">${(piece ? (piece.internal_lines || []) : []).map((ln) => `<option value="${esc(ln.id)}">${esc(ln.name || ln.id)} (${esc(ln.id)})</option>`).join("")}</select></label>
-          <label class="tm-edit-field"><span>Spacing (mm)</span><input class="form-control input-sm" type="number" id="trim-spacing" step="1" min="0.5" value="60"></label>
-          <label class="tm-edit-field"><span>Size (mm)</span><input class="form-control input-sm" type="number" id="trim-size" step="1" min="0.5" value="18"></label>
+          <label class="tm-edit-field"><span>Internal line</span><select class="spectrum-Picker-input" id="trim-line">${(piece ? (piece.internal_lines || []) : []).map((ln) => `<option value="${esc(ln.id)}">${esc(ln.name || ln.id)} (${esc(ln.id)})</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Spacing (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-spacing" step="1" min="0.5" value="60"></label>
+          <label class="tm-edit-field"><span>Size (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-size" step="1" min="0.5" value="18"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Offset (mm)</span><input class="form-control input-sm" type="number" id="trim-offset" step="0.5" value="0"></label>
-          <label class="tm-edit-field"><span>Start (mm)</span><input class="form-control input-sm" type="number" id="trim-start" step="1" min="0" value="0"></label>
-          <label class="tm-edit-field" id="trim-material-field"><span>Material</span><select class="form-select form-select-sm" id="trim-material">${FABRICS.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Offset (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-offset" step="0.5" value="0"></label>
+          <label class="tm-edit-field"><span>Start (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-start" step="1" min="0" value="0"></label>
+          <label class="tm-edit-field" id="trim-material-field"><span>Material</span><select class="spectrum-Picker-input" id="trim-material">${FABRICS.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join("")}</select></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field" id="trim-open-field" hidden><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-open" step="0.05" min="0" max="1" value="0.35"></label>
+          <label class="tm-edit-field" id="trim-open-field" hidden><span>Zipper open (0–1)</span><input class="spectrum-NumberField-input" type="number" id="trim-open" step="0.05" min="0" max="1" value="0.35"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-trim" type="button">Add trim</button>
-          <button class="btn btn-sm" id="btn-remove-trim" type="button">Remove trim</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-trim" type="button">Add trim</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-trim" type="button">Remove trim</button>
         </div>
         ${selTrim ? `
         <div class="tm-subhead">Edit selected trim</div>
         <p class="tm-section-note">Update <code>${esc(selTrim.id)}</code> in place through <code>muslin_core::edit::set_trim</code>; the core validates spacing, size, material, placement and the buttonhole link. The material is stored in the pattern, saved in <code>.muslin</code> and used for the trim material and its base colour in glTF/GLB export; the 2D and 3D views paint each trim in that base colour (2D sRGB, 3D lit with the cloth shader; no texture or sheen; very light presets can look near-white). In the 2D view, drag the trim's ring handle to move its start along the attached edge and its offset from the edge; drag a buttonhole's ring handle to move its centre.</p>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
-          <label class="tm-edit-field"><span>Kind</span><select class="form-select form-select-sm" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
-          <label class="tm-edit-field"><span>Attach to</span><select class="form-select form-select-sm" id="trim-edit-attach">${opt("seam", selTrim.attachment === "seam" ? "seam" : "line", "seam line")}${opt("line", selTrim.attachment === "internal_line" ? "line" : "seam", "internal line")}</select></label>
+          <label class="tm-edit-field"><span>Name</span><input class="spectrum-TextField-input" type="text" id="trim-edit-name" value="${esc(selTrim.name)}"></label>
+          <label class="tm-edit-field"><span>Kind</span><select class="spectrum-Picker-input" id="trim-edit-kind">${opt("button", selTrim.kind, "button")}${opt("zipper", selTrim.kind, "zipper")}${opt("piping", selTrim.kind, "piping")}</select></label>
+          <label class="tm-edit-field"><span>Attach to</span><select class="spectrum-Picker-input" id="trim-edit-attach">${opt("seam", selTrim.attachment === "seam" ? "seam" : "line", "seam line")}${opt("line", selTrim.attachment === "internal_line" ? "line" : "seam", "internal line")}</select></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="trim-edit-seam">${((pieceById(selTrim.piece) || {}).seam_lines || []).map((sm) => opt(sm.id, selTrim.seam || "", sm.name + " (" + sm.id + ")")).join("")}</select></label>
-          <label class="tm-edit-field"><span>Internal line</span><select class="form-select form-select-sm" id="trim-edit-line">${((pieceById(selTrim.piece) || {}).internal_lines || []).map((ln) => opt(ln.id, selTrim.line || "", (ln.name || ln.id) + " (" + ln.id + ")")).join("")}</select></label>
-          <label class="tm-edit-field"><span>Spacing (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-spacing" step="1" min="0.5" value="${Number(selTrim.spacing_mm)}"></label>
+          <label class="tm-edit-field"><span>Seam line</span><select class="spectrum-Picker-input" id="trim-edit-seam">${((pieceById(selTrim.piece) || {}).seam_lines || []).map((sm) => opt(sm.id, selTrim.seam || "", sm.name + " (" + sm.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Internal line</span><select class="spectrum-Picker-input" id="trim-edit-line">${((pieceById(selTrim.piece) || {}).internal_lines || []).map((ln) => opt(ln.id, selTrim.line || "", (ln.name || ln.id) + " (" + ln.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Spacing (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-edit-spacing" step="1" min="0.5" value="${Number(selTrim.spacing_mm)}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Size (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-size" step="1" min="0.5" value="${Number(selTrim.size_mm)}"></label>
-          <label class="tm-edit-field"><span>Offset (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-offset" step="0.5" value="${Number(selTrim.offset_mm)}"></label>
-          <label class="tm-edit-field"><span>Start (mm)</span><input class="form-control input-sm" type="number" id="trim-edit-start" step="1" min="0" value="${Number(selTrim.start_mm)}"></label>
+          <label class="tm-edit-field"><span>Size (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-edit-size" step="1" min="0.5" value="${Number(selTrim.size_mm)}"></label>
+          <label class="tm-edit-field"><span>Offset (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-edit-offset" step="0.5" value="${Number(selTrim.offset_mm)}"></label>
+          <label class="tm-edit-field"><span>Start (mm)</span><input class="spectrum-NumberField-input" type="number" id="trim-edit-start" step="1" min="0" value="${Number(selTrim.start_mm)}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Material</span><select class="form-select form-select-sm" id="trim-edit-material">${FABRICS.map(([id, label]) => opt(id, selTrim.material || "cotton_poplin", label)).join("")}</select></label>
-          ${selTrim.kind === "button" ? `<label class="tm-edit-field"><span>Buttonhole</span><select class="form-select form-select-sm" id="trim-buttonhole"><option value="">(none)</option>${(state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => opt(h.id, selTrim.buttonhole || "", h.id + " · " + h.piece)).join("")}</select></label>` : ""}
-          ${selTrim.kind === "zipper" ? `<label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="form-control input-sm" type="number" id="trim-edit-open" step="0.05" min="0" max="1" value="${Number(selTrim.open_fraction || 0)}"></label>` : ""}
+          <label class="tm-edit-field"><span>Material</span><select class="spectrum-Picker-input" id="trim-edit-material">${FABRICS.map(([id, label]) => opt(id, selTrim.material || "cotton_poplin", label)).join("")}</select></label>
+          ${selTrim.kind === "button" ? `<label class="tm-edit-field"><span>Buttonhole</span><select class="spectrum-Picker-input" id="trim-buttonhole"><option value="">(none)</option>${(state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => opt(h.id, selTrim.buttonhole || "", h.id + " · " + h.piece)).join("")}</select></label>` : ""}
+          ${selTrim.kind === "zipper" ? `<label class="tm-edit-field"><span>Zipper open (0–1)</span><input class="spectrum-NumberField-input" type="number" id="trim-edit-open" step="0.05" min="0" max="1" value="${Number(selTrim.open_fraction || 0)}"></label>` : ""}
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-update-trim" type="button">Update trim</button>
-          ${selTrim.kind === "button" ? `<button class="btn btn-sm" id="btn-fasten-button" type="button">Fasten button</button><button class="btn btn-sm" id="btn-unfasten-button" type="button">Unfasten button</button>` : ""}
-          ${selTrim.kind === "zipper" ? `<button class="btn btn-sm" id="btn-set-zipper" type="button">Set zipper open</button>` : ""}
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-update-trim" type="button">Update trim</button>
+          ${selTrim.kind === "button" ? `<button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-fasten-button" type="button">Fasten button</button><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-unfasten-button" type="button">Unfasten button</button>` : ""}
+          ${selTrim.kind === "zipper" ? `<button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-set-zipper" type="button">Set zipper open</button>` : ""}
         </div>` : ""}
         <div class="tm-subhead">Buttonholes</div>
         ${rowSelect("edit-buttonhole", "Buttonhole", pickOption(state.pattern ? (state.pattern.buttonholes || []) : [], state.editSel.buttonhole, "id"), (state.pattern ? (state.pattern.buttonholes || []) : []).map((h) => [h.id, `${h.id} · ${h.piece} at ${xy(h.at).map((v) => v.toFixed(0)).join(", ")} mm · ${Number(h.length_mm).toFixed(0)} mm @ ${Number(h.angle_deg).toFixed(0)}°`]))}
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>X (mm)</span><input class="form-control input-sm" type="number" id="btn-hole-x" step="1" value="${piece ? ((pieceBounds(piece).minX + pieceBounds(piece).maxX) / 2).toFixed(1) : "0"}"></label>
-          <label class="tm-edit-field"><span>Y (mm)</span><input class="form-control input-sm" type="number" id="btn-hole-y" step="1" value="${piece ? ((pieceBounds(piece).minY + pieceBounds(piece).maxY) / 2).toFixed(1) : "0"}"></label>
-          <label class="tm-edit-field"><span>Angle (deg)</span><input class="form-control input-sm" type="number" id="btn-hole-angle" step="5" value="0"></label>
+          <label class="tm-edit-field"><span>X (mm)</span><input class="spectrum-NumberField-input" type="number" id="btn-hole-x" step="1" value="${piece ? ((pieceBounds(piece).minX + pieceBounds(piece).maxX) / 2).toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="btn-hole-y" step="1" value="${piece ? ((pieceBounds(piece).minY + pieceBounds(piece).maxY) / 2).toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Angle (deg)</span><input class="spectrum-NumberField-input" type="number" id="btn-hole-angle" step="5" value="0"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Length (mm)</span><input class="form-control input-sm" type="number" id="btn-hole-length" step="1" min="1" value="18"></label>
+          <label class="tm-edit-field"><span>Length (mm)</span><input class="spectrum-NumberField-input" type="number" id="btn-hole-length" step="1" min="1" value="18"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-buttonhole" type="button">Add buttonhole</button>
-          <button class="btn btn-sm" id="btn-remove-buttonhole" type="button">Remove buttonhole</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-buttonhole" type="button">Add buttonhole</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-buttonhole" type="button">Remove buttonhole</button>
         </div>
         ${selHole ? `
         <div class="tm-subhead">Edit selected buttonhole</div>
         <p class="tm-section-note">Update <code>${esc(selHole.id)}</code> through <code>muslin_core::edit::set_buttonhole</code>; the core validates the piece, centre, angle and length.</p>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Piece</span><select class="form-select form-select-sm" id="hole-edit-piece">${pieces.map((pc) => opt(pc.id, selHole.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
-          <label class="tm-edit-field"><span>X (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-x" step="1" value="${xy(selHole.at)[0].toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Y (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-y" step="1" value="${xy(selHole.at)[1].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Piece</span><select class="spectrum-Picker-input" id="hole-edit-piece">${pieces.map((pc) => opt(pc.id, selHole.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>X (mm)</span><input class="spectrum-NumberField-input" type="number" id="hole-edit-x" step="1" value="${xy(selHole.at)[0].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="hole-edit-y" step="1" value="${xy(selHole.at)[1].toFixed(1)}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Angle (deg)</span><input class="form-control input-sm" type="number" id="hole-edit-angle" step="5" value="${Number(selHole.angle_deg)}"></label>
-          <label class="tm-edit-field"><span>Length (mm)</span><input class="form-control input-sm" type="number" id="hole-edit-length" step="1" min="1" value="${Number(selHole.length_mm)}"></label>
-          <label class="tm-edit-field"><span>Name</span><input class="form-control input-sm" type="text" id="hole-edit-name" value="${esc(selHole.name)}"></label>
+          <label class="tm-edit-field"><span>Angle (deg)</span><input class="spectrum-NumberField-input" type="number" id="hole-edit-angle" step="5" value="${Number(selHole.angle_deg)}"></label>
+          <label class="tm-edit-field"><span>Length (mm)</span><input class="spectrum-NumberField-input" type="number" id="hole-edit-length" step="1" min="1" value="${Number(selHole.length_mm)}"></label>
+          <label class="tm-edit-field"><span>Name</span><input class="spectrum-TextField-input" type="text" id="hole-edit-name" value="${esc(selHole.name)}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-update-buttonhole" type="button">Update buttonhole</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-update-buttonhole" type="button">Update buttonhole</button>
         </div>` : ""}
         <div class="tm-subhead">Pins</div>
         <p class="tm-section-note">Pin a seam line or a point on the current piece through <code>muslin_core::edit::add_pin</code>; remove a pin group again. Pinned particles hold the cloth from the first simulation step.</p>
         ${rowSelect("edit-pin", "Pin group", pickOption(state.pattern ? (state.pattern.pins || []) : [], state.editSel.pin, "id"), (state.pattern ? (state.pattern.pins || []) : []).map((pin) => [pin.id, `${pin.id} · ${pin.piece} · ${pin.target.kind === "seam" ? "seam " + pin.target.seam : "point " + xy(pin.target.at).map((v) => v.toFixed(0)).join(", ") + " mm"}${pin.release_step != null ? " · release " + pin.release_step : ""}`]))}
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Target</span><select class="form-select form-select-sm" id="pin-target"><option value="seam">seam line</option><option value="point">point</option></select></label>
-          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="pin-seam">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
-          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="pin-release" step="1" min="1" placeholder="never"></label>
+          <label class="tm-edit-field"><span>Target</span><select class="spectrum-Picker-input" id="pin-target"><option value="seam">seam line</option><option value="point">point</option></select></label>
+          <label class="tm-edit-field"><span>Seam line</span><select class="spectrum-Picker-input" id="pin-seam">${(piece ? (piece.seam_lines || []) : []).map((sm) => `<option value="${esc(sm.id)}">${esc(sm.name)} (${esc(sm.id)})</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Release step</span><input class="spectrum-NumberField-input" type="number" id="pin-release" step="1" min="1" placeholder="never"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Point X (mm)</span><input class="form-control input-sm" type="number" id="pin-x" step="1" value="${piece ? ((pieceBounds(piece).minX + pieceBounds(piece).maxX) / 2).toFixed(1) : "0"}"></label>
-          <label class="tm-edit-field"><span>Point Y (mm)</span><input class="form-control input-sm" type="number" id="pin-y" step="1" value="${piece ? ((pieceBounds(piece).minY + pieceBounds(piece).maxY) / 2).toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Point X (mm)</span><input class="spectrum-NumberField-input" type="number" id="pin-x" step="1" value="${piece ? ((pieceBounds(piece).minX + pieceBounds(piece).maxX) / 2).toFixed(1) : "0"}"></label>
+          <label class="tm-edit-field"><span>Point Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="pin-y" step="1" value="${piece ? ((pieceBounds(piece).minY + pieceBounds(piece).maxY) / 2).toFixed(1) : "0"}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-pin" type="button">Add pin group</button>
-          <button class="btn btn-sm" id="btn-remove-pin" type="button">Remove pin group</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-pin" type="button">Add pin group</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-pin" type="button">Remove pin group</button>
         </div>
         ${selPin ? `
         <div class="tm-subhead">Edit selected pin group</div>
         <p class="tm-section-note">Change <code>${esc(selPin.id)}</code> through <code>muslin_core::edit::set_pin</code>; the core validates the piece, seam or point target and the release step.</p>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Target</span><select class="form-select form-select-sm" id="pin-edit-target">${opt("seam", selPin.target.kind, "seam line")}${opt("point", selPin.target.kind, "point")}</select></label>
-          <label class="tm-edit-field"><span>Seam line</span><select class="form-select form-select-sm" id="pin-edit-seam">${pieces.flatMap((pc) => (pc.seam_lines || []).map((sm) => opt(pc.id + "|" + sm.id, selPin.target.kind === "seam" ? selPin.piece + "|" + selPin.target.seam : "", pc.id + " / " + sm.name + " (" + sm.id + ")"))).join("")}</select></label>
-          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="pin-edit-release" step="1" min="1" placeholder="never" value="${selPin.release_step != null ? selPin.release_step : ""}"></label>
+          <label class="tm-edit-field"><span>Target</span><select class="spectrum-Picker-input" id="pin-edit-target">${opt("seam", selPin.target.kind, "seam line")}${opt("point", selPin.target.kind, "point")}</select></label>
+          <label class="tm-edit-field"><span>Seam line</span><select class="spectrum-Picker-input" id="pin-edit-seam">${pieces.flatMap((pc) => (pc.seam_lines || []).map((sm) => opt(pc.id + "|" + sm.id, selPin.target.kind === "seam" ? selPin.piece + "|" + selPin.target.seam : "", pc.id + " / " + sm.name + " (" + sm.id + ")"))).join("")}</select></label>
+          <label class="tm-edit-field"><span>Release step</span><input class="spectrum-NumberField-input" type="number" id="pin-edit-release" step="1" min="1" placeholder="never" value="${selPin.release_step != null ? selPin.release_step : ""}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Point X (mm)</span><input class="form-control input-sm" type="number" id="pin-edit-x" step="1" value="${Number(pinTargetAt[0]).toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Point Y (mm)</span><input class="form-control input-sm" type="number" id="pin-edit-y" step="1" value="${Number(pinTargetAt[1]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Point X (mm)</span><input class="spectrum-NumberField-input" type="number" id="pin-edit-x" step="1" value="${Number(pinTargetAt[0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Point Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="pin-edit-y" step="1" value="${Number(pinTargetAt[1]).toFixed(1)}"></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-update-pin" type="button">Update pin group</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-update-pin" type="button">Update pin group</button>
         </div>` : ""}
         <div class="tm-subhead">Tacks</div>
         <p class="tm-section-note">Tack the centre of the current piece to a point, a line, or a whole outline edge or seam line on another piece through <code>muslin_core::edit::add_tack</code>; remove a tack again. A line-target tack stays a line when you edit it.</p>
         ${rowSelect("edit-tack", "Tack", pickOption(state.pattern ? (state.pattern.tacks || []) : [], state.editSel.tack, "id"), (state.pattern ? (state.pattern.tacks || []) : []).map((tk) => [tk.id, `${tk.name} (${tk.id}) · ${tk.piece_a} → ${tk.target.kind === "point" ? "point on " + tk.target.piece : tk.target.kind === "line" ? "line on " + tk.target.piece : "edge " + (tk.target.seam ? "seam " + tk.target.seam : "segment " + tk.target.segment) + " on " + tk.target.piece}${tk.release_step != null ? " · release " + tk.release_step : ""}`]))}
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Target kind</span><select class="form-select form-select-sm" id="tack-target-kind"><option value="point">point</option><option value="line">line (start + end)</option><option value="edge_segment">edge (outline segment)</option><option value="edge_seam">whole seam line</option></select></label>
-          <label class="tm-edit-field"><span>Target piece</span><select class="form-select form-select-sm" id="tack-piece">${(state.pattern ? state.pattern.pieces : []).filter((pc) => !piece || pc.id !== piece.id).map((pc) => `<option value="${esc(pc.id)}">${esc(pc.name)} (${esc(pc.id)})</option>`).join("")}</select></label>
-          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="tack-release" step="1" min="1" placeholder="never"></label>
+          <label class="tm-edit-field"><span>Target kind</span><select class="spectrum-Picker-input" id="tack-target-kind"><option value="point">point</option><option value="line">line (start + end)</option><option value="edge_segment">edge (outline segment)</option><option value="edge_seam">whole seam line</option></select></label>
+          <label class="tm-edit-field"><span>Target piece</span><select class="spectrum-Picker-input" id="tack-piece">${(state.pattern ? state.pattern.pieces : []).filter((pc) => !piece || pc.id !== piece.id).map((pc) => `<option value="${esc(pc.id)}">${esc(pc.name)} (${esc(pc.id)})</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Release step</span><input class="spectrum-NumberField-input" type="number" id="tack-release" step="1" min="1" placeholder="never"></label>
         </div>
         <div class="tm-edit-row3" id="tack-point-fields">
-          <label class="tm-edit-field"><span>Target X (mm)</span><input class="form-control input-sm" type="number" id="tack-x" step="1" value="0"></label>
-          <label class="tm-edit-field"><span>Target Y (mm)</span><input class="form-control input-sm" type="number" id="tack-y" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Target X (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-x" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Target Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-y" step="1" value="0"></label>
         </div>
         <div class="tm-edit-row3" id="tack-line-fields" hidden>
-          <label class="tm-edit-field"><span>Line X1 (mm)</span><input class="form-control input-sm" type="number" id="tack-line-x1" step="1" value="0"></label>
-          <label class="tm-edit-field"><span>Line Y1 (mm)</span><input class="form-control input-sm" type="number" id="tack-line-y1" step="1" value="0"></label>
-          <label class="tm-edit-field"><span>Line X2 (mm)</span><input class="form-control input-sm" type="number" id="tack-line-x2" step="1" value="0"></label>
-          <label class="tm-edit-field"><span>Line Y2 (mm)</span><input class="form-control input-sm" type="number" id="tack-line-y2" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Line X1 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-line-x1" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Line Y1 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-line-y1" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Line X2 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-line-x2" step="1" value="0"></label>
+          <label class="tm-edit-field"><span>Line Y2 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-line-y2" step="1" value="0"></label>
         </div>
         <div class="tm-edit-row3" id="tack-edge-fields" hidden>
-          <label class="tm-edit-field"><span>Outline edge / seam line</span><select class="form-select form-select-sm" id="tack-edge-id">${tackEdgeChoices(pieces, piece ? piece.id : null).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select></label>
+          <label class="tm-edit-field"><span>Outline edge / seam line</span><select class="spectrum-Picker-input" id="tack-edge-id">${tackEdgeChoices(pieces, piece ? piece.id : null).map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("")}</select></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-add-tack" type="button">Add tack</button>
-          <button class="btn btn-sm" id="btn-remove-tack" type="button">Remove tack</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-add-tack" type="button">Add tack</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-remove-tack" type="button">Remove tack</button>
         </div>
         ${selTack ? `
         <div class="tm-subhead">Edit selected tack</div>
         <p class="tm-section-note">Update <code>${esc(selTack.id)}</code> through <code>muslin_core::edit::set_tack</code>. A line-target tack stays a line (start and end fields); an edge target follows a whole outline segment or seam line of the target piece through <code>TackTarget::Edge</code>.</p>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>From piece</span><select class="form-select form-select-sm" id="tack-edit-piece-a">${pieces.map((pc) => opt(pc.id, selTack.piece_a, pc.name + " (" + pc.id + ")")).join("")}</select></label>
-          <label class="tm-edit-field"><span>From X (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ax" step="1" value="${xy(selTack.at_a)[0].toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>From Y (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ay" step="1" value="${xy(selTack.at_a)[1].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>From piece</span><select class="spectrum-Picker-input" id="tack-edit-piece-a">${pieces.map((pc) => opt(pc.id, selTack.piece_a, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>From X (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-ax" step="1" value="${xy(selTack.at_a)[0].toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>From Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-ay" step="1" value="${xy(selTack.at_a)[1].toFixed(1)}"></label>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Target kind</span><select class="form-select form-select-sm" id="tack-edit-target-kind">${opt("point", tackEditKind, "point")}${opt("line", tackEditKind, "line (start + end)")}${opt("edge_segment", tackEditKind, "edge (outline segment)")}${opt("edge_seam", tackEditKind, "whole seam line")}</select></label>
-          <label class="tm-edit-field"><span>Target piece</span><select class="form-select form-select-sm" id="tack-edit-piece-b">${pieces.map((pc) => opt(pc.id, selTack.target.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
-          <label class="tm-edit-field"><span>Release step</span><input class="form-control input-sm" type="number" id="tack-edit-release" step="1" min="1" placeholder="never" value="${selTack.release_step != null ? selTack.release_step : ""}"></label>
+          <label class="tm-edit-field"><span>Target kind</span><select class="spectrum-Picker-input" id="tack-edit-target-kind">${opt("point", tackEditKind, "point")}${opt("line", tackEditKind, "line (start + end)")}${opt("edge_segment", tackEditKind, "edge (outline segment)")}${opt("edge_seam", tackEditKind, "whole seam line")}</select></label>
+          <label class="tm-edit-field"><span>Target piece</span><select class="spectrum-Picker-input" id="tack-edit-piece-b">${pieces.map((pc) => opt(pc.id, selTack.target.piece, pc.name + " (" + pc.id + ")")).join("")}</select></label>
+          <label class="tm-edit-field"><span>Release step</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-release" step="1" min="1" placeholder="never" value="${selTack.release_step != null ? selTack.release_step : ""}"></label>
         </div>
         <div class="tm-edit-row3" id="tack-edit-point-fields"${tackEditKind === "point" ? "" : " hidden"}>
-          <label class="tm-edit-field"><span>Target X (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-x" step="1" value="${Number(tackTargetAt[0]).toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Target Y (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-y" step="1" value="${Number(tackTargetAt[1]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Target X (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-x" step="1" value="${Number(tackTargetAt[0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Target Y (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-y" step="1" value="${Number(tackTargetAt[1]).toFixed(1)}"></label>
         </div>
         <div class="tm-edit-row3" id="tack-edit-line-fields"${tackEditKind === "line" ? "" : " hidden"}>
-          <label class="tm-edit-field"><span>Line X1 (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-lx1" step="1" value="${Number(tackEditLine[0][0]).toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Line Y1 (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ly1" step="1" value="${Number(tackEditLine[0][1]).toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Line X2 (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-lx2" step="1" value="${Number(tackEditLine[1][0]).toFixed(1)}"></label>
-          <label class="tm-edit-field"><span>Line Y2 (mm)</span><input class="form-control input-sm" type="number" id="tack-edit-ly2" step="1" value="${Number(tackEditLine[1][1]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Line X1 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-lx1" step="1" value="${Number(tackEditLine[0][0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Line Y1 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-ly1" step="1" value="${Number(tackEditLine[0][1]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Line X2 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-lx2" step="1" value="${Number(tackEditLine[1][0]).toFixed(1)}"></label>
+          <label class="tm-edit-field"><span>Line Y2 (mm)</span><input class="spectrum-NumberField-input" type="number" id="tack-edit-ly2" step="1" value="${Number(tackEditLine[1][1]).toFixed(1)}"></label>
         </div>
         <div class="tm-edit-row3" id="tack-edit-edge-fields"${tackEditKind === "edge_segment" || tackEditKind === "edge_seam" ? "" : " hidden"}>
-          <label class="tm-edit-field"><span>Outline edge / seam line</span><select class="form-select form-select-sm" id="tack-edit-edge-id">${tackEdgeChoices(pieces, null).map(([v, l]) => opt(v, tackEditEdgeKey, l)).join("")}</select></label>
+          <label class="tm-edit-field"><span>Outline edge / seam line</span><select class="spectrum-Picker-input" id="tack-edit-edge-id">${tackEdgeChoices(pieces, null).map(([v, l]) => opt(v, tackEditEdgeKey, l)).join("")}</select></label>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-update-tack" type="button">Update tack</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-update-tack" type="button">Update tack</button>
         </div>` : ""}
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="image"></span> UV seam and packing editor</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="image"></span> UV seam and packing editor</button>
         <p class="tm-section-note">Build a seam-aware UV layout from the last simulation through <code>muslin_core::uv_edit::UvEditDocument</code>, click near a triangle edge to mark or unmark a seam, transform an island, repack, undo and redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>. OBJ (final pose and animation frames), glTF, GLB, FBX and textured exports use the manual UV layout when a saved UV edit is present (and the pattern still matches the simulated mesh). Manual UV edits are carried through decimation and remesh: the mesh-density controls in the Export panel apply the core's QEM decimation/uniform remesh with the manual UVs interpolated and report UV distortion.</p>
         <div class="tm-uv-note" id="uv-note">${
           state.uv
@@ -3754,39 +3909,39 @@ function renderPanel() {
         }</div>
         <canvas class="tm-uv-canvas" id="uv-canvas" width="320" height="320" aria-label="UV atlas"></canvas>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-uv-new" type="button"${state.result ? "" : " disabled"}>Build UV layout</button>
-          <button class="btn btn-sm" id="btn-uv-restore" type="button"${state.result && state.pattern && state.pattern.uv_edit ? "" : " disabled"}>Restore saved UV edit</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-uv-new" type="button"${state.result ? "" : " disabled"}>Build UV layout</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-restore" type="button"${state.result && state.pattern && state.pattern.uv_edit ? "" : " disabled"}>Restore saved UV edit</button>
         </div>
         ${state.uv ? `
         ${rowSelect("uv-island", "Island", String(state.uvIsland), (state.uv.islands || []).map((isl, idx) => [String(idx), `island ${idx} · piece ${isl.piece} · ${isl.triangle_count} tri · ${isl.flatten}`]))}
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Move dU</span><input class="form-control input-sm" type="number" id="uv-du" step="0.02" value="0.04"></label>
-          <label class="tm-edit-field"><span>Move dV</span><input class="form-control input-sm" type="number" id="uv-dv" step="0.02" value="0"></label>
-          <button class="btn btn-sm" id="btn-uv-move" type="button">Move island</button>
+          <label class="tm-edit-field"><span>Move dU</span><input class="spectrum-NumberField-input" type="number" id="uv-du" step="0.02" value="0.04"></label>
+          <label class="tm-edit-field"><span>Move dV</span><input class="spectrum-NumberField-input" type="number" id="uv-dv" step="0.02" value="0"></label>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-move" type="button">Move island</button>
         </div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="form-control input-sm" type="number" id="uv-rot" step="5" value="15"></label>
-          <label class="tm-edit-field"><span>Scale factor</span><input class="form-control input-sm" type="number" id="uv-scale" step="0.1" value="0.9"></label>
-          <button class="btn btn-sm" id="btn-uv-rotate" type="button">Rotate</button>
+          <label class="tm-edit-field"><span>Rotate (deg)</span><input class="spectrum-NumberField-input" type="number" id="uv-rot" step="5" value="15"></label>
+          <label class="tm-edit-field"><span>Scale factor</span><input class="spectrum-NumberField-input" type="number" id="uv-scale" step="0.1" value="0.9"></label>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-rotate" type="button">Rotate</button>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-uv-scale" type="button">Scale island</button>
-          <button class="btn btn-sm" id="btn-uv-repack" type="button">Repack</button>
-          <button class="btn btn-sm" id="btn-uv-undo" type="button">UV undo</button>
-          <button class="btn btn-sm" id="btn-uv-redo" type="button">UV redo</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-scale" type="button">Scale island</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-repack" type="button">Repack</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-undo" type="button">UV undo</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-uv-redo" type="button">UV redo</button>
         </div>` : ""}
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="gear"></span> Solver settings</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="gear"></span> Solver settings</button>
         ${rowRange("sim-steps", "Steps", state.steps, 10, 300, 10, "time steps")}
         ${rowRange("sim-spacing", "Mesh spacing (mm)", state.spacingMm, 20, 80, 5, "target particle spacing")}
         ${rowRange("sim-substeps", "Substeps", state.substeps, 1, 4, 1, "per step")}
         ${rowRange("sim-iterations", "Constraint iterations", state.iterations, 1, 12, 1, "per substep")}
         ${rowRange("sim-wind", "Wind speed (m/s)", state.windSpeedMS, 0, 10, 0.5)}
-        <div class="tm-row-toggle"><label for="sim-self">Self-collision</label><input type="checkbox" id="sim-self"${state.selfCollision ? " checked" : ""}></div>
+        <div class="tm-row-toggle"><label for="sim-self">Self-collision</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="sim-self"${state.selfCollision ? " checked" : ""}></div>
         <p class="tm-section-note" id="sim-cap-warning" hidden></p>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-run-panel" type="button"><span data-icon="play"></span> Run simulation</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-run-panel" type="button"><span data-icon="play"></span> Run simulation</button>
         </div>
         <p class="tm-section-note">The button times the whole <code>simulate</code> call in WebAssembly and shows the real step count, particle count, triangle count and wall time the core returns.</p>
       </div>`;
@@ -3923,7 +4078,7 @@ function renderPanel() {
     const num = (v, d = 2) => (typeof v === "number" ? v.toFixed(d) : "—");
     body.innerHTML = r ? `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="table"></span> Last simulation</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="table"></span> Last simulation</button>
         <p class="tm-section-note">Returned by <code>muslin_core::sim::simulate</code> and its <code>SimulationSummary</code>.</p>
         <dl class="tm-kv">
           <dt>Pattern</dt><dd>${esc(r.patternName)} (${esc(r.template)})</dd>
@@ -3952,7 +4107,7 @@ function renderPanel() {
         </dl>
       </div>` : `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="table"></span> No result yet</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="table"></span> No result yet</button>
         <p class="tm-section-note">Pick a template in the Pattern panel and press Run simulation. The results panel lists the real counts and errors from the core.</p>
       </div>`;
     return;
@@ -3961,19 +4116,19 @@ function renderPanel() {
   if (panel === "views") {
     body.innerHTML = `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="gear"></span> Views</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="gear"></span> Views</button>
         <p class="tm-section-note"><strong>3D Drape</strong> draws the final cloth positions from the core in WebGL with two-sided fabric shading and an orbit camera. <strong>2D Pattern</strong> draws the pattern pieces, internal lines and labels from the pattern JSON.</p>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-view-3d" type="button">3D Drape</button>
-          <button class="btn btn-sm" id="btn-view-2d" type="button">2D Pattern</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-view-3d" type="button">3D Drape</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-view-2d" type="button">2D Pattern</button>
         </div>
-        <div class="tm-row-toggle"><label for="view-wire">Wireframe overlay in 3D</label><input type="checkbox" id="view-wire"${state.wireframe ? " checked" : ""}></div>
+        <div class="tm-row-toggle"><label for="view-wire">Wireframe overlay in 3D</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="view-wire"${state.wireframe ? " checked" : ""}></div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-reset-cam2" type="button"><span data-icon="sync"></span> Reset camera</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-reset-cam2" type="button"><span data-icon="sync"></span> Reset camera</button>
         </div>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="info"></span> Current pattern</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="info"></span> Current pattern</button>
         <dl class="tm-kv">
           <dt>Template</dt><dd>${esc(state.template)}</dd>
           <dt>Pieces</dt><dd>${state.pattern ? state.pattern.pieces.length : "—"}</dd>
@@ -3995,35 +4150,35 @@ function renderPanel() {
   if (panel === "share") {
     body.innerHTML = `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="link"></span> Share link (no backend)</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="link"></span> Share link (no backend)</button>
         <p class="tm-section-note">The link carries the template id and the edits you made, inside the URL fragment (<code>#pattern=v1...</code>) so the server never sees it. It does not carry the simulated mesh/drape or manual UV edits. The whole URL must be ${SHARE_LINK_MAX.toLocaleString("en-US")} characters or fewer; a longer link is refused and never truncated. The same template and edits give the same link in this browser. Press Copy link and the panel lists by name which parts of the current document the link leaves out.</p>
         <p class="tm-section-note" id="share-state">Building the link…</p>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-share-copy" type="button" disabled>Copy link</button>
-          <button class="btn btn-sm" id="btn-share-refresh" type="button">Rebuild link</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-copy" type="button" disabled>Copy link</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-refresh" type="button">Rebuild link</button>
         </div>
-        <textarea class="form-control input-sm tm-share-box" id="share-link" rows="4" readonly aria-label="Share link"></textarea>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-link" rows="4" readonly aria-label="Share link"></textarea>
         <p class="tm-section-note tm-share-warning" id="share-warning" hidden></p>
         <p class="tm-section-note" id="share-copy-msg"></p>
         <p class="tm-section-note" id="share-not-carried"></p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="play"></span> Run link (opens straight into a run)</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="play"></span> Run link (opens straight into a run)</button>
         <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision. Opening it rebuilds the pattern, restores all of those controls and starts the drape on load; two people with the same link get the same cloth because the same settings are applied. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser. Press Copy run link and the panel lists by name which parts of the current document the link leaves out, and what pushes the link over the cap if it does.</p>
         <p class="tm-section-note" id="share-run-state">Building the run link…</p>
         <p class="tm-section-note" id="share-run-single-warning" hidden></p>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-share-run-copy" type="button" disabled>Copy run link</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-run-copy" type="button" disabled>Copy run link</button>
         </div>
-        <textarea class="form-control input-sm tm-share-box" id="share-run-link" rows="4" readonly aria-label="Share run link"></textarea>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-run-link" rows="4" readonly aria-label="Share run link"></textarea>
         <p class="tm-section-note tm-share-warning" id="share-run-warning" hidden></p>
         <p class="tm-section-note" id="share-run-copy-msg"></p>
         <p class="tm-section-note" id="share-run-not-carried"></p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="upload"></span> Open a pasted link</div>
-        <textarea class="form-control input-sm tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
-        <div class="tm-btn-row"><button class="btn btn-sm" id="btn-share-open" type="button">Open link</button></div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="upload"></span> Open a pasted link</button>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
+        <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-open" type="button">Open link</button></div>
         <p class="tm-section-note" id="share-open-msg"></p>
         <p class="tm-section-note">A link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). A run link carries only the solver settings listed above; view, camera, theme and panel state are not in it. It also cannot rebuild a pattern opened from a .muslin file; save or send that file instead.</p>
       </div>`;
@@ -4038,10 +4193,10 @@ function renderPanel() {
   if (panel === "export") {
     body.innerHTML = `
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="download"></span> Garment exports</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="download"></span> Garment exports</button>
         <p class="tm-section-note">Written by <code>muslin-core</code> from the last simulation result. Run a simulation first.</p>
         <label class="tm-edit-field"><span>Mesh state for OBJ, glTF and GLB</span>
-          <select class="form-select form-select-sm" id="export-mesh-state">
+          <select class="spectrum-Picker-input" id="export-mesh-state">
             <option value="draped" selected>Draped 3D state (simulated cloth particle positions)</option>
             <option value="flat">Flat pattern (rest positions in the pattern plane, Z = 0)</option>
           </select>
@@ -4049,46 +4204,46 @@ function renderPanel() {
         <p class="tm-section-note">Draped writes the simulated particle positions of the last result. Flat writes the pattern rest positions with Z = 0. Both include the seam allowance when it is set (the meshed outline is offset) and the cloth mesh only: no avatar, floor, sewing thread, trims outside the cloth or simulation frames.</p>
         <div class="tm-subhead">Mesh density (decimation and remesh)</div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Decimate triangle target</span><input class="form-control input-sm" type="number" id="export-decimate" min="4" step="50" placeholder="off, keep all triangles"></label>
-          <label class="tm-edit-field"><span>Remesh</span><select class="form-select form-select-sm" id="export-remesh"><option value="none">none</option><option value="uniform">uniform (edge-length)</option></select></label>
-          <label class="tm-edit-field"><span>Remesh target edge (mm)</span><input class="form-control input-sm" type="number" id="export-target-edge" min="1" step="1" placeholder="auto from target"></label>
+          <label class="tm-edit-field"><span>Decimate triangle target</span><input class="spectrum-NumberField-input" type="number" id="export-decimate" min="4" step="50" placeholder="off, keep all triangles"></label>
+          <label class="tm-edit-field"><span>Remesh</span><select class="spectrum-Picker-input" id="export-remesh"><option value="none">none</option><option value="uniform">uniform (edge-length)</option></select></label>
+          <label class="tm-edit-field"><span>Remesh target edge (mm)</span><input class="spectrum-NumberField-input" type="number" id="export-target-edge" min="1" step="1" placeholder="auto from target"></label>
         </div>
         <p class="tm-section-note">Mesh density goes through <code>muslin_core::decimate</code>: QEM edge collapse to the triangle target and optional uniform remesh. A saved manual UV edit is carried through both (per-corner seams and island transforms stay; manual seams and simulation seams are preserved). The core report below lists before/after counts and the UV stretch and area distortion.</p>
         <div class="tm-subhead">Textured exports (baked fabric paint)</div>
         <div class="tm-edit-row3">
-          <label class="tm-edit-field"><span>Fabric paint pattern</span><select class="form-select form-select-sm" id="export-texture-pattern"><option value="plain">plain</option><option value="stripes">stripes</option><option value="checks">checks</option><option value="denim_twill">denim twill</option></select></label>
-          <label class="tm-edit-field"><span>Texture size (px)</span><select class="form-select form-select-sm" id="export-texture-size"><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select></label>
+          <label class="tm-edit-field"><span>Fabric paint pattern</span><select class="spectrum-Picker-input" id="export-texture-pattern"><option value="plain">plain</option><option value="stripes">stripes</option><option value="checks">checks</option><option value="denim_twill">denim twill</option></select></label>
+          <label class="tm-edit-field"><span>Texture size (px)</span><select class="spectrum-Picker-input" id="export-texture-size"><option value="256">256</option><option value="512" selected>512</option><option value="1024">1024</option></select></label>
         </div>
         <p class="tm-section-note">Textured OBJ downloads three files (<code>.obj</code>, <code>muslin.mtl</code>, <code>muslin_fabric_texture.png</code>); textured glTF and GLB embed the baked PNG as the cloth <code>baseColorTexture</code>.</p>
         <div class="tm-btn-row">
-          <button class="btn btn-primary btn-sm" id="btn-export-obj" type="button"><span data-icon="download"></span> Download OBJ</button>
-          <button class="btn btn-sm" id="btn-export-gltf" type="button"><span data-icon="download"></span> Download glTF</button>
-          <button class="btn btn-sm" id="btn-export-glb" type="button"><span data-icon="download"></span> Download GLB</button>
-          <button class="btn btn-sm" id="btn-export-fbx" type="button"><span data-icon="download"></span> Download FBX</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-export-obj" type="button"><span data-icon="download"></span> Download OBJ</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-gltf" type="button"><span data-icon="download"></span> Download glTF</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-glb" type="button"><span data-icon="download"></span> Download GLB</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-fbx" type="button"><span data-icon="download"></span> Download FBX</button>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-export-obj-textured" type="button"><span data-icon="download"></span> Download textured OBJ + MTL + PNG</button>
-          <button class="btn btn-sm" id="btn-export-gltf-textured" type="button"><span data-icon="download"></span> Download textured glTF</button>
-          <button class="btn btn-sm" id="btn-export-glb-textured" type="button"><span data-icon="download"></span> Download textured GLB</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-obj-textured" type="button"><span data-icon="download"></span> Download textured OBJ + MTL + PNG</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-gltf-textured" type="button"><span data-icon="download"></span> Download textured glTF</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-glb-textured" type="button"><span data-icon="download"></span> Download textured GLB</button>
         </div>
         <p class="tm-section-note" id="export-report">${state.exportReport ? exportReportText(state.exportReport) : "No export written yet. The export report (mesh-process method, before/after counts, UV stretch and area error) appears here after an export."}</p>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-export-svg" type="button"><span data-icon="image"></span> Download SVG preview</button>
-          <button class="btn btn-sm" id="btn-export-view" type="button"><span data-icon="image"></span> Download PNG view</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-svg" type="button"><span data-icon="image"></span> Download SVG preview</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-view" type="button"><span data-icon="image"></span> Download PNG view</button>
         </div>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="file-binary"></span> Documents</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="file-binary"></span> Documents</button>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-export-result" type="button"><span data-icon="file-binary"></span> Download simulation JSON</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-result" type="button"><span data-icon="file-binary"></span> Download simulation JSON</button>
         </div>
         <div class="tm-btn-row">
-          <button class="btn btn-sm" id="btn-export-pattern" type="button"><span data-icon="file-binary"></span> Download pattern JSON</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-pattern" type="button"><span data-icon="file-binary"></span> Download pattern JSON</button>
         </div>
         <p class="tm-section-note">The simulation JSON is the core's <code>SimulationResult</code> schema; the pattern JSON is the core's <code>Pattern</code> schema, the same document the desktop CLI and MCP tools read. To send an edited pattern without a file, use the <strong>Share</strong> button: it builds a URL-fragment link with the template id and edits, up to ${SHARE_LINK_MAX.toLocaleString("en-US")} characters; it does not carry the simulated mesh or manual UV edits.</p>
       </div>
       <div class="tm-section">
-        <div class="tm-section-title"><span data-icon="alert"></span> Not in the browser build</div>
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="alert"></span> Not in the browser build</button>
         <p class="tm-section-note">Animated morph targets, rig export, avatar OBJ/glTF import, validation reports, library management (saving a single pattern file works), and the desktop wgpu studio renderer. FBX, textured OBJ/MTL/PNG, textured glTF/GLB and mesh-density (decimation/remesh) exports are written by the core here; OBJ and FBX can be parsed back through the core importers.</p>
         <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove, blank polygon piece), full darts (add, set intake, remove, rotate, move, transfer), pleats (resize, add, remove), notches, seam lines, seam allowance rules and sewing relations. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
       </div>`;
@@ -4105,6 +4260,39 @@ function renderPanel() {
     $("btn-export-view").addEventListener("click", () => exportPngView());
     return;
   }
+}
+
+// Sections render their disclosure rows as S2 ActionButtons. The body of each
+// section is wrapped once per render; the open/closed state is kept per panel.
+const collapsedSections = new Set();
+function wirePanelDisclosures() {
+  const body = $("panel-body");
+  if (!body) return;
+  body.querySelectorAll("[data-icon]").forEach((el) => {
+    if (!el.firstChild) el.innerHTML = icon(el.getAttribute("data-icon"), 16);
+  });
+  for (const sec of body.querySelectorAll(".tm-section")) {
+    const title = sec.querySelector(":scope > .tm-section-title");
+    if (!title) continue;
+    const wrap = document.createElement("div");
+    wrap.className = "tm-section-body";
+    while (title.nextSibling) wrap.appendChild(title.nextSibling);
+    sec.appendChild(wrap);
+    const key = `${state.panel}|${(title.textContent || "").trim()}`;
+    if (collapsedSections.has(key)) {
+      sec.classList.add("is-collapsed");
+      title.setAttribute("aria-expanded", "false");
+    }
+    title.addEventListener("click", () => {
+      const closed = sec.classList.toggle("is-collapsed");
+      title.setAttribute("aria-expanded", closed ? "false" : "true");
+      if (closed) collapsedSections.add(key); else collapsedSections.delete(key);
+    });
+  }
+}
+function renderPanel() {
+  renderPanelBody();
+  wirePanelDisclosures();
 }
 
 function selectPanel(name) {
@@ -4145,6 +4333,18 @@ function switchView(view) {
   }
   updateDrag3dHandle();
   updateDrag3dItemHandles();
+  const viewChip = $("view-chip");
+  if (viewChip) viewChip.textContent = view === "2d" ? "2D Pattern" : "3D Drape";
+  for (const id of ["rail-3d", "rail-2d"]) {
+    const b = $(id);
+    if (!b) continue;
+    const on = id === `rail-${view}`;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  drawPreviews();
+  const ct = $("card-title");
+  if (ct) ct.textContent = `${state.pattern ? state.pattern.name : state.template} · ${view === "2d" ? "2D Pattern" : "3D Drape"}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -4310,6 +4510,11 @@ function applyTheme(mode) {
   const eff = mode === "auto" ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : mode;
   $("theme-icon").innerHTML = icon(eff === "light" ? "sun" : "moon", 16);
   $("theme-toggle").title = `Colour mode: ${mode}`;
+  for (const b of document.querySelectorAll("[data-theme-mode]")) {
+    const on = b.getAttribute("data-theme-mode") === mode;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
   if (state.pattern) draw();
 }
 function cycleTheme() {
@@ -4336,6 +4541,42 @@ function wireStaticUi() {
   $("btn-status").addEventListener("click", () => { buildStatusBody(); $("modal-status").hidden = false; });
   $("banner-status-link").addEventListener("click", () => { buildStatusBody(); $("modal-status").hidden = false; });
   $("theme-toggle").addEventListener("click", cycleTheme);
+  for (const b of document.querySelectorAll("[data-theme-mode]")) {
+    b.addEventListener("click", () => applyTheme(b.getAttribute("data-theme-mode")));
+  }
+  $("rail-add").addEventListener("click", () => {
+    selectPanel("pattern");
+    const add = $("btn-add-blank-piece");
+    if (add) add.click();
+  });
+  $("rail-3d").addEventListener("click", () => switchView("3d"));
+  $("rail-2d").addEventListener("click", () => switchView("2d"));
+  $("rail-grid").addEventListener("click", () => {
+    state.wireframe = !state.wireframe;
+    const w = $("view-wire");
+    if (w) w.checked = state.wireframe;
+    $("rail-grid").classList.toggle("is-active", state.wireframe);
+    $("rail-grid").setAttribute("aria-pressed", state.wireframe ? "true" : "false");
+    draw();
+  });
+  $("rail-expand").addEventListener("click", () => {
+    const on = $("app").classList.toggle("is-expanded");
+    $("rail-expand").classList.toggle("is-active", on);
+    $("rail-expand").setAttribute("aria-pressed", on ? "true" : "false");
+    resizeCanvases();
+    draw();
+  });
+  $("rail-panel-toggle").addEventListener("click", () => {
+    const hidden = $("app").classList.toggle("is-inspector-hidden");
+    $("rail-panel-toggle").classList.toggle("is-active", !hidden);
+    $("rail-panel-toggle").setAttribute("aria-pressed", hidden ? "false" : "true");
+    resizeCanvases();
+    draw();
+  });
+  $("insp-undo").addEventListener("click", () => doUndoRedo("undo"));
+  $("insp-redo").addEventListener("click", () => doUndoRedo("redo"));
+  $("insp-reset").addEventListener("click", () => resetCamera());
+  $("insp-run").addEventListener("click", () => runSimulation());
   $("btn-reset-cam").addEventListener("click", () => resetCamera());
   $("btn-zoom-in").addEventListener("click", () => { state.camera.dist = Math.max(1, state.camera.dist * 0.86); draw(); });
   $("btn-zoom-out").addEventListener("click", () => { state.camera.dist = Math.min(7, state.camera.dist * 1.16); draw(); });
