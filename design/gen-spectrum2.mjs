@@ -202,6 +202,246 @@ css.push(...mobOut);
 css.push("}");
 css.push("");
 
+
+// ---------------------------------------------------------------- Tiers
+// Tier 1 = the official S2 tokens above (base, color, scale) plus the two
+// scales Spectrum 2 ships outside the token JSON: motion (from
+// @react-spectrum/s2 1.9.0) and the fixed z-layer order.
+// Tier 2 = semantic aliases (surface, ink, border, focus, status, density).
+// Tier 3 = component-scoped aliases used by the Muslin primitives.
+const Z_LAYERS = { dropdown: 1000, sticky: 1100, overlay: 1300, modal: 1400, toast: 1500, tooltip: 1600 };
+const need = (name) => {
+  if (!tokens.has(name)) throw new Error(`unknown token referenced by a tier alias: ${name}`);
+  return name;
+};
+const ref = (target) => {
+  if (target.startsWith("var(") || target.startsWith("calc(") || target.startsWith('"') || /^\\d/.test(target) || target === "comfortable" || target === "compact") return target;
+  if (target.startsWith("semantic-") || target.startsWith("component-")) return `var(--spectrum-${target})`;
+  return `var(--spectrum-${need(target)})`;
+};
+
+// Tier 2 semantic tokens that do not change with density.
+const TIER2_STATIC = [
+  ["semantic-surface-base", "background-base-color"],
+  ["semantic-surface-layer-1", "background-layer-1-color"],
+  ["semantic-surface-layer-2", "background-layer-2-color"],
+  ["semantic-surface-elevated", "background-elevated-color"],
+  ["semantic-surface-disabled", "disabled-background-color"],
+  ["semantic-ink-default", "neutral-content-color-default"],
+  ["semantic-ink-subdued", "neutral-subdued-content-color-default"],
+  ["semantic-ink-disabled", "disabled-content-color"],
+  ["semantic-ink-accent", "accent-content-color-default"],
+  ["semantic-ink-on-accent", "white"],
+  ["semantic-ink-negative", "negative-content-color-default"],
+  ["semantic-ink-positive", "icon-color-positive"],
+  ["semantic-ink-notice", "icon-color-notice"],
+  ["semantic-ink-informative", "icon-color-informative"],
+  ["semantic-ink-neutral", "icon-color-neutral"],
+  ["semantic-border-default", "gray-300"],
+  ["semantic-border-muted", "gray-200"],
+  ["semantic-border-strong", "gray-400"],
+  ["semantic-border-disabled", "disabled-border-color"],
+  ["semantic-border-accent", "accent-visual-color"],
+  ["semantic-border-negative", "negative-visual-color"],
+  ["semantic-border-notice", "notice-visual-color"],
+  ["semantic-focus-ring", "focus-indicator-color"],
+  ["semantic-focus-thickness", "focus-indicator-thickness"],
+  ["semantic-focus-gap", "focus-indicator-gap"],
+  ["semantic-status-accent-bg", "accent-background-color-default"],
+  ["semantic-status-negative-bg", "negative-background-color-default"],
+  ["semantic-status-positive-bg", "positive-background-color-default"],
+  ["semantic-status-notice-bg", "notice-background-color-default"],
+  ["semantic-status-informative-bg", "informative-background-color-default"],
+  ["semantic-status-neutral-bg", "neutral-subtle-background-color-default"],
+  ["semantic-accent-subtle", "accent-subtle-background-color-default"],
+  ["semantic-negative-subtle", "negative-subtle-background-color-default"],
+  ["semantic-positive-subtle", "positive-subtle-background-color-default"],
+  ["semantic-notice-subtle", "notice-subtle-background-color-default"],
+  ["semantic-informative-subtle", "informative-subtle-background-color-default"],
+  ["semantic-overlay-backdrop", "background-base-color"],
+  ["semantic-font-ui", "var(--spectrum-font-stack)"],
+  ["semantic-font-numeric", "\"Inter\", \"Source Sans 3\", sans-serif"],
+  ["semantic-font-code", "var(--spectrum-font-mono-stack)"],
+  ["semantic-type-caption-size", "font-size-75"],
+  ["semantic-type-caption-line-height", "line-height-font-size-75"],
+  ["semantic-type-body-size", "font-size-100"],
+  ["semantic-type-body-line-height", "line-height-font-size-100"],
+  ["semantic-type-title-size", "font-size-400"],
+  ["semantic-type-title-line-height", "line-height-font-size-400"],
+  ["semantic-radius-small", "corner-radius-small-default"],
+  ["semantic-radius-control", "corner-radius-medium-size-small"],
+  ["semantic-radius-panel", "corner-radius-medium-default"],
+  ["semantic-radius-dialog", "corner-radius-extra-large-default"],
+  ["semantic-radius-full", "corner-radius-full"],
+  ["semantic-border-width", "border-width-100"],
+  ["semantic-z-dropdown", "var(--spectrum-z-dropdown)"],
+  ["semantic-z-sticky", "var(--spectrum-z-sticky)"],
+  ["semantic-z-overlay", "var(--spectrum-z-overlay)"],
+  ["semantic-z-modal", "var(--spectrum-z-modal)"],
+  ["semantic-z-toast", "var(--spectrum-z-toast)"],
+  ["semantic-z-tooltip", "var(--spectrum-z-tooltip)"],
+  ["semantic-motion-instant", "var(--spectrum-motion-duration-instant)"],
+  ["semantic-motion-fast", "var(--spectrum-motion-duration-fast)"],
+  ["semantic-motion-slow", "var(--spectrum-motion-duration-slow)"],
+  ["semantic-motion-slower", "var(--spectrum-motion-duration-slower)"],
+  ["semantic-motion-ease-standard", "var(--spectrum-motion-easing-standard)"],
+  ["semantic-motion-ease-enter", "var(--spectrum-motion-easing-enter)"],
+  ["semantic-motion-ease-exit", "var(--spectrum-motion-easing-exit)"],
+];
+
+// Density tokens: comfortable uses S2 size M controls, compact uses size S.
+const DENSITY = {
+  comfortable: {
+    "semantic-density-name": "comfortable",
+    "semantic-control-height": "component-height-100",
+    "semantic-control-height-small": "component-height-75",
+    "semantic-control-height-large": "component-height-200",
+    "semantic-panel-padding": "spacing-200",
+    "semantic-panel-gap": "spacing-100",
+    "semantic-section-gap": "spacing-200",
+    "semantic-row-padding": "spacing-75",
+    "semantic-inline-gap": "spacing-100",
+    "semantic-control-gap": "spacing-75",
+    "semantic-toolbar-padding-x": "spacing-200",
+    "semantic-toolbar-padding-y": "spacing-100",
+    "semantic-statusbar-padding-x": "spacing-200",
+    "semantic-statusbar-min-height": "component-height-50",
+    "semantic-label-row-height": "line-height-font-size-75",
+    "semantic-icon-size": "workflow-icon-size-100",
+    "semantic-table-row-height": "table-row-height-medium-regular",
+    "semantic-table-header-height": "table-row-height-medium",
+    "semantic-split-min-pane": "calc(var(--spectrum-spacing-400) * 8)",
+  },
+  compact: {
+    "semantic-density-name": "compact",
+    "semantic-control-height": "component-height-75",
+    "semantic-control-height-small": "component-height-50",
+    "semantic-control-height-large": "component-height-100",
+    "semantic-panel-padding": "spacing-100",
+    "semantic-panel-gap": "spacing-75",
+    "semantic-section-gap": "spacing-100",
+    "semantic-row-padding": "spacing-50",
+    "semantic-inline-gap": "spacing-75",
+    "semantic-control-gap": "spacing-50",
+    "semantic-toolbar-padding-x": "spacing-100",
+    "semantic-toolbar-padding-y": "spacing-75",
+    "semantic-statusbar-padding-x": "spacing-100",
+    "semantic-statusbar-min-height": "component-height-50",
+    "semantic-label-row-height": "line-height-font-size-75",
+    "semantic-icon-size": "workflow-icon-size-75",
+    "semantic-table-row-height": "table-row-height-medium-compact",
+    "semantic-table-header-height": "table-row-height-small-compact",
+    "semantic-split-min-pane": "calc(var(--spectrum-spacing-400) * 6)",
+  },
+};
+
+// Tier 3 component-scoped tokens.
+const TIER3 = [
+  ["component-button-height", "semantic-control-height"],
+  ["component-button-height-small", "semantic-control-height-small"],
+  ["component-button-height-large", "semantic-control-height-large"],
+  ["component-button-padding-x", "spacing-200"],
+  ["component-button-padding-x-small", "spacing-100"],
+  ["component-button-gap", "spacing-75"],
+  ["component-button-radius", "corner-radius-medium-size-small"],
+  ["component-button-radius-medium", "corner-radius-medium-size-medium"],
+  ["component-iconbutton-size", "semantic-control-height"],
+  ["component-iconbutton-icon-size", "workflow-icon-size-100"],
+  ["component-field-height", "semantic-control-height"],
+  ["component-field-padding-x", "spacing-85"],
+  ["component-field-radius", "corner-radius-medium-size-small"],
+  ["component-field-min-width", "field-default-width-small"],
+  ["component-numberfield-width", "field-default-width-small"],
+  ["component-slider-track", "slider-track-height-medium"],
+  ["component-slider-handle", "slider-handle-size-medium"],
+  ["component-slider-label-width", "calc(var(--spectrum-spacing-400) * 4)"],
+  ["component-slider-value-width", "calc(var(--spectrum-spacing-400) * 2)"],
+  ["component-slider-field-width", "field-default-width-small"],
+  ["component-tab-height", "tab-item-height-small"],
+  ["component-tab-padding-x", "spacing-75"],
+  ["component-tab-gap", "spacing-100"],
+  ["component-segmented-height", "segmented-control-item-height"],
+  ["component-segmented-padding", "spacing-25"],
+  ["component-segmented-radius", "corner-radius-medium-size-small"],
+  ["component-switch-width", "switch-control-width-medium"],
+  ["component-switch-height", "switch-control-height-medium"],
+  ["component-checkbox-size", "checkbox-control-size-medium"],
+  ["component-disclosure-padding-y", "semantic-row-padding"],
+  ["component-disclosure-gap", "semantic-control-gap"],
+  ["component-section-padding-y", "semantic-row-padding"],
+  ["component-section-gap", "semantic-section-gap"],
+  ["component-panel-padding", "semantic-panel-padding"],
+  ["component-panel-gap", "semantic-panel-gap"],
+  ["component-panel-radius", "corner-radius-medium-default"],
+  ["component-panel-header-height", "semantic-control-height"],
+  ["component-toolbar-padding-x", "semantic-toolbar-padding-x"],
+  ["component-toolbar-padding-y", "semantic-toolbar-padding-y"],
+  ["component-toolbar-gap", "semantic-inline-gap"],
+  ["component-statusbar-min-height", "semantic-statusbar-min-height"],
+  ["component-statusbar-padding-x", "semantic-statusbar-padding-x"],
+  ["component-statusbar-gap", "semantic-inline-gap"],
+  ["component-table-row-height", "semantic-table-row-height"],
+  ["component-table-header-height", "semantic-table-header-height"],
+  ["component-table-cell-padding-x", "spacing-100"],
+  ["component-badge-height", "component-height-50"],
+  ["component-badge-padding-x", "spacing-100"],
+  ["component-badge-radius", "corner-radius-full"],
+  ["component-toast-height", "toast-height"],
+  ["component-toast-padding-x", "spacing-200"],
+  ["component-toast-radius", "corner-radius-medium-default"],
+  ["component-toast-max-width", "toast-maximum-width"],
+  ["component-toast-gap", "semantic-inline-gap"],
+  ["component-dialog-max-width", "calc(var(--spectrum-spacing-400) * 30)"],
+  ["component-dialog-padding", "spacing-300"],
+  ["component-dialog-radius", "corner-radius-extra-large-default"],
+  ["component-dialog-shadow", "drop-shadow-elevated"],
+  ["component-tooltip-max-width", "tooltip-maximum-width"],
+  ["component-tooltip-padding-x", "spacing-100"],
+  ["component-tooltip-padding-y", "spacing-50"],
+  ["component-tooltip-radius", "corner-radius-small-default"],
+  ["component-split-handle-width", "spacing-100"],
+  ["component-split-min-pane", "semantic-split-min-pane"],
+  ["component-list-row-height", "semantic-control-height"],
+  ["component-list-padding-x", "spacing-100"],
+];
+
+const tier1Count = names.length + 7 + Object.keys(Z_LAYERS).length;
+const tier2Names = [...new Set([...TIER2_STATIC.map(([k]) => k), ...Object.keys(DENSITY.comfortable), ...Object.keys(DENSITY.compact)])];
+const tier3Names = TIER3.map(([k]) => k);
+const tier2Count = tier2Names.length;
+const tier3Count = tier3Names.length;
+
+// Append Tier 1 z-layers to the base block, then Tier 2 and Tier 3 blocks.
+const zOut = Object.entries(Z_LAYERS).map(([k, v]) => `--spectrum-z-${k}: ${v};`);
+css.splice(css.indexOf("}"), 0, ...zOut.map((l) => "  " + l));
+css.push("/* Tier 2: semantic tokens (surface, ink, border, focus, status, type, radii, motion, z). */");
+css.push(":root {");
+for (const [k, v] of TIER2_STATIC) css.push(`  --spectrum-${k}: ${ref(v)};`);
+css.push("}");
+css.push("");
+css.push("/* Density: comfortable (default, S2 size M controls). */");
+css.push(":root, [data-density=\"comfortable\"] {");
+for (const [k, v] of Object.entries(DENSITY.comfortable)) css.push(`  --spectrum-${k}: ${ref(v)};`);
+for (const [k, v] of TIER3) css.push(`  --spectrum-${k}: ${ref(v)};`);
+css.push("}");
+css.push("");
+css.push("/* Density: compact (S2 size S controls). */");
+css.push("[data-density=\"compact\"] {");
+for (const [k, v] of Object.entries(DENSITY.compact)) css.push(`  --spectrum-${k}: ${ref(v)};`);
+for (const [k, v] of TIER3) css.push(`  --spectrum-${k}: ${ref(v)};`);
+css.push("}");
+css.push("");
+css.push("/* Reduced motion: motion tokens go to zero; the app also reads the OS preference. */");
+css.push("@media (prefers-reduced-motion: reduce) {");
+css.push("  :root {");
+for (const k of ["instant", "fast", "slow", "slower"]) css.push(`    --spectrum-motion-duration-${k}: 0ms;`);
+css.push("  }");
+css.push("}");
+css.push("[data-reduced-motion=\"true\"] {");
+for (const k of ["instant", "fast", "slow", "slower"]) css.push(`  --spectrum-motion-duration-${k}: 0ms;`);
+css.push("}");
+css.push("");
+
 // ---------------------------------------------------------------- Rust
 const SN = (name) => name.replace(/-/g, "_").toUpperCase();
 const rsColor = (c) =>
@@ -321,6 +561,65 @@ rs.push("pub mod text {");
 rs.push(...baseS.map((l) => "    " + l));
 rs.push("}");
 rs.push("");
+
+// Density / Tier 2 / Tier 3 constants for the desktop app, derived from the
+// same token names as the CSS aliases above.
+const densityCalc = {
+  "component-slider-label-width": { comfortable: 96.0, compact: 96.0 },
+  "component-slider-value-width": { comfortable: 48.0, compact: 48.0 },
+  "component-dialog-max-width": { comfortable: 720.0, compact: 720.0 },
+  "semantic-split-min-pane": { comfortable: 192.0, compact: 144.0 },
+  "component-split-min-pane": { comfortable: 192.0, compact: 144.0 },
+};
+function densityNumeric(key, value, density, stack = []) {
+  if (densityCalc[key] && densityCalc[key][density] !== undefined) return densityCalc[key][density];
+  if (value.startsWith("var(")) return densityNumeric(key, value.replace(/^var\(--spectrum-/, "").replace(/\)$/, ""), density, stack);
+  const map = DENSITY[density];
+  if (map[value] !== undefined) return densityNumeric(value, map[value], density, [...stack, key]);
+  const m = /^calc\(var\(--spectrum-spacing-400\) \* (\d+(?:\.\d+)?)\)$/.exec(value);
+  if (m) return 24.0 * Number(m[1]);
+  if (DENSITY.consumed?.has?.(key)) return null;
+  return asNumber(resolve(value, "desktop"));
+}
+const densityModules = {};
+for (const density of ["comfortable", "compact"]) {
+  const lines = [];
+  for (const k of Object.keys(DENSITY[density])) {
+    if (k === "semantic-density-name") continue;
+    const n = densityNumeric(k, DENSITY[density][k], density);
+    if (n === null) throw new Error(`no numeric value for ${k} (${density})`);
+    lines.push(`    pub const ${SN(k.replace(/^semantic-/, ""))}: f32 = ${f32(n)};`);
+  }
+  for (const [k, v] of TIER3) {
+    if (k === "component-dialog-shadow") continue;
+    const n = densityNumeric(k, v, density);
+    if (n === null) throw new Error(`no numeric value for ${k} (${density})`);
+    lines.push(`    pub const ${SN(k)}: f32 = ${f32(n)};`);
+  }
+  densityModules[density] = lines;
+}
+rs.push("/// Z-layer order (shared by all OpenCodePers products).");
+rs.push("pub mod z {");
+for (const [k, v] of Object.entries(Z_LAYERS)) rs.push(`    pub const ${SN(k)}: i16 = ${v};`);
+rs.push("}");
+rs.push("");
+rs.push(`/// Tier counts. Tier 1 = ${names.length} official tokens + 7 motion + ${Object.keys(Z_LAYERS).length} z-layers.`);
+rs.push(`pub const TOKEN_TIER1_COUNT: usize = ${tier1Count};`);
+rs.push(`/// Tier 2 semantic tokens (surface, ink, border, focus, status, density).`);
+rs.push(`pub const TOKEN_TIER2_COUNT: usize = ${tier2Count};`);
+rs.push(`/// Tier 3 component-scoped tokens.`);
+rs.push(`pub const TOKEN_TIER3_COUNT: usize = ${tier3Count};`);
+rs.push("");
+rs.push("/// Density: comfortable (default, S2 size M controls).");
+rs.push("pub mod density_comfortable {");
+rs.push(...densityModules.comfortable);
+rs.push("}");
+rs.push("");
+rs.push("/// Density: compact (S2 size S controls).");
+rs.push("pub mod density_compact {");
+rs.push(...densityModules.compact);
+rs.push("}");
+rs.push("");
 rs.push("/// Motion durations (seconds) and easing curves. @adobe/spectrum-tokens");
 rs.push("/// 15.9.1 has no motion tokens; these are the values @react-spectrum/s2");
 rs.push("/// 1.9.0 (Apache-2.0) uses: .13s, .15s (most controls), .2s, .3s.");
@@ -369,7 +668,7 @@ if (process.argv.includes("--check")) {
   process.exit(0);
 }
 for (const [path, text] of outputs) writeFileSync(path, text);
-const counts = { tokens: names.length, color: color.length, scale: scale.length, base: base.length };
+const counts = { tokens: names.length, color: color.length, scale: scale.length, base: base.length, tier1: tier1Count, tier2: tier2Count, tier3: tier3Count, z: Object.keys(Z_LAYERS).length };
 console.log(JSON.stringify(counts));
 console.log(`css ${css.length} lines -> ${CSS_OUT}`);
 console.log(`rust: dark ${darkC.length}, light ${lightC.length}, base_color ${baseC.length}, desktop ${deskN.length}, mobile ${mobN.length}, base_number ${baseN.length}, text ${baseS.length}`);

@@ -10,11 +10,11 @@ An MIT-licensed alternative to Marvelous Designer and CLO 3D, built in Rust with
 <p align="center">
   <a href="https://github.com/opencodepers/muslin/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/opencodepers/muslin/ci.yml?branch=main&style=flat-square&label=ci&labelColor=0E1013&color=D6A35C" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-D6A35C?style=flat-square&labelColor=0E1013" alt="MIT license"></a>
-  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/version-v2.5.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.5.0"></a>
+  <a href="https://github.com/opencodepers/muslin/releases/tag/v2.1.0"><img src="https://img.shields.io/badge/version-v2.6.0-D6A35C?style=flat-square&labelColor=0E1013" alt="Version v2.6.0"></a>
   <img src="https://img.shields.io/badge/rust-1.100.1%20tested-D6A35C?style=flat-square&labelColor=0E1013" alt="Tested with Rust 1.100.1">
 </p>
 
-> **v2.5.0 and web 2.7.0-web.10: full Adobe Spectrum 2 redesign of the desktop app and the web app, layout from the 25tonsna mockup, and a full visual design audit.** One pinned token source (`@adobe/spectrum-tokens` 15.9.1, Apache-2.0) and one committed generator write the web CSS token layer (`web/vendor/spectrum2.css`, 6,167 custom properties) and the desktop Rust token module (`crates/muslin-app/src/spectrum_tokens.rs`). Every web control and every egui widget is rebuilt to the S2 component spec; Primer CSS, `primer.rs` and the `opencodepers-ui` dependency are gone. Fonts: `adobe-clean` first, then bundled Source Sans 3 and Inter (SIL OFL; Adobe Clean is not copied, so Source Sans 3 draws on a machine without Adobe Clean). Read [docs/SPECTRUM2.md](docs/SPECTRUM2.md) (controls, token counts, honest unused-component list), [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) (findings, fixes, before/after) and the [component gallery](docs/spectrum2-gallery.html) ([dark](docs/measurements/gallery-dark.png), [light](docs/measurements/gallery-light.png)). Proof: 232/232 browser checks, `check-spectrum.mjs` static checks in CI, desktop fmt / clippy / 29 tests, before and after images in [docs/measurements](docs/measurements/).
+> **v2.6.0 and web 2.7.0-web.11: design-system gate before feature work - tiered Spectrum 2 tokens, 23 shared primitives, a component workbench on desktop and web (dark/light, comfortable/compact, every state) and a full visual re-audit.** Tier 1 core/alias tokens **2,737** (2,724 official `@adobe/spectrum-tokens` 15.9.1 tokens + 7 motion + 6 z-layer), Tier 2 semantic **84**, Tier 3 component **66**, all generated from the same pinned JSON into `web/vendor/spectrum2.css` (6,481 lines, 6,416 custom property declarations) and `crates/muslin-app/src/spectrum_tokens.rs`. Desktop `crates/muslin-app/src/primitives.rs` and web `web/src/primitives.js` carry the same 23 primitive names and shapes. Workbench: `muslin-editor --ui-demo spectrum-workbench` (also `-bottom`, `--theme`, `--density comfortable|compact`) and `workbench.html` in the web build. Read [docs/SPECTRUM2.md](docs/SPECTRUM2.md), [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) and the audit gate in [AGENTS.md](AGENTS.md). Proof: `check-spectrum.mjs` static checks in CI, browser checks, desktop fmt / clippy / tests, workbench and before/after images in [docs/measurements](docs/measurements/).
 
 > **v2.1.0 adds a manual UV seam and packing editor, field-aligned edge-loop retopology, and pattern notches with per-piece and per-edge seam allowance.** Pick UV seams by hand in the 3D viewport and 2D atlas, move/rotate/scale/repack islands with a live overlap badge and undo/redo; follow the cloth curvature field so quads run in edge loops (target-edge mode stays available); mark single/double/V notches and seam allowance in mm, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. It builds on v2.0.0's offline prompt/spec/sketch garment workflow. Pattern and result schema stay `1`; MCP has **80 tools** (16 new), the editor panels use Primer light/dark with Octicons only (Primer was replaced by Spectrum 2 in v2.5.0), and older files still load. Measured on VM `w8f40yayit` (release CLI): field-aligned prompt workflow 1,810.0 ms wall median (4,575 quads, 898 loops, 526 boundary edges, 23.8 deg field alignment), target-edge 948.1 ms; see [PERFORMANCE.md](docs/PERFORMANCE.md).
 ## Quick start (v2.1.0)
@@ -41,8 +41,8 @@ The AI workflow is local and deterministic; read [docs/AI.md](docs/AI.md) for ex
 ## Try it in your browser
 
 **Live web app:** <https://opencodepers.github.io/muslin/> — free, no account,
-no install. It runs this repository's own `muslin-core` 2.5.0 compiled to
-WebAssembly (local release build for 2.7.0-web.10: **1,987,161 bytes**, SHA-256 `40b3fece…47ee3e`, same size as round 7 because the version string `2.5.0` has the same length as `2.4.0` and the core API did not change; live Pages build for 2.7.0-web.10: **1,986,585 bytes**, SHA-256 `21dc7802…2cb04a5`, commit `17fd6d3`, `build.json` version `2.7.0-web.10` core `2.5.0` — two separate figures, CI toolchain vs this machine; Pages rebuilds on later main pushes with the same wasm, and `build.json` shows the current commit): six
+no install. It runs this repository's own `muslin-core` 2.6.0 compiled to
+WebAssembly (local release build for 2.7.0-web.11: **1,987,161 bytes**, SHA-256 `ef7f3717…8ff66d`, same size because the version string `2.6.0` has the same length as `2.5.0` and the core API did not change; GitHub Pages rebuilds from `main` on merge and the live `build.json` reports the current version, commit and wasm hash): six
 built-in pattern templates, the real particle cloth solver in a Web Worker
 with a real step count and timing, a pattern editor (outline points, grading,
 darts, pleats, notches, seam lines, seam allowances, sewing, trims with a
@@ -76,7 +76,7 @@ keyboard and download events at 1440 and 390 px, dark and light, plus WebGL 1:
 control). Screenshots and the JSON report are in
 [web/checks/](web/checks/report.json). See
 [docs/releases/web-2.7.0-web.10.md](docs/releases/web-2.7.0-web.10.md) for the
-numbers from this machine. The browser build has no feature parity with the
+Spectrum 2 rebuild numbers and [docs/releases/web-2.7.0-web.11.md](docs/releases/web-2.7.0-web.11.md) for the design-system gate numbers. The browser build has no feature parity with the
 desktop app: the wgpu studio renderer, textures and fabric paint, fabric
 swatches on the 3D view, avatars beyond the parametric mannequin, avatar
 import, animation, rigs, timeline playback, FBX and textured exports, validation
@@ -92,412 +92,53 @@ are untested.
 
 ## Showcase
 
-### v2.5.0 Spectrum 2 redesign (desktop and web)
+### v2.6.0 Design-system gate: workbench and re-audit (desktop and web)
 
-Both clients now use the Spectrum 2 token layer, S2 components and the layout from the 25tonsna mockup. Before/after pairs for 1440 and 390 px, dark and light, are in [docs/measurements](docs/measurements/); the full audit is in [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md).
+All images below are from the current 2.6.0 desktop build and the 2.7.0-web.11 web build. Before/after pairs and the full defect list are in [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md); token tiers, primitive names and check details are in [docs/SPECTRUM2.md](docs/SPECTRUM2.md).
 
-![Muslin desktop 2.5.0 in the dark theme after the Spectrum 2 rebuild: icon rail, toolbar, main card with view tabs and 3D view, preview cards, inspector and status bar](docs/measurements/after-desktop-1440-dark.png)
+**Component workbench on the web** (`workbench.html`, every primitive in every state, dark and light, comfortable and compact):
 
-![Muslin desktop 2.5.0 in the light theme after the Spectrum 2 rebuild](docs/measurements/after-desktop-1440-light.png)
+![Muslin Web component workbench in the dark theme, comfortable density: buttons, fields, combobox, slider with number field, tabs, switches, badges, table and split pane](docs/measurements/workbench-web-1440-dark-comfortable.png)
 
-![Muslin Web in the dark theme after the Spectrum 2 rebuild](docs/measurements/after-web-1440-dark.png)
+![Muslin Web component workbench in the dark theme, compact density](docs/measurements/workbench-web-1440-dark-compact.png)
 
-![Muslin Web in the light theme after the Spectrum 2 rebuild](docs/measurements/after-web-1440-light.png)
+![Muslin Web component workbench on a phone at 390 px, dark theme](docs/measurements/workbench-web-390-dark-comfortable.png)
 
-![Muslin Web on a phone at 390 px in the dark theme after the Spectrum 2 rebuild](docs/measurements/after-web-390-dark.png)
+![Muslin Web workbench dialog: focus trapped inside the modal, Escape closes and returns focus](docs/measurements/workbench-web-dialog-1440-dark.png)
 
-![Spectrum 2 component gallery: web components left, desktop gallery right, dark scheme](docs/measurements/gallery-dark.png)
+**Component workbench on the desktop** (`muslin-editor --ui-demo spectrum-workbench --theme dark --density comfortable`, top screen and scrolled bottom screen):
 
-### v2.1.0 manual UV seams, field retopology, and pattern markings
+![Muslin desktop component workbench, dark theme, comfortable density, top half](docs/measurements/workbench-desktop-1440-dark-comfortable.png)
 
-Manual UV seams and packing in the AI Studio editor: island list, move/rotate/scale, repack, overlap badge, undo/redo, and seam picking in the viewport and atlas.
+![Muslin desktop component workbench, dark theme, comfortable density, scrolled bottom half](docs/measurements/workbench-desktop-1440-dark-comfortable-bottom.png)
 
-![Manual UV seam and packing editor in Primer light mode](assets/showcase/v21-uv-light.png)
+![Muslin desktop component workbench, light theme, compact density](docs/measurements/workbench-desktop-1440-light-compact.png)
 
-![Manual UV seam and packing editor in Primer dark mode](assets/showcase/v21-uv-dark.png)
+**Web workspace after the re-audit** (dark and light at 1440, dark and light on a phone at 390):
 
-Field-aligned edge-loop retopology: mode and Field relax controls with quad ratio, loop count, boundary edges, surface distance, and field alignment metrics.
+![Muslin Web workspace in the dark theme after the 25tonsna design-system fixes](docs/measurements/audit-after-web-1440-dark.png)
 
-![Field-aligned edge-loop retopology in Primer light mode](assets/showcase/v21-retopo-field-light.png)
+![Muslin Web workspace in the light theme after the 25tonsna design-system fixes](docs/measurements/audit-after-web-1440-light.png)
 
-![Field-aligned edge-loop retopology in Primer dark mode](assets/showcase/v21-retopo-field-dark.png)
+![Muslin Web workspace on a phone at 390 px in the dark theme](docs/measurements/audit-after-web-390-dark.png)
 
-Pattern notches and seam allowance: dashed allowance outline, notch slits, dots and labels in the 2D pattern, with the Notches & seam allowance inspector.
+![Muslin Web workspace on a phone at 390 px in the light theme](docs/measurements/audit-after-web-390-light.png)
 
-![Pattern notches and seam allowance in Primer light mode](assets/showcase/v21-pattern-markings-light.png)
+**Desktop workspace after the re-audit** (dark and light, and compact density):
 
-![Pattern notches and seam allowance in Primer dark mode](assets/showcase/v21-pattern-markings-dark.png)
+![Muslin desktop 2.6.0 workspace in the dark theme after the design-system fixes](docs/measurements/audit-after-desktop-1440-dark.png)
 
-### v2.0.0 AI workflow, target-edge retopo, and fabric textures
+![Muslin desktop 2.6.0 workspace in the light theme after the design-system fixes](docs/measurements/audit-after-desktop-1440-light.png)
 
-![AI Studio texture step in Primer light mode](assets/showcase/v20-ai-light.png)
+![Muslin desktop 2.6.0 workspace in the dark theme, compact density](docs/measurements/audit-after-desktop-1440-dark-compact.png)
 
-*AI Studio in Primer light mode (`--ui-demo generate --theme light`, 1440 x 900): prompt and sketch inputs, retopo edge, fit retries, UV method, texture pattern/size/colours, Generate garment and offline badge; the eight-step rail shows real previews and the selected Fabric texture step displays the actual baked denim-twill atlas with metrics (3447 quads, 21.5 mm mean edge, 4 UV islands, 25.0% texel coverage).*
+**Before the fixes (baseline captured at the start of this round):**
 
-![AI Studio texture step in Primer dark mode](assets/showcase/v20-ai-dark.png)
+![Muslin Web workspace before the 25tonsna design-system fixes, dark theme at 1440](docs/measurements/audit-before-web-1440-dark.png)
 
-*AI Studio in Primer dark mode (`--ui-demo generate --theme dark`, 1440 x 900).*
+![Muslin desktop workspace before the 25tonsna design-system fixes, dark theme](docs/measurements/audit-before-desktop-1440-dark.png)
 
-![AI Studio retopology step with real quad overlay in Primer light mode](assets/showcase/v20-retopo-light.png)
-
-*AI Studio Retopology step in Primer light mode (`--ui-demo generate-retopo --theme light`, 1440 x 900): the simulated dress on the avatar with the real retopologised quad edges drawn as a cyan wgpu line overlay, plus target edge 30 mm, mean quad edge 21.5 mm, 3447 quads, 0 leftover triangles, and 100% quad coverage.*
-
-![AI Studio retopology step in Primer dark mode](assets/showcase/v20-retopo-dark.png)
-
-*AI Studio Retopology step in Primer dark mode (`--ui-demo generate-retopo --theme dark`, 1440 x 900).*
-
-### v1.9.0 Grading, dart and pleat editing, motion import, and pattern export
-
-![Grading table and six-size graded nest in Primer light mode](assets/showcase/v19-grading-light.png)
-
-*Grading panel in Primer light mode (`--ui-demo grading --theme light`, 1440 x 900): the XS-XXL measurement table (bust, waist, hip, shoulder, back length), base size, nest gap, Show graded nest, Grade to size, and Export all sizes sit above the fold; the 2D canvas shows the six-size graded nest.*
-
-![Grading table and six-size graded nest in Primer dark mode](assets/showcase/v19-grading-dark.png)
-
-*Grading panel in Primer dark mode (`--ui-demo grading --theme dark`, 1440 x 900).*
-
-![Dart and pleat editing controls in Primer light mode](assets/showcase/v19-dart-pleat-light.png)
-
-*Dart and pleat controls in Primer light mode (`--ui-demo dart-pleat --theme light`, 1440 x 900): each dart shows Intake, Length, Move X/Y, Rotate, and Delete; pleats show Width, Depth, Spacing, Move X, and fold kind/side, with live 2D and 3D updates.*
-
-![Dart and pleat editing controls in Primer dark mode](assets/showcase/v19-dart-pleat-dark.png)
-
-*Dart and pleat controls in Primer dark mode (`--ui-demo dart-pleat --theme dark`, 1440 x 900).*
-
-![Motion capture panel with BVH clip and transport in Primer light mode](assets/showcase/v19-motion-import-light.png)
-
-*Motion capture panel in Primer light mode (`--ui-demo motion-import --theme light`, 1440 x 900): imported `examples/motion/walk.bvh`, retime controls, Apply to rig, clip preview selector, Blend A/B with weight, and timeline transport playing `walk_bvh`.*
-
-![Motion capture panel with BVH clip and transport in Primer dark mode](assets/showcase/v19-motion-import-dark.png)
-
-*Motion capture panel in Primer dark mode (`--ui-demo motion-import --theme dark`, 1440 x 900).*
-
-### v1.8.0 Pattern import, layered pressure garments, walk/turn motion, and live window check
-
-![Pattern import dialog in Primer light mode](assets/showcase/v18-pattern-light.png)
-
-*Pattern import dialog in Primer light mode (`--ui-demo pattern --theme light`, 1440 x 900): source path, Scale, Layer, "Find matching piece edges and sew them", and Import/Cancel sit above the fold; imported Front and Back pieces, hole, grain lines, and 2 mapped seams show in the canvas and inspector.*
-
-![Pattern import dialog in Primer dark mode](assets/showcase/v18-pattern-dark.png)
-
-*Pattern import dialog in Primer dark mode (`--ui-demo pattern --theme dark`, 1440 x 900).*
-
-![Layer stack panel with per-layer fabric and pressure in Primer light mode](assets/showcase/v18-layer-stack-light.png)
-
-*Layer stack in Primer light mode (`--ui-demo layer-stack --theme light`, 1440 x 900): L0-L3 each with a fabric combo and pressure multiplier (1.00x/1.40x/1.80x/1.20x), plus Body motion and Cycles, above the fold; the layered outfit drapes on the avatar.*
-
-![Layer stack panel in Primer dark mode](assets/showcase/v18-layer-stack-dark.png)
-
-*Layer stack in Primer dark mode (`--ui-demo layer-stack --theme dark`, 1440 x 900).*
-
-![Walk cycle with playback controls in Primer light mode](assets/showcase/v18-motion-light.png)
-
-*Walk cycle in Primer light mode (`--ui-demo motion --theme light`, 1440 x 900): Body motion is Walk cycle with 1 cycle and the timeline exposes play/pause, frame step, Loop playback, and 1.0x speed.*
-
-![Walk cycle in Primer dark mode](assets/showcase/v18-motion-dark.png)
-
-*Walk cycle in Primer dark mode (`--ui-demo motion --theme dark`, 1440 x 900).*
-
-![Live Xvfb window after importing a DXF pattern](assets/showcase/v18-live-pattern.png)
-
-*Real Xvfb 1440 x 900 window driven by xdotool on `k11fifbu5e` (llvmpipe Vulkan): top-bar upload opened the dialog, the DXF path was typed into the focused field, and Import loaded the uppercase FRONT/BACK DXF pieces.*
-
-![Live Xvfb window with the pattern import dialog and typed DXF path](assets/showcase/v18-live-pattern-dialog.png)
-
-*The same live Xvfb window with the typed `examples/patterns/muslin_sample_tee.dxf` path before clicking Import.*
-
-![Live Xvfb window with layer fabric, pressure, motion, and playback controls changed](assets/showcase/v18-live-layer.png)
-
-*Real Xvfb window driven by xdotool: L1 fabric changed wool -> Silk, L0 pressure dragged 1.00x -> 2.00x, Body motion set to Walk cycle, and playback speed clicked to 2.0x with play active; the status line asks to Simulate to update the drape.*
-
-### v1.7.0 Rigid trims, per-tooth zipper, arbitrary seams, and rig editor
-
-![Rig panel in Primer light mode](assets/showcase/v17-rig-light.png)
-
-*Rig panel in Primer light mode (`--ui-demo rig --theme light`, 1440 x 900): joint selector, name and parent, XYZ rest position, Update/Add/Remove joint, IK handle selector and target with Add IK / Solve IK, Retarget clip, Export GLB / Rig JSON, all above the fold.*
-
-![Rig panel in Primer dark mode](assets/showcase/v17-rig-dark.png)
-
-*Rig panel in Primer dark mode (`--ui-demo rig --theme dark`, 1440 x 900).*
-
-![Trim panel with per-tooth zipper readout and rigid trim bodies in Primer light mode](assets/showcase/v17-trim-light.png)
-
-*Trim and hardware panel in Primer light mode (`--ui-demo trim --theme light`, 1440 x 900): the per-tooth zipper slider and open readout, tooth counts, and rigid trim body counts/contacts sit above the trim list and above the fold.*
-
-![Trim panel in Primer dark mode](assets/showcase/v17-trim-dark.png)
-
-*Trim and hardware panel in Primer dark mode (`--ui-demo trim --theme dark`, 1440 x 900).*
-
-![Blocks panel with any-seam-to-any-seam controls in Primer light mode](assets/showcase/v17-blocks-light.png)
-
-*Blocks panel in Primer light mode (`--ui-demo blocks --theme light`, 1440 x 900) with the Any seam to any seam combos, Sew seams, and unsew actions.*
-
-![Blocks panel with any-seam-to-any-seam controls in Primer dark mode](assets/showcase/v17-blocks-dark.png)
-
-*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`, 1440 x 900).*
-
-![Live Xvfb window with zipper slider dragged open](assets/showcase/v17-live-trim-slider.png)
-
-*Real Xvfb window driven by xdotool (`rqsekr2v1k`, llvmpipe Vulkan): Trim zipper slider dragged to open 1.00, status "Set zipper 'front-zipper' open to 1.00".*
-
-![Live Xvfb window with arbitrary seam sewn](assets/showcase/v17-live-blocks-sewn.png)
-
-*Real Xvfb window driven by xdotool: Blocks Seam A/Seam B combo popups selected `shirt_front / hem` and `shirt_front / side_right`, Sew seams added a relation (cues 10 -> 11) and reported it in the status bar.*
-
-![Live Xvfb window with rig IK and retarget](assets/showcase/v17-live-rig-retarget.png)
-
-*Real Xvfb window driven by xdotool: Rig panel added an IK handle, solved it into `walk`, and retargeted `walk` as `walk_template` (clips 2 -> 3, 10 tracks).*
-
-### v1.6.0 Trim closures, sewn blocks, rigging, and benchmarks
-
-![Trim panel with buttonholes, zipper slider, and Fasten/Unfasten in Primer light mode](assets/showcase/v16-trim-light.png)
-
-*Trim and hardware panel in Primer light mode (`--ui-demo trim --theme light`, 1600 x 900). The Buttonholes subsection adds holes with X/Y/angle/length; the hole card shows Fastened/Unfastened with a Fasten/Unfasten action; the zipper open slider sits above the hole list.*
-
-![Blocks panel with Sew block and Unsew block in Primer dark mode](assets/showcase/v16-blocks-dark.png)
-
-*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`, 1600 x 900) with Sew block and Unsew block for the selected piece; the avatar and block controls remain visible with no new control below the fold.*
-
-### v1.5.0 Trim and hardware, garment blocks, and pleats
-
-![Trim and hardware panel in Primer light mode](assets/showcase/v15-trim-light.png)
-
-*Trim panel in Primer light mode (`--ui-demo trim --theme light`, 1600 x 1000, llvmpipe headless). The type picker selects Button, Zipper, or Piping; Piece, Edge (seam or internal line), Name, Spacing, Size, Offset, Start, and Material feed **Add trim**. The list shows the ensemble's zipper, four buttons, and neckline piping with a per-trim offset control and a remove action.*
-
-![Blocks panel in Primer dark mode](assets/showcase/v15-blocks-dark.png)
-
-*Blocks panel in Primer dark mode (`--ui-demo blocks --theme dark`). Browse Bodice, Sleeve, or Skirt, pick a standard size card XS-XL, read the block measurements, pieces, and bounds, and insert it as normal editable pieces.*
-
-![Ensemble front render with zipper, buttons, piping, and pleated skirt](assets/showcase/v15-ensemble-front.png)
-
-*Ensemble on the avatar (`muslin render-3d`, front view, 1400 x 1400, llvmpipe). The linen shirt from the size-M bodice block carries a centre-front zipper with teeth and slider, four leather buttons with shanks and thread crosses, and silk neckline piping; the denim skirt from the size-M skirt block has box and knife pleats and hangs from waist tacks.*
-
-![Ensemble back render with pleated skirt](assets/showcase/v15-ensemble-back.png)
-
-*The same result from the back: the pleated skirt's folds show below the shirt, and the shirt seams close the bodice block.*
-
-![Hardware close-up](assets/showcase/v15-hardware-closeup.png)
-
-*Hardware close-up (`--yaw 16 --pitch 4 --distance 1.55 --target-y 1.2`): zipper tape, alternating teeth, slider and pull; button disc, shank and thread cross; and the rounded piping tube along the neckline. The trims are bound to the cloth triangles and follow the drape.*
-
-
-### v1.4.0 Imported avatars, animated drape, multi-layer cloth, fabric library, and faster solver
-
-![Fabric preset library search in Primer light mode](assets/showcase/v14-fabric-library-light.png)
-
-*Fabric library search in Primer light mode (`--ui-demo fabric-library --theme light`). Typing `wool` filters the built-in 20-preset library to Wool, Flannel, Tweed, and Velvet with category and weight; clicking a card selects the fabric.*
-
-![Imported OBJ avatar with cloth and avatar summary](assets/showcase/v14-avatar-import.png)
-
-*Avatar import (`--ui-demo avatar-import --avatar-file examples/avatar-body.obj`). The imported body replaces the mannequin and collides with the T-shirt; the Avatar panel shows the file summary and Remove.*
-
-![Animated glTF avatar draped with cloth at the start of the clip](assets/showcase/v14-animated-drape.png)
-
-![Animated glTF avatar draped with cloth at mid clip on the timeline](assets/showcase/v14-animated-drape-mid.png)
-
-*Animated drape (`--ui-demo avatar-import --avatar-file examples/avatar-rigged.glb --avatar-animation sway --frame first|mid`). The rigged body is posed per frame and the timeline scrubs the captured animation; the body collides with the cloth through the motion.*
-
-![Three-layer stack template in the editor](assets/showcase/v14-layers-stack.png)
-
-*Three-layer stack template (`--ui-demo layers --hide-avatar`) with base, middle, and top pieces on layers 0, 1, and 2.*
-
-![Multi-layer outfit render](assets/showcase/v14-layered-outfit.png)
-
-*Multi-layer outfit 3D render (`muslin render-3d`, layered shirt, skirt, and jacket pieces colliding on the avatar).*
-
-![Imported OBJ avatar with cloth in the studio](assets/showcase/v14-avatar-obj.png)
-
-*OBJ avatar import in the studio (`render-3d` of a simulation with `--avatar-obj examples/avatar-body.obj`).*
-
-### v1.3.0 Full darts, all-quad retopology, and sewing timing
-
-![Dart tool with a full two-leg dart on the front piece in Primer light mode](assets/showcase/v13-dart-light.png)
-
-*Full dart in the 2D editor in Primer light mode (`muslin-editor --screenshot ... --mode 2d --ui-demo dart --theme light`, 1600 x 1000, llvmpipe headless). The Dart tool is active; the canvas draws the dart wedge, mouth and leg lines, and three handles: a square apex handle and round leg handles. The inspector shows the dart's intake and rotate controls in the internal lines list.*
-
-![Dart tool in Primer dark mode](assets/showcase/v13-dart-dark.png)
-
-*The same dart state in Primer dark mode (`--ui-demo dart --theme dark`).*
-
-![Selected sewing relation with explicit start and release step timing](assets/showcase/v13-sewing-timing-dark.png)
-
-*Explicit sewing timing in Primer dark mode (`--ui-demo sewing-timing --theme dark`). The first sewing relation carries `start_step: 2` and `release_step: 10`; the sewing row and selected-relation timing editor expose Start step, Release, and Clear controls.*
-
-![Timeline cue markers for sewing start and release and pin/tack release](assets/showcase/v13-timeline-markers-dark.png)
-
-*Timeline cues in Primer dark mode (`--mode 3d --ui-demo sewing-timing --theme dark --steps 12`). Green ticks mark sewing starts and amber ticks mark seam, pin, and tack releases; the frame readout shows the cue count.*
-
-![Retopo quad OBJ export with quad budget in the export modal](assets/showcase/v13-export-retopo-light.png)
-
-*Retopo export in Primer light mode (`--mode 3d --ui-demo export-retopo --theme light`). The Format selector is Retopo quad OBJ, the destination is `tshirt.obj`, and the optional quad budget is set to `1200` with a note that seam constraints may keep the count above the target.*
-
-*OBJ export also writes `<stem>.mtl` with `map_Kd`/`map_Pr` paths and generated 64 x 64 diffuse and roughness PNG maps per fabric; README and EXPORT give Blender and Autodesk Maya import steps.*
-
-### v1.2.0 GitHub Primer UI
-
-![Muslin editor in GitHub Primer light mode, captured from the live window under Xvfb](assets/showcase/v12-primer-light.png)
-
-*Real windowed capture of `muslin-editor --theme light` under Xvfb with llvmpipe software Vulkan (1440 x 900, root-window XGetImage, no compositing). Primer light chrome surrounds the 2D pattern canvas and 3D avatar viewport; the top bar, tool rail, inspector, timeline, and status bar all use Primer tokens.*
-
-![Muslin editor in GitHub Primer dark mode, captured from the live window under Xvfb](assets/showcase/v12-primer-dark.png)
-
-*Real windowed capture of `muslin-editor --theme dark` under Xvfb with llvmpipe (1440 x 900). Dark Primer roles apply to every panel, icon, list row, input, pill, and button; both window captures come from the running app, not the offscreen screenshot path.*
-
-![2D pattern editor in light mode with all seam hints visible](assets/showcase/v12-primer-2d-light.png)
-
-*2D pattern view in Primer light mode (`--mode 2d --ui-demo measurements --theme light`, 1600 x 1000, llvmpipe headless path). Seam-length hint chips use measured width so labels stay inside the canvas; the selected piece, points, curves, grain lines, and inspector metrics use Primer colours and controls.*
-
-![Theme setting in the inspector in dark mode](assets/showcase/v12-primer-settings-dark.png)
-
-*Settings → Theme in Primer dark mode (`--ui-demo settings --theme dark`). The segmented control offers System, Light, and Dark; the default follows the operating system, and a user pick is saved to `~/.muslin/ui-theme` and applied immediately.*
-
-![Pattern library modal in light mode](assets/showcase/v12-primer-library.png)
-
-*Pattern library modal in Primer light mode (`--ui-demo library --theme light`). Modals use an opaque raised Primer card with a 12 px radius, 1 px border, header close octicon, and Primer buttons; the canvas behind is dimmed.*
-
-![Export modal in light mode](assets/showcase/v12-primer-export-light.png)
-
-*Export modal in Primer light mode (`--mode 3d --ui-demo export-dialog --theme light`). Format select, destination input, primary Export button, and Cancel button follow Primer default, primary, and input components.*
-
-### v1.1.0 Sewing order and auto-fit
-
-![2D editor with sewing stages shown on every sewing row](assets/showcase/v11-sewing-order.png)
-
-*Sewing stages in the 2D editor (`muslin-editor --screenshot ... --mode 2d --pattern reopened.muslin --ui-demo sewing --steps 4`, 1600 x 1000, llvmpipe) after `set-sewing-stage --id shoulder-left --stage 1` and `set-sewing-stage --id sleeve-right-underarm --stage 2`. The sewing list shows `stage 0` / `stage 1` on each relation, the selected relation exposes Stage controls, and the simulation status line reports the staged run (max stage 2, ramp 18 steps in the core-loop script).*
-
-![Auto-fit in the studio editor](assets/showcase/v11-auto-fit.png)
-
-*Auto-fit on the T-shirt (`muslin-editor --screenshot ... --mode studio --pattern reopened.muslin --ui-demo auto-fit --steps 30`, 1600 x 1000, llvmpipe). The real auto-fit worker ran the baseline plus resized candidates and applied the best pattern; the status line reads `Auto-fit kept iteration 1: fit score 74.4/100 (within target)` and the 3D view shows the resized garment on the avatar.*
-
-### v1.0.0 Core loop
-
-![2D editor with mm rulers, snap toggle, seam hints, layer controls, and fit readout](assets/showcase/v10-core-loop-2d.png)
-
-*The 2D editor after the core-loop script (`muslin-editor --screenshot ... --mode 2d --pattern reopened.muslin`, 1600 x 1000, llvmpipe). Millimetre rulers run along the top and left; the magnet button toggles 5 mm snapping; the selected piece panel has rename, layer −/+, and delete; the inspector shows the fit readout and sewing list.*
-
-![Validation error highlighted on the offending piece and segment](assets/showcase/v10-validation.png)
-
-*A real zero-length segment edit (`--ui-demo validation`). The front piece outline turns red, the offending segment gets a red ring and alert icon, and the validation banner names `front · segment bottom`. Clicking an issue selects that piece and segment.*
-
-![Pattern library modal with saved patterns](assets/showcase/v10-library.png)
-
-*The pattern library modal (`MUSLIN_LIBRARY=... --ui-demo library`). Patterns saved by the CLI or the app appear with piece and sewing counts, with Open and Remove buttons; Save As can also save the current pattern to the library.*
-
-### v0.7.0 Retopology, UVs, and export
-
-![UV checker render of the exported T-shirt in Blender](assets/showcase/v07-uv-checker.png)
-
-*UV checker material on the exported `tshirt.glb` imported into Blender 4.2.9 LTS (Cycles CPU, 1100 x 1000). The checker follows the seam-aware UV atlas; islands are cut along piece boundaries and seams.*
-
-![Wireframe before and after decimation](assets/showcase/v07-wireframe-before-after.png)
-
-*Source mesh (1,092 triangles) and QEM-decimated mesh (250 triangles) with seam-aware UVs, rendered in Blender 4.2.9 LTS (1500 x 820). Seam edges are preserved; the decimation report records the quality change.*
-
-![Imported GLB with fabric materials in Blender](assets/showcase/v07-blender-import.png)
-
-*The exported `tshirt.glb` loaded in Blender 4.2.9 LTS with per-piece fabric materials (`fabric_denim` body, `fabric_knit_jersey` sleeves) and sheen inputs (Cycles CPU, 1100 x 1000). Blender rejected the ASCII FBX; see [docs/EXPORT.md](docs/EXPORT.md).*
-
-These are real images from the v0.6.0 app and renderer, not mockups. UI images come from the app's headless screenshot path (`muslin-editor --screenshot ...`), which runs the real egui UI through an offscreen wgpu target on this machine's software Vulkan adapter (llvmpipe). 3D renders come from `muslin render-3d` on the real simulated results. No display server was available in the cloud VM, so the window was not captured from a live desktop session.
-
-### v0.6.0 3D studio
-
-![Clean studio render of the denim T-shirt on the avatar](assets/showcase/studio-clean-render.png)
-
-*Clean studio render (`muslin render-3d ... --camera-preset three-quarter --lighting studio --background clean --floor-style plain --fabric denim`, 450 x 450, release binary on llvmpipe). The denim twill pattern is generated in the fragment shader from pattern-space millimetres; no image textures are used.*
-
-![All inspection overlays on the denim T-shirt](assets/showcase/studio-overlays.png)
-
-*All inspection overlays (`--camera-preset front --lighting studio --background studio --floor-style grid --fabric denim --overlay all --selected-piece 0`, 450 x 450). The selected front piece is tinted and outlined; seam lines, pins, tacks, collision points, wireframe edges, and the measurements readout are drawn by the same renderer used by the app and MCP.*
-
-![Studio panel in the editor](assets/showcase/studio-panel.png)
-
-*Studio inspector and 3D toolbar in the editor (`muslin-editor --pattern examples/tshirt.muslin --mode studio --ui-demo studio --overlay all --selected-piece 0 --camera-preset front --steps 30 --fabric denim --width 1200 --height 750 --screenshot ...`, 1200 x 750). The Studio section has camera presets, orthographic toggle, lighting/background/floor selects, overlay checkboxes, and turntable controls; the 2D canvas shows pin markers and a measurements readout.*
-
-Material previews (320 x 320, same camera, clean background, plain floor, release `muslin render-3d` on llvmpipe):
-
-| Denim twill | Knit rib | Leather grain | Wool | Silk |
-| --- | --- | --- | --- | --- |
-| ![Denim material preview](assets/showcase/studio-material-denim.png) | ![Knit rib material preview](assets/showcase/studio-material-knit-jersey.png) | ![Leather grain material preview](assets/showcase/studio-material-leather.png) | ![Wool material preview](assets/showcase/studio-material-wool.png) | ![Silk material preview](assets/showcase/studio-material-silk.png) |
-
-*All patterns are procedural and generated in WGSL; roughness, sheen, and specular differ per fabric. They are stylised approximations, not scan-accurate textures.*
-
-Turntable frames (4 frames, 320 x 320, studio lighting, neutral background, grid floor, release `muslin render-3d` on llvmpipe):
-
-| 0° | 90° | 180° | 270° |
-| --- | --- | --- | --- |
-| ![Turntable frame 0](assets/showcase/studio-turntable-000.png) | ![Turntable frame 1](assets/showcase/studio-turntable-001.png) | ![Turntable frame 2](assets/showcase/studio-turntable-002.png) | ![Turntable frame 3](assets/showcase/studio-turntable-003.png) |
-
-### v0.5.0 editor depth
-
-![Live seam-length mismatch hints in the 2D editor](assets/showcase/seam-mismatch-hints.png)
-
-*Live seam checks in 2D mode (`--mode 2d --ui-demo mismatch --steps 10`). The demo state moves one real outline point with the edit API; the canvas labels show each pair's two seam lengths and signed difference, mismatched seams and rows turn warning colour, and the inspector lists every pair. Pair 1 is 390.0 / 404.8 mm, -14.8 mm (-3.7%).*
-
-![Custom measurements and pose blend in the inspector](assets/showcase/avatar-measurements-panel.png)
-
-*Custom measurements and pose blending (`--mode studio --ui-demo measurements --height-cm 182 --chest-cm 104 --waist-cm 88 --hip-cm 106 --pose-blend a-pose:t-pose:0.45 --steps 20`). The inspector scrolls to the Avatar section: editable height/chest/waist/hip fields, "Use size preset" reset, From/To pose selects, and a blend slider at 0.45 between A-pose and T-pose; the 3D viewport shows the blended mannequin.*
-
-![Multi-format export dialog](assets/showcase/export-dialog.png)
-
-*Export dialog in 3D mode (`--mode 3d --ui-demo export-dialog --steps 20`). The Format selector offers triangle OBJ, retopo OBJ, glTF, GLB, frame sequences, and animation cache; the default shown is Binary glTF (.glb) with a destination path.*
-
-![Dragging a tack handle in the 2D view](assets/showcase/tack-drag.png)
-
-*Dragging a tack handle (`--mode 2d --ui-demo tack-drag --steps 4` on `examples/layered.muslin`). The skirt-front waist tack anchor is highlighted with a "dragging" label and the status bar reports the moved handle position; tack anchor, point target, and line endpoints are all draggable through the normal edit/undo path.*
-
-![Dragging a pleat handle in the 2D view](assets/showcase/pleat-drag.png)
-
-*Dragging a pleat handle (`--mode 2d --ui-demo pleat-drag --steps 4`). The first skirt-front pleat end handle is highlighted and moved; pleat start/end handles update width/depth through the same edit API.*
-
-### v0.4.0 design assistant: prompt to pattern to mesh
-
-![Design assistant draft preview for a pleated midi skirt](assets/showcase/design-prompt-draft.png)
-
-*Unaccepted draft preview of `"pleated midi skirt in denim"` in the editor (`muslin-editor --screenshot ... --mode 2d --design-prompt "pleated midi skirt in denim"`). The inspector shows what was understood (garment, length, fit, sleeves, neckline, collar, pleats, fabric, colour), the piece/pleat/seam summary, and the proposed sewing plan; `DESIGN DRAFT` marks that nothing is simulated until **Accept and simulate**. The draft is 8 pleats, two pieces, two equal-length side seams.*
-
-![Simulated pleated skirt on the avatar](assets/showcase/design-prompt-render.png)
-
-*Real wgpu render of the simulated prompt skirt from the accepted flow (`muslin render-3d .../result.json --png design-prompt-render.png --width 1200 --height 1500 --yaw 24 --pitch 8`), 1200 x 1500 on llvmpipe. The default fit loop ran baseline plus two retries (ease 148 -> 160 -> 172 mm); iteration 1 was kept at 74.3/100 (mean strain 2.14% against a 2% heuristic target), with zero body penetration and 100% coverage. The skirt sits at the calves and pools on the floor at 110 steps — a simple parametric block, not a tailored skirt.*
-
-### v0.4.0 design assistant: sketch to pattern to mesh
-
-![Traced sketch draft in the editor](assets/showcase/design-sketch-draft.png)
-
-*Draft preview of `examples/sketch-dress.png` (`--mode 2d --design-sketch examples/sketch-dress.png`). The PNG silhouette traced to 7 cubic Bezier curves scaled to 291 x 560 mm, with a mirrored back piece and two equal-length side seams proposed; the front and back pieces are shown before acceptance.*
-
-![Simulated sketch dress on the avatar](assets/showcase/design-sketch-render.png)
-
-*Real wgpu render of the simulated sketch dress on the avatar from the accepted sketch flow, 1200 x 1500 on llvmpipe. The baseline scored 80.75/100 (mean strain 0.60%, coverage 95.8%, fit within target) and beat both 2%-longer retries (79.99). The mirrored outline wraps from the shoulders as a simple poncho-like block; tracing is geometric and does not draft a fitted dress.*
-
-### Earlier scenes preserved
-
-![Layered outfit in the editor](assets/showcase/layered-studio.png)
-
-*Studio view of the layered outfit example (`examples/layered.muslin`): 8 pieces, four layers, 12 mapped seams, 6 pleats, 4 tacks, cotton poplin, 4 m/s wind, 2 m/s gust, 25 Pa pressure on the jacket pieces, rendered after 90 headless steps.*
-
-![Layered outfit rendered from the simulation](assets/showcase/layered-outfit.png)
-
-*Real wgpu render of the same layered simulation from a saved result (`muslin render-3d layered.sim.json --png layered-outfit.png --width 1200 --height 1500 --yaw 26 --pitch 8`), on llvmpipe software Vulkan.*
-
-![T-shirt on the avatar in the editor](assets/showcase/editor-studio.png)
-
-*T-shirt example in the editor; the built-in T-shirt still opens and simulates on the avatar.*
-
-![3D viewport of the T-shirt](assets/showcase/editor-3d.png)
-
-*3D view mode: avatar mannequin, shaded cloth, orbit camera, and timeline.*
-
-![2D pattern view](assets/showcase/editor-2d.png)
-
-*2D pattern view: T-shirt pieces with Bezier outlines, seam lines, grain lines, darts, seam mapping, and the inspector.*
-
-![T-shirt on the avatar, rendered from the simulation](assets/showcase/tshirt-avatar.png)
-
-*Real wgpu render from the saved T-shirt simulation (`--yaw 24 --pitch 7 --distance 3.55`), 1200 x 1500, on llvmpipe software Vulkan.*
-
-![T-shirt side view](assets/showcase/tshirt-side.png)
-
-*Side view of the same simulated T-shirt on the avatar (`--yaw=-65`).*
+The old v1.6 - v2.1.0 showcase images that show the earlier Primer skin are no longer embedded here. They remain in [assets/showcase](assets/showcase/) as historical files only; the current skin is Spectrum 2 on both clients.
 
 ## What works
 

@@ -218,7 +218,7 @@ try {
     steps: st0.result.steps, particles: st0.result.particles, triangles: st0.result.triangles,
     wallMs: Math.round(st0.lastMs), simulatedTimeS: st0.result.simulatedTimeS, summary: st0.result.summary,
   };
-  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.5.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
+  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.6.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
     `core ${st0.coreVersion}, wasm ${(st0.wasmBytes / 1024).toFixed(0)} KB, ${st0.backend}`);
   ok("opening drape pattern comes from the core template", st0.template === "drape" && st0.pattern && st0.pattern.pieces >= 2 && st0.pattern.sewing >= 1,
     `${st0.pattern.pieces} pieces, ${st0.pattern.sewing} sewing relations`);
@@ -226,7 +226,7 @@ try {
     `${st0.result.steps} steps, ${st0.result.particles} particles, ${st0.result.triangles} triangles, ${st0.lastMs.toFixed(0)} ms, ${st0.result.simulatedTimeS.toFixed(3)} s simulated`);
   ok("summary is populated by the core (stretch, stitch gap, area, mass)", Number.isFinite(st0.result.summary.stretch_error_max_ratio) && Number.isFinite(st0.result.summary.stitch_gap_max_mm) && st0.result.summary.total_area_m2 > 0 && st0.result.summary.fabric_mass_kg > 0,
     `area ${st0.result.summary.total_area_m2.toFixed(3)} m², mass ${st0.result.summary.fabric_mass_kg.toFixed(3)} kg, stretch max ${st0.result.summary.stretch_error_max_ratio.toFixed(4)}, stitch gap max ${st0.result.summary.stitch_gap_max_mm.toFixed(2)} mm`);
-  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.5\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
+  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.6\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
     statusLine.replace(/\s+/g, " ").slice(0, 200));
   ok("3D drape viewport renders real cloth triangles", px0 && px0.mode === "3d" && px0.mean > 10 && px0.bright > 50 && px0.warm > 50,
     `mean ${px0.mean.toFixed(2)}, bright ${px0.bright}, warm fabric ${px0.warm} of ${Math.round(px0.width * px0.height / Math.max(1, Math.floor((px0.width * px0.height) / 20000)))} samples`);
@@ -381,7 +381,7 @@ try {
   const dlRes = await grabDownload(page, () => page.click("#btn-export-result"));
   let resJson = null;
   try { resJson = JSON.parse(dlRes.buf.toString("utf8")); } catch (e) {}
-  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.5.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
+  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.6.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
     `${dlRes.name}, ${dlRes.buf.length} bytes, steps ${resJson && resJson.summary ? resJson.summary.step_count : "?"}, muslin_version ${resJson && resJson.muslin_version}`);
   const dlPat = await grabDownload(page, () => page.click("#btn-export-pattern"));
   let patJson = null;

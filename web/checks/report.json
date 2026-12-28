@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-28T00:28:28.059Z",
+  "generatedAt": "2026-12-28T15:09:28.562Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
   "passed": 232,
   "failed": 0,
   "total": 232,
   "numbers": {
     "boot": {
-      "core": "2.5.0",
+      "core": "2.6.0",
       "wasmBytes": 1987161,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 33,
+      "wallMs": 139,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 22,
+      "wallMs": 83,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 25.8,
+      "mainThreadMs": 31.2,
       "mainThreadFrames": 0,
-      "workerMs": 41.6,
-      "workerFrames": 9,
+      "workerMs": 65.3,
+      "workerFrames": 12,
       "particles": 529,
       "triangles": 873
     },
@@ -208,7 +208,7 @@
       "handles": 11,
       "previewHandleCount": 11,
       "dpr": 1,
-      "scalePxPerMm": 0.441,
+      "scalePxPerMm": 0.444,
       "buttonhole": {
         "id": "buttonhole-1",
         "from": [
@@ -216,20 +216,20 @@
           12
         ],
         "to": [
-          112.6,
-          -42.4
+          112.1,
+          -42.1
         ],
         "pointerPx": [
           36,
           24
         ],
         "expectedMm": [
-          81.63,
-          -54.42
+          81.08,
+          -54.05
         ],
         "errorMm": [
-          0.033,
-          0.022
+          0.019,
+          0.046
         ],
         "angleKept": 25,
         "lengthKept": 22,
@@ -238,14 +238,14 @@
       "trim": {
         "id": "trim-1",
         "startFrom": 4,
-        "startTo": 76.6,
+        "startTo": 76.1,
         "offsetFrom": 1.5,
-        "offsetTo": -30.2,
+        "offsetTo": -30,
         "pointerPx": [
           32,
           14
         ],
-        "handleMovedPx": 19.58,
+        "handleMovedPx": 19.5,
         "spacingKept": 42,
         "sizeKept": 16,
         "editCountDelta": 1
@@ -375,9 +375,9 @@
       ],
       "canvasPixels": {
         "materials": {
-          "leather": 296,
-          "denim": 552,
-          "nylon": 510
+          "leather": 254,
+          "denim": 501,
+          "nylon": 363
         },
         "oldKind": {
           "buttonYellow": 0,
@@ -411,7 +411,7 @@
       "manualSeams": 1,
       "transforms": 1,
       "seamCutEdges": 221,
-      "stretchMax": 3.586556161317732,
+      "stretchMax": 3.39040236129171,
       "overlapFree": true,
       "restoreSteps": 20
     },
@@ -482,8 +482,8 @@
           "triangles": 48
         }
       ],
-      "overlayPixels": 744,
-      "brightPixels": 141,
+      "overlayPixels": 747,
+      "brightPixels": 140,
       "draws": 15
     },
     "attachments2d": {
@@ -496,13 +496,13 @@
           "subkind": "zipper",
           "triangles": 120,
           "probe": {
-            "x": 282,
-            "y": 358,
+            "x": 288,
+            "y": 359,
             "rgba": [
-              167,
-              181,
-              199,
-              251
+              123,
+              145,
+              171,
+              250
             ]
           }
         },
@@ -512,8 +512,8 @@
           "subkind": "button",
           "triangles": 416,
           "probe": {
-            "x": 303,
-            "y": 344,
+            "x": 309,
+            "y": 346,
             "rgba": [
               255,
               255,
@@ -528,7 +528,7 @@
           "subkind": "piping",
           "triangles": 320,
           "probe": {
-            "x": 312,
+            "x": 320,
             "y": 205,
             "rgba": [
               255,
@@ -544,8 +544,8 @@
           "subkind": "button",
           "triangles": 1456,
           "probe": {
-            "x": 168,
-            "y": 368,
+            "x": 173,
+            "y": 370,
             "rgba": [
               255,
               255,
@@ -560,13 +560,13 @@
           "subkind": "zipper",
           "triangles": 84,
           "probe": {
-            "x": 172,
-            "y": 372,
+            "x": 178,
+            "y": 375,
             "rgba": [
-              125,
-              139,
-              151,
-              246
+              172,
+              182,
+              189,
+              250
             ]
           }
         },
@@ -576,8 +576,8 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 303,
-            "y": 346,
+            "x": 310,
+            "y": 348,
             "rgba": [
               255,
               255,
@@ -592,8 +592,8 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 301,
-            "y": 313,
+            "x": 310,
+            "y": 315,
             "rgba": [
               255,
               255,
@@ -608,8 +608,8 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 301,
-            "y": 280,
+            "x": 307,
+            "y": 282,
             "rgba": [
               255,
               255,
@@ -624,8 +624,8 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 301,
-            "y": 247,
+            "x": 310,
+            "y": 248,
             "rgba": [
               255,
               255,
@@ -640,13 +640,13 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 301,
-            "y": 214,
+            "x": 310,
+            "y": 215,
             "rgba": [
-              249,
-              250,
               255,
-              241
+              255,
+              255,
+              255
             ]
           }
         },
@@ -656,13 +656,13 @@
           "subkind": "buttonhole",
           "triangles": 48,
           "probe": {
-            "x": 405,
-            "y": 364,
+            "x": 414,
+            "y": 366,
             "rgba": [
-              255,
-              255,
-              255,
-              255
+              250,
+              253,
+              252,
+              248
             ]
           }
         }
@@ -676,8 +676,8 @@
       "payloadBytes": 668,
       "encodedBytes": 300,
       "edits": 7,
-      "rebuiltFreshMs": 42.90000000037253,
-      "rebuiltPasteMs": 12.899999998509884,
+      "rebuiltFreshMs": 76,
+      "rebuiltPasteMs": 15.100000000093132,
       "patternBootHasResult": false,
       "patternPasteHasResult": false,
       "runLinkLength": 535,
@@ -699,11 +699,11 @@
         "avatar": false,
         "selfCollision": true
       },
-      "runRebuildMs": 47.59999999962747,
+      "runRebuildMs": 59.8000000002794,
       "runAutoSteps": 40,
       "runAutoParticles": 1195,
       "runAutoTriangles": 2080,
-      "runAutoWallMs": 519.8000000007451,
+      "runAutoWallMs": 707.6999999997206,
       "runSimPath": "worker",
       "plainRunLinkLength": 1098,
       "plainRunMode": "p",
@@ -714,7 +714,7 @@
         "steps": 40,
         "particles": 1195,
         "triangles": 2080,
-        "wallMs": 652.4000000003725,
+        "wallMs": 744.5,
         "settings": {
           "steps": 40,
           "fabric": "denim",
@@ -733,7 +733,7 @@
         "steps": 40,
         "particles": 766,
         "triangles": 1284,
-        "wallMs": 178
+        "wallMs": 409.3000000002794
       },
       "legacyRunDefaults": {
         "spacingMm": 45,
@@ -796,7 +796,7 @@
           "theme state",
           "panel state"
         ],
-        "text": "Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.26, pitch 0.55, distance 2.35); theme state (colour mode light); panel state (current panel: share).",
+        "text": "Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.27, pitch 0.55, distance 2.35); theme state (colour mode light); panel state (current panel: share).",
         "linkLength": 256
       },
       "singleSettingCheck": {
@@ -943,38 +943,38 @@
       },
       "move": {
         "offsetMm": [
-          90.70294784580499,
-          -56.68934240362812
+          90.0900900900901,
+          -56.30630630630631
         ],
         "undo": 4,
         "holeAfter": [
-          -132.56441378799116,
-          132.39154844064547
+          -133.17441378799117,
+          132.77154844064546
         ],
         "undoMoveUndo": 3
       },
       "dart": {
         "apexBefore": [
-          -184.98145991451958,
-          155.48815588350146
+          -185.59145991451956,
+          155.86815588350146
         ],
         "apexAfter": [
-          -120.17518548546579,
-          159.6788882202044
+          -120.78518548546577,
+          160.0588882202044
         ],
         "undo": 5
       },
       "reloadUndo": {
         "file": "shirt-and-pleated-skirt.muslin",
-        "bytes": 31326,
+        "bytes": 31325,
         "point": {
           "piece": "shirt_front",
           "point": "hem",
           "field": "to",
           "x": 0,
           "y": 0,
-          "cssX": 445.7536,
-          "cssY": 510.97
+          "cssX": 444.9424,
+          "cssY": 517.48
         },
         "before": {
           "piece": "shirt_front",
@@ -985,7 +985,7 @@
         "after": {
           "piece": "shirt_front",
           "point": "hem",
-          "x": 68.03,
+          "x": 67.57,
           "y": 0
         },
         "restored": {
@@ -1046,17 +1046,17 @@
           0
         ],
         [
-          -249.9999809133794,
-          0.000011911652878006267
+          -250.00000921026708,
+          0.000014625148189151535
         ]
       ],
       "dragPixels": [
-        25.402327762797654,
-        8.210295728840151
+        25.575131212626445,
+        8.266148080737139
       ],
       "particleMeanX": [
         -0.155794839999414,
-        -0.120574253579193
+        -0.12057425680793632
       ],
       "particles": [
         196,
@@ -1147,10 +1147,10 @@
       },
       "band": {
         "rectMm": [
-          -931.1192743764173,
-          -89.53518614477035,
-          -270.46484740380527,
-          813.9909297052154
+          -941.4918918918921,
+          -89.5044385205519,
+          -270.495509462099,
+          814.1441441441441
         ],
         "picked": [
           "pin:pin-1",
@@ -1166,17 +1166,17 @@
           "piece:skirt_front"
         ]
       },
-      "askedMm": 45.35147392290249,
+      "askedMm": 45.04504504504505,
       "pinDelta": [
-        45.35000000000002,
+        45.05000000000001,
         0
       ],
       "tackDelta": [
-        45.349999999999994,
+        45.05000000000001,
         0
       ],
       "pleatDelta": [
-        45.349999999999994,
+        45.05000000000001,
         0
       ]
     },
@@ -1228,7 +1228,7 @@
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.5.0, wasm 1941 KB, WebGL 2"
+      "detail": "core 2.6.0, wasm 1941 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -1238,7 +1238,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 33 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 139 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -1248,17 +1248,17 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.5.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 33 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor · UV editor · exports · "
+      "detail": "Muslin core 2.6.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 139 ms · 196 particles / 312 triangles renderer WebGL 2 limits: 6 built-in templates · pattern editor · UV editor · exports ·"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
       "ok": true,
-      "detail": "mean 32.43, bright 4607, warm fabric 4613 of 20641 samples"
+      "detail": "mean 32.31, bright 4534, warm fabric 4540 of 20404 samples"
     },
     {
       "name": "dragging orbits the camera and redraws the cloth",
       "ok": true,
-      "detail": "yaw 0.72 → -0.26, mean 32.43 → 35.67"
+      "detail": "yaw 0.72 → -0.27, mean 32.31 → 35.44"
     },
     {
       "name": "wireframe overlay toggles on the 3D cloth",
@@ -1268,7 +1268,7 @@
     {
       "name": "2D pattern view draws pieces from the core's pattern JSON",
       "ok": true,
-      "detail": "296581 drawn pixels, mean 127.2"
+      "detail": "300961 drawn pixels, mean 127.2"
     },
     {
       "name": "results panel lists the core summary fields",
@@ -1288,7 +1288,7 @@
     {
       "name": "3D cloth and 2D pattern still draw in light theme",
       "ok": true,
-      "detail": "3D mean 32.43, 2D drawn 296570"
+      "detail": "3D mean 32.31, 2D drawn 300950"
     },
     {
       "name": "desktop layout: no sideways scroll and no clipped text",
@@ -1323,7 +1323,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 22 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 83 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -1333,17 +1333,17 @@
     {
       "name": "3D viewport draws the T-shirt drape",
       "ok": true,
-      "detail": "mean 38.80, warm 5590"
+      "detail": "mean 38.50, warm 5478"
     },
     {
       "name": "2D view draws the T-shirt pattern pieces",
       "ok": true,
-      "detail": "288067 drawn pixels"
+      "detail": "298781 drawn pixels"
     },
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 8 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 66 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -1368,7 +1368,7 @@
     {
       "name": "simulation JSON is the core's SimulationResult with the real steps",
       "ok": true,
-      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.5.0"
+      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.6.0"
     },
     {
       "name": "pattern JSON is the core's Pattern with pieces and sewing",
@@ -1378,7 +1378,7 @@
     {
       "name": "PNG snapshot of the 3D viewport has real pixels",
       "ok": true,
-      "detail": "muslin-tshirt-3d.png, 1018×588, 127163 bytes"
+      "detail": "muslin-tshirt-3d.png, 1034×592, 129260 bytes"
     },
     {
       "name": "moving an outline point goes through the core and clears the stale result",
@@ -1408,12 +1408,12 @@
     {
       "name": "2D view draws the edited, graded pattern",
       "ok": true,
-      "detail": "298439 drawn pixels"
+      "detail": "308938 drawn pixels"
     },
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 26 ms with 0 animation frames (blocked); worker 42 ms with 9 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 31 ms with 0 animation frames (blocked); worker 65 ms with 12 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -1678,7 +1678,7 @@
     {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 84 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 227 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -1688,7 +1688,7 @@
     {
       "name": "3D drape view draws the simulated trim and buttonhole meshes over the cloth",
       "ok": true,
-      "detail": "5 trim mesh(es) and 6 buttonhole mesh(es): front-zipper:120 tri+1092 thread, front-buttons:416 tri+96 thread, neck-piping:320 tri, trim-1:1456 tri+336 thread, trim-2:84 tri+336 thread, placket-hole-1:48 tri, placket-hole-2:48 tri, placket-hole-3:48 tri, placket-hole-4:48 tri, placket-hole-5:48 tri, buttonhole-1:48 tri; overlay-only draw covers 744 px (141 bright), 15 GL draw(s), 4544 triangles"
+      "detail": "5 trim mesh(es) and 6 buttonhole mesh(es): front-zipper:120 tri+1092 thread, front-buttons:416 tri+96 thread, neck-piping:320 tri, trim-1:1456 tri+336 thread, trim-2:84 tri+336 thread, placket-hole-1:48 tri, placket-hole-2:48 tri, placket-hole-3:48 tri, placket-hole-4:48 tri, placket-hole-5:48 tri, buttonhole-1:48 tri; overlay-only draw covers 747 px (140 bright), 15 GL draw(s), 4544 triangles"
     },
     {
       "name": "3D view uploads each trim's fabric preset base colour (linear RGB) as its body colour",
@@ -1698,42 +1698,42 @@
     {
       "name": "2D pattern view draws trims and buttonholes from the core's own 2D geometry",
       "ok": true,
-      "detail": "5 trim(s), 6 buttonhole(s): front-zipper:120 tri, probe rgba(167,181,199,251); front-buttons:416 tri, probe rgba(255,255,255,255); neck-piping:320 tri, probe rgba(255,255,255,255); trim-1:1456 tri, probe rgba(255,255,255,255); trim-2:84 tri, probe rgba(125,139,151,246); placket-hole-1:48 tri, probe rgba(255,255,255,255); placket-hole-2:48 tri, probe rgba(255,255,255,255); placket-hole-3:48 tri, probe rgba(255,255,255,255); placket-hole-4:48 tri, probe rgba(255,255,255,255); placket-hole-5:48 tri, probe rgba(249,250,255,241); buttonhole-1:48 tri, probe rgba(255,255,255,255)"
+      "detail": "5 trim(s), 6 buttonhole(s): front-zipper:120 tri, probe rgba(123,145,171,250); front-buttons:416 tri, probe rgba(255,255,255,255); neck-piping:320 tri, probe rgba(255,255,255,255); trim-1:1456 tri, probe rgba(255,255,255,255); trim-2:84 tri, probe rgba(172,182,189,250); placket-hole-1:48 tri, probe rgba(255,255,255,255); placket-hole-2:48 tri, probe rgba(255,255,255,255); placket-hole-3:48 tri, probe rgba(255,255,255,255); placket-hole-4:48 tri, probe rgba(255,255,255,255); placket-hole-5:48 tri, probe rgba(255,255,255,255); buttonhole-1:48 tri, probe rgba(250,253,252,248)"
     },
     {
       "name": "2D pattern view fills trims in their fabric preset base colours (sRGB), not the old kind colours",
       "ok": true,
-      "detail": "trims: front-zipper=denim rgb(121,147,175); front-buttons=leather rgb(132,111,97); neck-piping=silk rgb(221,149,162); trim-1=leather rgb(132,111,97); trim-2=nylon rgb(111,129,144); canvas pixels within 24 of preset sRGB: leather 296, denim 552, nylon 510 (no silk pixel target on this edited pattern: the narrow piping is covered by its triangle strokes at this zoom); old kind colours (within 20): buttonYellow 0, zipperCyan 0, pipingMagenta 0"
+      "detail": "trims: front-zipper=denim rgb(121,147,175); front-buttons=leather rgb(132,111,97); neck-piping=silk rgb(221,149,162); trim-1=leather rgb(132,111,97); trim-2=nylon rgb(111,129,144); canvas pixels within 24 of preset sRGB: leather 254, denim 501, nylon 363 (no silk pixel target on this edited pattern: the narrow piping is covered by its triangle strokes at this zoom); old kind colours (within 20): buttonYellow 0, zipperCyan 0, pipingMagenta 0"
     },
     {
       "name": "2D view places one ring handle per trim and per buttonhole inside the canvas",
       "ok": true,
-      "detail": "11 handles (5 trims, 6 buttonholes); buttonhole handle at 459,506 css px, trim handle at 342,510 css px"
+      "detail": "11 handles (5 trims, 6 buttonholes); buttonhole handle at 459,512 css px, trim handle at 340,517 css px"
     },
     {
       "name": "dragging a buttonhole ring handle moves its centre by the pointer distance in millimetres with one edit",
       "ok": true,
-      "detail": "at (31, 12) -> (112.6, -42.4) mm for pointer 36,24 px = 81.63,-54.42 mm; error 0.03,0.02 mm; angle 25 and length 22 mm kept; edits 0 -> 1; message \"Dragged buttonhole buttonhole-1 to (112.6, -42.4) mm through muslin-core (set_bu\""
+      "detail": "at (31, 12) -> (112.1, -42.1) mm for pointer 36,24 px = 81.08,-54.05 mm; error 0.02,0.05 mm; angle 25 and length 22 mm kept; edits 0 -> 1; message \"Dragged buttonhole buttonhole-1 to (112.1, -42.1) mm through muslin-core (set_bu\""
     },
     {
       "name": "undo and redo restore the buttonhole centre after a handle drag as single steps",
       "ok": true,
-      "detail": "undo restored (31, 12) mm, redo restored (112.6, -42.4) mm, edits 1, undo 1, redo 0"
+      "detail": "undo restored (31, 12) mm, redo restored (112.1, -42.1) mm, edits 1, undo 1, redo 0"
     },
     {
       "name": "dragging a trim ring handle sets a new start along its edge and offset from it through set_trim with one edit",
       "ok": true,
-      "detail": "start 4.0 -> 76.6 mm, offset 1.5 -> -30.2 mm on shirt_front/hem; spacing 42 mm and size 16 mm kept; handle moved 19.6 css px; edits 1 -> 2; message \"Dragged trim trim-1 to start 76.6 mm, offset -30.2 mm along its edge through muslin-core (set_trim).\""
+      "detail": "start 4.0 -> 76.1 mm, offset 1.5 -> -30.0 mm on shirt_front/hem; spacing 42 mm and size 16 mm kept; handle moved 19.5 css px; edits 1 -> 2; message \"Dragged trim trim-1 to start 76.1 mm, offset -30.0 mm along its edge through muslin-core (set_trim).\""
     },
     {
       "name": "undo and redo restore the trim start and offset after a handle drag as single steps",
       "ok": true,
-      "detail": "undo restored (4.0, 1.5) mm, redo restored (76.6, -30.2) mm, edits 2, undo 2, redo 0"
+      "detail": "undo restored (4.0, 1.5) mm, redo restored (76.1, -30.0) mm, edits 2, undo 2, redo 0"
     },
     {
       "name": "UV editor builds a seam-aware layout from the last simulation",
       "ok": true,
-      "detail": "6 island(s), seam-cut edges 221, stretch max 3.587, overlap-free true"
+      "detail": "6 island(s), seam-cut edges 221, stretch max 3.390, overlap-free true"
     },
     {
       "name": "UV layout carries real UVs and triangles from muslin-core",
@@ -1768,7 +1768,7 @@
     {
       "name": "the saved UV edit restores from the opened .muslin after reload and a new simulation",
       "ok": true,
-      "detail": "manual seams 1, transforms 1, islands 6, stretch max 3.587, overlap-free true, UV undo 4"
+      "detail": "manual seams 1, transforms 1, islands 6, stretch max 3.390, overlap-free true, UV undo 4"
     },
     {
       "name": "OBJ export carries the manual UV edit (per-corner seams and island transforms)",
@@ -1778,12 +1778,12 @@
     {
       "name": "glTF export carries the manual UV edit in TEXCOORD_0",
       "ok": true,
-      "detail": "muslin-drape.gltf, 233662 bytes: 3573 triangle-corner UVs match the UV document"
+      "detail": "muslin-drape.gltf, 233652 bytes: 3573 triangle-corner UVs match the UV document"
     },
     {
       "name": "GLB export carries the manual UV edit in TEXCOORD_0",
       "ok": true,
-      "detail": "muslin-drape.glb, 178864 bytes: 3573 triangle-corner UVs match the UV document"
+      "detail": "muslin-drape.glb, 178856 bytes: 3573 triangle-corner UVs match the UV document"
     },
     {
       "name": "GLB export uses the chosen trim materials (button leather, zipper nylon) as trim materials",
@@ -1833,7 +1833,7 @@
     {
       "name": "WebGL 1 fallback runs the solver and draws the 3D drape",
       "ok": true,
-      "detail": "WebGL 1, 60 steps, mean 32.43, warm 4613"
+      "detail": "WebGL 1, 60 steps, mean 32.31, warm 4540"
     },
     {
       "name": "WebGL 1 page has no console errors",
@@ -1878,7 +1878,7 @@
     {
       "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
       "ok": true,
-      "detail": "template ensemble, 7 edits replayed, rebuild 42.9 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+      "detail": "template ensemble, 7 edits replayed, rebuild 76.0 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
     },
     {
       "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
@@ -1888,12 +1888,12 @@
     {
       "name": "share: the link page shows a short success message and no console errors",
       "ok": true,
-      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 42.9 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 76.0 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
     },
     {
       "name": "share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
       "ok": true,
-      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 42.9 ms. The simulated mesh and manual UV edi\""
+      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 76.0 ms. The simulated mesh and manual UV edi\""
     },
     {
       "name": "share: a malformed link shows a clear error and keeps the current pattern",
@@ -1938,12 +1938,12 @@
     {
       "name": "share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
       "ok": true,
-      "detail": "rebuilt in 12.9 ms, view 3d, theme dark kept, hasResult false, ran false"
+      "detail": "rebuilt in 15.1 ms, view 3d, theme dark kept, hasResult false, ran false"
     },
     {
       "name": "share: opening a #run=v2 link in a fresh page rebuilds the pattern, restores every solver setting in the controls, starts the drape and shows the result",
       "ok": true,
-      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 47.6 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 520 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
+      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 59.8 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 708 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
     },
     {
       "name": "share: the plain fallback (#run=v2p) opens and runs with all settings without CompressionStream/DecompressionStream, and the browser builds the same plain link",
@@ -1953,7 +1953,7 @@
     {
       "name": "share: hand-set controls matching the run link give the same drape result as the auto-run link",
       "ok": true,
-      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 652 ms; run link: 40 steps, 1195 particles, 2080 triangles in 520 ms; counts equal true; errors none"
+      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 745 ms; run link: 40 steps, 1195 particles, 2080 triangles in 708 ms; counts equal true; errors none"
     },
     {
       "name": "share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
@@ -1993,7 +1993,7 @@
     {
       "name": "share: pressing Copy run link names by name what the current document leaves out",
       "ok": true,
-      "detail": "copy message \"Copied 256 characters. Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.26, pitch 0.55, distance 2.3\"; names simulated mesh/drape, manual UV edits, view state, camera state, theme state, panel state; camera {\"yaw\":-0.25727978515625005,\"pitch\":0.5516801757812501,\"dist\":2.35}; UV transforms 1, result 10 steps / 686 particles"
+      "detail": "copy message \"Copied 256 characters. Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.27, pitch 0.55, distance 2.3\"; names simulated mesh/drape, manual UV edits, view state, camera state, theme state, panel state; camera {\"yaw\":-0.27264013671875004,\"pitch\":0.5459200439453125,\"dist\":2.35}; UV transforms 1, result 10 steps / 686 particles"
     },
     {
       "name": "share: with a short link the panel states no single setting alone can break the 8,000-character cap and gives the measured maximum",
@@ -2053,7 +2053,7 @@
     {
       "name": "dragging the centre handle moves the 3 selected items by the measured offset as one edit and one undo step",
       "ok": true,
-      "detail": "undo 4, Moved 3 selected items by (90.70, -56.69) mm around (-245.4, 235.1) mm through muslin-core (transform_selection). Press Run simulation to drape the edited pattern.; offset (90.70, -56.69) mm; buttonhole (-223.3, 189.1) → (-132.6, 132.4); dart apex → (-185.0, 155.5); trim start 22.2 → 0.0 mm"
+      "detail": "undo 4, Moved 3 selected items by (90.09, -56.31) mm around (-245.4, 235.1) mm through muslin-core (transform_selection). Press Run simulation to drape the edited pattern.; offset (90.09, -56.31) mm; buttonhole (-223.3, 189.1) → (-133.2, 132.8); dart apex → (-185.6, 155.9); trim start 22.2 → 0.0 mm"
     },
     {
       "name": "undo reverses the selection move in one step and restores the selection",
@@ -2063,7 +2063,7 @@
     {
       "name": "redo re-applies the selection move in one step",
       "ok": true,
-      "detail": "undo 4, redo 0; buttonhole (-132.56, 132.39) vs moved (-132.56, 132.39) mm; Redid the pattern edit (muslin-core). Press Run simulation to drape the edited pattern."
+      "detail": "undo 4, redo 0; buttonhole (-133.17, 132.77) vs moved (-133.17, 132.77) mm; Redid the pattern edit (muslin-core). Press Run simulation to drape the edited pattern."
     },
     {
       "name": "dragging the rotation handle rotates a selected piece rigidly around its own centre as one undo step",
@@ -2078,17 +2078,17 @@
     {
       "name": "a dart can be selected with shift+click and rotated 90 deg around the selection centre as one undo step",
       "ok": true,
-      "detail": "selection dart:shirt_front:dart-1; apex (-185.0, 155.5) → (-120.2, 159.7) want (-120.2, 159.7) mm; undo 5"
+      "detail": "selection dart:shirt_front:dart-1; apex (-185.6, 155.9) → (-120.8, 160.1) want (-120.8, 160.1) mm; undo 5"
     },
     {
       "name": "undo restores the rotated dart apex",
       "ok": true,
-      "detail": "apex (-184.98, 155.49) vs (-184.98, 155.49) mm"
+      "detail": "apex (-185.59, 155.87) vs (-185.59, 155.87) mm"
     },
     {
       "name": "after opening a saved .muslin, a selection move is one edit and undo restores the loaded point",
       "ok": true,
-      "detail": "shirt-and-pleated-skirt.muslin (31326 bytes); point shirt_front.hem (0.00, 0.00) → (68.03, 0.00) mm, undo 1 → undo 0/redo 1, restored (0.00, 0.00) mm, origin file"
+      "detail": "shirt-and-pleated-skirt.muslin (31325 bytes); point shirt_front.hem (0.00, 0.00) → (67.57, 0.00) mm, undo 1 → undo 0/redo 1, restored (0.00, 0.00) mm, origin file"
     },
     {
       "name": "multi-select check: page has no console errors",
@@ -2103,7 +2103,7 @@
     {
       "name": "a 15 mm seam allowance adds panel geometry to the 3D drape and to the exported glTF and GLB",
       "ok": true,
-      "detail": "rules 2; particles 196 → 212, triangles 312 → 340; glTF vertices per piece [196, 196] → [212, 212], glTF 19586 → 21075 bytes, GLB 15184 → 16308 bytes; 3D mean 31.03"
+      "detail": "rules 2; particles 196 → 212, triangles 312 → 340; glTF vertices per piece [196, 196] → [212, 212], glTF 19586 → 21075 bytes, GLB 15184 → 16308 bytes; 3D mean 30.80"
     },
     {
       "name": "seam allowance check: page has no console errors",
@@ -2113,7 +2113,7 @@
     {
       "name": "the 3D drag handle sits on the selected piece's cloth at its projected particle mean",
       "ok": true,
-      "detail": "piece front; projected (501.4, 441.8) px; handle element (501.4, 441.8) px"
+      "detail": "piece front; projected (501.0, 447.9) px; handle element (501.0, 447.9) px"
     },
     {
       "name": "dragging the 3D handle moves the selected piece by +50 mm in pattern X in one core edit and one undo step",
@@ -2138,7 +2138,7 @@
     {
       "name": "a 3D drag after reload moves the loaded piece by +30 mm and one undo restores the loaded position",
       "ok": true,
-      "detail": "loaded (-250.00, 0.00) -> dragged (-220.00, -0.00) -> undo (-250.00, 0.00) mm"
+      "detail": "loaded (-250.00, 0.00) -> dragged (-220.00, 0.00) -> undo (-250.00, 0.00) mm"
     },
     {
       "name": "3D drag handle check: page has no console errors",
@@ -2148,7 +2148,7 @@
     {
       "name": "the 3D rotation knob sits 30 px above the move ring on the selected piece",
       "ok": true,
-      "detail": "piece front; ring (501.4, 441.8) px, knob (501.4, 411.8) px, knob element (501.4, 411.8) px"
+      "detail": "piece front; ring (501.0, 447.9) px, knob (501.0, 417.9) px, knob element (501.0, 417.9) px"
     },
     {
       "name": "dragging the 3D rotation knob turns the piece by the asked 40 deg about its own mean (tolerance 0.1 deg) in one edit and one undo step",
@@ -2223,7 +2223,7 @@
     {
       "name": "the 3D view draws one drag handle for the selected point and one for the selected trim",
       "ok": true,
-      "detail": "trim trim:front-buttons at (548.4, 288.7) px, anchor (-200.0, 167.5) mm; point point:sleeve:underarm_right:to at (603.8, 291.5) px, anchor (950.8, 541.2) mm"
+      "detail": "trim trim:front-buttons at (548.9, 288.7) px, anchor (-200.0, 167.5) mm; point point:sleeve:underarm_right:to at (602.7, 291.5) px, anchor (950.8, 541.2) mm"
     },
     {
       "name": "dragging the trim's 3D handle moves only that trim in the pattern plane as one edit and one undo step",
@@ -2263,12 +2263,12 @@
     {
       "name": "rubber-band drag-select selects the items whose anchors fall inside the band (including the pleat) without an edit",
       "ok": true,
-      "detail": "band -931.1, -89.5, -270.5, 814.0 mm; picked [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat, pleat:skirt-front-knife-left, point:shirt_front::start, point:shirt_front:neckline:to, point:shirt_front:shoulder_left:to, point:shirt_front:armhole_left:to, point:shirt_front:side_left:to, point:skirt_front:waist:to, piece:skirt_front]; selected [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat, pleat:skirt-front-knife-left, point:shirt_front::start, point:shirt_front:neckline:to, point:shirt_front:shoulder_left:to, point:shirt_front:armhole_left:to, point:shirt_front:side_left:to, point:skirt_front:waist:to, piece:skirt_front]; undo 2"
+      "detail": "band -941.5, -89.5, -270.5, 814.1 mm; picked [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat, pleat:skirt-front-knife-left, point:shirt_front::start, point:shirt_front:neckline:to, point:shirt_front:shoulder_left:to, point:shirt_front:armhole_left:to, point:shirt_front:side_left:to, point:skirt_front:waist:to, piece:skirt_front]; selected [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat, pleat:skirt-front-knife-left, point:shirt_front::start, point:shirt_front:neckline:to, point:shirt_front:shoulder_left:to, point:shirt_front:armhole_left:to, point:shirt_front:side_left:to, point:skirt_front:waist:to, piece:skirt_front]; undo 2"
     },
     {
       "name": "dragging the selection centre moves the pin, tack and pleat group by the asked distance in one edit and one undo step",
       "ok": true,
-      "detail": "selection [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat]; asked 45.35 mm; pin Δ (45.35, 0.00), tack Δ (45.35, 0.00), pleat start Δ (45.35, 0.00) mm; message: Moved 3 selected items by (45.35, 0.00) mm around (-385.0, -4.5) mm through muslin-core (transform_selection). Press Run simulation to drape the edited pattern."
+      "detail": "selection [pin:pin-1, tack:skirt-front-waist, pleat:skirt-front-box-pleat]; asked 45.05 mm; pin Δ (45.05, 0.00), tack Δ (45.05, 0.00), pleat start Δ (45.05, 0.00) mm; message: Moved 3 selected items by (45.05, 0.00) mm around (-385.0, -4.5) mm through muslin-core (transform_selection). Press Run simulation to drape the edited pattern."
     },
     {
       "name": "undo of the group move restores the pin, tack and pleat positions exactly",
