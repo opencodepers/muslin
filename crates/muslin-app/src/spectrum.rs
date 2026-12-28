@@ -61,6 +61,8 @@ pub const FONT_STACK_MONO: &str =
 
 /// `font-size-75`: 12 px caption and small body.
 pub const TEXT_CAPTION: f32 = t::desktop::FONT_SIZE_75;
+/// `font-size-50`: 11 px micro UI.
+pub const TEXT_MICRO: f32 = t::desktop::FONT_SIZE_50;
 /// `font-size-75`: 12 px.
 pub const TEXT_BODY_SMALL: f32 = t::desktop::FONT_SIZE_75;
 /// `font-size-100`: 14 px body and button label.
@@ -405,8 +407,8 @@ fn build_palette(dark: bool) -> Palette {
         fg_default,
         fg_muted,
         fg_disabled,
-        fg_on_emphasis: Color32::WHITE,
-        fg_on_danger: Color32::WHITE,
+        fg_on_emphasis: t::base_color::WHITE,
+        fg_on_danger: t::base_color::WHITE,
         fg_accent: accent_fg,
         fg_success: if dark {
             dark::SUCCESS_FG
@@ -526,7 +528,7 @@ fn build_palette(dark: bool) -> Palette {
         } else {
             t::light::GRAY_500
         },
-        switch_handle: Color32::WHITE,
+        switch_handle: t::base_color::WHITE,
         slider_handle_fill: if dark {
             t::dark::GRAY_50
         } else {
@@ -563,6 +565,150 @@ fn build_palette(dark: bool) -> Palette {
 static DARK_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PALETTE_LIGHT: OnceLock<Palette> = OnceLock::new();
 static PALETTE_DARK: OnceLock<Palette> = OnceLock::new();
+
+// ---------------------------------------------------------------------------------------------
+// Density: comfortable (default) and compact, from the generated density tokens.
+// ---------------------------------------------------------------------------------------------
+
+static COMPACT_DENSITY: AtomicBool = AtomicBool::new(false);
+
+/// Switch the desktop density (false = comfortable, true = compact).
+pub fn set_compact_density(compact: bool) {
+    COMPACT_DENSITY.store(compact, Ordering::Relaxed);
+}
+
+pub fn is_compact_density() -> bool {
+    COMPACT_DENSITY.load(Ordering::Relaxed)
+}
+
+pub fn density_label() -> &'static str {
+    if is_compact_density() {
+        "compact"
+    } else {
+        "comfortable"
+    }
+}
+
+/// Control height for buttons, fields and rows: 32 comfortable, 24 compact.
+pub fn control_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::CONTROL_HEIGHT
+    } else {
+        t::density_comfortable::CONTROL_HEIGHT
+    }
+}
+
+pub fn small_control_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::COMPONENT_BUTTON_HEIGHT_SMALL
+    } else {
+        t::density_comfortable::COMPONENT_BUTTON_HEIGHT_SMALL
+    }
+}
+
+pub fn segmented_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::COMPONENT_SEGMENTED_HEIGHT
+    } else {
+        t::density_comfortable::COMPONENT_SEGMENTED_HEIGHT
+    }
+}
+
+pub fn tab_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::COMPONENT_TAB_HEIGHT
+    } else {
+        t::density_comfortable::COMPONENT_TAB_HEIGHT
+    }
+}
+
+pub fn panel_padding() -> f32 {
+    if is_compact_density() {
+        t::density_compact::PANEL_PADDING
+    } else {
+        t::density_comfortable::PANEL_PADDING
+    }
+}
+
+pub fn panel_gap() -> f32 {
+    if is_compact_density() {
+        t::density_compact::PANEL_GAP
+    } else {
+        t::density_comfortable::PANEL_GAP
+    }
+}
+
+pub fn section_gap() -> f32 {
+    if is_compact_density() {
+        t::density_compact::SECTION_GAP
+    } else {
+        t::density_comfortable::SECTION_GAP
+    }
+}
+
+pub fn row_padding() -> f32 {
+    if is_compact_density() {
+        t::density_compact::ROW_PADDING
+    } else {
+        t::density_comfortable::ROW_PADDING
+    }
+}
+
+pub fn inline_gap() -> f32 {
+    if is_compact_density() {
+        t::density_compact::INLINE_GAP
+    } else {
+        t::density_comfortable::INLINE_GAP
+    }
+}
+
+pub fn control_gap() -> f32 {
+    if is_compact_density() {
+        t::density_compact::CONTROL_GAP
+    } else {
+        t::density_comfortable::CONTROL_GAP
+    }
+}
+
+pub fn label_row_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::LABEL_ROW_HEIGHT
+    } else {
+        t::density_comfortable::LABEL_ROW_HEIGHT
+    }
+}
+
+pub fn table_row_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::TABLE_ROW_HEIGHT
+    } else {
+        t::density_comfortable::TABLE_ROW_HEIGHT
+    }
+}
+
+pub fn table_header_height() -> f32 {
+    if is_compact_density() {
+        t::density_compact::TABLE_HEADER_HEIGHT
+    } else {
+        t::density_comfortable::TABLE_HEADER_HEIGHT
+    }
+}
+
+pub fn split_min_pane() -> f32 {
+    if is_compact_density() {
+        t::density_compact::SPLIT_MIN_PANE
+    } else {
+        t::density_comfortable::SPLIT_MIN_PANE
+    }
+}
+
+pub fn icon_size() -> f32 {
+    if is_compact_density() {
+        t::density_compact::ICON_SIZE
+    } else {
+        t::density_comfortable::ICON_SIZE
+    }
+}
 
 pub fn palette() -> &'static Palette {
     if DARK_ACTIVE.load(Ordering::Relaxed) {
@@ -950,7 +1096,7 @@ pub fn icon_button(
     active: bool,
     enabled: bool,
 ) -> Response {
-    let size = Vec2::splat(CONTROL_MEDIUM);
+    let size = Vec2::splat(control_height());
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let p = palette();
     let hovered = response.hovered() && enabled;
@@ -1039,7 +1185,11 @@ fn paint_button(ui: &mut Ui, icon: &str, label: &str, kind: ButtonKind, enabled:
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), f.clone(), text());
-    let pad = SPACE_MD;
+    let pad = if is_compact_density() {
+        SPACE_SM
+    } else {
+        SPACE_MD
+    };
     let icon_w = t::base_number::SPACING_300;
     let gap = SPACE_XS;
     let width = if icon.is_empty() {
@@ -1047,7 +1197,8 @@ fn paint_button(ui: &mut Ui, icon: &str, label: &str, kind: ButtonKind, enabled:
     } else {
         pad + icon_w + gap + galley.size().x + pad
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CONTROL_HEIGHT), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, control_height()), Sense::click());
     if !enabled {
         ui.ctx().set_cursor_icon(CursorIcon::Default);
     }
@@ -1206,7 +1357,8 @@ pub fn section_header(
     open: &mut bool,
 ) -> bool {
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, CONTROL_HEIGHT), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, control_height()), Sense::click());
     let p = palette();
     let hovered = response.hovered();
     let painter = ui.painter();
@@ -1467,8 +1619,8 @@ pub fn slider(
 }
 
 fn slider_track(rect: Rect, _label: &str) -> Rect {
-    let left = rect.left() + 92.0;
-    let right = rect.right() - 48.0;
+    let left = rect.left() + SPACE_XL * 4.0 - SPACE_XS;
+    let right = rect.right() - SPACE_XL * 2.0;
     Rect::from_min_max(
         Pos2::new(left, rect.top()),
         Pos2::new(right.max(left + 20.0), rect.bottom()),
@@ -1483,7 +1635,7 @@ pub fn segmented<T: Copy + PartialEq>(
     selected: T,
 ) -> Option<T> {
     let p = palette();
-    let height = SEGMENT_HEIGHT;
+    let height = segmented_height();
     let f = font(TEXT_CAPTION);
     let widths: Vec<f32> = options
         .iter()
@@ -1565,11 +1717,11 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, options: &[(T, &str)], selected: T
     let total: f32 = widths.iter().sum::<f32>()
         + t::desktop::TAB_ITEM_TO_TAB_ITEM_HORIZONTAL_SMALL.max(0.0)
             * (options.len().saturating_sub(1)) as f32;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, TAB_HEIGHT), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, tab_height()), Sense::hover());
     let mut x = rect.left();
     let mut picked = None;
     for ((value, label), width) in options.iter().zip(widths.iter()) {
-        let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(*width, TAB_HEIGHT));
+        let tab = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(*width, tab_height()));
         let id = ui.scope_id().with(("tab", label));
         let response = ui.interact(tab, id, Sense::click());
         let is_selected = *value == selected;
@@ -1592,8 +1744,11 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, options: &[(T, &str)], selected: T
                 Pos2::new(tab.left() + SPACE_SM, tab.bottom() - BORDER_WIDTH_THICK),
                 Vec2::new(tab.width() - SPACE_SM * 2.0, BORDER_WIDTH_THICK),
             );
-            ui.painter()
-                .rect_filled(underline, CornerRadius::same(1), p.accent_visual);
+            ui.painter().rect_filled(
+                underline,
+                CornerRadius::same(RADIUS_SMALL as u8),
+                p.accent_visual,
+            );
         }
         if response.clicked() && !is_selected {
             picked = Some(*value);

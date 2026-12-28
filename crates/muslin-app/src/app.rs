@@ -2006,11 +2006,11 @@ impl MuslinApp {
         section_label(ui, "AI Studio");
         ui.label(
             RichText::new("Offline and deterministic: a prompt or a clean front/back line sketch becomes a sewn, simulated, retopologised, UV-unwrapped, textured garment. No cloud, API key, or model download.")
-                .size(11.0)
+                .size(TEXT_MICRO)
                 .color(muted()),
         );
         ui.add_space(6.0);
-        ui.label(RichText::new("Prompt").size(12.0).color(muted()));
+        ui.label(RichText::new("Prompt").size(TEXT_CAPTION).color(muted()));
         ui.add(
             egui::TextEdit::singleline(&mut self.ai_prompt)
                 .hint_text("long sleeve dress in denim")
@@ -2018,7 +2018,7 @@ impl MuslinApp {
         );
         ui.label(
             RichText::new("Sketch path (.svg / .png), optional")
-                .size(12.0)
+                .size(TEXT_CAPTION)
                 .color(muted()),
         );
         ui.add(
@@ -2031,7 +2031,11 @@ impl MuslinApp {
             .num_columns(2)
             .spacing([8.0, 5.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Retopo edge").size(12.0).color(muted()));
+                ui.label(
+                    RichText::new("Retopo edge")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
                 ui.add(
                     egui::DragValue::new(&mut self.ai_target_edge)
                         .speed(1.0)
@@ -2039,7 +2043,11 @@ impl MuslinApp {
                         .suffix(" mm"),
                 );
                 ui.end_row();
-                ui.label(RichText::new("Retopo mode").size(12.0).color(muted()));
+                ui.label(
+                    RichText::new("Retopo mode")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
                 egui::ComboBox::from_id_salt("ai-retopo-mode")
                     .selected_text(match self.ai_retopo_mode {
                         muslin_core::RetopoMode::TargetEdge => "Target edge",
@@ -2060,7 +2068,11 @@ impl MuslinApp {
                     });
                 ui.end_row();
                 if self.ai_retopo_mode == muslin_core::RetopoMode::FieldAligned {
-                    ui.label(RichText::new("Field relax").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Field relax")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                     ui.add(
                         egui::DragValue::new(&mut self.ai_retopo_relax)
                             .speed(1.0)
@@ -2069,14 +2081,18 @@ impl MuslinApp {
                     );
                     ui.end_row();
                 }
-                ui.label(RichText::new("Fit retries").size(12.0).color(muted()));
+                ui.label(
+                    RichText::new("Fit retries")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
                 ui.add(
                     egui::DragValue::new(&mut self.ai_fit_iterations)
                         .speed(1.0)
                         .range(0..=2),
                 );
                 ui.end_row();
-                ui.label(RichText::new("UV method").size(12.0).color(muted()));
+                ui.label(RichText::new("UV method").size(TEXT_CAPTION).color(muted()));
                 egui::ComboBox::from_id_salt("ai-uv-method")
                     .selected_text(match self.ai_uv_method {
                         UvMethod::SeamAware => "Seam-aware LSCM",
@@ -2092,7 +2108,7 @@ impl MuslinApp {
                         ui.selectable_value(&mut self.ai_uv_method, UvMethod::Shelf, "Shelf");
                     });
                 ui.end_row();
-                ui.label(RichText::new("Texture").size(12.0).color(muted()));
+                ui.label(RichText::new("Texture").size(TEXT_CAPTION).color(muted()));
                 egui::ComboBox::from_id_salt("ai-texture-pattern")
                     .selected_text(self.ai_texture_pattern.label())
                     .width(150.0)
@@ -2111,7 +2127,11 @@ impl MuslinApp {
                         }
                     });
                 ui.end_row();
-                ui.label(RichText::new("Texture size").size(12.0).color(muted()));
+                ui.label(
+                    RichText::new("Texture size")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
                 egui::ComboBox::from_id_salt("ai-texture-size")
                     .selected_text(format!("{} px", self.ai_texture_size))
                     .width(150.0)
@@ -2125,7 +2145,11 @@ impl MuslinApp {
                         }
                     });
                 ui.end_row();
-                ui.label(RichText::new("Base / accent").size(12.0).color(muted()));
+                ui.label(
+                    RichText::new("Base / accent")
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                );
                 ui.horizontal(|ui| {
                     ui.color_edit_button_srgb(&mut self.ai_base_color);
                     ui.color_edit_button_srgb(&mut self.ai_accent_color);
@@ -2134,7 +2158,7 @@ impl MuslinApp {
                             "#{:02x}{:02x}{:02x}",
                             self.ai_base_color[0], self.ai_base_color[1], self.ai_base_color[2]
                         ))
-                        .size(11.0)
+                        .size(TEXT_MICRO)
                         .color(faint()),
                     );
                 });
@@ -2168,7 +2192,7 @@ impl MuslinApp {
             }
         });
         if let Some(err) = &self.ai_error {
-            ui.label(RichText::new(err).size(11.5).color(danger()));
+            ui.label(RichText::new(err).size(TEXT_MICRO).color(danger()));
         }
         let ai_info = self.ai_generated.as_ref().map(|data| AiInspectorInfo {
             pattern_name: data.flow.pattern.name.clone(),
@@ -2188,11 +2212,11 @@ impl MuslinApp {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(&info.pattern_name)
-                    .size(13.0)
+                    .size(TEXT_BODY_MEDIUM)
                     .strong()
                     .color(text()),
             );
-            ui.label(RichText::new(&info.summary).size(11.0).color(muted()));
+            ui.label(RichText::new(&info.summary).size(TEXT_MICRO).color(muted()));
             ui.add_space(3.0);
             ui.horizontal_wrapped(|ui| {
                 for (key, value) in info.fields.iter().take(8) {
@@ -2226,7 +2250,7 @@ impl MuslinApp {
                     RichText::new(format!(
                         "{islands} island(s) · {seams} manual seam(s) · {cuts} seam cut(s)"
                     ))
-                    .size(11.0)
+                    .size(TEXT_MICRO)
                     .color(muted()),
                 );
                 ui.horizontal_wrapped(|ui| {
@@ -2238,7 +2262,7 @@ impl MuslinApp {
                     pill(ui, badge, color);
                     ui.label(
                         RichText::new(format!("{overlap_pairs} overlapping pair(s)"))
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(if overlap_free { faint() } else { danger() }),
                     );
                 });
@@ -2265,7 +2289,7 @@ impl MuslinApp {
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new("Islands (select to transform)")
-                        .size(11.0)
+                        .size(TEXT_MICRO)
                         .color(faint()),
                 );
                 let rows: Vec<String> = (0..islands)
@@ -2288,7 +2312,7 @@ impl MuslinApp {
                         for (island, label) in rows.iter().enumerate() {
                             let selected = self.ai_uv_selected_island == island;
                             if ui
-                                .selectable_label(selected, RichText::new(label).size(11.0))
+                                .selectable_label(selected, RichText::new(label).size(TEXT_MICRO))
                                 .clicked()
                             {
                                 island_clicked = Some(island);
@@ -2302,17 +2326,17 @@ impl MuslinApp {
                 if islands > 0 {
                     ui.label(
                         RichText::new(format!("Selected island {selected_island}"))
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Move U").size(11.0).color(muted()));
+                        ui.label(RichText::new("Move U").size(TEXT_MICRO).color(muted()));
                         ui.add(
                             egui::DragValue::new(&mut self.ai_island_du)
                                 .speed(0.01)
                                 .range(-1.0..=1.0),
                         );
-                        ui.label(RichText::new("V").size(11.0).color(muted()));
+                        ui.label(RichText::new("V").size(TEXT_MICRO).color(muted()));
                         ui.add(
                             egui::DragValue::new(&mut self.ai_island_dv)
                                 .speed(0.01)
@@ -2331,7 +2355,7 @@ impl MuslinApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Rotate").size(11.0).color(muted()));
+                        ui.label(RichText::new("Rotate").size(TEXT_MICRO).color(muted()));
                         ui.add(
                             egui::DragValue::new(&mut self.ai_island_rot_deg)
                                 .speed(1.0)
@@ -2350,7 +2374,7 @@ impl MuslinApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Scale").size(11.0).color(muted()));
+                        ui.label(RichText::new("Scale").size(TEXT_MICRO).color(muted()));
                         ui.add(
                             egui::DragValue::new(&mut self.ai_island_scale)
                                 .speed(0.01)
@@ -2371,7 +2395,7 @@ impl MuslinApp {
                 ui.add(
                     egui::Label::new(
                         RichText::new("Click an edge in the atlas, or in the 3D view on the Simulate or Retopo step, to mark or unmark a manual seam.")
-                            .size(10.5)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     )
                     .wrap(),
@@ -2456,14 +2480,14 @@ impl MuslinApp {
             });
             ui.label(
                 RichText::new("Writes pattern, textured retopo OBJ+MTL+PNG, garment OBJ, FBX, glTF, GLB, and texture PNG.")
-                    .size(10.5)
+                    .size(TEXT_MICRO)
                     .color(faint()),
             );
             if !self.ai_export_status.is_empty() {
                 let failed = self.ai_export_status.starts_with("Export failed");
                 ui.label(
                     RichText::new(&self.ai_export_status)
-                        .size(11.0)
+                        .size(TEXT_MICRO)
                         .color(if failed { danger() } else { success() }),
                 );
             }
@@ -2593,7 +2617,7 @@ impl MuslinApp {
                             ui.add_space(22.0);
                             ui.label(
                                 RichText::new(format!("AI Studio / {step_label}"))
-                                    .size(16.0)
+                                    .size(TEXT_BODY_LARGE)
                                     .strong()
                                     .color(text()),
                             );
@@ -2611,18 +2635,18 @@ impl MuslinApp {
                                     data.retopo.mean_edge_mm,
                                     data.retopo.uv_layout.island_count
                                 ))
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                         });
                         ui.add_space(2.0);
-                        ui.label(RichText::new(&step_summary).size(12.0).color(muted()));
+                        ui.label(RichText::new(&step_summary).size(TEXT_CAPTION).color(muted()));
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
                             for step in &data.steps {
                                 let selected = step.id == self.ai_step;
                                 let title = format!("{}. {}", AI_STEP_IDS.iter().position(|id| *id == step.id).map(|i| i + 1).unwrap_or(0), step.label);
-                                if ui.selectable_label(selected, RichText::new(title).size(11.0)).clicked() {
+                                if ui.selectable_label(selected, RichText::new(title).size(TEXT_MICRO)).clicked() {
                                     action_step = Some(step.id.clone());
                                 }
                             }
@@ -3788,11 +3812,11 @@ impl MuslinApp {
         section_label(ui, "Design assistant");
         ui.label(
             RichText::new("Offline, deterministic rule-based generator. No network, no API keys.")
-                .size(12.0)
+                .size(TEXT_CAPTION)
                 .color(faint()),
         );
         ui.add_space(4.0);
-        ui.label(RichText::new("Prompt").size(12.0).color(muted()));
+        ui.label(RichText::new("Prompt").size(TEXT_CAPTION).color(muted()));
         ui.add(
             egui::TextEdit::singleline(&mut self.design_prompt)
                 .hint_text("pleated midi skirt in denim")
@@ -3801,7 +3825,7 @@ impl MuslinApp {
         ui.add_space(2.0);
         ui.label(
             RichText::new("Sketch path (.svg / .png), optional")
-                .size(12.0)
+                .size(TEXT_CAPTION)
                 .color(muted()),
         );
         ui.add(
@@ -3814,7 +3838,7 @@ impl MuslinApp {
             self.generate_design_draft();
         }
         if let Some(err) = &self.design_error {
-            ui.label(RichText::new(err).size(12.0).color(danger()));
+            ui.label(RichText::new(err).size(TEXT_CAPTION).color(danger()));
         }
         if let Some(draft) = self.design_draft.clone() {
             ui.add_space(6.0);
@@ -3822,13 +3846,13 @@ impl MuslinApp {
                 pill(ui, "DRAFT", warning());
                 ui.label(
                     RichText::new("Not simulated until you accept")
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(faint()),
                 );
             });
             ui.label(
                 RichText::new(&draft.understanding.summary)
-                    .size(12.0)
+                    .size(TEXT_CAPTION)
                     .color(text()),
             );
             ui.add_space(3.0);
@@ -3838,7 +3862,7 @@ impl MuslinApp {
                         "{}: {} ({})",
                         field.field, field.value, field.source
                     ))
-                    .size(12.0)
+                    .size(TEXT_CAPTION)
                     .color(muted()),
                 );
             }
@@ -3851,7 +3875,7 @@ impl MuslinApp {
                     draft.sewing_plan.mismatches.len(),
                     draft.pattern.pleats.len()
                 ))
-                .size(12.0)
+                .size(TEXT_CAPTION)
                 .color(text()),
             );
             for pair in draft.sewing_plan.pairs.iter().take(8) {
@@ -3864,7 +3888,7 @@ impl MuslinApp {
                         pair.b.seam,
                         pair.length_diff_percent
                     ))
-                    .size(12.0)
+                    .size(TEXT_CAPTION)
                     .color(muted()),
                 );
             }
@@ -3878,7 +3902,7 @@ impl MuslinApp {
                         mismatch.b.seam,
                         mismatch.length_diff_percent
                     ))
-                    .size(12.0)
+                    .size(TEXT_CAPTION)
                     .color(danger()),
                 );
             }
@@ -5907,7 +5931,7 @@ impl MuslinApp {
                             ui.add_space(6.0);
                             ui.label(
                                 RichText::new("Reuse: save to the pattern library")
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                             );
                             ui.add_space(2.0);
@@ -5921,7 +5945,7 @@ impl MuslinApp {
                                     "Library folder: {}",
                                     self.library_dir.display()
                                 ))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                             );
                             ui.add_space(4.0);
@@ -5938,11 +5962,11 @@ impl MuslinApp {
                                 "Library folder: {}",
                                 self.library_dir.display()
                             ))
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                         );
                         ui.add_space(6.0);
-                        ui.label(RichText::new("Save current pattern").size(12.0).color(muted()));
+                        ui.label(RichText::new("Save current pattern").size(TEXT_CAPTION).color(muted()));
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.library_name)
@@ -5961,18 +5985,18 @@ impl MuslinApp {
                                 "{} saved pattern(s)",
                                 self.library_entries.len()
                             ))
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                         );
                         if let Some(err) = &self.library_error {
-                            ui.label(RichText::new(err).size(12.0).color(danger()));
+                            ui.label(RichText::new(err).size(TEXT_CAPTION).color(danger()));
                         }
                         if self.library_entries.is_empty() {
                             ui.label(
                                 RichText::new(
                                     "No saved patterns yet. Save the current pattern to reuse it later.",
                                 )
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                             );
                         }
@@ -5988,7 +6012,7 @@ impl MuslinApp {
                                                 "{} · {} pieces · {} sewing",
                                                 entry.name, entry.piece_count, entry.sewing_count
                                             ))
-                                            .size(12.0)
+                                            .size(TEXT_CAPTION)
                                             .color(text()),
                                         );
                                         ui.with_layout(
@@ -6033,11 +6057,11 @@ impl MuslinApp {
                             RichText::new(
                                 "Read pattern pieces, holes, and grain lines from an SVG or DXF file. Matching piece edges become seam lines and sewing relations.",
                             )
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                         );
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Source file (.svg or .dxf)").size(12.0).color(faint()));
+                        ui.label(RichText::new("Source file (.svg or .dxf)").size(TEXT_CAPTION).color(faint()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.pattern_import_path)
                                 .desired_width(f32::INFINITY)
@@ -6045,7 +6069,7 @@ impl MuslinApp {
                         );
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("Scale").size(12.0).color(faint()));
+                            ui.label(RichText::new("Scale").size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::DragValue::new(&mut self.pattern_import_scale)
                                     .speed(0.05)
@@ -6053,7 +6077,7 @@ impl MuslinApp {
                                     .suffix("x"),
                             );
                             ui.add_space(12.0);
-                            ui.label(RichText::new("Layer").size(12.0).color(faint()));
+                            ui.label(RichText::new("Layer").size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::DragValue::new(&mut self.pattern_import_layer)
                                     .speed(1.0)
@@ -6068,7 +6092,7 @@ impl MuslinApp {
                         );
                         if let Some(error) = &self.pattern_import_error {
                             ui.add_space(4.0);
-                            ui.label(RichText::new(error).size(12.0).color(danger()));
+                            ui.label(RichText::new(error).size(TEXT_CAPTION).color(danger()));
                         }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
@@ -6086,13 +6110,13 @@ impl MuslinApp {
                                 "'{}' has unsaved changes.",
                                 self.pattern.name
                             ))
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(text()),
                         );
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Save before you continue, discard the changes, or cancel.")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         ui.add_space(10.0);
@@ -6117,7 +6141,7 @@ impl MuslinApp {
                             .color(muted()),
                         );
                         ui.add_space(8.0);
-                        ui.label(RichText::new("Format").size(12.0).color(faint()));
+                        ui.label(RichText::new("Format").size(TEXT_CAPTION).color(faint()));
                         egui::ComboBox::from_id_salt("export-format-select")
                             .selected_text(self.export_format.label())
                             .width(380.0)
@@ -6162,7 +6186,7 @@ impl MuslinApp {
                                 } else {
                                     "No captured frames yet; run a simulation first.".to_owned()
                                 })
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(if has_frames {
                                     muted()
                                 } else {
@@ -6173,7 +6197,7 @@ impl MuslinApp {
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(self.export_format.hint())
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         if matches!(
@@ -6181,7 +6205,7 @@ impl MuslinApp {
                             ExportFormat::Obj | ExportFormat::Gltf | ExportFormat::Glb
                         ) {
                             ui.add_space(6.0);
-                            ui.label(RichText::new("Mesh state").size(12.0).color(faint()));
+                            ui.label(RichText::new("Mesh state").size(TEXT_CAPTION).color(faint()));
                             ui.horizontal(|ui| {
                                 ui.selectable_value(
                                     &mut self.export_mesh_state,
@@ -6203,14 +6227,14 @@ impl MuslinApp {
                                         "Pattern rest positions in the pattern plane, Z = 0. Cloth mesh only: no drape, avatar, floor, sewing thread or animation."
                                     }
                                 })
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                             ui.label(
                                 RichText::new(
                                     "Both include the seam-allowance offset outline and the cloth trims when they are set.",
                                 )
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                             if matches!(self.export_format, ExportFormat::Gltf | ExportFormat::Glb) {
@@ -6224,7 +6248,7 @@ impl MuslinApp {
                         }
                         if self.export_format.is_textured() {
                             ui.add_space(6.0);
-                            ui.label(RichText::new("Fabric paint texture").size(12.0).color(faint()));
+                            ui.label(RichText::new("Fabric paint texture").size(TEXT_CAPTION).color(faint()));
                             egui::ComboBox::from_id_salt("export-fabric-pattern")
                                 .selected_text(format!("{:?}", self.export_fabric_pattern))
                                 .width(240.0)
@@ -6246,22 +6270,22 @@ impl MuslinApp {
                                 RichText::new(
                                     "Bakes a 512 px atlas from the chosen fabric preset; OBJ writes .mtl and _texture.png beside the .obj, glTF/GLB embed the PNG.",
                                 )
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                         }
                         if self.export_format.is_cloth_mesh() {
                             ui.add_space(6.0);
-                            ui.label(RichText::new("Mesh density (optional)").size(12.0).color(faint()));
+                            ui.label(RichText::new("Mesh density (optional)").size(TEXT_CAPTION).color(faint()));
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Decimate to").size(11.0).color(muted()));
+                                ui.label(RichText::new("Decimate to").size(TEXT_MICRO).color(muted()));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.export_decimate_triangles)
                                         .desired_width(80.0)
                                         .hint_text("triangles")
                                         .font(FontId::new(12.0, FontFamily::Monospace)),
                                 );
-                                ui.label(RichText::new("Target edge").size(11.0).color(muted()));
+                                ui.label(RichText::new("Target edge").size(TEXT_MICRO).color(muted()));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.export_target_edge_mm)
                                         .desired_width(70.0)
@@ -6274,13 +6298,13 @@ impl MuslinApp {
                                 RichText::new(
                                     "Seam-preserving QEM decimation and uniform remesh; a manual UV edit is kept through the processing and the UV distortion is reported after export.",
                                 )
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                             if let Some(report) = &self.export_process_report {
                                 ui.label(
                                     RichText::new(report)
-                                        .size(11.0)
+                                        .size(TEXT_MICRO)
                                         .color(muted()),
                                 );
                             }
@@ -6295,7 +6319,7 @@ impl MuslinApp {
                             ui.add_space(8.0);
                             ui.label(
                                 RichText::new("Quad budget (optional)")
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(faint()),
                             );
                             ui.add(
@@ -6308,7 +6332,7 @@ impl MuslinApp {
                                 RichText::new(
                                     "All-quad output; seam constraints may keep the count above the target.",
                                 )
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                         }
@@ -6338,14 +6362,14 @@ impl MuslinApp {
                             ("Target piece", &mut self.tack_form.target_piece),
                         ];
                         for (label, value) in fields {
-                            ui.label(RichText::new(label).size(12.0).color(faint()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::TextEdit::singleline(value)
                                     .desired_width(f32::INFINITY)
                                     .font(FontId::new(12.0, FontFamily::Monospace)),
                             );
                         }
-                        ui.label(RichText::new("Target kind").size(12.0).color(faint()));
+                        ui.label(RichText::new("Target kind").size(TEXT_CAPTION).color(faint()));
                         egui::ComboBox::from_id_salt("tack-target-kind")
                             .selected_text(self.tack_form.kind.label())
                             .width(f32::INFINITY)
@@ -6383,7 +6407,7 @@ impl MuslinApp {
                             }
                         };
                         for (label, value) in target_fields {
-                            ui.label(RichText::new(label).size(12.0).color(faint()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::TextEdit::singleline(value)
                                     .desired_width(f32::INFINITY)
@@ -6394,7 +6418,7 @@ impl MuslinApp {
                             RichText::new(
                                 "A line, edge or seam target pins the point on piece A to that whole line, not to one point.",
                             )
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                         );
                         ui.add_space(8.0);
@@ -6430,14 +6454,14 @@ impl MuslinApp {
                             ("Spacing (mm, 0 = width)", &mut self.pleat_form.spacing),
                         ];
                         for (label, value) in fields {
-                            ui.label(RichText::new(label).size(12.0).color(faint()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::TextEdit::singleline(value)
                                     .desired_width(f32::INFINITY)
                                     .font(FontId::new(12.0, FontFamily::Monospace)),
                             );
                         }
-                        ui.label(RichText::new("Construction").size(12.0).color(faint()));
+                        ui.label(RichText::new("Construction").size(TEXT_CAPTION).color(faint()));
                         egui::ComboBox::from_id_salt("pleat-kind")
                             .selected_text(match self.pleat_form.kind {
                                 PleatKind::Knife => "Knife pleat",
@@ -6456,14 +6480,14 @@ impl MuslinApp {
                                     "Box pleat",
                                 );
                             });
-                        ui.label(RichText::new("Repeat count").size(12.0).color(faint()));
+                        ui.label(RichText::new("Repeat count").size(TEXT_CAPTION).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.pleat_form.count)
                                 .range(1..=64)
                                 .speed(1)
                                 .suffix(" pleats"),
                         );
-                        ui.label(RichText::new("Fold side (knife pleats)").size(12.0).color(faint()));
+                        ui.label(RichText::new("Fold side (knife pleats)").size(TEXT_CAPTION).color(faint()));
                         egui::ComboBox::from_id_salt("pleat-fold-side")
                             .selected_text(if self.pleat_form.fold_direction >= 0 {
                                 "+ side"
@@ -6500,7 +6524,7 @@ impl MuslinApp {
                             ("Seam B", &mut self.sewing_form.seam_b),
                         ];
                         for (label, value) in fields {
-                            ui.label(RichText::new(label).size(12.0).color(faint()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(faint()));
                             ui.add(
                                 egui::TextEdit::singleline(value)
                                     .desired_width(f32::INFINITY)
@@ -6508,7 +6532,7 @@ impl MuslinApp {
                             );
                         }
                         checkbox(ui, &mut self.sewing_form.reverse_b, "Reverse seam B");
-                        ui.label(RichText::new("Stage (0 = first)").size(12.0).color(faint()));
+                        ui.label(RichText::new("Stage (0 = first)").size(TEXT_CAPTION).color(faint()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.sewing_form.stage)
                                 .desired_width(f32::INFINITY)
@@ -6516,7 +6540,7 @@ impl MuslinApp {
                         );
                         ui.horizontal(|ui| {
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Start step (optional)").size(12.0).color(faint()));
+                                ui.label(RichText::new("Start step (optional)").size(TEXT_CAPTION).color(faint()));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.sewing_form.start_step)
                                         .desired_width(120.0)
@@ -6524,7 +6548,7 @@ impl MuslinApp {
                                 );
                             });
                             ui.vertical(|ui| {
-                                ui.label(RichText::new("Release step (optional)").size(12.0).color(faint()));
+                                ui.label(RichText::new("Release step (optional)").size(TEXT_CAPTION).color(faint()));
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.sewing_form.release_step)
                                         .desired_width(120.0)
@@ -6833,7 +6857,7 @@ impl MuslinApp {
                     |ui| {
                         ui.label(
                             RichText::new(&self.status_message)
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -6842,9 +6866,13 @@ impl MuslinApp {
                             } else {
                                 self.viewport_adapter.as_str()
                             };
-                            ui.label(RichText::new(adapter).size(12.0).color(faint()));
+                            ui.label(RichText::new(adapter).size(TEXT_CAPTION).color(faint()));
                             ui.add_space(12.0);
-                            ui.label(RichText::new(self.tool.hint()).size(12.0).color(faint()));
+                            ui.label(
+                                RichText::new(self.tool.hint())
+                                    .size(TEXT_CAPTION)
+                                    .color(faint()),
+                            );
                         });
                     },
                 );
@@ -7246,7 +7274,11 @@ impl MuslinApp {
                         1.5,
                     );
                     ui.add_space(18.0);
-                    ui.label(RichText::new("Trim and hardware").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Trim and hardware")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                 });
                 let kind_options = [
                     (TrimKind::Button, "Button"),
@@ -7256,7 +7288,7 @@ impl MuslinApp {
                 if let Some(kind) = segmented(ui, &kind_options, self.trim_form.kind) {
                     self.trim_form.kind = kind;
                 }
-                ui.label(RichText::new("Piece").size(11.0).color(faint()));
+                ui.label(RichText::new("Piece").size(TEXT_MICRO).color(faint()));
                 egui::ComboBox::from_id_salt("trim-piece")
                     .selected_text(if self.trim_form.piece.is_empty() {
                         "No piece"
@@ -7274,7 +7306,7 @@ impl MuslinApp {
                             }
                         }
                     });
-                ui.label(RichText::new("Edge").size(11.0).color(faint()));
+                ui.label(RichText::new("Edge").size(TEXT_MICRO).color(faint()));
                 let edge = if self.trim_form.line_edge {
                     "Internal line"
                 } else {
@@ -7300,7 +7332,7 @@ impl MuslinApp {
                 if choices.is_empty() {
                     ui.label(
                         RichText::new("No edges on this piece.")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                     );
                 } else {
@@ -7322,7 +7354,7 @@ impl MuslinApp {
                             }
                         });
                 }
-                ui.label(RichText::new("Name").size(11.0).color(faint()));
+                ui.label(RichText::new("Name").size(TEXT_MICRO).color(faint()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.trim_form.name)
                         .desired_width(trim_content_w)
@@ -7330,7 +7362,7 @@ impl MuslinApp {
                 );
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Spacing").size(11.0).color(faint()));
+                        ui.label(RichText::new("Spacing").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.spacing)
                                 .range(0.5..=1000.0)
@@ -7339,7 +7371,7 @@ impl MuslinApp {
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Size").size(11.0).color(faint()));
+                        ui.label(RichText::new("Size").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.size)
                                 .range(0.5..=200.0)
@@ -7350,7 +7382,7 @@ impl MuslinApp {
                 });
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Offset").size(11.0).color(faint()));
+                        ui.label(RichText::new("Offset").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.offset)
                                 .range(-200.0..=200.0)
@@ -7359,7 +7391,7 @@ impl MuslinApp {
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Start").size(11.0).color(faint()));
+                        ui.label(RichText::new("Start").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.start)
                                 .range(0.0..=5000.0)
@@ -7368,7 +7400,7 @@ impl MuslinApp {
                         );
                     });
                 });
-                ui.label(RichText::new("Material").size(11.0).color(faint()));
+                ui.label(RichText::new("Material").size(TEXT_MICRO).color(faint()));
                 egui::ComboBox::from_id_salt("trim-material")
                     .selected_text(self.trim_form.material.label())
                     .width(trim_content_w)
@@ -7399,11 +7431,15 @@ impl MuslinApp {
                         1.5,
                     );
                     ui.add_space(18.0);
-                    ui.label(RichText::new("Buttonholes").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Buttonholes")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                 });
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("X").size(11.0).color(faint()));
+                        ui.label(RichText::new("X").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.hole_x)
                                 .range(-5000.0..=5000.0)
@@ -7412,7 +7448,7 @@ impl MuslinApp {
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Y").size(11.0).color(faint()));
+                        ui.label(RichText::new("Y").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.hole_y)
                                 .range(-5000.0..=5000.0)
@@ -7423,7 +7459,7 @@ impl MuslinApp {
                 });
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Angle").size(11.0).color(faint()));
+                        ui.label(RichText::new("Angle").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.hole_angle)
                                 .range(-180.0..=180.0)
@@ -7432,7 +7468,7 @@ impl MuslinApp {
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Length").size(11.0).color(faint()));
+                        ui.label(RichText::new("Length").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.trim_form.hole_length)
                                 .range(2.0..=100.0)
@@ -7461,7 +7497,7 @@ impl MuslinApp {
                         });
                     ui.label(
                         RichText::new(format!("{} open {:.2}", trim.name, trim.open_fraction))
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                     let mut open = trim.open_fraction;
@@ -7472,7 +7508,7 @@ impl MuslinApp {
                         zipper_change = Some((trim.id.clone(), open));
                     }
                     if let Some(state) = tooth_state {
-                        ui.label(RichText::new(state).size(11.0).color(faint()));
+                        ui.label(RichText::new(state).size(TEXT_MICRO).color(faint()));
                     }
                 }
                 if let Some(result) = self.result.as_ref() {
@@ -7483,7 +7519,7 @@ impl MuslinApp {
                                 result.summary.trim_body_count,
                                 result.summary.trim_body_collision_count
                             ))
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                         );
                     }
@@ -7517,7 +7553,9 @@ impl MuslinApp {
                                             );
                                             ui.add_space(16.0);
                                             ui.label(
-                                                RichText::new(&hole.name).size(12.0).color(text()),
+                                                RichText::new(&hole.name)
+                                                    .size(TEXT_CAPTION)
+                                                    .color(text()),
                                             );
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
@@ -7545,7 +7583,9 @@ impl MuslinApp {
                                                 None => "No button linked".to_owned(),
                                             };
                                             ui.label(
-                                                RichText::new(state).size(11.0).color(faint()),
+                                                RichText::new(state)
+                                                    .size(TEXT_MICRO)
+                                                    .color(faint()),
                                             );
                                             ui.with_layout(
                                                 Layout::right_to_left(Align::Center),
@@ -7592,14 +7632,14 @@ impl MuslinApp {
                 if trims.is_empty() {
                     ui.label(
                         RichText::new("No trims yet. Pick an edge and add one.")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                     );
                 } else {
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(format!("{} trim(s) on this pattern", trims.len()))
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                     egui::ScrollArea::vertical()
@@ -7633,7 +7673,7 @@ impl MuslinApp {
                                             ui.vertical(|ui| {
                                                 ui.label(
                                                     RichText::new(&trim.name)
-                                                        .size(12.0)
+                                                        .size(TEXT_CAPTION)
                                                         .color(text()),
                                                 );
                                                 ui.label(
@@ -7642,14 +7682,16 @@ impl MuslinApp {
                                                         trim.kind.as_str(),
                                                         edge_id
                                                     ))
-                                                    .size(11.0)
+                                                    .size(TEXT_MICRO)
                                                     .color(faint()),
                                                 );
                                             });
                                         });
                                         ui.horizontal(|ui| {
                                             ui.label(
-                                                RichText::new("Offset").size(11.0).color(faint()),
+                                                RichText::new("Offset")
+                                                    .size(TEXT_MICRO)
+                                                    .color(faint()),
                                             );
                                             let mut offset = trim.offset_mm;
                                             if ui
@@ -7852,7 +7894,11 @@ impl MuslinApp {
                         1.5,
                     );
                     ui.add_space(18.0);
-                    ui.label(RichText::new("Garment blocks").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Garment blocks")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                 });
                 egui::ComboBox::from_id_salt("block-kind")
                     .selected_text(Self::block_kind_label(self.block_kind))
@@ -7866,7 +7912,11 @@ impl MuslinApp {
                             );
                         }
                     });
-                ui.label(RichText::new("Standard size").size(11.0).color(faint()));
+                ui.label(
+                    RichText::new("Standard size")
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                );
                 ui.horizontal(|ui| {
                     for size in BlockSize::ALL {
                         let selected = self.block_size == size;
@@ -7889,7 +7939,7 @@ impl MuslinApp {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(info.name.clone())
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(text())
                                     .strong(),
                             )
@@ -7897,7 +7947,9 @@ impl MuslinApp {
                         );
                         ui.add(
                             egui::Label::new(
-                                RichText::new(info.description).size(11.0).color(muted()),
+                                RichText::new(info.description)
+                                    .size(TEXT_MICRO)
+                                    .color(muted()),
                             )
                             .wrap(),
                         );
@@ -7908,7 +7960,7 @@ impl MuslinApp {
                                     "Chest {:.0} · Waist {:.0} · Hip {:.0} cm",
                                     m.chest_cm, m.waist_cm, m.hip_cm
                                 ))
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             )
                             .wrap(),
@@ -7919,7 +7971,7 @@ impl MuslinApp {
                                     "Bodice {:.0} · Sleeve {:.0} · Skirt {:.0} mm",
                                     m.bodice_length_mm, m.sleeve_length_mm, m.skirt_length_mm
                                 ))
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             )
                             .wrap(),
@@ -7932,7 +7984,7 @@ impl MuslinApp {
                                     info.width_mm,
                                     info.height_mm
                                 ))
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             )
                             .wrap(),
@@ -7955,7 +8007,7 @@ impl MuslinApp {
                     Some(id) => format!("Selected: {id}\nSew pairs its seams with the garment."),
                     None => "Select a block piece to sew or unsew.".to_owned(),
                 };
-                ui.label(RichText::new(help).size(11.0).color(faint()));
+                ui.label(RichText::new(help).size(TEXT_MICRO).color(faint()));
                 ui.add_space(4.0);
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -7969,14 +8021,14 @@ impl MuslinApp {
                     ui.add_space(18.0);
                     ui.label(
                         RichText::new("Any seam to any seam")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                 });
                 if seam_choices.is_empty() {
                     ui.label(
                         RichText::new("No seam lines on the pattern.")
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                 } else {
@@ -7987,7 +8039,7 @@ impl MuslinApp {
                             .map(|(_, _, label)| label.clone())
                             .unwrap_or_else(|| format!("{piece}.{seam}"))
                     };
-                    ui.label(RichText::new("Seam A").size(11.0).color(faint()));
+                    ui.label(RichText::new("Seam A").size(TEXT_MICRO).color(faint()));
                     egui::ComboBox::from_id_salt("blocks-seam-a")
                         .selected_text(label_for(
                             &self.sewing_form.piece_a,
@@ -8004,7 +8056,7 @@ impl MuslinApp {
                                 }
                             }
                         });
-                    ui.label(RichText::new("Seam B").size(11.0).color(faint()));
+                    ui.label(RichText::new("Seam B").size(TEXT_MICRO).color(faint()));
                     egui::ComboBox::from_id_salt("blocks-seam-b")
                         .selected_text(label_for(
                             &self.sewing_form.piece_b,
@@ -8041,7 +8093,7 @@ impl MuslinApp {
                                             relation.b.piece,
                                             relation.b.seam
                                         ))
-                                        .size(11.0)
+                                        .size(TEXT_MICRO)
                                         .color(faint()),
                                     );
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -8197,7 +8249,7 @@ impl MuslinApp {
                     ui.add_space(18.0);
                     ui.label(
                         RichText::new("Skeleton, IK and retarget")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                 });
@@ -8206,7 +8258,7 @@ impl MuslinApp {
                         RichText::new(
                             "Run a simulation with Rig animation enabled to edit joints and clips.",
                         )
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(faint()),
                     );
                     return;
@@ -8218,10 +8270,10 @@ impl MuslinApp {
                         rig.clips.len(),
                         rig.ik_handles.len()
                     ))
-                    .size(11.0)
+                    .size(TEXT_MICRO)
                     .color(faint()),
                 );
-                ui.label(RichText::new("Joint").size(11.0).color(faint()));
+                ui.label(RichText::new("Joint").size(TEXT_MICRO).color(faint()));
                 let selected_label = rig
                     .joints
                     .get(self.rig_form.selected_joint)
@@ -8246,14 +8298,14 @@ impl MuslinApp {
                     });
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Name").size(11.0).color(faint()));
+                        ui.label(RichText::new("Name").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.rig_form.joint_name)
                                 .desired_width(142.0),
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Parent").size(11.0).color(faint()));
+                        ui.label(RichText::new("Parent").size(TEXT_MICRO).color(faint()));
                         let parent_label = self
                             .rig_form
                             .parent
@@ -8282,7 +8334,7 @@ impl MuslinApp {
                         ("Z", &mut self.rig_form.z),
                     ] {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(axis).size(11.0).color(faint()));
+                            ui.label(RichText::new(axis).size(TEXT_MICRO).color(faint()));
                             ui.add(
                                 egui::DragValue::new(value)
                                     .range(-5.0..=5.0)
@@ -8304,11 +8356,11 @@ impl MuslinApp {
                     }
                 });
                 ui.separator();
-                ui.label(RichText::new("IK handles").size(11.0).color(faint()));
+                ui.label(RichText::new("IK handles").size(TEXT_MICRO).color(faint()));
                 if rig.ik_handles.is_empty() {
                     ui.label(
                         RichText::new("No IK handles yet.")
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                 } else {
@@ -8334,14 +8386,14 @@ impl MuslinApp {
                 }
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Handle").size(11.0).color(faint()));
+                        ui.label(RichText::new("Handle").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.rig_form.handle_id)
                                 .desired_width(140.0),
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Target X").size(11.0).color(faint()));
+                        ui.label(RichText::new("Target X").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.rig_form.target_x)
                                 .range(-5.0..=5.0)
@@ -8352,7 +8404,7 @@ impl MuslinApp {
                 });
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Target Y").size(11.0).color(faint()));
+                        ui.label(RichText::new("Target Y").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.rig_form.target_y)
                                 .range(-5.0..=5.0)
@@ -8361,7 +8413,7 @@ impl MuslinApp {
                         );
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Target Z").size(11.0).color(faint()));
+                        ui.label(RichText::new("Target Z").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::DragValue::new(&mut self.rig_form.target_z)
                                 .range(-5.0..=5.0)
@@ -8381,7 +8433,11 @@ impl MuslinApp {
                     }
                 });
                 ui.separator();
-                ui.label(RichText::new("Retarget clip").size(11.0).color(faint()));
+                ui.label(
+                    RichText::new("Retarget clip")
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                );
                 let source_clips: Vec<String> = self
                     .rig_source
                     .as_ref()
@@ -8397,7 +8453,7 @@ impl MuslinApp {
                 }
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Source clip").size(11.0).color(faint()));
+                        ui.label(RichText::new("Source clip").size(TEXT_MICRO).color(faint()));
                         egui::ComboBox::from_id_salt("rig-source-clip")
                             .selected_text(self.rig_form.source_clip.clone())
                             .width(120.0)
@@ -8412,7 +8468,7 @@ impl MuslinApp {
                             });
                     });
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("New clip").size(11.0).color(faint()));
+                        ui.label(RichText::new("New clip").size(TEXT_MICRO).color(faint()));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.rig_form.target_clip)
                                 .desired_width(112.0),
@@ -8540,7 +8596,7 @@ impl MuslinApp {
                     ui.add_space(18.0);
                     ui.label(
                         RichText::new("Size table and graded nest")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                 });
@@ -8604,11 +8660,11 @@ impl MuslinApp {
                 }
                 ui.label(
                     RichText::new("Measurements in cm: bust, waist, hip, shoulder, back length.")
-                        .size(10.5)
+                        .size(TEXT_MICRO)
                         .color(faint()),
                 );
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Base size").size(12.0).color(muted()));
+                    ui.label(RichText::new("Base size").size(TEXT_CAPTION).color(muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("grade-base-size")
                             .selected_text(self.grade_base.label())
@@ -8621,7 +8677,7 @@ impl MuslinApp {
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Nest gap").size(12.0).color(muted()));
+                    ui.label(RichText::new("Nest gap").size(TEXT_CAPTION).color(muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.grade_nest_spacing)
@@ -8638,7 +8694,11 @@ impl MuslinApp {
                     action = Some(GradeAction::AllSizes);
                 }
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Target size").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Target size")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         egui::ComboBox::from_id_salt("grade-target-size")
                             .selected_text(self.grade_target.label())
@@ -8653,7 +8713,11 @@ impl MuslinApp {
                 if action_button(ui, "file-plus", "Grade to size", false, true).clicked() {
                     action = Some(GradeAction::ToSize);
                 }
-                ui.label(RichText::new("Export prefix").size(11.0).color(faint()));
+                ui.label(
+                    RichText::new("Export prefix")
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.grade_export_path)
                         .desired_width(content_w)
@@ -8663,7 +8727,11 @@ impl MuslinApp {
                     action = Some(GradeAction::Export);
                 }
                 if !self.grade_status.is_empty() {
-                    ui.label(RichText::new(&self.grade_status).size(10.5).color(faint()));
+                    ui.label(
+                        RichText::new(&self.grade_status)
+                            .size(TEXT_MICRO)
+                            .color(faint()),
+                    );
                 }
             });
         if self.headless_ui.as_deref() == Some("grading") && self.headless_scroll_offset == 0.0 {
@@ -8746,11 +8814,11 @@ impl MuslinApp {
                     ui.add_space(18.0);
                     ui.label(
                         RichText::new("BVH and FBX motion clips")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                 });
-                ui.label(RichText::new("Source file").size(11.0).color(faint()));
+                ui.label(RichText::new("Source file").size(TEXT_MICRO).color(faint()));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.motion_path)
                         .desired_width(content_w)
@@ -8760,14 +8828,14 @@ impl MuslinApp {
                     action = Some(MotionAction::Import);
                 }
                 if let Some(err) = &self.motion_error {
-                    ui.label(RichText::new(err).size(11.0).color(danger()));
+                    ui.label(RichText::new(err).size(TEXT_MICRO).color(danger()));
                 }
                 if let Some(summary) = &clip_summary {
-                    ui.label(RichText::new(summary).size(11.0).color(text()));
+                    ui.label(RichText::new(summary).size(TEXT_MICRO).color(text()));
                     ui.add_space(2.0);
-                    ui.label(RichText::new("Retime (speed, start, duration, FPS)").size(11.0).color(faint()));
+                    ui.label(RichText::new("Retime (speed, start, duration, FPS)").size(TEXT_MICRO).color(faint()));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Speed").size(12.0).color(muted()));
+                        ui.label(RichText::new("Speed").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut self.motion_speed)
@@ -8778,7 +8846,7 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Start").size(12.0).color(muted()));
+                        ui.label(RichText::new("Start").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut self.motion_start_s)
@@ -8802,7 +8870,7 @@ impl MuslinApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Sample FPS").size(12.0).color(muted()));
+                        ui.label(RichText::new("Sample FPS").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut self.motion_sample_fps)
@@ -8811,7 +8879,7 @@ impl MuslinApp {
                             );
                         });
                     });
-                    ui.label(RichText::new("Clip name").size(11.0).color(faint()));
+                    ui.label(RichText::new("Clip name").size(TEXT_MICRO).color(faint()));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.motion_clip_name)
                             .desired_width(content_w)
@@ -8822,16 +8890,16 @@ impl MuslinApp {
                     }
                 }
                 ui.separator();
-                ui.label(RichText::new("Rig clips and blend").size(11.0).color(faint()));
+                ui.label(RichText::new("Rig clips and blend").size(TEXT_MICRO).color(faint()));
                 if rig_clips.is_empty() {
                     ui.label(
                         RichText::new("Run a simulation with Rig animation enabled to create rig clips.")
-                            .size(11.0)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                 } else {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Preview").size(12.0).color(muted()));
+                        ui.label(RichText::new("Preview").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let label = if self.motion_selected_rig_clip.is_empty() {
                                 "Simulation frames".to_owned()
@@ -8869,7 +8937,7 @@ impl MuslinApp {
                     });
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Clip A").size(11.0).color(faint()));
+                            ui.label(RichText::new("Clip A").size(TEXT_MICRO).color(faint()));
                             egui::ComboBox::from_id_salt("motion-blend-a")
                                 .selected_text(self.motion_blend_a.clone())
                                 .width(116.0)
@@ -8884,7 +8952,7 @@ impl MuslinApp {
                                 });
                         });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Clip B").size(11.0).color(faint()));
+                            ui.label(RichText::new("Clip B").size(TEXT_MICRO).color(faint()));
                             egui::ComboBox::from_id_salt("motion-blend-b")
                                 .selected_text(if self.motion_blend_b.is_empty() {
                                     "(choose)".to_owned()
@@ -8904,7 +8972,7 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Weight").size(12.0).color(muted()));
+                        ui.label(RichText::new("Weight").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(
                                 egui::DragValue::new(&mut self.motion_blend_weight)
@@ -8914,7 +8982,7 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Name").size(12.0).color(muted()));
+                        ui.label(RichText::new("Name").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.motion_blend_name)
@@ -8931,14 +8999,14 @@ impl MuslinApp {
                     }
                     ui.label(
                         RichText::new("Use the timeline play, scrub, loop and speed controls to preview the selected clip.")
-                            .size(10.5)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                 }
                 if !self.motion_status.is_empty() {
                     ui.label(
                         RichText::new(&self.motion_status)
-                            .size(10.5)
+                            .size(TEXT_MICRO)
                             .color(faint()),
                     );
                 }
@@ -8983,7 +9051,7 @@ impl MuslinApp {
                 if self.settings.layer_settings.is_empty() {
                     ui.label(
                         RichText::new("No layers in this pattern yet.")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                     );
                 }
@@ -9033,7 +9101,11 @@ impl MuslinApp {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Body motion").size(12.0).color(muted()));
+                    ui.label(
+                        RichText::new("Body motion")
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let before = self.settings.body_motion;
                         egui::ComboBox::from_id_salt("body-motion-select")
@@ -9055,7 +9127,7 @@ impl MuslinApp {
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Cycles").size(12.0).color(muted()));
+                    ui.label(RichText::new("Cycles").size(TEXT_CAPTION).color(muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let before = self.settings.body_motion_cycles;
                         ui.add(
@@ -9161,7 +9233,7 @@ impl MuslinApp {
                             ui.add_space(18.0);
                             ui.label(
                                 RichText::new(format!("{} validation issue(s)", issues.len()))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(danger()),
                             );
                         });
@@ -9175,7 +9247,7 @@ impl MuslinApp {
                             let issue_text = format!("{piece}{segment}: {}", issue.message);
                             let response = ui.add(
                                 egui::Label::new(
-                                    RichText::new(issue_text).size(12.0).color(text()),
+                                    RichText::new(issue_text).size(TEXT_CAPTION).color(text()),
                                 )
                                 .sense(Sense::click()),
                             );
@@ -9295,7 +9367,7 @@ impl MuslinApp {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("Selected piece · {piece_id}"))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(faint()),
                             );
                             ui.horizontal(|ui| {
@@ -9309,7 +9381,7 @@ impl MuslinApp {
                             });
                             ui.add_space(2.0);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Layer").size(12.0).color(muted()));
+                                ui.label(RichText::new("Layer").size(TEXT_CAPTION).color(muted()));
                                 if icon_button(ui, "minus", "Move layer inward", false, true)
                                     .clicked()
                                 {
@@ -9317,7 +9389,7 @@ impl MuslinApp {
                                 }
                                 ui.label(
                                     RichText::new(format!("{current_layer}"))
-                                        .size(12.0)
+                                        .size(TEXT_CAPTION)
                                         .color(text()),
                                 );
                                 if icon_button(ui, "plus", "Move layer outward", false, true)
@@ -9327,7 +9399,7 @@ impl MuslinApp {
                                 }
                                 ui.label(
                                     RichText::new("higher sits outside")
-                                        .size(12.0)
+                                        .size(TEXT_CAPTION)
                                         .color(faint()),
                                 );
                             });
@@ -9396,7 +9468,7 @@ impl MuslinApp {
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("Piece seam allowance · {piece_id}"))
-                                    .size(11.5)
+                                    .size(TEXT_MICRO)
                                     .color(muted()),
                             );
                             ui.horizontal(|ui| {
@@ -9430,7 +9502,7 @@ impl MuslinApp {
                             });
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Edge").size(11.5).color(muted()));
+                                ui.label(RichText::new("Edge").size(TEXT_MICRO).color(muted()));
                                 egui::ComboBox::from_id_salt("mark-segment-combo")
                                     .selected_text(self.mark_segment.clone())
                                     .width(120.0)
@@ -9475,7 +9547,11 @@ impl MuslinApp {
                                 }
                             });
                             ui.add_space(4.0);
-                            ui.label(RichText::new("Notch on edge").size(11.5).color(muted()));
+                            ui.label(
+                                RichText::new("Notch on edge")
+                                    .size(TEXT_MICRO)
+                                    .color(muted()),
+                            );
                             ui.horizontal(|ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut self.mark_notch_t)
@@ -9580,7 +9656,7 @@ impl MuslinApp {
                             if notch_rows.is_empty() {
                                 ui.label(
                                     RichText::new("No notches on this piece.")
-                                        .size(11.0)
+                                        .size(TEXT_MICRO)
                                         .color(faint()),
                                 );
                             }
@@ -9591,7 +9667,7 @@ impl MuslinApp {
                                     ui.add_sized(
                                         [width, 20.0],
                                         egui::Label::new(
-                                            RichText::new(text).size(10.5).color(muted()),
+                                            RichText::new(text).size(TEXT_MICRO).color(muted()),
                                         )
                                         .truncate(),
                                     );
@@ -9620,7 +9696,7 @@ impl MuslinApp {
                                     RichText::new(format!(
                                         "Piece default allowance: {piece_default:.1} mm"
                                     ))
-                                    .size(10.5)
+                                    .size(TEXT_MICRO)
                                     .color(faint()),
                                 );
                             }
@@ -9652,7 +9728,7 @@ impl MuslinApp {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{piece_id} · {segment_id}"))
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                     if ui.selectable_label(!is_cubic, "Line").clicked() && is_cubic {
@@ -9695,7 +9771,7 @@ impl MuslinApp {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("{} mapped seams", relations.len()))
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(muted()),
                 );
             });
@@ -9709,7 +9785,7 @@ impl MuslinApp {
                     if relations.is_empty() {
                         ui.label(
                             RichText::new("No sewing relations yet.")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                         );
                     }
@@ -9775,7 +9851,7 @@ impl MuslinApp {
                         ui.add_space(4.0);
                         ui.label(
                             RichText::new("Seam pair lengths and mismatch")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                         );
                         for report in &seam_report {
@@ -9790,7 +9866,7 @@ impl MuslinApp {
                                         "{}: {:.1} / {:.1} mm",
                                         report.name, report.length_a_mm, report.length_b_mm
                                     ))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -9861,7 +9937,7 @@ impl MuslinApp {
                         }
                         ui.label(
                             RichText::new(format!("stage {}", rel.stage))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         if action_button(ui, "plus", "Stage +", false, rel.stage < 999).clicked() {
@@ -9881,7 +9957,11 @@ impl MuslinApp {
                     sewing_timing_top = Some(ui.cursor().top());
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Start step").size(12.0).color(faint()));
+                            ui.label(
+                                RichText::new("Start step")
+                                    .size(TEXT_CAPTION)
+                                    .color(faint()),
+                            );
                             let start_resp = ui.add(
                                 egui::TextEdit::singleline(&mut start_text)
                                     .desired_width(84.0)
@@ -9892,7 +9972,7 @@ impl MuslinApp {
                             }
                         });
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Release").size(12.0).color(faint()));
+                            ui.label(RichText::new("Release").size(TEXT_CAPTION).color(faint()));
                             let release_resp = ui.add(
                                 egui::TextEdit::singleline(&mut release_text)
                                     .desired_width(84.0)
@@ -9994,7 +10074,7 @@ impl MuslinApp {
                             1.5,
                         );
                         ui.add_space(18.0);
-                        ui.label(RichText::new("Fabric").size(12.0).color(muted()));
+                        ui.label(RichText::new("Fabric").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.settings.fabric;
                             egui::ComboBox::from_id_salt("fabric-select")
@@ -10030,7 +10110,7 @@ impl MuslinApp {
                             params.bend_stiffness,
                             params.shear_stiffness
                         ))
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(faint()),
                     );
                     ui.add_space(4.0);
@@ -10043,7 +10123,11 @@ impl MuslinApp {
                             1.5,
                         );
                         ui.add_space(18.0);
-                        ui.label(RichText::new("Fabric library").size(12.0).color(muted()));
+                        ui.label(
+                            RichText::new("Fabric library")
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                        );
                     });
                     ui.add(
                         egui::TextEdit::singleline(&mut self.fabric_search)
@@ -10054,7 +10138,7 @@ impl MuslinApp {
                     if matches.is_empty() {
                         ui.label(
                             RichText::new("No presets match this search.")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                         );
                     } else {
@@ -10074,7 +10158,7 @@ impl MuslinApp {
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(info.name)
-                                                    .size(12.0)
+                                                    .size(TEXT_CAPTION)
                                                     .color(if selected { brand() } else { text() }),
                                             )
                                             .sense(Sense::click()),
@@ -10087,7 +10171,7 @@ impl MuslinApp {
                                                         "{} · {:.0} g/m²",
                                                         info.category, info.params.density_g_m2
                                                     ))
-                                                    .size(11.0)
+                                                    .size(TEXT_MICRO)
                                                     .color(faint()),
                                                 );
                                             },
@@ -10113,7 +10197,7 @@ impl MuslinApp {
                                     "Showing 5 of {} presets. Type to narrow the list.",
                                     matches.len()
                                 ))
-                                .size(11.0)
+                                .size(TEXT_MICRO)
                                 .color(faint()),
                             );
                         }
@@ -10171,7 +10255,7 @@ impl MuslinApp {
                     changed |=
                         checkbox(ui, &mut self.settings.self_collision, "Self-collision").changed();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Layer gap").size(12.0).color(muted()));
+                        ui.label(RichText::new("Layer gap").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let response = ui.add(
                                 egui::DragValue::new(&mut self.settings.layer_gap_mm)
@@ -10183,7 +10267,11 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Pressure mode").size(12.0).color(muted()));
+                        ui.label(
+                            RichText::new("Pressure mode")
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.settings.pressure_mode;
                             egui::ComboBox::from_id_salt("pressure-mode-select")
@@ -10208,7 +10296,7 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Solver").size(12.0).color(muted()));
+                        ui.label(RichText::new("Solver").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.settings.solver;
                             egui::ComboBox::from_id_salt("solver-select")
@@ -10240,7 +10328,7 @@ impl MuslinApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("Fabric · {piece_id}"))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10287,7 +10375,7 @@ impl MuslinApp {
                                     "{} per-piece override(s)",
                                     self.settings.piece_fabrics.len()
                                 ))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                             );
                         }
@@ -10322,7 +10410,7 @@ impl MuslinApp {
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 5.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Camera").size(12.0).color(muted()));
+                        ui.label(RichText::new("Camera").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.small_button("Reset").clicked() {
                                 self.camera = Camera::default();
@@ -10356,7 +10444,7 @@ impl MuslinApp {
                         self.viewport_dirty = true;
                     }
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Lighting").size(12.0).color(muted()));
+                        ui.label(RichText::new("Lighting").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.lighting;
                             egui::ComboBox::from_id_salt("lighting-select")
@@ -10377,7 +10465,11 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Background").size(12.0).color(muted()));
+                        ui.label(
+                            RichText::new("Background")
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                        );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.background;
                             egui::ComboBox::from_id_salt("background-select")
@@ -10398,7 +10490,7 @@ impl MuslinApp {
                         });
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Floor").size(12.0).color(muted()));
+                        ui.label(RichText::new("Floor").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.floor_style;
                             egui::ComboBox::from_id_salt("floor-style-select")
@@ -10418,7 +10510,7 @@ impl MuslinApp {
                             }
                         });
                     });
-                    ui.label(RichText::new("Overlays").size(12.0).color(muted()));
+                    ui.label(RichText::new("Overlays").size(TEXT_CAPTION).color(muted()));
                     ui.horizontal_wrapped(|ui| {
                         let mut changed = false;
                         changed |= checkbox(ui, &mut self.show_selection, "Selection").changed();
@@ -10434,7 +10526,7 @@ impl MuslinApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Turntable").size(12.0).color(muted()));
+                        ui.label(RichText::new("Turntable").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui.small_button("Render").clicked() {
                                 let dir = PathBuf::from(self.turntable_dir.clone());
@@ -10495,7 +10587,7 @@ impl MuslinApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{name} layer"))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10521,7 +10613,7 @@ impl MuslinApp {
                     } else {
                         ui.label(
                             RichText::new("Select a piece to edit its layer.")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(faint()),
                         );
                     }
@@ -10559,7 +10651,7 @@ impl MuslinApp {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{} internal lines", internal_lines.len()))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10573,7 +10665,7 @@ impl MuslinApp {
                         RichText::new(
                             "Use the Dart tool to drag a dart, or place one on the selected piece.",
                         )
-                        .size(11.0)
+                        .size(TEXT_MICRO)
                         .color(faint()),
                     );
                     }
@@ -10586,7 +10678,7 @@ impl MuslinApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{id} · {detail}"))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10609,7 +10701,7 @@ impl MuslinApp {
                         });
                         if let Some((intake, length)) = dart_metrics {
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Intake").size(11.0).color(faint()));
+                                ui.label(RichText::new("Intake").size(TEXT_MICRO).color(faint()));
                                 let mut intake_value = *intake;
                                 if ui
                                     .add_sized(
@@ -10623,7 +10715,7 @@ impl MuslinApp {
                                 {
                                     intake_edit = Some((id.clone(), intake_value));
                                 }
-                                ui.label(RichText::new("Length").size(11.0).color(faint()));
+                                ui.label(RichText::new("Length").size(TEXT_MICRO).color(faint()));
                                 let mut length_value = *length;
                                 if ui
                                     .add_sized(
@@ -10639,7 +10731,7 @@ impl MuslinApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                                ui.label(RichText::new("Move X").size(TEXT_MICRO).color(faint()));
                                 if icon_button(ui, "minus", "Move dart -5 mm X", false, true)
                                     .clicked()
                                 {
@@ -10650,7 +10742,7 @@ impl MuslinApp {
                                 {
                                     move_edit = Some((id.clone(), 5.0, 0.0));
                                 }
-                                ui.label(RichText::new("Y").size(11.0).color(faint()));
+                                ui.label(RichText::new("Y").size(TEXT_MICRO).color(faint()));
                                 if icon_button(ui, "minus", "Move dart -5 mm Y", false, true)
                                     .clicked()
                                 {
@@ -10663,7 +10755,7 @@ impl MuslinApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Rotate").size(11.0).color(faint()));
+                                ui.label(RichText::new("Rotate").size(TEXT_MICRO).color(faint()));
                                 if icon_button(
                                     ui,
                                     "rotate-ccw",
@@ -10796,7 +10888,7 @@ impl MuslinApp {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{} tacks", tacks.len()))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10823,7 +10915,7 @@ impl MuslinApp {
                                     ui.horizontal(|ui| {
                                         ui.label(
                                             RichText::new(format!("{name} · {target}"))
-                                                .size(12.0)
+                                                .size(TEXT_CAPTION)
                                                 .color(muted()),
                                         );
                                         ui.with_layout(
@@ -10880,7 +10972,7 @@ impl MuslinApp {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!("{} pleats", pleats.len()))
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10909,7 +11001,7 @@ impl MuslinApp {
                                         pleat.width_mm,
                                         pleat.depth_mm
                                     ))
-                                    .size(12.0)
+                                    .size(TEXT_CAPTION)
                                     .color(muted()),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -10921,7 +11013,7 @@ impl MuslinApp {
                                 });
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Width").size(11.0).color(faint()));
+                                ui.label(RichText::new("Width").size(TEXT_MICRO).color(faint()));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let mut width = pleat.width_mm;
                                     if ui
@@ -10942,7 +11034,7 @@ impl MuslinApp {
                                 });
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Depth").size(11.0).color(faint()));
+                                ui.label(RichText::new("Depth").size(TEXT_MICRO).color(faint()));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let mut depth = pleat.depth_mm;
                                     if ui
@@ -10963,7 +11055,7 @@ impl MuslinApp {
                                 });
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Spacing").size(11.0).color(faint()));
+                                ui.label(RichText::new("Spacing").size(TEXT_MICRO).color(faint()));
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let mut spacing = pleat.spacing_mm;
                                     if ui
@@ -10981,7 +11073,7 @@ impl MuslinApp {
                                 });
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Move X").size(11.0).color(faint()));
+                                ui.label(RichText::new("Move X").size(TEXT_MICRO).color(faint()));
                                 if icon_button(ui, "minus", "Move pleat -5 mm X", false, true)
                                     .clicked()
                                 {
@@ -10994,7 +11086,7 @@ impl MuslinApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Move Y").size(11.0).color(faint()));
+                                ui.label(RichText::new("Move Y").size(TEXT_MICRO).color(faint()));
                                 if icon_button(ui, "minus", "Move pleat -5 mm Y", false, true)
                                     .clicked()
                                 {
@@ -11007,7 +11099,7 @@ impl MuslinApp {
                                 }
                             });
                             ui.horizontal(|ui| {
-                                ui.label(RichText::new("Fold").size(11.0).color(faint()));
+                                ui.label(RichText::new("Fold").size(TEXT_MICRO).color(faint()));
                                 let mut kind = pleat.kind;
                                 egui::ComboBox::from_id_salt(("pleat-kind-edit", &pleat.id))
                                     .selected_text(match kind {
@@ -11043,7 +11135,9 @@ impl MuslinApp {
                                         ));
                                     }
                                 } else {
-                                    ui.label(RichText::new("Both sides").size(11.0).color(faint()));
+                                    ui.label(
+                                        RichText::new("Both sides").size(TEXT_MICRO).color(faint()),
+                                    );
                                 }
                             });
                             ui.add_space(4.0);
@@ -11122,7 +11216,7 @@ impl MuslinApp {
                     let mut changed = false;
                     let mut size_changed = false;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Size").size(12.0).color(muted()));
+                        ui.label(RichText::new("Size").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.settings.body_size;
                             egui::ComboBox::from_id_salt("body-size-select")
@@ -11146,7 +11240,7 @@ impl MuslinApp {
                         self.settings.avatar_measurements = None;
                     }
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Pose").size(12.0).color(muted()));
+                        ui.label(RichText::new("Pose").size(TEXT_CAPTION).color(muted()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let before = self.settings.body_pose;
                             egui::ComboBox::from_id_salt("body-pose-select")
@@ -11175,7 +11269,7 @@ impl MuslinApp {
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new("Custom measurements (cm)")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                     );
                     let labels = ["Height", "Chest", "Waist", "Hip"];
@@ -11194,7 +11288,7 @@ impl MuslinApp {
                     let original = values;
                     for (index, label) in labels.iter().enumerate() {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(*label).size(12.0).color(muted()));
+                            ui.label(RichText::new(*label).size(TEXT_CAPTION).color(muted()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.add(
                                     egui::DragValue::new(&mut values[index])
@@ -11241,7 +11335,7 @@ impl MuslinApp {
                     }
                     if let Some(blend) = &mut self.settings.pose_blend {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("From").size(12.0).color(muted()));
+                            ui.label(RichText::new("From").size(TEXT_CAPTION).color(muted()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 egui::ComboBox::from_id_salt("pose-blend-from")
                                     .selected_text(blend.from.label())
@@ -11263,7 +11357,7 @@ impl MuslinApp {
                             });
                         });
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new("To").size(12.0).color(muted()));
+                            ui.label(RichText::new("To").size(TEXT_CAPTION).color(muted()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 egui::ComboBox::from_id_salt("pose-blend-to")
                                     .selected_text(blend.to.label())
@@ -11292,7 +11386,7 @@ impl MuslinApp {
                                 blend.to.label(),
                                 blend.t
                             ))
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(faint()),
                         );
                     }
@@ -11322,7 +11416,7 @@ impl MuslinApp {
                                 None => String::new(),
                             }
                         ))
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(faint()),
                     );
                     ui.add_space(6.0);
@@ -11337,7 +11431,7 @@ impl MuslinApp {
                         ui.add_space(18.0);
                         ui.label(
                             RichText::new("Imported avatar (OBJ, glTF, GLB)")
-                                .size(12.0)
+                                .size(TEXT_CAPTION)
                                 .color(muted()),
                         );
                     });
@@ -11371,7 +11465,7 @@ impl MuslinApp {
                         }
                     }
                     if let Some(err) = &self.avatar_import_error {
-                        ui.label(RichText::new(err).size(12.0).color(danger()));
+                        ui.label(RichText::new(err).size(TEXT_CAPTION).color(danger()));
                     }
                     if let Some(avatar) = &self.settings.imported_avatar {
                         let summary = if avatar.is_animated() {
@@ -11400,7 +11494,9 @@ impl MuslinApp {
                                         1.5,
                                     );
                                     ui.add_space(18.0);
-                                    ui.label(RichText::new(summary).size(12.0).color(text()));
+                                    ui.label(
+                                        RichText::new(summary).size(TEXT_CAPTION).color(text()),
+                                    );
                                 });
                                 ui.label(
                                     RichText::new(format!(
@@ -11408,7 +11504,7 @@ impl MuslinApp {
                                         avatar.vertices_m.len(),
                                         avatar.triangles.len()
                                     ))
-                                    .size(11.0)
+                                    .size(TEXT_MICRO)
                                     .color(faint()),
                                 );
                             });
@@ -11495,7 +11591,7 @@ impl MuslinApp {
                     ];
                     for (label, value) in rows {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).size(12.0).color(muted()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(muted()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new(value)
@@ -11507,7 +11603,7 @@ impl MuslinApp {
                     }
                     for (label, value) in &fit_rows {
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(label).size(12.0).color(muted()));
+                            ui.label(RichText::new(label).size(TEXT_CAPTION).color(muted()));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new(value)
@@ -11523,15 +11619,15 @@ impl MuslinApp {
                             "Solving in worker thread... {} frames received",
                             self.frames.len()
                         ))
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(muted()),
                     );
                 } else if let Some(err) = &self.sim_error {
-                    ui.label(RichText::new(err).size(12.0).color(danger()));
+                    ui.label(RichText::new(err).size(TEXT_CAPTION).color(danger()));
                 } else {
                     ui.label(
                         RichText::new("No simulation result yet. Run the solver to see the garment on the avatar.")
-                            .size(12.0)
+                            .size(TEXT_CAPTION)
                             .color(muted()),
                     );
                 }
@@ -11578,12 +11674,12 @@ impl MuslinApp {
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label(RichText::new("Theme").size(12.0).color(muted()));
+                    ui.label(RichText::new("Theme").size(TEXT_CAPTION).color(muted()));
                     ui.label(
                         RichText::new(
                             "Follow the system by default, or pick a light or dark theme.",
                         )
-                        .size(12.0)
+                        .size(TEXT_CAPTION)
                         .color(faint()),
                     );
                     let options = [
@@ -12577,7 +12673,7 @@ impl MuslinApp {
                 texture.id(),
                 rect,
                 Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
+                crate::spectrum_tokens::base_color::WHITE,
             );
         } else {
             let msg = self
@@ -12807,16 +12903,48 @@ impl MuslinApp {
             }
         }
         if !self.viewport_adapter.is_empty() {
-            painter.text(
-                Pos2::new(rect.left() + 14.0, rect.bottom() - 14.0),
-                Align2::LEFT_BOTTOM,
-                format!(
-                    "Drag the ring on the cloth to move the selected piece, the knob above it to rotate  |  Drag to orbit  |  Scroll to zoom  |  {}",
-                    self.viewport_adapter
-                ),
-                FontId::new(11.0, FontFamily::Monospace),
-                Color32::from_rgba_unmultiplied(0xf0, 0xf6, 0xfc, 215),
+            let full = format!(
+                "Drag the ring on the cloth to move the selected piece, the knob above it to rotate  |  Drag to orbit  |  Scroll to zoom  |  {}",
+                self.viewport_adapter
             );
+            let f = FontId::new(TEXT_MICRO, FontFamily::Monospace);
+            let color = alpha(crate::spectrum_tokens::base_color::WHITE, 215);
+            let max_w = (rect.width() - SPACE_LG * 2.0).max(0.0);
+            let mut text = full.clone();
+            if painter
+                .layout_no_wrap(text.clone(), f.clone(), color)
+                .size()
+                .x
+                > max_w
+            {
+                let chars: Vec<char> = full.chars().collect();
+                for n in (0..chars.len()).rev() {
+                    let candidate = format!("{}…", chars[..n].iter().collect::<String>());
+                    if painter
+                        .layout_no_wrap(candidate.clone(), f.clone(), color)
+                        .size()
+                        .x
+                        <= max_w
+                        || n == 0
+                    {
+                        text = candidate;
+                        break;
+                    }
+                }
+            }
+            painter.text(
+                Pos2::new(rect.left() + SPACE_LG, rect.bottom() - SPACE_MD),
+                Align2::LEFT_BOTTOM,
+                text,
+                f,
+                color,
+            );
+            let hint_rect = Rect::from_min_max(
+                Pos2::new(rect.left(), rect.bottom() - SPACE_XL),
+                Pos2::new(rect.right(), rect.bottom()),
+            );
+            ui.interact(hint_rect, ui.id().with("viewport-hint"), Sense::hover())
+                .on_hover_text(full);
         }
         self.draw_timeline(ui, Vec2::new(size.x, TIMELINE_HEIGHT));
     }
@@ -15379,11 +15507,18 @@ impl MuslinApp {
             self.pending_action = Some(PendingAction::Quit);
             self.modal = Some(ModalKind::ConfirmDiscard);
         }
-        if self.headless_ui.as_deref() == Some("spectrum-gallery") {
-            let width = ctx.content_rect().width();
-            self.draw_top_bar(ui, width);
-            self.draw_status_bar(ui);
-            self.draw_spectrum_gallery(ui);
+        if matches!(
+            self.headless_ui.as_deref(),
+            Some("spectrum-workbench")
+                | Some("spectrum-workbench-bottom")
+                | Some("spectrum-gallery")
+        ) {
+            let offset = if self.headless_ui.as_deref() == Some("spectrum-workbench-bottom") {
+                1080.0
+            } else {
+                0.0
+            };
+            crate::workbench::draw(ui, offset);
             return;
         }
         let central_width = ctx.content_rect().width() - RAIL_WIDTH - INSPECTOR_WIDTH;
@@ -15541,7 +15676,7 @@ fn ai_step_icon(id: &str) -> &'static str {
 fn ai_primary_button(label: &str, enabled: bool) -> egui::Button<'static> {
     egui::Button::new(
         RichText::new(format!(" {label} "))
-            .size(13.0)
+            .size(TEXT_BODY_MEDIUM)
             .strong()
             .color(if enabled { on_brand() } else { muted() }),
     )
@@ -15798,10 +15933,14 @@ fn draw_ai_uv(painter: &egui::Painter, rect: Rect, data: &GeneratedDesign, compa
     p.rect_filled(rect, CornerRadius::same(6), surface_2());
     let pad = if compact { 5.0 } else { 18.0 };
     let square = fit_rect_in(rect.shrink(pad), 1.0);
-    p.rect_filled(square, 0.0, Color32::from_rgb(22, 26, 34));
+    p.rect_filled(
+        square,
+        0.0,
+        crate::spectrum_tokens::dark::BACKGROUND_LAYER_2_COLOR,
+    );
     for step in 1..4 {
         let t = step as f32 / 4.0;
-        let color = Color32::from_rgba_unmultiplied(255, 255, 255, 22);
+        let color = alpha(crate::spectrum_tokens::base_color::WHITE, 22);
         let x = square.left() + square.width() * t;
         let y = square.top() + square.height() * t;
         p.line_segment(
@@ -15946,13 +16085,17 @@ fn draw_ai_texture(
     p.rect_filled(rect, CornerRadius::same(6), surface_2());
     let pad = if compact { 4.0 } else { 16.0 };
     let square = fit_rect_in(rect.shrink(pad), 1.0);
-    p.rect_filled(square, 0.0, Color32::from_rgb(20, 24, 30));
+    p.rect_filled(
+        square,
+        0.0,
+        crate::spectrum_tokens::dark::BACKGROUND_BASE_COLOR,
+    );
     if let Some(handle) = handle {
         p.image(
             handle.id(),
             square,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            crate::spectrum_tokens::base_color::WHITE,
         );
     } else {
         p.text(
@@ -15986,12 +16129,15 @@ fn draw_ai_texture(
             p.rect_filled(
                 swatch,
                 CornerRadius::same(4),
-                Color32::from_rgb(color[0], color[1], color[2]),
+                Color32::from_rgba_unmultiplied(color[0], color[1], color[2], 255),
             );
             p.rect_stroke(
                 swatch,
                 CornerRadius::same(4),
-                Stroke::new(1.0_f32, alpha(Color32::WHITE, 180)),
+                Stroke::new(
+                    1.0_f32,
+                    alpha(crate::spectrum_tokens::base_color::WHITE, 180),
+                ),
                 StrokeKind::Inside,
             );
         }
@@ -16051,7 +16197,11 @@ fn ai_preview_content(
         "sew" => draw_ai_pattern(&painter, rect, &data.flow.pattern, true, false),
         "simulate" | "retopo" => {
             let inner = rect.shrink(6.0);
-            painter.rect_filled(inner, CornerRadius::same(6), Color32::from_rgb(14, 15, 18));
+            painter.rect_filled(
+                inner,
+                CornerRadius::same(6),
+                crate::spectrum_tokens::dark::BACKGROUND_BASE_COLOR,
+            );
             if let Some(handle) = preview_handle {
                 let image_rect =
                     fit_rect_in(inner, AI_PREVIEW_SIZE[0] as f32 / AI_PREVIEW_SIZE[1] as f32);
@@ -16059,7 +16209,7 @@ fn ai_preview_content(
                     handle.id(),
                     image_rect,
                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
+                    crate::spectrum_tokens::base_color::WHITE,
                 );
                 if step_id == "retopo" {
                     let badge_rect = Rect::from_min_size(
@@ -16070,7 +16220,10 @@ fn ai_preview_content(
                     painter.rect_stroke(
                         badge_rect,
                         CornerRadius::same(6),
-                        Stroke::new(1.0_f32, alpha(Color32::from_rgb(51, 242, 255), 150)),
+                        Stroke::new(
+                            1.0_f32,
+                            alpha(crate::spectrum_tokens::dark::INFORMATIVE_VISUAL_COLOR, 150),
+                        ),
                         StrokeKind::Inside,
                     );
                     draw_icon(
@@ -16080,7 +16233,7 @@ fn ai_preview_content(
                             Vec2::splat(14.0),
                         ),
                         "graph",
-                        Color32::from_rgb(51, 242, 255),
+                        crate::spectrum_tokens::dark::INFORMATIVE_VISUAL_COLOR,
                         1.5,
                     );
                     painter.text(
@@ -16336,7 +16489,7 @@ fn ai_thumb_strip(
 
 fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
     let mix = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t).round() as u8 };
-    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+    Color32::from_rgba_unmultiplied(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()), 255)
 }
 
 /// Tab label for a view mode (used by the top toolbar chip and inspector badge).
@@ -16585,13 +16738,9 @@ fn gallery_component(ui: &mut Ui, kind: usize) {
 }
 
 fn piece_color(index: usize) -> Color32 {
-    const COLORS: [Color32; 4] = [
-        Color32::from_rgb(0xD8, 0xC3, 0xA5),
-        Color32::from_rgb(0xCB, 0xB6, 0x97),
-        Color32::from_rgb(0xAA, 0xB8, 0xC1),
-        Color32::from_rgb(0xA3, 0xB8, 0xA0),
-    ];
-    COLORS[index % COLORS.len()]
+    let p = palette();
+    let colors = [p.accent_visual, p.fg_success, p.fg_attention, p.fg_accent];
+    colors[index % colors.len()]
 }
 
 fn sample_path(path: &BezierPath, cubic_steps: usize) -> Vec<PVec2> {

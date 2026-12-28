@@ -2,6 +2,7 @@
 
 mod app;
 mod icons;
+mod primitives;
 mod screenshot;
 mod selection;
 mod spectrum;
@@ -9,6 +10,7 @@ mod spectrum;
 mod spectrum_tokens;
 #[cfg(test)]
 mod window_tests;
+mod workbench;
 
 use app::{FrameSelect, HeadlessSettings, MuslinApp, ViewMode};
 use eframe::egui;
@@ -30,6 +32,7 @@ struct Args {
     camera: Option<Camera>,
     headless: HeadlessSettings,
     theme: Option<ThemeMode>,
+    density: Option<String>,
 }
 
 fn parse_view_mode(value: &str) -> ViewMode {
@@ -60,6 +63,7 @@ fn parse_args() -> Result<Args, String> {
         camera: None,
         headless: HeadlessSettings::default(),
         theme: None,
+        density: None,
     };
     let mut no_self_collision = false;
     let mut yaw: Option<f32> = None;
@@ -275,6 +279,17 @@ fn parse_args() -> Result<Args, String> {
                     format!("--theme must be system, light or dark, got '{value}'")
                 })?);
             }
+            "--density" => {
+                let value = next("--density")?;
+                if !value.eq_ignore_ascii_case("comfortable")
+                    && !value.eq_ignore_ascii_case("compact")
+                {
+                    return Err(format!(
+                        "--density must be comfortable or compact, got '{value}'"
+                    ));
+                }
+                args.density = Some(value);
+            }
             "--camera-preset" => {
                 let value = next("--camera-preset")?;
                 args.headless.camera_preset = Some(
@@ -379,7 +394,7 @@ fn parse_args() -> Result<Args, String> {
             "--help" | "-h" => {
                 println!(
                     "muslin-editor: Muslin desktop pattern editor and 3D viewport\n\n\
-                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit] [--lighting studio|dusk|neutral] [--background studio|neutral|clean] [--floor-style grid|plain|none]\n      [--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none] [--selected-piece N] [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo generate|generate-input|generate-pattern|generate-sew|generate-sim|generate-retopo|generate-uv|generate-uv-edit|generate-texture|generate-export|sewing|mismatch|measurements|export-dialog|export-retopo|dart|sewing-timing|tack-drag|pleat-drag|trim|blocks|rig|pattern|pattern-markings|layer-stack|motion|grading|dart-pleat|motion-import|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics]\n      [--theme system|light|dark]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
+                     Usage:\n  muslin-editor [pattern.muslin]\n  muslin-editor --screenshot <out.png> [--mode studio|3d|2d] [--frame last|mid|first] [--width N] [--height N] [--yaw DEG --pitch DEG --distance M] [--pattern FILE]\n      [--camera-preset front|back|side|three-quarter] [--ortho|--perspective] [--fit] [--lighting studio|dusk|neutral] [--background studio|neutral|clean] [--floor-style grid|plain|none]\n      [--overlay selection,seams,pins,tacks,collision,wireframe,measurements|all|none] [--selected-piece N] [--turntable N --turntable-dir DIR --turntable-prefix PREFIX]\n      [--fabric cotton_poplin|denim|silk|knit_jersey|wool|leather|organza|neoprene] [--wind-speed M/S] [--wind-gust M/S] [--wind-direction DEG]\n      [--pressure PA] [--pressure-pieces a,b] [--pressure-mode direct|implicit] [--solver pbd|xpbd] [--body-size s|m|l] [--body-pose a_pose|t_pose|arms_down|sitting]\n      [--height-cm CM --chest-cm CM --waist-cm CM --hip-cm CM] [--pose-blend FROM:TO:T] [--piece-fabric PIECE=FABRIC ...]\n      [--export-format obj|retopo|gltf|glb|obj-frames|animation-cache --export-out PATH] [--ui-demo generate|generate-input|generate-pattern|generate-sew|generate-sim|generate-retopo|generate-uv|generate-uv-edit|generate-texture|generate-export|sewing|mismatch|measurements|export-dialog|export-retopo|dart|sewing-timing|tack-drag|pleat-drag|trim|blocks|rig|pattern|pattern-markings|layer-stack|motion|grading|dart-pleat|motion-import|studio|studio-overlays|validation|library|save-as|dirty|auto-fit|settings|physics]\n      [--theme system|light|dark] [--density comfortable|compact]\n      [--no-self-collision] [--layer-gap MM] [--steps N] [--design-prompt TEXT | --design-sketch FILE]\n\n\
                      With --screenshot the app runs its real UI code through a headless wgpu offscreen target (no display server needed).\n      Set MUSLIN_LIBRARY to override the pattern library folder (default ~/.muslin/patterns)."
                 );
                 std::process::exit(0);
@@ -430,13 +445,17 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn main() -> ExitCode {
-    let args = match parse_args() {
+    let parsed = match parse_args() {
         Ok(args) => args,
         Err(err) => {
-            eprintln!("error: {err}");
+            eprintln!("muslin-editor: {err}");
             return ExitCode::from(2);
         }
     };
+    if let Some(d) = &parsed.density {
+        spectrum::set_compact_density(d.eq_ignore_ascii_case("compact"));
+    }
+    let args = parsed;
     if let Some(out) = args.screenshot {
         match screenshot::render_screenshot(
             &out,
