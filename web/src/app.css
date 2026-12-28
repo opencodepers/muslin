@@ -403,13 +403,22 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
 .tm-box-title { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75); margin: 0; font-size: var(--spectrum-font-size-100); font-weight: var(--spectrum-bold-font-weight); line-height: var(--spectrum-line-height-font-size-100); color: var(--spectrum-neutral-content-color-default); }
 .tm-panel-sub { margin: 0; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
 .tm-inspector-actions { display: flex; align-items: center; gap: var(--spectrum-spacing-25); flex-wrap: wrap; }
+/* Fixed inspector header from the density tokens; only the list below scrolls. */
+.tm-panel-box > .tm-box-head { position: relative; z-index: 1; flex: 0 0 var(--tm-inspector-header-height); height: var(--tm-inspector-header-height); overflow: hidden; }
+.tm-inspector-search { display: block; min-width: 0; }
+.tm-inspector-search-input { width: 100%; min-width: 0; }
+.tm-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .tm-panel-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--spectrum-spacing-50) var(--spectrum-spacing-100) var(--spectrum-spacing-200); }
 
 /* Status bar: three groups across the bottom */
-.tm-status { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-50) var(--spectrum-spacing-200); flex-wrap: wrap; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200); background: var(--spectrum-background-layer-1-color); border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
-.tm-status-group { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75) var(--spectrum-spacing-200); flex-wrap: wrap; min-width: 0; }
+.tm-status { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-50) var(--spectrum-spacing-200); flex-wrap: nowrap; white-space: nowrap; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-200); background: var(--spectrum-background-layer-1-color); border-top: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.tm-status-group { display: inline-flex; align-items: center; gap: var(--spectrum-spacing-75) var(--spectrum-spacing-200); flex-wrap: nowrap; min-width: 0; }
 .tm-status-group-end { justify-content: flex-end; margin-left: auto; }
-.tm-status-item { min-width: 0; }
+.tm-status-item { min-width: 0; white-space: nowrap; }
+.tm-status-validation.is-error { color: var(--spectrum-negative-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
+.tm-validation-section { border: var(--spectrum-border-width-100) solid var(--spectrum-negative-border-color-default); border-radius: var(--spectrum-corner-radius-medium-default); padding: var(--spectrum-spacing-75); margin-block: var(--spectrum-spacing-75); background: var(--spectrum-negative-subtle-background-color-default); overflow: visible; }
+.tm-validation-section .tm-section-title { color: var(--spectrum-negative-content-color-default); }
+.tm-validation-section .tm-validation-issue { display: block; width: 100%; height: auto; min-height: 0; justify-content: flex-start; text-align: left; white-space: normal; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-content-color-default); }
 .tm-status-item b { color: var(--spectrum-neutral-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
 
 /* ---------- Inspector fields and rows ---------- */
@@ -542,7 +551,9 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
   .tm-panel-box { max-height: none; }
   .tm-panel-scroll { overflow: visible; padding-bottom: var(--spectrum-spacing-200); }
   .tm-app.is-expanded .tm-workspace, .tm-app.is-inspector-hidden .tm-workspace { grid-template-columns: minmax(0, 1fr); }
-  .tm-status { justify-content: flex-start; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); }
+  .tm-status { justify-content: flex-start; flex-wrap: wrap; white-space: normal; padding: var(--spectrum-spacing-75) var(--spectrum-spacing-100); }
+  .tm-status-group { flex-wrap: wrap; }
+  .tm-status-item { white-space: normal; }
   .tm-status-group-end { margin-left: 0; justify-content: flex-start; }
   .tm-status-limits { white-space: normal; overflow: visible; max-width: none; }
   .tm-modal { padding: var(--spectrum-spacing-100); align-items: flex-start; }
@@ -563,3 +574,18 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
   .tm-grade-row { grid-template-columns: 1fr 1fr; }
   .tm-readout { gap: var(--spectrum-spacing-25) var(--spectrum-spacing-100); font-size: var(--spectrum-font-size-50); }
 }
+
+.tm-seam-preview { border: var(--spectrum-border-width-100) solid var(--spectrum-neutral-border-color-default); border-radius: var(--spectrum-corner-radius-medium-default); padding: var(--spectrum-spacing-75); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-content-color-default); margin-block: var(--spectrum-spacing-75); }
+.tm-seam-preview.is-warning { border-color: var(--spectrum-negative-border-color-default); background: var(--spectrum-negative-subtle-background-color-default); color: var(--spectrum-negative-content-color-default); }
+.tm-seam-preview.is-acknowledged { border-color: var(--spectrum-notice-border-color-default); }
+.tm-seam-preview.is-ok { border-color: var(--spectrum-positive-border-color-default); }
+
+.tm-collision-overlay { position: absolute; inset: 0; pointer-events: none; }
+.tm-collision-readout { position: absolute; left: var(--spectrum-spacing-100); bottom: var(--spectrum-spacing-300); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-content-color-default); background: var(--spectrum-background-layer-1-color); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); padding: var(--spectrum-spacing-25) var(--spectrum-spacing-100); border-radius: var(--spectrum-corner-radius-medium-default); pointer-events: none; }
+
+.tm-fabric-block, .tm-avatar-block { display: flex; flex-direction: column; gap: var(--spectrum-spacing-75); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); border-radius: var(--spectrum-corner-radius-medium-default); padding: var(--spectrum-spacing-100); margin-block: var(--spectrum-spacing-100); }
+.tm-swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--spectrum-spacing-400) * 4), 1fr)); gap: var(--spectrum-spacing-75); align-items: stretch; }
+.tm-swatch, .tm-swatches .spectrum-ActionButton.tm-swatch { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: var(--spectrum-spacing-25); padding: var(--spectrum-spacing-50); height: auto; min-height: 0; white-space: normal; overflow: hidden; background: var(--spectrum-background-layer-1-color); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); border-radius: var(--spectrum-corner-radius-medium-default); color: var(--spectrum-neutral-content-color-default); cursor: pointer; }
+.tm-swatch.is-active { border-color: var(--spectrum-focus-ring-color); background: var(--spectrum-gray-100); }
+.tm-swatch-chip { display: block; width: 100%; aspect-ratio: 2 / 1; border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); border-radius: var(--spectrum-corner-radius-small-default); }
+.tm-swatch-name { display: block; width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: var(--spectrum-font-size-50); line-height: var(--spectrum-line-height-font-size-50); text-align: center; }

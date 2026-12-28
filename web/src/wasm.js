@@ -86,6 +86,56 @@ export async function loadEngine(url) {
       call(ex.tm_pattern_json());
       return outputBytes();
     },
+    /** Every pattern validation issue from the core validator: [{ message, piece_id, segment_id }]. */
+    validation() {
+      writeInput("");
+      call(ex.tm_validation());
+      return JSON.parse(outputText());
+    },
+    /** Fabric preset catalogue and material factors from the core. */
+    fabrics() {
+      writeInput("");
+      call(ex.tm_fabrics());
+      return JSON.parse(outputText());
+    },
+    /** PNG bytes of a core-baked full-square fabric texture preview. */
+    fabricPreviewPng(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_fabric_preview());
+      return outputBytes();
+    },
+    /** Avatar size and pose presets from the same core enums as the desktop editor. */
+    avatarOptions() {
+      writeInput("");
+      call(ex.tm_avatar_options());
+      return JSON.parse(outputText());
+    },
+    /** Import an avatar file (OBJ/glTF/GLB bytes) through the core importer. */
+    avatarImport(bytes) {
+      writeInput(bytes);
+      call(ex.tm_avatar_import());
+      return JSON.parse(outputText());
+    },
+    avatarClear() {
+      writeInput("");
+      call(ex.tm_avatar_clear());
+      return true;
+    },
+    /** Self-collision contact overlay for one simulation frame (default frame 0/final). */
+    collisionOverlay(params = {}) {
+      writeInput(JSON.stringify(params));
+      const t0 = performance.now();
+      call(ex.tm_collision_overlay());
+      const data = JSON.parse(outputText());
+      if (data && data.overlay) data.overlay.elapsed_ms = performance.now() - t0;
+      return data;
+    },
+    /** Live seam length preview before a sewing relation exists: lengths, diff and warning. */
+    seamPreview(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_seam_preview());
+      return JSON.parse(outputText());
+    },
     /** 2D pattern geometry of trims and buttonholes built by the core trim mesh builders. */
     attachments() {
       writeInput("attachments");

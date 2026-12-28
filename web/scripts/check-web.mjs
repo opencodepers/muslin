@@ -147,7 +147,7 @@ async function layoutScan(page) {
   return page.evaluate(() => {
     const w = window.innerWidth;
     const bad = [];
-    const skip = ".sr-only, svg, option, select, input, textarea, script, style";
+    const skip = ".sr-only, .tm-visually-hidden, svg, option, select, input, textarea, script, style";
     const els = document.querySelectorAll("button, a, label, h1, h2, h3, p, span, dt, dd, b, li, code");
     for (const el of els) {
       if (el.closest(skip)) continue;
@@ -218,7 +218,7 @@ try {
     steps: st0.result.steps, particles: st0.result.particles, triangles: st0.result.triangles,
     wallMs: Math.round(st0.lastMs), simulatedTimeS: st0.result.simulatedTimeS, summary: st0.result.summary,
   };
-  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.6.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
+  ok("boots with muslin-core in WebAssembly and WebGL", st0.ready && st0.coreVersion === "2.7.0" && st0.wasmBytes > 400000 && /WebGL [12]/.test(st0.backend),
     `core ${st0.coreVersion}, wasm ${(st0.wasmBytes / 1024).toFixed(0)} KB, ${st0.backend}`);
   ok("opening drape pattern comes from the core template", st0.template === "drape" && st0.pattern && st0.pattern.pieces >= 2 && st0.pattern.sewing >= 1,
     `${st0.pattern.pieces} pieces, ${st0.pattern.sewing} sewing relations`);
@@ -226,7 +226,7 @@ try {
     `${st0.result.steps} steps, ${st0.result.particles} particles, ${st0.result.triangles} triangles, ${st0.lastMs.toFixed(0)} ms, ${st0.result.simulatedTimeS.toFixed(3)} s simulated`);
   ok("summary is populated by the core (stretch, stitch gap, area, mass)", Number.isFinite(st0.result.summary.stretch_error_max_ratio) && Number.isFinite(st0.result.summary.stitch_gap_max_mm) && st0.result.summary.total_area_m2 > 0 && st0.result.summary.fabric_mass_kg > 0,
     `area ${st0.result.summary.total_area_m2.toFixed(3)} m², mass ${st0.result.summary.fabric_mass_kg.toFixed(3)} kg, stretch max ${st0.result.summary.stretch_error_max_ratio.toFixed(4)}, stitch gap max ${st0.result.summary.stitch_gap_max_mm.toFixed(2)} mm`);
-  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.6\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
+  ok("status line names solver version, pattern, simulation, renderer and limits", /Muslin core 2\.7\.0 \(wasm32\)/.test(statusLine) && /pattern drape/.test(statusLine) && /simulation 60 steps/.test(statusLine) && /ms/.test(statusLine) && /renderer WebGL [12]/.test(statusLine) && /limits:/.test(statusLine),
     statusLine.replace(/\s+/g, " ").slice(0, 200));
   ok("3D drape viewport renders real cloth triangles", px0 && px0.mode === "3d" && px0.mean > 10 && px0.bright > 50 && px0.warm > 50,
     `mean ${px0.mean.toFixed(2)}, bright ${px0.bright}, warm fabric ${px0.warm} of ${Math.round(px0.width * px0.height / Math.max(1, Math.floor((px0.width * px0.height) / 20000)))} samples`);
@@ -381,7 +381,7 @@ try {
   const dlRes = await grabDownload(page, () => page.click("#btn-export-result"));
   let resJson = null;
   try { resJson = JSON.parse(dlRes.buf.toString("utf8")); } catch (e) {}
-  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.6.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
+  ok("simulation JSON is the core's SimulationResult with the real steps", dlRes.name === "tshirt.sim.json" && resJson && resJson.muslin_version === "2.7.0" && resJson.summary && resJson.summary.step_count === 10 && Array.isArray(resJson.positions_m) && resJson.positions_m.length === st10.result.particles,
     `${dlRes.name}, ${dlRes.buf.length} bytes, steps ${resJson && resJson.summary ? resJson.summary.step_count : "?"}, muslin_version ${resJson && resJson.muslin_version}`);
   const dlPat = await grabDownload(page, () => page.click("#btn-export-pattern"));
   let patJson = null;
@@ -3412,6 +3412,65 @@ try {
       texturedGlbBytes: fGlbDl.buf.length,
     };
     await fCtx.close();
+  }
+
+  // ------------------------------------------------------------------ Roadmap round: validation UI, seam preview, collision overlay, fabric swatches, avatar import
+  section("Roadmap round: core-driven fabrics, texture preview, avatar import, seam preview and collision overlay");
+  {
+    const rErrors = [];
+    const { context: rCtx, page: rp } = await openFreshPage(browser, base, rErrors);
+    const r0 = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.hasResult && s.fabrics > 0 && s.fabricPreviewLoaded; });
+    const swatchRects = await rp.evaluate(() => Array.from(document.querySelectorAll(".tm-swatch")).map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+    const swatchOverlap = swatchRects.some((a, i) => swatchRects.some((b, j) => j > i && a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5 && a.y < b.y + b.h - 0.5 && b.y < a.y + a.h - 0.5));
+    ok("fabric swatches and texture preview come from the core: 20 presets, swatch grid rendered without overlap, preview PNG loaded",
+      r0.fabrics === 20 && swatchRects.length === 20 && !swatchOverlap && r0.fabricPreviewLoaded === true,
+      `fabrics ${r0.fabrics}, swatches ${swatchRects.length}, overlap ${swatchOverlap}, preview loaded ${r0.fabricPreviewLoaded}`);
+    ok("avatar size and pose controls come from the core enums: 3 sizes and 4 poses",
+      r0.bodySizes === 3 && r0.bodyPoses === 4 && (await rp.locator("#sim-body-size option").count()) === 3 && (await rp.locator("#sim-body-pose option").count()) === 4,
+      `sizes ${r0.bodySizes}, poses ${r0.bodyPoses}`);
+    ok("validation status bar shows the core validation error count", (await rp.locator("#status-validation").textContent()).trim() === `${r0.validationCount} validation error(s)` && Array.isArray(r0.validation),
+      `count ${r0.validationCount}, status "${(await rp.locator("#status-validation").textContent()).trim()}"`);
+    const sw = await rp.locator(".tm-swatch[data-fabric=\"denim\"]");
+    await sw.click();
+    await rp.selectOption("#fabric-preview-pattern", "denim_twill");
+    const rSw = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.fabric === "denim" && s.fabricPattern === "denim_twill" && s.fabricPreviewLoaded; });
+    ok("clicking a fabric swatch changes the fabric and the core-baked texture preview pattern",
+      rSw.fabric === "denim" && rSw.fabricPattern === "denim_twill" && rSw.fabricPreviewLoaded === true,
+      `fabric ${rSw.fabric}, pattern ${rSw.fabricPattern}, preview ${rSw.fabricPreviewLoaded}`);
+    const sewText = (await rp.locator("#sew-preview").textContent()) || "";
+    ok("seam mapping preview shows both seam lengths and the difference before a relation is added, with an absorber picker",
+      /Seam A [0-9.]+ mm · Seam B [0-9.]+ mm · difference/.test(sewText) && (await rp.locator("#sew-ease option").count()) === 5 && (await rp.locator("#sew-ease").count()) === 1,
+      sewText.replace(/\s+/g, " ").slice(0, 150));
+    await rp.locator(".tm-rail-btn[data-panel=\"views\"]").click();
+    await rp.waitForTimeout(150);
+    const offBefore = await rp.evaluate(() => window.__muslin.status().showCollision);
+    await rp.locator("#view-collision").check();
+    const rCol = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.showCollision && s.collision; });
+    const readout = ((await rp.locator("#collision-readout").textContent()) || "").trim();
+    const canvasVisible = await rp.evaluate(() => { const c = document.getElementById("collision-overlay"); return c && !c.hidden && c.width > 0 && c.height > 0; });
+    ok("collision overlay is off by default, toggles on, draws contacts and reports contact pairs, depth, cost and frame",
+      offBefore === false && rCol.showCollision === true && rCol.collision && Number.isFinite(rCol.collision.contactPairs) && Number.isFinite(rCol.collision.maxDepthMm) && rCol.collision.elapsedMs >= 0 && /contact pair\(s\)/.test(readout) && canvasVisible,
+      `off before ${offBefore}; pairs ${rCol.collision ? rCol.collision.contactPairs : "?"}, deepest ${rCol.collision ? rCol.collision.maxDepthMm.toFixed(2) : "?"} mm, ${rCol.collision ? rCol.collision.elapsedMs.toFixed(2) : "?"} ms, frame ${rCol.collision ? rCol.collision.frame + 1 : "?"}/${rCol.collision ? rCol.collision.frameCount : "?"}; readout "${readout}"; canvas ${canvasVisible}`);
+    await rp.locator(".tm-rail-btn[data-panel=\"pattern\"]").click();
+    await rp.waitForTimeout(150);
+    await rp.selectOption("#sim-body-size", "l");
+    await rp.selectOption("#sim-body-pose", "t_pose");
+    await rp.setInputFiles("#avatar-file", path.join(here, "..", "..", "examples", "avatar-body.obj"));
+    const rAv = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.importedAvatar && s.bodySize === "l" && s.bodyPose === "t_pose"; });
+    ok("avatar import parses OBJ through the core importer and stores the summary; size and pose selections update",
+      rAv.importedAvatar && rAv.importedAvatar.vertices > 0 && rAv.importedAvatar.triangles > 0 && rAv.importedAvatar.sourceFormat === "obj" && rAv.bodySize === "l" && rAv.bodyPose === "t_pose",
+      `imported ${rAv.importedAvatar ? `${rAv.importedAvatar.name}: ${rAv.importedAvatar.vertices} vertices, ${rAv.importedAvatar.triangles} triangles (${rAv.importedAvatar.sourceFormat})` : "none"}; size ${rAv.bodySize}, pose ${rAv.bodyPose}`);
+    ok("roadmap UI check: page has no console errors", rErrors.length === 0, rErrors.join(" | "));
+    numbers.roadmapUi = {
+      fabrics: r0.fabrics,
+      swatches: await rp.locator(".tm-swatch").count(),
+      bodySizes: r0.bodySizes,
+      bodyPoses: r0.bodyPoses,
+      validationCount: r0.validationCount,
+      collision: rCol.collision,
+      importedAvatar: rAv.importedAvatar,
+    };
+    await rCtx.close();
   }
 
   numbers.wasmBytes = st0.wasmBytes;

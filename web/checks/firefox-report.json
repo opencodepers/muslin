@@ -1,0 +1,68 @@
+{
+  "generatedAt": "2026-12-28T16:24:43.386Z",
+  "browser": "Firefox (Playwright headless)",
+  "userAgent": "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0",
+  "coreVersion": "2.7.0",
+  "backend": "WebGL 2",
+  "webgl": {
+    "ok": false
+  },
+  "webglNote": "WebGL context could not be created in this headless environment; the 3D WebGL view was not exercised; the 2D pattern view, simulation, validation, swatches, texture preview, seam preview, collision data and avatar import were checked.",
+  "checks": [
+    {
+      "name": "Firefox loads the app and runs the core simulation",
+      "ok": true,
+      "detail": "2.7.0, 60 steps, 196 particles, 312 triangles"
+    },
+    {
+      "name": "Firefox renders the 20 core fabric swatches and loads the core-baked texture preview",
+      "ok": true,
+      "detail": "fabrics 20, swatches 20, preview true"
+    },
+    {
+      "name": "Firefox gets 3 avatar sizes and 4 poses from the core enums",
+      "ok": true,
+      "detail": "sizes 3, poses 4"
+    },
+    {
+      "name": "Firefox reports the core validation error count in the status bar",
+      "ok": true,
+      "detail": "count 0"
+    },
+    {
+      "name": "Firefox changes fabric and paint pattern from the swatch and reloads the preview",
+      "ok": true,
+      "detail": "denim, denim_twill"
+    },
+    {
+      "name": "Firefox shows the seam length preview and the absorber picker before a relation is added",
+      "ok": true,
+      "detail": "Seam A 300.0 mm · Seam B 300.0 mm · difference +0.0 mm (+0.0%)Seams match within 15% (A 300.0 mm, B 300.0 mm, difference 0.0 mm)."
+    },
+    {
+      "name": "Firefox toggles the collision overlay off->on and reads contact pairs from the core",
+      "ok": true,
+      "detail": "pairs 0, deepest 0.00 mm, 0.00 ms, frame 1/1"
+    },
+    {
+      "name": "Firefox imports an OBJ avatar through the core importer and stores the summary",
+      "ok": true,
+      "detail": "avatar: 242 vertices, 480 triangles (obj)"
+    },
+    {
+      "name": "Firefox page has no console or page errors",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "passed": 9,
+  "failed": 0,
+  "consoleErrors": [],
+  "consoleWarnings": [
+    "[JavaScript Warning: \"Failed to create WebGL context: WebGL creation failed: * tryNativeGL () * Exhausted GL driver options. (FEATURE_FAILURE_WEBGL_EXHAUSTED_DRIVERS)\" {file: \"http://127.0.0.1:36245/s",
+    "[JavaScript Warning: \"Failed to create WebGL context: WebGL creation failed: * tryNativeGL () * Exhausted GL driver options. (FEATURE_FAILURE_WEBGL_EXHAUSTED_DRIVERS)\" {file: \"http://127.0.0.1:36245/s",
+    "[JavaScript Warning: \"Failed to create WebGL context: WebGL creation failed: * tryNativeGL () * Exhausted GL driver options. (FEATURE_FAILURE_WEBGL_EXHAUSTED_DRIVERS)\" {file: \"http://127.0.0.1:36245/s",
+    "[JavaScript Warning: \"The execution of microtasks on this page was reordered to avoid unsafe execution.\" {file: \"http://127.0.0.1:36245/\" line: 0}]",
+    "[JavaScript Warning: \"Failed to create WebGL context: WebGL creation failed: * tryNativeGL () * Exhausted GL driver options. (FEATURE_FAILURE_WEBGL_EXHAUSTED_DRIVERS)\" {file: \"debugger eval code line "
+  ]
+}
