@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-color-mode="dark">
+<html lang="en" data-color-mode="dark" data-density="compact">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="vendor/spectrum2.css">
 <link rel="stylesheet" href="vendor/fonts.css">
 <link rel="stylesheet" href="src/app.css">
+<link rel="stylesheet" href="src/primitives.css">
 <script>
   (function () {
     try {
@@ -25,7 +26,7 @@
 </head>
 <body>
 <div class="tm-app" id="app">
-  <header class="tm-toolbar" role="banner">
+  <header class="tm-toolbar spectrum-Toolbar" role="banner">
     <div class="tm-toolbar-left">
       <a class="tm-brand spectrum-Link" href="https://github.com/opencodepers/muslin" title="Muslin on GitHub">
         <span class="tm-mark" id="brand-icon"></span>
@@ -182,7 +183,7 @@
 
     <aside class="tm-inspector" id="panel" aria-label="Inspector">
       <div class="tm-panel-box spectrum-Card">
-        <div class="tm-box-head">
+        <div class="tm-box-head spectrum-PanelHeader">
           <div class="tm-box-head-row">
             <h2 class="tm-box-title"><span id="panel-icon"></span> <span id="panel-title">Pattern</span></h2>
             <span class="spectrum-Badge spectrum-Badge--accent" id="panel-chip">muslin-core</span>
@@ -195,12 +196,12 @@
             <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet tm-icon-only" id="insp-run" type="button" title="Run the cloth simulation" aria-label="Run the cloth simulation"><span data-icon="play"></span></button>
           </div>
         </div>
-        <div class="tm-panel-scroll" id="panel-body"></div>
+        <div class="tm-panel-scroll spectrum-ScrollList" id="panel-body"></div>
       </div>
     </aside>
   </div>
 
-  <footer class="tm-status" id="status-line" aria-label="Status line">
+  <footer class="tm-status spectrum-StatusBar" id="status-line" aria-label="Status line">
     <span class="tm-status-group">
       <span class="tm-status-item" id="status-solver">Muslin core —</span>
       <span class="tm-status-item" id="status-pattern">pattern —</span>
@@ -228,7 +229,7 @@
   </div>
 </div>
 
-<div class="tm-toast spectrum-Badge" id="toast" role="status" aria-live="polite" hidden></div>
+<div class="spectrum-Toast op-toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script type="module" src="src/app.js"></script>
 </body>
 </html>

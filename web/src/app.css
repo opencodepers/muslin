@@ -461,13 +461,13 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
 .tm-row-toggle { display: flex; justify-content: space-between; align-items: center; gap: var(--spectrum-spacing-100); padding: var(--spectrum-spacing-50) 0; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-content-color-default); }
 .tm-row-toggle label { cursor: pointer; }
 .tm-btn-row { display: flex; align-items: center; gap: var(--spectrum-spacing-50); flex-wrap: wrap; margin: var(--spectrum-spacing-75) 0; }
-.tm-edit-xy, .tm-grade-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); }
-.tm-grade-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
-.tm-edit-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); align-items: end; }
+.tm-edit-xy, .tm-grade-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); }
+.tm-grade-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; }
+.tm-edit-row3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); align-items: end; }
 .tm-edit-field { display: flex; flex-direction: column; gap: var(--spectrum-spacing-50); font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); min-width: 0; }
 .tm-edit-field > span { color: var(--spectrum-neutral-subdued-content-color-default); }
-.tm-edit-field input:not([type="checkbox"]), .tm-edit-field select { width: 100%; }
-.tm-blank-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); }
+.tm-edit-field input:not([type="checkbox"]), .tm-edit-field select { width: 100%; min-width: 0; }
+.tm-blank-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--spectrum-spacing-100); margin-top: var(--spectrum-spacing-100); }
 .tm-kv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--spectrum-spacing-50) var(--spectrum-spacing-100); margin: var(--spectrum-spacing-50) 0; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); }
 .tm-kv dt { color: var(--spectrum-neutral-subdued-content-color-default); }
 .tm-kv dd { margin: 0; color: var(--spectrum-neutral-content-color-default); text-align: right; font-variant-numeric: tabular-nums; }

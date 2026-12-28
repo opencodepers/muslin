@@ -6,6 +6,7 @@
 import { loadEngine } from "./wasm.js";
 import { icon } from "./icons.js";
 import { buildShareLink, decodeShareLink, SHARE_LINK_MAX, analyzeRunLink, analyzePatternLink, RUN_SETTING_ORDER, describeRunSettingValue } from "./share.js";
+import { installPrimitives, openDialog, closeDialog, syncAllSliderFills, syncSliderFill, showToast, Table } from "./primitives.js";
 
 const enginePromise = loadEngine("muslin_web.wasm");
 
@@ -3467,6 +3468,7 @@ async function copyShareLink(which = "pattern") {
   }
   if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters. ${ncText}` : `Clipboard is not available; the link is selected in the box above. ${ncText}`;
   setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
+  showToast(copied ? `Copied the ${label} (${res.length} characters).` : "Clipboard is not available; select the link and copy it.", copied ? "positive" : "negative");
   return copied;
 }
 
@@ -3520,6 +3522,7 @@ function bindRange(id, obj, key, onChange) {
     obj[key] = n;
     range.value = String(n);
     num.value = String(n);
+    syncSliderFill(range);
     if (onChange) onChange();
   };
   range.addEventListener("input", () => set(range.value));
@@ -4080,6 +4083,7 @@ function renderPanelBody() {
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="table"></span> Last simulation</button>
         <p class="tm-section-note">Returned by <code>muslin_core::sim::simulate</code> and its <code>SimulationSummary</code>.</p>
+        ${Table({ id: "results-table", columns: ["Metric", { label: "Value", numeric: true }], rows: [["Pattern", `${esc(r.patternName)} (${esc(r.template)})`], ["Solver", `${esc(r.solver)} (PBD cloth)`], ["Steps", String(r.steps)], ["Wall time (wasm)", `${state.wallMs.toFixed(1)} ms`], ["Particles", Number(r.particles).toLocaleString("en-US")], ["Triangles", Number(r.triangles).toLocaleString("en-US")], ["Stretch constraints", String(s.stretch_constraint_count ?? "—")], ["Stitch gap max / mean", `${num(s.stitch_gap_max_mm, 2)} / ${num(s.stitch_gap_mean_mm, 2)} mm`], ["Cloth area", `${num(s.total_area_m2, 3)} m²`], ["Fabric mass", `${num(s.fabric_mass_kg, 3)} kg`]] })}
         <dl class="tm-kv">
           <dt>Pattern</dt><dd>${esc(r.patternName)} (${esc(r.template)})</dd>
           <dt>Solver</dt><dd>${esc(r.solver)} (PBD cloth)</dd>
@@ -4293,6 +4297,7 @@ function wirePanelDisclosures() {
 function renderPanel() {
   renderPanelBody();
   wirePanelDisclosures();
+  syncAllSliderFills($("panel-body"));
 }
 
 function selectPanel(name) {
@@ -4523,6 +4528,8 @@ function cycleTheme() {
 }
 
 function wireStaticUi() {
+  installPrimitives(document);
+  const openStatus = (opener) => { buildStatusBody(); openDialog($("modal-status"), opener || $("btn-status")); };
   document.querySelectorAll("[data-icon]").forEach((el) => {
     el.innerHTML = icon(el.getAttribute("data-icon"), 16);
   });
@@ -4538,8 +4545,8 @@ function wireStaticUi() {
   $("btn-run-top").addEventListener("click", () => runSimulation());
   $("btn-export").addEventListener("click", () => selectPanel("export"));
   $("btn-share").addEventListener("click", () => selectPanel("share"));
-  $("btn-status").addEventListener("click", () => { buildStatusBody(); $("modal-status").hidden = false; });
-  $("banner-status-link").addEventListener("click", () => { buildStatusBody(); $("modal-status").hidden = false; });
+  $("btn-status").addEventListener("click", (ev) => openStatus(ev.currentTarget));
+  $("banner-status-link").addEventListener("click", (ev) => openStatus(ev.currentTarget));
   $("theme-toggle").addEventListener("click", cycleTheme);
   for (const b of document.querySelectorAll("[data-theme-mode]")) {
     b.addEventListener("click", () => applyTheme(b.getAttribute("data-theme-mode")));
@@ -4581,13 +4588,13 @@ function wireStaticUi() {
   $("btn-zoom-in").addEventListener("click", () => { state.camera.dist = Math.max(1, state.camera.dist * 0.86); draw(); });
   $("btn-zoom-out").addEventListener("click", () => { state.camera.dist = Math.min(7, state.camera.dist * 1.16); draw(); });
   for (const el of document.querySelectorAll("[data-close]")) {
-    el.addEventListener("click", () => { $("modal-" + el.getAttribute("data-close")).hidden = true; });
+    el.addEventListener("click", () => { closeDialog($("modal-" + el.getAttribute("data-close"))); });
   }
   window.addEventListener("keydown", (ev) => {
     const tag = (ev.target && ev.target.tagName) || "";
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
     if (ev.key.toLowerCase() === "r") resetCamera();
-    else if (ev.key === "Escape") $("modal-status").hidden = true;
+    else if (ev.key === "Escape") closeDialog($("modal-status"));
     else if ((ev.key === "Delete" || ev.key === "Backspace") && state.view === "2d" && state.selection.length) {
       ev.preventDefault();
       deleteSelection();
