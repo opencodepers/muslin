@@ -4357,6 +4357,197 @@ pub mod text {
     pub const VERTICAL_ALIGN_ITEMS: &str = "center";
 }
 
+/// Z-layer order (shared by all OpenCodePers products).
+pub mod z {
+    pub const DROPDOWN: i16 = 1000;
+    pub const STICKY: i16 = 1100;
+    pub const OVERLAY: i16 = 1300;
+    pub const MODAL: i16 = 1400;
+    pub const TOAST: i16 = 1500;
+    pub const TOOLTIP: i16 = 1600;
+}
+
+/// Tier counts. Tier 1 = 2724 official tokens + 7 motion + 6 z-layers.
+pub const TOKEN_TIER1_COUNT: usize = 2737;
+/// Tier 2 semantic tokens (surface, ink, border, focus, status, density).
+pub const TOKEN_TIER2_COUNT: usize = 84;
+/// Tier 3 component-scoped tokens.
+pub const TOKEN_TIER3_COUNT: usize = 66;
+
+/// Density: comfortable (default, S2 size M controls).
+pub mod density_comfortable {
+    pub const CONTROL_HEIGHT: f32 = 32.0;
+    pub const CONTROL_HEIGHT_SMALL: f32 = 24.0;
+    pub const CONTROL_HEIGHT_LARGE: f32 = 40.0;
+    pub const PANEL_PADDING: f32 = 12.0;
+    pub const PANEL_GAP: f32 = 8.0;
+    pub const SECTION_GAP: f32 = 12.0;
+    pub const ROW_PADDING: f32 = 4.0;
+    pub const INLINE_GAP: f32 = 8.0;
+    pub const CONTROL_GAP: f32 = 4.0;
+    pub const TOOLBAR_PADDING_X: f32 = 12.0;
+    pub const TOOLBAR_PADDING_Y: f32 = 8.0;
+    pub const STATUSBAR_PADDING_X: f32 = 12.0;
+    pub const STATUSBAR_MIN_HEIGHT: f32 = 20.0;
+    pub const LABEL_ROW_HEIGHT: f32 = 16.0;
+    pub const ICON_SIZE: f32 = 20.0;
+    pub const TABLE_ROW_HEIGHT: f32 = 40.0;
+    pub const TABLE_HEADER_HEIGHT: f32 = 40.0;
+    pub const SPLIT_MIN_PANE: f32 = 192.0;
+    pub const COMPONENT_BUTTON_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_BUTTON_HEIGHT_SMALL: f32 = 24.0;
+    pub const COMPONENT_BUTTON_HEIGHT_LARGE: f32 = 40.0;
+    pub const COMPONENT_BUTTON_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_BUTTON_PADDING_X_SMALL: f32 = 8.0;
+    pub const COMPONENT_BUTTON_GAP: f32 = 4.0;
+    pub const COMPONENT_BUTTON_RADIUS: f32 = 7.0;
+    pub const COMPONENT_BUTTON_RADIUS_MEDIUM: f32 = 8.0;
+    pub const COMPONENT_ICONBUTTON_SIZE: f32 = 32.0;
+    pub const COMPONENT_ICONBUTTON_ICON_SIZE: f32 = 20.0;
+    pub const COMPONENT_FIELD_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_FIELD_PADDING_X: f32 = 6.0;
+    pub const COMPONENT_FIELD_RADIUS: f32 = 7.0;
+    pub const COMPONENT_FIELD_MIN_WIDTH: f32 = 192.0;
+    pub const COMPONENT_NUMBERFIELD_WIDTH: f32 = 192.0;
+    pub const COMPONENT_SLIDER_TRACK: f32 = 4.0;
+    pub const COMPONENT_SLIDER_HANDLE: f32 = 16.0;
+    pub const COMPONENT_SLIDER_LABEL_WIDTH: f32 = 96.0;
+    pub const COMPONENT_SLIDER_VALUE_WIDTH: f32 = 48.0;
+    pub const COMPONENT_SLIDER_FIELD_WIDTH: f32 = 192.0;
+    pub const COMPONENT_TAB_HEIGHT: f32 = 40.0;
+    pub const COMPONENT_TAB_PADDING_X: f32 = 4.0;
+    pub const COMPONENT_TAB_GAP: f32 = 8.0;
+    pub const COMPONENT_SEGMENTED_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_SEGMENTED_PADDING: f32 = 1.0;
+    pub const COMPONENT_SEGMENTED_RADIUS: f32 = 7.0;
+    pub const COMPONENT_SWITCH_WIDTH: f32 = 26.0;
+    pub const COMPONENT_SWITCH_HEIGHT: f32 = 16.0;
+    pub const COMPONENT_CHECKBOX_SIZE: f32 = 16.0;
+    pub const COMPONENT_DISCLOSURE_PADDING_Y: f32 = 4.0;
+    pub const COMPONENT_DISCLOSURE_GAP: f32 = 4.0;
+    pub const COMPONENT_SECTION_PADDING_Y: f32 = 4.0;
+    pub const COMPONENT_SECTION_GAP: f32 = 12.0;
+    pub const COMPONENT_PANEL_PADDING: f32 = 12.0;
+    pub const COMPONENT_PANEL_GAP: f32 = 8.0;
+    pub const COMPONENT_PANEL_RADIUS: f32 = 8.0;
+    pub const COMPONENT_PANEL_HEADER_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_TOOLBAR_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_TOOLBAR_PADDING_Y: f32 = 8.0;
+    pub const COMPONENT_TOOLBAR_GAP: f32 = 8.0;
+    pub const COMPONENT_STATUSBAR_MIN_HEIGHT: f32 = 20.0;
+    pub const COMPONENT_STATUSBAR_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_STATUSBAR_GAP: f32 = 8.0;
+    pub const COMPONENT_TABLE_ROW_HEIGHT: f32 = 40.0;
+    pub const COMPONENT_TABLE_HEADER_HEIGHT: f32 = 40.0;
+    pub const COMPONENT_TABLE_CELL_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_BADGE_HEIGHT: f32 = 20.0;
+    pub const COMPONENT_BADGE_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_BADGE_RADIUS: f32 = 0.5;
+    pub const COMPONENT_TOAST_HEIGHT: f32 = 52.0;
+    pub const COMPONENT_TOAST_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_TOAST_RADIUS: f32 = 8.0;
+    pub const COMPONENT_TOAST_MAX_WIDTH: f32 = 336.0;
+    pub const COMPONENT_TOAST_GAP: f32 = 8.0;
+    pub const COMPONENT_DIALOG_MAX_WIDTH: f32 = 720.0;
+    pub const COMPONENT_DIALOG_PADDING: f32 = 16.0;
+    pub const COMPONENT_DIALOG_RADIUS: f32 = 16.0;
+    pub const COMPONENT_TOOLTIP_MAX_WIDTH: f32 = 160.0;
+    pub const COMPONENT_TOOLTIP_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_TOOLTIP_PADDING_Y: f32 = 2.0;
+    pub const COMPONENT_TOOLTIP_RADIUS: f32 = 4.0;
+    pub const COMPONENT_SPLIT_HANDLE_WIDTH: f32 = 8.0;
+    pub const COMPONENT_SPLIT_MIN_PANE: f32 = 192.0;
+    pub const COMPONENT_LIST_ROW_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_LIST_PADDING_X: f32 = 8.0;
+}
+
+/// Density: compact (S2 size S controls).
+pub mod density_compact {
+    pub const CONTROL_HEIGHT: f32 = 24.0;
+    pub const CONTROL_HEIGHT_SMALL: f32 = 20.0;
+    pub const CONTROL_HEIGHT_LARGE: f32 = 32.0;
+    pub const PANEL_PADDING: f32 = 8.0;
+    pub const PANEL_GAP: f32 = 4.0;
+    pub const SECTION_GAP: f32 = 8.0;
+    pub const ROW_PADDING: f32 = 2.0;
+    pub const INLINE_GAP: f32 = 4.0;
+    pub const CONTROL_GAP: f32 = 2.0;
+    pub const TOOLBAR_PADDING_X: f32 = 8.0;
+    pub const TOOLBAR_PADDING_Y: f32 = 4.0;
+    pub const STATUSBAR_PADDING_X: f32 = 8.0;
+    pub const STATUSBAR_MIN_HEIGHT: f32 = 20.0;
+    pub const LABEL_ROW_HEIGHT: f32 = 16.0;
+    pub const ICON_SIZE: f32 = 16.0;
+    pub const TABLE_ROW_HEIGHT: f32 = 32.0;
+    pub const TABLE_HEADER_HEIGHT: f32 = 24.0;
+    pub const SPLIT_MIN_PANE: f32 = 144.0;
+    pub const COMPONENT_BUTTON_HEIGHT: f32 = 24.0;
+    pub const COMPONENT_BUTTON_HEIGHT_SMALL: f32 = 20.0;
+    pub const COMPONENT_BUTTON_HEIGHT_LARGE: f32 = 32.0;
+    pub const COMPONENT_BUTTON_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_BUTTON_PADDING_X_SMALL: f32 = 8.0;
+    pub const COMPONENT_BUTTON_GAP: f32 = 4.0;
+    pub const COMPONENT_BUTTON_RADIUS: f32 = 7.0;
+    pub const COMPONENT_BUTTON_RADIUS_MEDIUM: f32 = 8.0;
+    pub const COMPONENT_ICONBUTTON_SIZE: f32 = 24.0;
+    pub const COMPONENT_ICONBUTTON_ICON_SIZE: f32 = 20.0;
+    pub const COMPONENT_FIELD_HEIGHT: f32 = 24.0;
+    pub const COMPONENT_FIELD_PADDING_X: f32 = 6.0;
+    pub const COMPONENT_FIELD_RADIUS: f32 = 7.0;
+    pub const COMPONENT_FIELD_MIN_WIDTH: f32 = 192.0;
+    pub const COMPONENT_NUMBERFIELD_WIDTH: f32 = 192.0;
+    pub const COMPONENT_SLIDER_TRACK: f32 = 4.0;
+    pub const COMPONENT_SLIDER_HANDLE: f32 = 16.0;
+    pub const COMPONENT_SLIDER_LABEL_WIDTH: f32 = 96.0;
+    pub const COMPONENT_SLIDER_VALUE_WIDTH: f32 = 48.0;
+    pub const COMPONENT_SLIDER_FIELD_WIDTH: f32 = 192.0;
+    pub const COMPONENT_TAB_HEIGHT: f32 = 40.0;
+    pub const COMPONENT_TAB_PADDING_X: f32 = 4.0;
+    pub const COMPONENT_TAB_GAP: f32 = 8.0;
+    pub const COMPONENT_SEGMENTED_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_SEGMENTED_PADDING: f32 = 1.0;
+    pub const COMPONENT_SEGMENTED_RADIUS: f32 = 7.0;
+    pub const COMPONENT_SWITCH_WIDTH: f32 = 26.0;
+    pub const COMPONENT_SWITCH_HEIGHT: f32 = 16.0;
+    pub const COMPONENT_CHECKBOX_SIZE: f32 = 16.0;
+    pub const COMPONENT_DISCLOSURE_PADDING_Y: f32 = 2.0;
+    pub const COMPONENT_DISCLOSURE_GAP: f32 = 2.0;
+    pub const COMPONENT_SECTION_PADDING_Y: f32 = 2.0;
+    pub const COMPONENT_SECTION_GAP: f32 = 8.0;
+    pub const COMPONENT_PANEL_PADDING: f32 = 8.0;
+    pub const COMPONENT_PANEL_GAP: f32 = 4.0;
+    pub const COMPONENT_PANEL_RADIUS: f32 = 8.0;
+    pub const COMPONENT_PANEL_HEADER_HEIGHT: f32 = 24.0;
+    pub const COMPONENT_TOOLBAR_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_TOOLBAR_PADDING_Y: f32 = 4.0;
+    pub const COMPONENT_TOOLBAR_GAP: f32 = 4.0;
+    pub const COMPONENT_STATUSBAR_MIN_HEIGHT: f32 = 20.0;
+    pub const COMPONENT_STATUSBAR_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_STATUSBAR_GAP: f32 = 4.0;
+    pub const COMPONENT_TABLE_ROW_HEIGHT: f32 = 32.0;
+    pub const COMPONENT_TABLE_HEADER_HEIGHT: f32 = 24.0;
+    pub const COMPONENT_TABLE_CELL_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_BADGE_HEIGHT: f32 = 20.0;
+    pub const COMPONENT_BADGE_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_BADGE_RADIUS: f32 = 0.5;
+    pub const COMPONENT_TOAST_HEIGHT: f32 = 52.0;
+    pub const COMPONENT_TOAST_PADDING_X: f32 = 12.0;
+    pub const COMPONENT_TOAST_RADIUS: f32 = 8.0;
+    pub const COMPONENT_TOAST_MAX_WIDTH: f32 = 336.0;
+    pub const COMPONENT_TOAST_GAP: f32 = 4.0;
+    pub const COMPONENT_DIALOG_MAX_WIDTH: f32 = 720.0;
+    pub const COMPONENT_DIALOG_PADDING: f32 = 16.0;
+    pub const COMPONENT_DIALOG_RADIUS: f32 = 16.0;
+    pub const COMPONENT_TOOLTIP_MAX_WIDTH: f32 = 160.0;
+    pub const COMPONENT_TOOLTIP_PADDING_X: f32 = 8.0;
+    pub const COMPONENT_TOOLTIP_PADDING_Y: f32 = 2.0;
+    pub const COMPONENT_TOOLTIP_RADIUS: f32 = 4.0;
+    pub const COMPONENT_SPLIT_HANDLE_WIDTH: f32 = 8.0;
+    pub const COMPONENT_SPLIT_MIN_PANE: f32 = 144.0;
+    pub const COMPONENT_LIST_ROW_HEIGHT: f32 = 24.0;
+    pub const COMPONENT_LIST_PADDING_X: f32 = 8.0;
+}
+
 /// Motion durations (seconds) and easing curves. @adobe/spectrum-tokens
 /// 15.9.1 has no motion tokens; these are the values @react-spectrum/s2
 /// 1.9.0 (Apache-2.0) uses: .13s, .15s (most controls), .2s, .3s.
