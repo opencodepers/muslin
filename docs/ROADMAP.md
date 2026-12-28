@@ -4,6 +4,9 @@ Goal: a free, MIT-licensed alternative to Marvelous Designer and CLO 3D, built i
 
 `[x]` means shipped and documented. `[ ]` means planned and not built yet. Future items have no promised dates. The scope of v0.1.0 is defined in [SPEC.md](SPEC.md); choices made without Cudic are recorded in [DECISIONS.md](DECISIONS.md).
 
+
+The root [design.md](../design.md) defines the current Spectrum 2 visual contract for desktop and web, including precise icon spacing, component geometry, screenshot inspection and the existing design-system gate. This documentation does not close any outstanding audit work.
+
 ## v0.1.0 - Foundation (shipped 2026-12-17)
 
 - [x] Public MIT repository `opencodepers/muslin`, Cargo workspace, version 0.1.0.

@@ -739,3 +739,8 @@ Pattern SVG/DXF export writes seam-allowance and notch geometry plus metadata. P
 ## D-121: Benchmarks and CI scope for v2.1.0
 
 Measurements are taken on the build VM named in each file (`w8f40yayit`, 2 logical CPUs, Intel Xeon E-2386G, linux x86_64); no cross-machine or speedup claims are made. Field-aligned retopology is slower than target-edge on the same input and the benchmark says so. CI main stays on `macos-15-intel`; macOS arm64 and Windows x86_64 release assets are built by the release workflow and not run locally. Website repositories are untouched.
+
+
+## Visual quality guide (2026-12-28)
+
+The root `design.md` is the current agent-facing visual QA contract. The current Adobe Spectrum 2 token generator, shared desktop/web primitives, workbench and audit gate remain authoritative; this guide does not authorize a return to the legacy Primer styling described in older brand history.
