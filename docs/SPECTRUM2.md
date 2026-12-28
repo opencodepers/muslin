@@ -212,4 +212,4 @@ Every primitive owns measured text (label row and hint row heights reserved), mi
 ### Checks that enforce it
 
 - `node web/scripts/check-spectrum.mjs`: generator `--check` (token layer current), Tier 2/Tier 3/density/reduced-motion/z markers in CSS and Rust, no Primer anywhere, no hard-coded colour/font size/spacing/radius in `app.css`, `primitives.css`, `index.html`, `workbench.html`, `app.js`, `primitives.js`, `workbench.js`, every static HTML control carries a Spectrum 2 class, and no hard-coded colour/font size/radius/spacing in `crates/muslin-app/src/{app,spectrum,primitives,workbench}.rs`.
-- `web/scripts/check-web.mjs`: runtime S2 scan, workbench page checks and version checks against 2.6.0 / 2.7.0-web.11.
+- `web/scripts/check-web.mjs`: runtime S2 scan and version checks against 2.6.0 / 2.7.0-web.11. The workbench interactions and overflow checks were run with Playwright during this audit (results in `docs/DESIGN_AUDIT.md`); the workbench page is copied into `dist` by `build-web.mjs` and its primitive coverage is asserted by `check-spectrum.mjs`.

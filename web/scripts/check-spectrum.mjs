@@ -56,6 +56,18 @@ const SOURCES = [
   ["web/src/primitives.css", primCss], ["web/src/primitives.js", primJs],
   ["web/workbench.html", wbHtml], ["web/src/workbench.js", wbJs],
 ];
+
+// 2b. The workbench exists and calls every shared primitive at least once.
+const PRIMITIVES = ["Button", "IconButton", "Tabs", "SegmentedControl", "SliderField", "NumberField", "TextField", "Picker", "ComboBox", "Switch", "Checkbox", "Tooltip", "Section", "Disclosure", "SplitPane", "Table", "Badge", "Toast", "Dialog", "ScrollList", "StatusBar", "Toolbar", "PanelHeader"];
+if (!wbHtml.includes("workbench.js") || !wbJs.includes("workbench")) fail("workbench", "workbench.html does not load the workbench module");
+for (const name of PRIMITIVES) {
+  if (!new RegExp("\\b" + name + "\\s*\\(").test(wbJs)) fail("workbench", `workbench.js does not render the ${name} primitive`);
+}
+const desktopWb = read("crates/muslin-app/src/workbench.rs");
+for (const name of ["button", "icon_button", "tabs", "segmented_control", "slider_field", "number_field", "text_field", "picker", "combobox", "switch", "checkbox", "tooltip", "section", "disclosure", "split_pane", "table", "badge", "toast", "dialog", "scroll_list", "status_bar", "toolbar", "panel_header"]) {
+  if (!new RegExp("\\b(?:prim::)?" + name + "\\s*\\(").test(desktopWb)) fail("workbench", `desktop workbench.rs does not render the ${name} primitive`);
+}
+
 for (const [name, text] of SOURCES) {
   if (/primer/i.test(text)) fail("no-primer", `${name} mentions Primer`);
   for (const cls of ["btn btn-", "form-select", "form-control", "Label--", "flash-warn", "flash-error", "Box-title", "Counter"]) {

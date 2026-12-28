@@ -106,7 +106,7 @@ const feedback = card("feedback", "Badge, Tooltip, Toast", "Badge / Tooltip / To
 ].join(""));
 
 const sections = card("sections", "Section and Disclosure", "Section / Disclosure", [
-  row("open", Disclosure({ id: "wb-section-open", title: "Pattern", icon: "image", value: "2 pieces", open: true, children: `<p class="tm-section-note">Templates come from muslin_core::templates::create_pattern. A long title truncates with an ellipsis and keeps its value on the right.</p>${Picker({ id: "wb-section-picker", label: "Template", value: "drape", options: [["drape", "Two-panel drape"], ["panel", "Single panel"]] })}` })),
+  row("open", Section({ id: "wb-section-open", title: "Pattern", icon: "image", value: "2 pieces", open: true, children: `<p class="tm-section-note">Templates come from muslin_core::templates::create_pattern. A long title truncates with an ellipsis and keeps its value on the right.</p>${Picker({ id: "wb-section-picker", label: "Template", value: "drape", options: [["drape", "Two-panel drape"], ["panel", "Single panel"]] })}` })),
   row("collapsed", Disclosure({ id: "wb-section-closed", title: "Multi-select and rotation", icon: "gear", value: "off", open: false, children: `<p class="tm-section-note">Collapsed body.</p>` })),
   row("empty", Disclosure({ id: "wb-section-empty", title: "Solver diagnostics", icon: "info", open: true, children: `<div class="op-empty">No diagnostics yet. Run a simulation to list contact and stretch data.</div>` })),
 ].join(""));
