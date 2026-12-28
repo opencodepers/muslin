@@ -16,16 +16,14 @@ Canvas 2D.
   `tm_undo`, `tm_redo`, `tm_load_pattern`, `tm_load_result`, `tm_simulate`,
   `tm_stats`, `tm_export`, `tm_result_json`, `tm_pattern_json`, `tm_uv`,
   `tm_attachments`) and needs no wasm-bindgen. The local release build for
-  round 7 is **1,987,161 bytes** (1,941 KB), SHA-256
-  `fbbff4d1f6dab801d0a392b35615db85b7599b638abc20a0a9bd01e720f05ac9`
-  (local release build on this machine; round 6 local was 1,795,590 bytes,
-  +191,571 bytes for 3D item handles, the extra multi-select kinds, edge-target
-  tacks, manual UV with decimation/remesh and the FBX/textured exports). The
-  **live Pages build** for 2.7.0-web.9 is a separate figure: **1,986,585 bytes**,
-  SHA-256 `b6baf09fb3ee7191464dc3334f23be12f81c786c7bd1ed95deac2eb19344f9fe`
-  (CI Pages toolchain, `build.json` at commit `d7dcc33`, +191,571 bytes vs the
-  live 2.7.0-web.8 build; the docs/version commit that sets 2.7.0-web.9 does
-  not change the wasm).
+  2.7.0-web.10 is **1,987,161 bytes** (1,941 KB), SHA-256
+  `40b3feceac8ff0cedc0bbcede45e15e9f1c9d152e6574ce54e6aa1b0b147ee3e`
+  (local release build on this machine; same size as round 7 because the
+  version string `2.5.0` has the same length as `2.4.0` and the core API did
+  not change). The **live Pages build** for 2.7.0-web.10 is recorded in
+  [docs/releases/web-2.7.0-web.10.md](../docs/releases/web-2.7.0-web.10.md)
+  after the Pages deploy (CI Pages toolchain, a separate figure from the local
+  build).
 - **Worker:** `web/src/sim-worker.js` owns a second wasm instance and runs the
   cloth solver off the main thread; the page loads the returned result back
   through `tm_load_result` for exports.
@@ -35,8 +33,12 @@ Canvas 2D.
   fallback (`?gl=1`, or when WebGL 2 is missing). The 2D Pattern view draws the
   pattern pieces, internal lines, labels and bounds from the core's pattern
   JSON on a Canvas 2D.
-- **App:** Primer CSS and real Octicons in `web/vendor/`, dark, light and auto
-  themes, custom scrollbars, one screen with a fixed rail and a status line.
+- **App:** Adobe Spectrum 2 from one generated token layer
+  (`web/vendor/spectrum2.css`, from `@adobe/spectrum-tokens` 15.9.1, see
+  [docs/SPECTRUM2.md](../docs/SPECTRUM2.md)) and real Octicons, dark, light and
+  auto themes, S2 components, custom scrollbars, the mockup layout (left icon
+  rail, top toolbar, main card with view tabs, centre view, three preview
+  cards, right inspector, three-group status bar).
   `window.__muslin` is the test hook the browser check uses.
 - **Templates:** drape, panel, T-shirt on avatar, layered outfit on avatar,
   three-layer stack, and shirt with pleated skirt — all from
@@ -278,9 +280,9 @@ pass** (194/194 for 2.7.0-web.8; 180/180 on the item 5 branch; 173/173 for 2.7.0
 Numbers from the check run on this machine (headless Chromium, SwiftShader
 software GL):
 
-- Core `muslin-core` 2.4.0 in WebAssembly, local release 1,987,161 bytes
+- Core `muslin-core` 2.5.0 in WebAssembly, local release 1,987,161 bytes
   (1,941 KB), SHA-256
-  `fbbff4d1f6dab801d0a392b35615db85b7599b638abc20a0a9bd01e720f05ac9`
+  `40b3feceac8ff0cedc0bbcede45e15e9f1c9d152e6574ce54e6aa1b0b147ee3e`
   (round 6 local was 1,795,590 bytes; +191,571 bytes). WebGL 2 (WebGL 1 fallback
   passes too).
 - Wheel of round 7 (all 34 new checks passed): 3D item handles — a trim handle
@@ -489,7 +491,7 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 ## Files
 
 - `index.html` — the single-screen workspace.
-- `src/app.js` — Primer workspace, panels, WebGL drape view, 2D pattern view,
+- `src/app.js` — Spectrum 2 workspace, panels, WebGL drape view, 2D pattern view,
   exports and the `window.__muslin` test hook.
 - `src/wasm.js` — loader for `muslin_web.wasm` and the `tm_*` C ABI (including
   `tm_uv`).
@@ -498,7 +500,6 @@ Not tested: a hardware GPU, Firefox, Safari, iOS or a physical phone.
 - `src/sim-worker.js` — Web Worker that runs the cloth solver with its own wasm
   instance.
 - `src/app.css` — layout, rail, status line and custom scrollbars.
-- `src/icons.js`, `vendor/` — real Octicons, Primer CSS, Primer primitives and
-  Noto fonts (MIT).
+- `src/icons.js`, `vendor/` — real Octicons, generated Spectrum 2 CSS and token fonts (no Primer file).
 - `scripts/build-web.mjs`, `scripts/serve-web.mjs`, `scripts/check-web.mjs`.
 - `checks/` — screenshots and `report.json` from the browser check.

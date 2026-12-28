@@ -330,7 +330,15 @@ Decisions D-109+ are recorded in [DECISIONS.md](DECISIONS.md); release notes are
 - [x] Keep CI, release archives, docs, MCP schemas, and examples in sync with every release.
 - [x] Keep MCP/CLI tool descriptions, schemas, and docs generated from or checked against the code.
 
-## Browser application (shipped web build 2.7.0-web.9; see evidence below)
+## v2.5.0 - Adobe Spectrum 2 redesign and visual design audit (shipped 2026-12-28; web 2.7.0-web.10)
+
+- [x] Pinned Spectrum 2 token source `@adobe/spectrum-tokens` 15.9.1 (Apache-2.0) and committed generator `design/gen-spectrum2.mjs`: one CSS token layer (`web/vendor/spectrum2.css`, 6,167 custom properties) and one Rust token module (`crates/muslin-app/src/spectrum_tokens.rs`), motion from `@react-spectrum/s2` 1.9.0, bundled Source Sans 3 and Inter (SIL OFL; Adobe Clean is used where installed, not copied).
+- [x] Web: Primer CSS replaced; every control rebuilt as its S2 component; layout from the 25tonsna mockup (left icon rail, toolbar, main card with view tabs, centre view with view chip, three preview cards, right inspector, three-group status bar); `web/scripts/check-spectrum.mjs` static check in CI and runtime S2 scan in `check-web.mjs` (232/232 pass).
+- [x] Desktop: `primer.rs` and `opencodepers-ui` removed; every widget rebuilt to S2 in `spectrum.rs`; layout from the mockup; `--ui-demo spectrum-gallery`; snapshots regenerated; fmt / clippy clean, 29 tests pass.
+- [x] Full visual design audit across screens, panels, dialogs, empty state, focus ring, dark and light, 1440 and 390 px, desktop and web ([docs/DESIGN_AUDIT.md](DESIGN_AUDIT.md)); component gallery dark and light with desktop and web side by side ([docs/spectrum2-gallery.html](spectrum2-gallery.html)); token count and version, control list and honest unused-component list ([docs/SPECTRUM2.md](SPECTRUM2.md)); before/after images in `docs/measurements/`.
+- [ ] Still open: web range slider fill does not track the value (fixed gradient); no floating S2 tooltip component on either client; web dialogs have no modal focus trap.
+
+## Browser application (shipped web build 2.7.0-web.10; see evidence below)
 
 The native desktop application remains the primary full-capability product. A continuously updated browser version is also a product goal, not merely a marketing page or static demo.
 

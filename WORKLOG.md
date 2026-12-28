@@ -201,3 +201,12 @@ Short notes from the Freebuff Muslin chats. Newest first.
 - Core tests `v26_piece_ops` (3), `v26_mesh_state` (2); CLI `v26_cli` (2); app tests 3 + 4 window snapshots; workspace tests 281 -> 295 passed; fmt/clippy clean.
 - Local wasm 1,767,597 -> 1,795,590 bytes (+27,993), SHA `ed80b988…a11420`; web check 180 -> 194 (see final run log).
 - Not done: hardware GPU, macOS/Windows snapshot runs, physical-display desktop interaction, browser frame-rate measurement.
+
+## 2026-12-28 - Spectrum 2 redesign (desktop 2.5.0, web 2.7.0-web.10)
+
+- Branch `feat/spectrum2-design-rebuild` from main `642f624`; foundation commit `2885b20` (pinned `@adobe/spectrum-tokens` 15.9.1, generator, generated CSS 6,167 custom properties / Rust token module 275,055 bytes, S2 fonts, before screenshots).
+- Desktop: `primer.rs` deleted, `opencodepers-ui` removed, `spectrum.rs` S2 skin and widgets, mockup layout, `--ui-demo spectrum-gallery`, snapshots regenerated; workspace version 2.4.0 -> 2.5.0; fmt clean, clippy -D warnings clean, `cargo test -p muslin-app` 29 passed.
+- Web: `index.html` / `app.css` / `app.js` rebuilt with S2 components and mockup shell; `check-spectrum.mjs` (passes) and CI step; runtime S2 scan in `check-web.mjs`; fixes: 2D title overlap, texture preview, unchecked checkbox tick, section title wrap at 390, limits summary one line, 3D handles hidden without result.
+- Check updates for the new layout: orbit drag starts at 80 % / 22 % of the canvas; trim probe samples four points inside the first triangle; multi-select test clears the selection before the dart pick. Local check-web **232/232** pass.
+- Docs: `docs/SPECTRUM2.md`, `docs/DESIGN_AUDIT.md`, `docs/spectrum2-gallery.html`, gallery images, `docs/releases/web-2.7.0-web.10.md`, README(CHANGELOG/ROADMAP/web README) updated; wasm release 1,987,161 bytes SHA-256 `40b3fece…47ee3e`.
+- Honest limits: web slider fill static; no floating tooltip; no modal focus trap; old showcase images keep the Primer look.
