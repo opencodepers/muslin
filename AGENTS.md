@@ -14,3 +14,49 @@ This repository is part of opencodepers. Work here is directed from 25tonsna's F
 - `node web/scripts/check-spectrum.mjs` must pass. It fails on a stale generated token layer, a Primer class or token, a hard-coded colour / font size / spacing / radius in web styles, HTML or JS, an interactive HTML control without a Spectrum 2 class, or a hard-coded colour / font size / radius / spacing in the desktop sources.
 - Keep the same primitive names and shapes on desktop and web (`web/src/primitives.js` in camelCase, `crates/muslin-app/src/primitives.rs` in snake_case) so OpenEmber, Muslin and Terrane can share them.
 - Re-run the visual audit after the fix and record each defect, its cause and its before/after image in `docs/DESIGN_AUDIT.md`.
+
+
+## Required visual inspection (not optional)
+
+The design-system gate above is a release requirement, not a suggestion. Read the root [design.md](design.md), [docs/SPECTRUM2.md](docs/SPECTRUM2.md) and [docs/DESIGN_AUDIT.md](docs/DESIGN_AUDIT.md) before any UI work. Adobe Spectrum 2 is the required visual language for both desktop and web. Do not reintroduce legacy Primer styling or create a parallel design system.
+
+A UI change is not complete because it compiles, passes interaction tests or looks fine at normal zoom. Visual quality is part of correctness.
+
+### Exact visual checks
+
+Inspect the rendered result for all of the following:
+
+- **Icon insets:** inspect the gap from each icon to all four sides of its container. The icon must be optically centred; it must not touch one border while leaving a larger gap elsewhere. Check the icon's actual painted bounds, not just its layout rectangle.
+- **Icon and label groups:** keep the icon-to-text gap consistent and align the pair as one unit. Check vertical centring and text baseline.
+- **Spacing and geometry:** equivalent buttons, fields, tabs, panel headers, inspector rows and toolbar controls must share dimensions, padding, gaps and alignment. Use generated token values; do not tune individual controls with arbitrary 1 px/2 px offsets.
+- **Borders and corners:** check border thickness, radius, focus-ring width and gap, separator alignment and border-to-content distance. Look for doubled borders, clipped corners, uneven joins and content touching outlines.
+- **Typography:** check font family, role, weight, line height, tracking, baseline, truncation and tabular numeric alignment. No clipped glyphs, awkward wrapping or text collision.
+- **State transitions:** hover, active, selected, focus, disabled, loading, error and empty states must not unexpectedly move, resize or misalign controls.
+- **Responsive and density behavior:** inspect desktop and phone layouts, dark and light themes, and comfortable and compact density wherever those modes apply. Check for horizontal overflow, clipped content and inconsistent panel alignment.
+
+Treat tiny defects as real defects. In particular, inspect subtle uneven gaps, 1–2 px drift, off-centre icons, labels that sit too close to borders, inconsistent corner radii and slightly different padding between visually equivalent controls.
+
+### Required capture and comparison workflow
+
+1. Identify all affected screens, components and states. Read the current audit and inspect the existing reference screenshots before changing code.
+2. Add a workbench example for each new or changed component/state. The workbench must exercise the real shared primitives, not a separate mock.
+3. Capture the real desktop workbench and application using `muslin-editor --ui-demo spectrum-workbench` (also `spectrum-gallery` where relevant), and capture the web workbench at `workbench.html`. Cover dark and light; comfortable and compact; desktop and 390 px phone layouts where applicable.
+4. Compare new captures with the current references in `docs/measurements/`. Inspect at 1:1, then zoom affected areas to 300–400%. Compare repeated controls side by side and inspect all four sides of every changed icon container.
+5. Exercise actual mouse and keyboard interactions, including focus, hover, press, disabled and dialog behavior. A screenshot alone does not prove interaction correctness; an interaction test alone does not prove visual correctness.
+6. Fix every visible defect in the generated token layer or shared primitive, not with one-off CSS or paint values. Regenerate tokens if their source changes, then rerun the static checker, workbench captures and audit.
+7. Save fresh before/after evidence in `docs/measurements/` and record each defect, its cause, the fix and screenshot paths in `docs/DESIGN_AUDIT.md`. Keep original before images unchanged.
+8. Reinspect the final captures after fixes. Do not mark the audit clean or say the UI is finished unless the final screenshots have actually been inspected.
+
+### Required checks and honest reporting
+
+For UI changes, run the applicable checks, including:
+
+- `node web/scripts/check-spectrum.mjs`
+- `node web/scripts/check-web.mjs`
+- `cargo fmt --check`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo test -p muslin-app`
+
+Run the repository's relevant CI workflow and wait for required checks to finish. If a browser, platform, GPU or screenshot capture could not be tested, state that explicitly. Never describe an untested environment as passing, and never invent screenshot, pixel-diff, accessibility or performance results.
+
+A UI task is done only when the Spectrum 2 tokens and shared primitives are used correctly, relevant workbench states are covered, desktop and web evidence is refreshed, subtle alignment/spacing defects have been checked at close zoom, the audit is updated, and all required checks pass.

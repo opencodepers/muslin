@@ -1,5 +1,7 @@
 ## [Unreleased] - 2026-12-28 round 8: design-system gate (tokens tiers, 23 primitives, workbench, re-audit)
 
+- **Agent visual QA requirements.** Expanded `AGENTS.md` with mandatory close-up checks for icon insets, border spacing, typography, component states, responsive layouts and screenshot evidence across desktop and web.
+
 
 - **Visual-quality guide.** Added root `design.md` as the agent-facing Spectrum 2 standard for icon insets, spacing, borders, typography, workbench cases and close-up screenshot QA.
 
