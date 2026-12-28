@@ -84,8 +84,14 @@ reports the new core version string).
   `40b3feceac8ff0cedc0bbcede45e15e9f1c9d152e6574ce54e6aa1b0b147ee3e`
   (same size as 2.7.0-web.9; the version string `2.5.0` has the same length as
   `2.4.0`; the core has no API change in this turn).
-- Live Pages build for 2.7.0-web.10: recorded in the follow-up docs commit
-  after the Pages deploy (CI toolchain, separate figure from the local build).
+- Live Pages build for 2.7.0-web.10 (CI toolchain, `build.json` at commit
+  `17fd6d3`, verified after merge): **1,986,585 bytes**, SHA-256
+  `21dc7802fc60947d5409ef766b8ccf660fe2adf20c230a304424638d72cb04a5`
+  (same size as the live 2.7.0-web.9 build; a separate figure from the local
+  build). `build.json` reports version `2.7.0-web.10` and core `2.5.0`. The
+  follow-up docs/version commit sets `web/package.json` to 2.7.0-web.10 and
+  does not change Rust or the wasm; Pages rebuilds the same wasm with the new
+  version label.
 - Token package: `@adobe/spectrum-tokens` 15.9.1; 2,724 tokens read; 6,167 CSS
   custom properties; Rust token module 275,055 bytes.
 - Web check (local, headless Chromium, SwiftShader software GL, 1440x900 and
