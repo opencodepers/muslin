@@ -417,6 +417,7 @@ impl SeamEase {
     }
 
     /// Parse a stable identifier.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Option<Self> {
         match value.trim() {
             "a_ease" => Some(Self::AEase),

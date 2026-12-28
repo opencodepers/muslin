@@ -14596,13 +14596,15 @@ impl MuslinApp {
         let band_top = rect.top() + SPACE_XL * 2.0;
         let layout = crate::primitives::layout_callout_band(
             rect,
-            band_top,
-            row_height,
-            SPACE_XXS,
-            SPACE_XS,
-            3,
+            &crate::primitives::CalloutBand {
+                band_top,
+                row_height,
+                row_gap: SPACE_XXS,
+                gap: SPACE_XS,
+                max_rows: 3,
+                more_width: badge_width,
+            },
             &items,
-            badge_width,
         );
         // Leader lines first so labels always paint on top of them.
         for callout in &layout.labels {

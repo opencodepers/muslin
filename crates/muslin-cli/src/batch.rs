@@ -1510,6 +1510,7 @@ impl BatchState {
                 Some(value) => parse_bool("reverse_b", value)?,
                 None => false,
             },
+            ease: None,
             stage: match options.get("stage") {
                 Some(value) => parse_value("stage", value)?,
                 None => 0,

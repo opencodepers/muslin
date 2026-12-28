@@ -251,8 +251,10 @@ mod tests {
         assert_eq!(empty.contact_pairs, 0);
         assert!(empty.contacts.is_empty());
         let pattern = crate::templates::create_pattern(crate::templates::TemplateKind::Panel, None);
-        let mut config = crate::sim::SimConfig::default();
-        config.steps = 4;
+        let config = crate::sim::SimConfig {
+            steps: 4,
+            ..Default::default()
+        };
         let result = crate::sim::simulate(&pattern, &config).unwrap();
         let overlay = collision_overlay_vec3(&result, &result.positions_m);
         assert!(overlay.elapsed_ms >= 0.0);
