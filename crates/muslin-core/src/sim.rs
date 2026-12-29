@@ -1394,6 +1394,65 @@ pub fn simulate(pattern: &Pattern, config: &SimConfig) -> Result<SimulationResul
 /// `frame_stride = 0` disables frame callbacks. When positive, frames are captured at step 0,
 /// every `frame_stride` steps, and at the final step. Captured frames are also stored in
 /// [`SimulationResult::frames`]. The final positions are identical to [`simulate`] with the
+/// Result of mapping a 2D pattern onto the avatar body without running the solver.
+///
+/// This is the same initial wrap placement the simulation uses in avatar mode: the
+/// desktop drape and this preview call the same `avatar_wrap_positions` code, so the
+/// positions, triangles and error messages match. Body pieces wrap around the torso
+/// ellipse, sleeves around the upper arms and legs around the legs; pleats and darts
+/// become radial flutes and layers step outward.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AvatarWrapMap {
+    /// Wrapped particle positions in metres (Y up, standing on the ground).
+    pub positions_m: Vec<Vec3>,
+    /// Pattern-space position of each particle in millimetres.
+    pub pattern_positions_mm: Vec<Vec2>,
+    /// Triangle vertex indices, grouped by piece.
+    pub triangles: Vec<[u32; 3]>,
+    /// Piece id and particle index range for each mapped piece.
+    pub pieces: Vec<(String, [usize; 2])>,
+    /// Radial distance between cloth layers in metres.
+    pub layer_spacing_m: f64,
+}
+
+/// Map a pattern onto the avatar body with the same numbers and errors as the
+/// desktop drape (`simulate` in avatar mode).
+pub fn avatar_wrap_map(pattern: &Pattern, config: &SimConfig) -> Result<AvatarWrapMap> {
+    let topology = build_topology(pattern, &config.mesh_config())?;
+    if topology.pattern_positions_mm.is_empty() {
+        return Err(sim_error("avatar layout needs at least one body piece"));
+    }
+    let layer_spacing =
+        (config.self_collision_margin_mm + config.thickness_mm + config.layer_gap_mm) / 1000.0;
+    let min_layer = topology
+        .layer_of_particle
+        .iter()
+        .copied()
+        .min()
+        .unwrap_or(0);
+    let positions = avatar_wrap_positions(&topology, config, layer_spacing, min_layer)?;
+    Ok(AvatarWrapMap {
+        positions_m: positions,
+        pattern_positions_mm: topology.pattern_positions_mm.clone(),
+        triangles: topology
+            .triangles
+            .iter()
+            .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
+            .collect(),
+        pieces: topology
+            .pieces
+            .iter()
+            .map(|p| {
+                (
+                    p.piece_id.clone(),
+                    [p.particle_range.start, p.particle_range.end],
+                )
+            })
+            .collect(),
+        layer_spacing_m: layer_spacing,
+    })
+}
+
 /// same pattern and configuration.
 pub fn simulate_with_frames<F>(
     pattern: &Pattern,

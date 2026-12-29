@@ -55,6 +55,11 @@ export async function loadEngine(url) {
       call(ex.tm_simulate());
       return JSON.parse(outputText());
     },
+    avatarWrap(params) {
+      writeInput(JSON.stringify(params || {}));
+      call(ex.tm_avatar_wrap());
+      return JSON.parse(outputText());
+    },
     stats() {
       call(ex.tm_stats());
       return JSON.parse(outputText());

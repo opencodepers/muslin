@@ -621,6 +621,128 @@ pub extern "C" fn tm_pattern_json() -> u32 {
     }
 }
 
+/// Map the current 2D pattern onto the avatar body with the core's avatar wrap placement
+/// (`muslin_core::avatar_wrap_map`), the same numbers and error messages as the desktop
+/// drape. Input is optional JSON `{ "bodySize": "s|m|l", "bodyPose": "a_pose|t_pose|
+/// arms_down|sitting" }`. Output is JSON with particles, wrapped positions, pattern
+/// positions, triangles, pieces, layer spacing and the avatar mesh for the 3D preview.
+#[no_mangle]
+pub extern "C" fn tm_avatar_wrap() -> u32 {
+    let r = with_state(|s| {
+        let input: Value = if s.input.is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&s.input).map_err(|e| format!("invalid JSON input: {e}"))?
+        };
+        let pattern = s
+            .pattern
+            .as_ref()
+            .ok_or_else(|| "no pattern yet: build one first".to_string())?
+            .clone();
+        let mut config = SimConfig::default();
+        if let Some(size) = input.get("bodySize").and_then(Value::as_str) {
+            config.body_size = muslin_core::BodySize::from_str(size)
+                .map_err(|e| format!("body size error: {e}"))?;
+        }
+        if let Some(pose) = input.get("bodyPose").and_then(Value::as_str) {
+            config.body_pose = muslin_core::BodyPose::from_str(pose)
+                .map_err(|e| format!("body pose error: {e}"))?;
+        }
+        if let Some(value) = input.get("avatarMeasurements").filter(|v| !v.is_null()) {
+            config.avatar_measurements = Some(
+                serde_json::from_value::<muslin_core::AvatarMeasurements>(value.clone())
+                    .map_err(|e| format!("avatar measurements error: {e}"))?,
+            );
+        }
+        if let Some(value) = input.get("poseBlend").filter(|v| !v.is_null()) {
+            config.pose_blend = Some(
+                serde_json::from_value::<muslin_core::PoseBlend>(value.clone())
+                    .map_err(|e| format!("pose blend error: {e}"))?,
+            );
+        }
+        let map = muslin_core::avatar_wrap_map(&pattern, &config).map_err(|e| e.to_string())?;
+        let positions: Vec<f32> = map
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let pattern_positions: Vec<f32> = map
+            .pattern_positions_mm
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32])
+            .collect();
+        let triangles: Vec<u32> = map
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let avatar_mesh = match &s.imported_avatar {
+            Some(imported) => muslin_core::imported_avatar_mesh(imported, 0.0)
+                .map_err(|e| format!("avatar mesh error: {e}"))?,
+            None => muslin_core::mannequin_mesh_custom(
+                config.body_size,
+                config.body_pose,
+                config.avatar_measurements,
+                config.pose_blend,
+            ),
+        };
+        let avatar_positions: Vec<f32> = avatar_mesh
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let avatar_normals: Vec<f32> = avatar_mesh
+            .normals_m
+            .iter()
+            .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32])
+            .collect();
+        let avatar_indices: Vec<u32> = avatar_mesh
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let out = json!({
+            "ok": true,
+            "particles": map.positions_m.len(),
+            "triangles": map.triangles.len(),
+            "positions": positions,
+            "patternPositions": pattern_positions,
+            "triangleIndices": triangles,
+            "pieces": map.pieces.iter().map(|(id, range)| json!({
+                "id": id,
+                "particles": [range[0], range[1]],
+            })).collect::<Vec<Value>>(),
+            "layerSpacingM": map.layer_spacing_m,
+            "bodySize": config.body_size.as_str(),
+            "bodyPose": config.body_pose.as_str(),
+            "avatarMesh": {
+                "source": if s.imported_avatar.is_some() { "imported" } else { "mannequin" },
+                "bodySize": format!("{:?}", config.body_size),
+                "bodyPose": format!("{:?}", config.body_pose),
+                "vertices": avatar_mesh.positions_m.len(),
+                "triangles": avatar_mesh.triangles.len(),
+                "positions": avatar_positions,
+                "normals": avatar_normals,
+                "indices": avatar_indices,
+            },
+        });
+        s.message = format!(
+            "Mapped {} particles onto the {} {} avatar ({} triangles, layer spacing {:.1} mm)",
+            map.positions_m.len(),
+            config.body_size.as_str(),
+            config.body_pose.as_str(),
+            map.triangles.len(),
+            map.layer_spacing_m * 1000.0
+        );
+        s.output = out.to_string().into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
 /// Structured validation issues for the current pattern (`muslin_core::validation_issues`).
 /// Output is a JSON array of `{ message, piece_id, segment_id }`. The wording is the core
 /// validator's wording, the same that the desktop app shows.
@@ -3281,5 +3403,70 @@ mod tests {
         assert_eq!(tm_simulate(), 0);
         assert_eq!(out_json()["frames"].as_array().unwrap().len(), 0);
         assert_eq!(out_json()["frameStride"].as_u64().unwrap(), 0);
+    }
+
+    #[test]
+    fn avatar_wrap_matches_core_map_and_reports_core_errors() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        send(r#"{"bodySize":"l","bodyPose":"t_pose"}"#);
+        assert_eq!(tm_avatar_wrap(), 0);
+        let mapped = out_json();
+        let config = muslin_core::SimConfig {
+            body_size: muslin_core::BodySize::Large,
+            body_pose: muslin_core::BodyPose::TPose,
+            ..muslin_core::SimConfig::default()
+        };
+        let current: muslin_core::Pattern = {
+            send("");
+            assert_eq!(tm_pattern_json(), 0);
+            serde_json::from_slice(&with_state(|s| Ok(s.output.clone())).unwrap()).unwrap()
+        };
+        let expected = muslin_core::avatar_wrap_map(&current, &config).unwrap();
+        assert_eq!(
+            mapped["particles"].as_u64().unwrap() as usize,
+            expected.positions_m.len()
+        );
+        assert_eq!(
+            mapped["positions"].as_array().unwrap()[0].as_f64().unwrap() as f32,
+            expected.positions_m[0].x as f32
+        );
+        assert_eq!(
+            mapped["layerSpacingM"].as_f64().unwrap(),
+            expected.layer_spacing_m
+        );
+        assert_eq!(mapped["avatarMesh"]["source"], "mannequin");
+        assert_eq!(
+            mapped["avatarMesh"]["vertices"].as_u64().unwrap() as usize,
+            muslin_core::mannequin_mesh_custom(
+                muslin_core::BodySize::Large,
+                muslin_core::BodyPose::TPose,
+                None,
+                None
+            )
+            .positions_m
+            .len()
+        );
+
+        // A sleeve-only pattern has no body piece: the exact core error comes back.
+        let mut sleeves_only = current.clone();
+        sleeves_only.pieces.retain(|p| p.id.starts_with("sleeve"));
+        sleeves_only.sewing.clear();
+        sleeves_only.pins.clear();
+        sleeves_only.tacks.clear();
+        sleeves_only.trims.clear();
+        sleeves_only.buttonholes.clear();
+        send(&serde_json::to_string(&sleeves_only).unwrap());
+        assert_eq!(tm_load_pattern(), 0);
+        send(r#"{"bodySize":"m","bodyPose":"a_pose"}"#);
+        assert_eq!(tm_avatar_wrap(), 1);
+        let message = with_state(|s| Ok(s.message.clone())).unwrap();
+        assert!(
+            message.contains("avatar layout needs at least one body piece"),
+            "{message}"
+        );
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
     }
 }

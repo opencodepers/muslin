@@ -32,6 +32,9 @@ const state = {
   bodySize: "m",
   bodyPose: "a_pose",
   avatarOptions: { sizes: [], poses: [] },
+  mapping: null,
+  mappingError: null,
+  viewMapping: false,
   importedAvatar: null,
   importedAvatarSummary: null,
   steps: 60,
@@ -546,9 +549,10 @@ function buildClothView() {
   state.view2d = null;
   disposeView(prev3d);
   disposeView(prev2d);
-  if (!state.positions || !state.triangles || state.positions.length === 0) return;
-  const pos = state.positions;
-  const tris = state.triangles;
+  const useMap = state.viewMapping && state.mapping;
+  const pos = useMap ? state.mapping.positions : state.positions;
+  const tris = useMap ? state.mapping.triangles : state.triangles;
+  if (!pos || !tris || pos.length === 0) return;
   const n = pos.length / 3;
   let min = [Infinity, Infinity, Infinity];
   let max = [-Infinity, -Infinity, -Infinity];
@@ -2293,6 +2297,9 @@ function applyPattern(pattern, message) {
   state.result = null;
   state.frames = [];
   state.current_frame = 0;
+  state.mapping = null;
+  state.mappingError = null;
+  state.viewMapping = false;
   state.collision = null;
   state.pieceRegions = [];
   state.drag3d = null;
@@ -3174,6 +3181,76 @@ async function loadPattern() {
   }
 }
 
+// Map the 2D pattern onto the avatar body through the core's avatar wrap placement
+// (`muslin_core::avatar_wrap_map`, wasm `tm_avatar_wrap`), the same numbers and error
+// wording as the desktop drape. Draws the wrapped pattern on the body in the 3D view.
+function setAvatarMeshData(data) {
+  state.avatarMesh = data ? {
+    source: data.source,
+    bodySize: data.bodySize,
+    bodyPose: data.bodyPose,
+    vertices: data.vertices,
+    triangles: data.triangles,
+    positions: new Float32Array(data.positions),
+    normals: new Float32Array(data.normals),
+    indices: new Uint32Array(data.indices),
+  } : null;
+}
+async function mapPatternOnAvatar() {
+  setBusy("Mapping the pattern onto the avatar…");
+  await new Promise((r) => setTimeout(r, 20));
+  try {
+    const data = state.engine.avatarWrap({ bodySize: state.bodySize, bodyPose: state.bodyPose });
+    if (data.avatarMesh) setAvatarMeshData(data.avatarMesh);
+    state.mapping = {
+      positions: new Float32Array(data.positions),
+      triangles: new Uint32Array(data.triangleIndices),
+      particles: data.particles,
+      triangleCount: data.triangles,
+      pieces: data.pieces || [],
+      layerSpacingM: data.layerSpacingM,
+      bodySize: data.bodySize,
+      bodyPose: data.bodyPose,
+      firstPosition: [data.positions[0], data.positions[1], data.positions[2]],
+    };
+    state.mappingError = null;
+    state.viewMapping = true;
+    buildClothView();
+    draw();
+    updateStatus();
+    updateReadout();
+    updateMappingStatus();
+    setMessage(`Mapped the pattern onto the ${data.bodySize} ${data.bodyPose} avatar: ${data.particles} particles, ${data.triangles} triangles, layer spacing ${(data.layerSpacingM * 1000).toFixed(1)} mm (muslin-core avatar_wrap_map, same as desktop initial drape placement)`);
+    return data;
+  } catch (err) {
+    state.mappingError = String(err.message || err);
+    state.viewMapping = false;
+    buildClothView();
+    draw();
+    updateStatus();
+    updateMappingStatus();
+    setMessage(`Avatar mapping refused: ${state.mappingError}`, true);
+    return null;
+  } finally {
+    setBusy(null);
+  }
+}
+function updateMappingStatus() {
+  const el = $("map-status");
+  if (!el) return;
+  if (state.mappingError) {
+    el.textContent = `Mapping refused: ${state.mappingError}`;
+    el.className = "tm-section-note tm-share-warning";
+  } else if (state.mapping) {
+    const m = state.mapping;
+    el.textContent = `${state.viewMapping ? "Showing mapped preview" : "Last mapping"}: ${m.particles} particles, ${m.triangleCount} triangles on the ${m.bodySize} ${m.bodyPose} avatar, layer spacing ${(m.layerSpacingM * 1000).toFixed(1)} mm.`;
+    el.className = "tm-section-note";
+  } else {
+    el.textContent = "Map the current 2D pattern onto the avatar with the desktop wrap placement (no solver run).";
+    el.className = "tm-section-note";
+  }
+}
+
 async function runSimulation(overrides) {
   if (overrides) Object.assign(state, overrides);
   if (!state.pattern) {
@@ -3223,19 +3300,11 @@ async function runSimulation(overrides) {
       positions: new Float32Array(frame.positions),
     }));
     state.current_frame = Math.max(0, state.frames.length - 1);
+    state.viewMapping = false;
     state.collision = null;
     if (state.showCollision) refreshCollisionOverlay();
     state.positions = new Float32Array(data.positions);
-    state.avatarMesh = data.avatarMesh ? {
-      source: data.avatarMesh.source,
-      bodySize: data.avatarMesh.bodySize,
-      bodyPose: data.avatarMesh.bodyPose,
-      vertices: data.avatarMesh.vertices,
-      triangles: data.avatarMesh.triangles,
-      positions: new Float32Array(data.avatarMesh.positions),
-      normals: new Float32Array(data.avatarMesh.normals),
-      indices: new Uint32Array(data.avatarMesh.indices),
-    } : null;
+    setAvatarMeshData(data.avatarMesh);
     state.patternPositions = data.patternPositions ? new Float32Array(data.patternPositions) : null;
     state.triangles = new Uint32Array(data.triangleIndices);
     state.trims = data.trims || [];
@@ -3541,7 +3610,7 @@ function updateStatus() {
       : "muslin-core validator: no pattern issues";
   }
   updateChrome();
-  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · no animation clip playback or texture mapping on the 3D cloth in the browser · renderer ${esc(state.backend)}`;
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · no animation clip playback or texture mapping on the 3D cloth in the browser · renderer ${esc(state.backend)}`;
   $("status-limits").textContent = "limits: full list in Status (hover)";
   $("status-limits").title = fullLimits;
 }
@@ -4694,6 +4763,13 @@ function renderPanelBody() {
         <div class="tm-row-toggle"><label for="view-wire">Wireframe overlay in 3D</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="view-wire"${state.wireframe ? " checked" : ""}></div>
         <div class="tm-row-toggle"><label for="view-collision">Collision overlay in 3D</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="view-collision"${state.showCollision ? " checked" : ""}></div>
         <p class="tm-section-note" id="collision-readout-panel" role="status">Overlay is off.</p>
+        <div class="tm-section">
+          <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="image"></span> Avatar mapping preview</button>
+          <div class="tm-btn-row">
+            <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-map-avatar" type="button"><span data-icon="rocket"></span> Map pattern on avatar</button>
+          </div>
+          <p class="tm-section-note" id="map-status" role="status">Map the current 2D pattern onto the avatar with the desktop wrap placement (no solver run).</p>
+        </div>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-reset-cam2" type="button"><span data-icon="sync"></span> Reset camera</button>
         </div>
@@ -4721,6 +4797,8 @@ function renderPanelBody() {
       draw();
     });
     collisionReadoutText();
+    updateMappingStatus();
+    $("btn-map-avatar").addEventListener("click", () => mapPatternOnAvatar());
     $("btn-reset-cam2").addEventListener("click", () => resetCamera());
     return;
   }
@@ -5335,6 +5413,17 @@ window.__muslin = {
     bodyPoses: state.avatarOptions.poses.length,
     importedAvatar: state.importedAvatarSummary ? { ...state.importedAvatarSummary } : null,
     avatarMesh: state.avatarMesh && state.drawnAvatar ? { ...state.drawnAvatar } : (state.avatarMesh ? { source: state.avatarMesh.source, vertices: state.avatarMesh.vertices, triangles: state.avatarMesh.triangles, bodySize: state.avatarMesh.bodySize, bodyPose: state.avatarMesh.bodyPose, draws: 0 } : null),
+    mapping: state.mapping ? {
+      active: state.viewMapping,
+      particles: state.mapping.particles,
+      triangles: state.mapping.triangleCount,
+      layerSpacingM: state.mapping.layerSpacingM,
+      bodySize: state.mapping.bodySize,
+      bodyPose: state.mapping.bodyPose,
+      firstPosition: state.mapping.firstPosition.slice(),
+      error: state.mappingError,
+    } : { active: false, particles: 0, triangles: 0, error: state.mappingError },
+    frameFirstPosition: state.frames.length ? [state.frames[0].positions[0], state.frames[0].positions[1], state.frames[0].positions[2]] : null,
     validationCount: (state.validation || []).length,
     validation: (state.validation || []).map((v) => ({ ...v })),
     showCollision: state.showCollision,
@@ -5587,6 +5676,7 @@ window.__muslin = {
     return pc ? xy(pc.outline.start) : null;
   },
   positionsSnapshot: () => (state.positions ? Array.from(state.positions) : null),
+  mapPatternOnAvatar: () => mapPatternOnAvatar(),
   simulateDirect: (params) => {
     const t0 = performance.now();
     const data = state.engine.simulate(params);
