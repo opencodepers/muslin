@@ -88,7 +88,7 @@ Muslin is a Rust garment-pattern, sewing, cloth-simulation and 3D garment-author
 | Sketch trace | UI where present | Browser file input where present | sketch | Sketch tools |
 | Validation | Inline errors/highlights | Same validator wording/highlights | Validation output | validate_pattern and related tools |
 | Sewing | Interactive seam selection | Supported browser controls | Sewing commands | Sewing/stage tools |
-| Simulation | 3D preview/timeline | Browser-supported solver/viewport | simulate/batch/render | run_simulation/capture |
+| Simulation | 3D preview/timeline | Browser solver, viewport and timeline playback (core frames) | simulate/batch/render | run_simulation/capture |
 | Fit/avatar | 3D studio/import | Browser subset (sizes/poses, OBJ/glTF/GLB import, 3D body mesh drawing from the core mesh) | Headless fit/mesh where documented | Fit/import tools |
 | UV/remesh/export | Interactive diagnostics | Browser-supported subset | Mesh/export commands | import_mesh/export_mesh |
 | Library | UI where implemented | Browser storage where implemented | Library commands | pattern_library |
