@@ -25,7 +25,8 @@
 // the mesh itself. A run link also opens straight into a run: the page restores
 // all carried settings and starts the drape on load.
 //
-// Cap: the whole shared URL must be SHARE_LINK_MAX characters or fewer.
+// Cap: the whole shared URL must be SHARE_LINK_MAX characters or fewer
+// (v2 run links and pattern links). Desktop v3p run links use RUN_V3_MAX.
 
 export const SHARE_VERSION = 1;
 export const RUN_VERSION = 2;
