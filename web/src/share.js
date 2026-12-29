@@ -29,7 +29,11 @@
 
 export const SHARE_VERSION = 1;
 export const RUN_VERSION = 2;
+export const RUN_V3_VERSION = 3;
 export const SHARE_LINK_MAX = 8000;
+export const RUN_V3_MAX = 200000;
+export const RUN_BODY_SIZES = ["s", "m", "l"];
+export const RUN_BODY_POSES = ["a_pose", "t_pose", "arms_down", "sitting"];
 export const SHARE_HASH_PREFIX = "#pattern=";
 export const RUN_HASH_PREFIX = "#run=";
 export const RUN_MIN_STEPS = 1;
@@ -47,6 +51,11 @@ export const RUN_DEFAULTS = {
   windSpeedMS: 0,
   avatar: null, // null: use the template's default (legacy v1 links)
   selfCollision: false,
+  bodySize: "m",
+  bodyPose: "a_pose",
+  avatarMeasurements: null,
+  poseBlend: null,
+  importedAvatar: null,
 };
 
 const encoder = new TextEncoder();
@@ -111,6 +120,11 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
     const windSpeedMS = src.windSpeedMS === undefined ? RUN_DEFAULTS.windSpeedMS : Number(src.windSpeedMS);
     const avatar = src.avatar === undefined || src.avatar === null ? true : Boolean(src.avatar);
     const selfCollision = Boolean(src.selfCollision);
+    const bodySize = src.bodySize === undefined || src.bodySize === null ? RUN_DEFAULTS.bodySize : String(src.bodySize);
+    const bodyPose = src.bodyPose === undefined || src.bodyPose === null ? RUN_DEFAULTS.bodyPose : String(src.bodyPose);
+    const avatarMeasurements = src.avatarMeasurements === undefined ? null : src.avatarMeasurements;
+    const poseBlend = src.poseBlend === undefined ? null : src.poseBlend;
+    const importedAvatar = src.importedAvatar === undefined ? null : src.importedAvatar;
     run = {
       steps: Number(src.steps),
       fabric: String(src.fabric || ""),
@@ -120,6 +134,11 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
       windSpeedMS,
       avatar,
       selfCollision,
+      bodySize,
+      bodyPose,
+      avatarMeasurements,
+      poseBlend,
+      importedAvatar,
     };
     payload.r = run;
   }
@@ -175,9 +194,6 @@ export async function decodeShareLink(input) {
   } else {
     throw new Error("malformed share link: expected a #pattern=... or #run=... fragment or a full share URL");
   }
-  if (linkLength > SHARE_LINK_MAX) {
-    throw new Error(`share link is ${linkLength} characters, above the ${SHARE_LINK_MAX}-character cap`);
-  }
   let kind;
   let prefixLen;
   if (hash.startsWith(SHARE_HASH_PREFIX)) {
@@ -190,17 +206,21 @@ export async function decodeShareLink(input) {
     throw new Error("malformed share link: the URL has no #pattern= or #run= fragment");
   }
   const token = hash.slice(prefixLen);
-  const maxVersion = kind === "run" ? RUN_VERSION : SHARE_VERSION;
+  const maxVersion = kind === "run" ? RUN_V3_VERSION : SHARE_VERSION;
   const match = /^v(\d+)([zp])\.([A-Za-z0-9_-]+)$/.exec(token);
   if (!match) {
-    const expected = kind === "run" ? `#run=v${maxVersion}z.<data> or #run=v${maxVersion}p.<data>` : `#pattern=v1z.<data> or #pattern=v1p.<data>`;
+    const expected = kind === "run" ? `#run=v${RUN_VERSION}z.<data> or #run=v${RUN_VERSION}p.<data>` : `#pattern=v1z.<data> or #pattern=v1p.<data>`;
     throw new Error(`malformed share link: expected ${expected}`);
   }
   const version = Number(match[1]);
-  const allowedVersions = kind === "run" ? [1, RUN_VERSION] : [SHARE_VERSION];
+  const allowedVersions = kind === "run" ? [1, RUN_VERSION, RUN_V3_VERSION] : [SHARE_VERSION];
   if (!allowedVersions.includes(version)) {
-    const reads = kind === "run" ? `v1 and v${RUN_VERSION}` : `v${SHARE_VERSION}`;
+    const reads = kind === "run" ? `v1, v${RUN_VERSION} and v${RUN_V3_VERSION}` : `v${SHARE_VERSION}`;
     throw new Error(`unsupported share link version v${version}; this build reads ${reads} for ${kind} links`);
+  }
+  const linkLimit = kind === "run" && version === RUN_V3_VERSION ? RUN_V3_MAX : SHARE_LINK_MAX;
+  if (linkLength > linkLimit) {
+    throw new Error(`share link is ${linkLength} characters, above the ${linkLimit.toLocaleString("en-US")}-character cap`);
   }
   const mode = match[2];
   let body;
@@ -229,15 +249,23 @@ export async function decodeShareLink(input) {
   if (payload.v !== version) {
     throw new Error(`unsupported share link version ${JSON.stringify(payload.v)}; token says v${version}`);
   }
-  if (typeof payload.t !== "string" || !payload.t) {
-    throw new Error("malformed share link: the template id is missing");
-  }
-  if (!Array.isArray(payload.e)) {
-    throw new Error("malformed share link: the edit list is missing");
-  }
-  for (const op of payload.e) {
-    if (!op || typeof op !== "object" || Array.isArray(op) || typeof op.op !== "string") {
-      throw new Error("malformed share link: an edit entry has no op name");
+  let fullPattern = null;
+  if (kind === "run" && version === RUN_V3_VERSION) {
+    if (!payload.p || typeof payload.p !== "object" || Array.isArray(payload.p) || !Array.isArray(payload.p.pieces)) {
+      throw new Error("malformed share link: the full pattern is missing");
+    }
+    fullPattern = payload.p;
+  } else {
+    if (typeof payload.t !== "string" || !payload.t) {
+      throw new Error("malformed share link: the template id is missing");
+    }
+    if (!Array.isArray(payload.e)) {
+      throw new Error("malformed share link: the edit list is missing");
+    }
+    for (const op of payload.e) {
+      if (!op || typeof op !== "object" || Array.isArray(op) || typeof op.op !== "string") {
+        throw new Error("malformed share link: an edit entry has no op name");
+      }
     }
   }
   let run = null;
@@ -275,6 +303,22 @@ export async function decodeShareLink(input) {
       if (typeof r.selfCollision !== "boolean") {
         throw new Error("malformed share link: run selfCollision must be true or false");
       }
+      const bodySize = r.bodySize === undefined || r.bodySize === null ? RUN_DEFAULTS.bodySize : r.bodySize;
+      const bodyPose = r.bodyPose === undefined || r.bodyPose === null ? RUN_DEFAULTS.bodyPose : r.bodyPose;
+      if (!RUN_BODY_SIZES.includes(bodySize)) {
+        throw new Error(`malformed share link: run bodySize must be one of ${RUN_BODY_SIZES.join(", ")}`);
+      }
+      if (!RUN_BODY_POSES.includes(bodyPose)) {
+        throw new Error(`malformed share link: run bodyPose must be one of ${RUN_BODY_POSES.join(", ")}`);
+      }
+      const avatarMeasurements = r.avatarMeasurements === undefined ? null : r.avatarMeasurements;
+      const poseBlend = r.poseBlend === undefined ? null : r.poseBlend;
+      const importedAvatar = r.importedAvatar === undefined ? null : r.importedAvatar;
+      for (const [key, value] of [["avatarMeasurements", avatarMeasurements], ["poseBlend", poseBlend], ["importedAvatar", importedAvatar]]) {
+        if (value !== null && (typeof value !== "object" || Array.isArray(value))) {
+          throw new Error(`malformed share link: run ${key} must be an object or null`);
+        }
+      }
       run = {
         steps,
         fabric: r.fabric,
@@ -284,6 +328,11 @@ export async function decodeShareLink(input) {
         windSpeedMS: r.windSpeedMS,
         avatar: r.avatar,
         selfCollision: r.selfCollision,
+        bodySize,
+        bodyPose,
+        avatarMeasurements,
+        poseBlend,
+        importedAvatar,
         legacy: false,
       };
     }
@@ -291,8 +340,9 @@ export async function decodeShareLink(input) {
   return {
     kind,
     version,
-    template: payload.t,
-    ops: payload.e,
+    template: fullPattern ? "" : payload.t,
+    ops: fullPattern ? [] : payload.e,
+    pattern: fullPattern,
     run,
     token,
     mode,
@@ -316,8 +366,13 @@ export const RUN_SETTING_LABELS = {
   windSpeedMS: "wind speed",
   avatar: "avatar placement",
   selfCollision: "self-collision",
+  bodySize: "avatar size",
+  bodyPose: "avatar pose",
+  avatarMeasurements: "custom measurements",
+  poseBlend: "pose blend",
+  importedAvatar: "imported avatar",
 };
-export const RUN_SETTING_ORDER = ["steps", "fabric", "spacingMm", "substeps", "iterations", "windSpeedMS", "avatar", "selfCollision"];
+export const RUN_SETTING_ORDER = ["steps", "fabric", "spacingMm", "substeps", "iterations", "windSpeedMS", "avatar", "selfCollision", "bodySize", "bodyPose", "avatarMeasurements", "poseBlend", "importedAvatar"];
 
 const DEFAULT_FABRICS = ["cotton_poplin", "denim", "silk", "knit_jersey", "wool", "leather", "organza", "neoprene", "linen", "chiffon", "satin", "crepe", "flannel", "corduroy", "canvas", "tweed", "velvet", "nylon", "fleece", "tulle"];
 
@@ -366,12 +421,16 @@ function settingTestValues(key, fabricIds, current) {
     }
     case "avatar": return [false, true];
     case "selfCollision": return [false, true];
+    case "bodySize": return uniq([...RUN_BODY_SIZES, current]).filter(Boolean);
+    case "bodyPose": return uniq([...RUN_BODY_POSES, current]).filter(Boolean);
     default: return [current];
   }
 }
 
 export function describeRunSettingValue(key, value) {
   if (key === "avatar" || key === "selfCollision") return value ? "on" : "off";
+  if (key === "avatarMeasurements" || key === "poseBlend") return value ? "custom" : "none";
+  if (key === "importedAvatar") return value ? `imported (${value.name || "avatar"})` : "none";
   return String(value);
 }
 

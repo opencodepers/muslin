@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-29T07:10:42.637Z",
+  "generatedAt": "2026-12-29T07:26:46.189Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 246,
+  "passed": 249,
   "failed": 0,
-  "total": 246,
+  "total": 249,
   "numbers": {
     "boot": {
       "core": "2.7.0",
-      "wasmBytes": 2258238,
+      "wasmBytes": 2259324,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 76,
+      "wallMs": 56,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 46,
+      "wallMs": 56,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 44.1,
+      "mainThreadMs": 34.9,
       "mainThreadFrames": 0,
-      "workerMs": 53.9,
-      "workerFrames": 9,
+      "workerMs": 38.4,
+      "workerFrames": 10,
       "particles": 529,
       "triangles": 873
     },
@@ -676,18 +676,18 @@
       "payloadBytes": 668,
       "encodedBytes": 300,
       "edits": 7,
-      "rebuiltFreshMs": 28.700000000186265,
-      "rebuiltPasteMs": 10.399999999906868,
+      "rebuiltFreshMs": 45.200000000186265,
+      "rebuiltPasteMs": 16.399999999441206,
       "patternBootHasResult": false,
       "patternPasteHasResult": false,
-      "runLinkLength": 535,
+      "runLinkLength": 600,
       "runCap": 8000,
       "runFragment": "#run=v2z.f…",
       "runMode": "z",
       "runSteps": 40,
       "runFabric": "denim",
-      "runPayloadBytes": 799,
-      "runEncodedBytes": 377,
+      "runPayloadBytes": 899,
+      "runEncodedBytes": 426,
       "runVersion": 2,
       "runSettings": {
         "steps": 40,
@@ -697,24 +697,29 @@
         "iterations": 6,
         "windSpeedMS": 3.5,
         "avatar": false,
-        "selfCollision": true
+        "selfCollision": true,
+        "bodySize": "m",
+        "bodyPose": "a_pose",
+        "avatarMeasurements": null,
+        "poseBlend": null,
+        "importedAvatar": null
       },
-      "runRebuildMs": 55.200000000186265,
+      "runRebuildMs": 48.5,
       "runAutoSteps": 40,
       "runAutoParticles": 1195,
       "runAutoTriangles": 2080,
-      "runAutoWallMs": 568,
+      "runAutoWallMs": 619,
       "runSimPath": "worker",
-      "plainRunLinkLength": 1098,
+      "plainRunLinkLength": 1231,
       "plainRunMode": "p",
-      "plainRunPayloadBytes": 799,
+      "plainRunPayloadBytes": 899,
       "plainRunSteps": 40,
       "plainRunParticles": 1195,
       "handSet": {
         "steps": 40,
         "particles": 1195,
         "triangles": 2080,
-        "wallMs": 495.59999999962747,
+        "wallMs": 602.2000000001863,
         "settings": {
           "steps": 40,
           "fabric": "denim",
@@ -733,7 +738,7 @@
         "steps": 40,
         "particles": 766,
         "triangles": 1284,
-        "wallMs": 236.39999999990687
+        "wallMs": 277.5
       },
       "legacyRunDefaults": {
         "spacingMm": 45,
@@ -778,13 +783,13 @@
       "overCapLength": 12515,
       "overCapOverBy": 4515,
       "overCapPayloadBytes": 12722,
-      "overCapRunLinkLength": 12648,
-      "overCapRunOverBy": 4648,
-      "overCapRunPayloadBytes": 12853,
+      "overCapRunLinkLength": 12738,
+      "overCapRunOverBy": 4738,
+      "overCapRunPayloadBytes": 12953,
       "malformedError": "Share link not opened: malformed share link: expected #pattern=v1z.<data> or #pattern=v1p.<data>",
       "unsupportedError": "Share link not opened: unsupported share link version v2; this build reads v1 for pattern links",
       "malformedRunError": "Share link not opened: malformed share link: expected #run=v2z.<data> or #run=v2p.<data>",
-      "unsupportedRunError": "Share link not opened: unsupported share link version v3; this build reads v1 and v2 for run links",
+      "unsupportedRunError": "Share link not opened: unsupported share link version v4; this build reads v1, v2 and v3 for run links",
       "badRunSettingsError": "Share link not opened: malformed share link: run steps must be an integer from 1 to 1000",
       "badRunFabricError": "Share link not opened: unsupported fabric \"unobtainium\" in run link",
       "copyNotCarried": {
@@ -797,16 +802,16 @@
           "panel state"
         ],
         "text": "Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.27, pitch 0.54, distance 2.35); theme state (colour mode light); panel state (current panel: share).",
-        "linkLength": 256
+        "linkLength": 326
       },
       "singleSettingCheck": {
         "shortLink": {
-          "length": 256,
-          "maxSingleSettingAdd": 4,
+          "length": 326,
+          "maxSingleSettingAdd": 6,
           "singleSetting": null
         },
         "tuned": {
-          "nameChars": 7683,
+          "nameChars": 7600,
           "linkLength": 8000,
           "breakerKey": "steps",
           "breakerValue": 20,
@@ -816,13 +821,18 @@
         "warning": "Warning: with the current pattern edits and the other settings as they are, steps = 20 alone pushes the run link to 8,002 characters, 2 over the 8,000-character cap. The link fits now at 8,000 / 8,000 characters; shorten the pattern edits before raising that setting.",
         "settingCosts": {
           "steps": 1,
-          "fabric": 10,
+          "fabric": 12,
           "spacingMm": 0,
           "substeps": 4,
-          "iterations": 4,
-          "windSpeedMS": 2,
-          "avatar": 2,
-          "selfCollision": 4
+          "iterations": 5,
+          "windSpeedMS": 4,
+          "avatar": 5,
+          "selfCollision": 8,
+          "bodySize": 0,
+          "bodyPose": 0,
+          "avatarMeasurements": 0,
+          "poseBlend": 0,
+          "importedAvatar": 0
         }
       },
       "overCapBreakdown": {
@@ -833,13 +843,23 @@
         "overBy": 2,
         "contributors": [
           {
-            "name": "pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,683-character name) +7744 chars)",
-            "chars": 7796,
+            "name": "pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,600-character name) +7675 chars)",
+            "chars": 7724,
             "kind": "edits"
           },
           {
             "name": "fabric preset = cotton_poplin",
-            "chars": 11,
+            "chars": 12,
+            "kind": "setting"
+          },
+          {
+            "name": "self-collision = off",
+            "chars": 8,
+            "kind": "setting"
+          },
+          {
+            "name": "avatar placement = on",
+            "chars": 7,
             "kind": "setting"
           },
           {
@@ -863,22 +883,12 @@
             "kind": "setting"
           },
           {
-            "name": "avatar placement = on",
-            "chars": 4,
-            "kind": "setting"
-          },
-          {
-            "name": "self-collision = off",
-            "chars": 4,
-            "kind": "setting"
-          },
-          {
             "name": "steps = 20",
             "chars": 3,
             "kind": "setting"
           }
         ],
-        "warning": "Run link is 8,002 characters, 2 over the 8,000-character cap. Contributors: pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,683-character name) +7744 chars) adds 7,796 chars; fabric preset = cotton_poplin adds 11 chars; mesh spacing = 45 adds 6 chars; substeps = 1 adds 6 chars; constraint iterations = 4 adds 6 chars; wind speed = 0 adds 4 chars; avatar placement = on adds 4 chars; self-collision = off adds 4 chars; steps = 20 adds 3 chars. Setting costs are measured against that setting's cheapest tested value with the other settings as they are; the edit cost is measured against no edits. Copy is blocked; shorten the top contributor or save a .muslin file instead."
+        "warning": "Run link is 8,002 characters, 2 over the 8,000-character cap. Contributors: pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,600-character name) +7675 chars) adds 7,724 chars; fabric preset = cotton_poplin adds 12 chars; self-collision = off adds 8 chars; avatar placement = on adds 7 chars; mesh spacing = 45 adds 6 chars; substeps = 1 adds 6 chars; constraint iterations = 4 adds 6 chars; wind speed = 0 adds 4 chars; steps = 20 adds 3 chars. 5 settings add 0 chars. Setting costs are measured against that setting's cheapest tested value with the other settings as they are; the edit cost is measured against no edits. Copy is blocked; shorten the top contributor or save a .muslin file instead."
       }
     },
     "multiSelect": {
@@ -1233,7 +1243,7 @@
         "frameCount": 7,
         "contactPairs": 0,
         "maxDepthMm": 0,
-        "elapsedMs": 0.6000000000931323
+        "elapsedMs": 0.8999999994412065
       },
       "importedAvatar": {
         "animated": false,
@@ -1288,13 +1298,13 @@
         "error": "simulation error: avatar layout needs at least one body piece"
       }
     },
-    "wasmBytes": 2258238
+    "wasmBytes": 2259324
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.7.0, wasm 2205 KB, WebGL 2"
+      "detail": "core 2.7.0, wasm 2206 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -1304,7 +1314,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 76 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 56 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -1314,7 +1324,7 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.7.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 76 ms · 196 particles / 312 triangles renderer WebGL 2 0 validation error(s) limits: full list in Status (hover)"
+      "detail": "Muslin core 2.7.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 56 ms · 196 particles / 312 triangles renderer WebGL 2 0 validation error(s) limits: full list in Status (hover)"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
@@ -1389,7 +1399,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 46 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 56 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -1409,7 +1419,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 24 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 20 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -1479,7 +1489,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 44 ms with 0 animation frames (blocked); worker 54 ms with 9 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 35 ms with 0 animation frames (blocked); worker 38 ms with 10 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -1744,7 +1754,7 @@
     {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 91 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 100 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -1929,22 +1939,22 @@
     {
       "name": "share: Share panel builds a versioned #run= v2 link with the pattern and all run settings under the cap",
       "ok": true,
-      "detail": "format v2z, 535 / 8000 chars (pattern-only link 436), payload 799 bytes → 377 bytes (deflate-raw + base64url), run 40 steps / denim / 35 mm / 2 substeps / 6 iterations / 3.5 m/s wind / avatar false / self-collision true, copy enabled"
+      "detail": "format v2z, 600 / 8000 chars (pattern-only link 436), payload 899 bytes → 426 bytes (deflate-raw + base64url), run 40 steps / denim / 35 mm / 2 substeps / 6 iterations / 3.5 m/s wind / avatar false / self-collision true, copy enabled"
     },
     {
       "name": "share: the Run link UI lists every carried setting, says the mesh is computed not carried, and that manual UV and non-solver state are not carried",
       "ok": true,
-      "detail": "Format v2 (deflate-raw + base64url): 7 edits, run 40 steps, denim fabric, 35 mm spacing, 2 substeps, 6 iterations, 3.5 m/s wind, avatar off, self-collision on, 799 payload bytes, link 535 / 8,000 characters — fits."
+      "detail": "Format v2 (deflate-raw + base64url): 7 edits, run 40 steps, denim fabric, 35 mm spacing, 2 substeps, 6 iterations, 3.5 m/s wind, avatar off, self-collision on, body m a_pose, 899 payload bytes, link 600 / 8,000 character"
     },
     {
       "name": "share: the same template, edits and run settings give the same run link",
       "ok": true,
-      "detail": "535 chars, identical true"
+      "detail": "600 chars, identical true"
     },
     {
       "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
       "ok": true,
-      "detail": "template ensemble, 7 edits replayed, rebuild 28.7 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+      "detail": "template ensemble, 7 edits replayed, rebuild 45.2 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
     },
     {
       "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
@@ -1954,12 +1964,12 @@
     {
       "name": "share: the link page shows a short success message and no console errors",
       "ok": true,
-      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 28.7 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 45.2 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
     },
     {
       "name": "share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
       "ok": true,
-      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 28.7 ms. The simulated mesh and manual UV edi\""
+      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 45.2 ms. The simulated mesh and manual UV edi\""
     },
     {
       "name": "share: a malformed link shows a clear error and keeps the current pattern",
@@ -1984,7 +1994,7 @@
     {
       "name": "share: an unsupported-version run link shows a clear error and keeps the current pattern",
       "ok": true,
-      "detail": "Not opened: unsupported share link version v3; this build reads v1 and v2 for run links"
+      "detail": "Not opened: unsupported share link version v4; this build reads v1, v2 and v3 for run links"
     },
     {
       "name": "share: a run link with invalid run settings is refused as malformed",
@@ -2004,27 +2014,42 @@
     {
       "name": "share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
       "ok": true,
-      "detail": "rebuilt in 10.4 ms, view 3d, theme dark kept, hasResult false, ran false"
+      "detail": "rebuilt in 16.4 ms, view 3d, theme dark kept, hasResult false, ran false"
     },
     {
       "name": "share: opening a #run=v2 link in a fresh page rebuilds the pattern, restores every solver setting in the controls, starts the drape and shows the result",
       "ok": true,
-      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 55.2 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 568 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
+      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 48.5 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 619 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
     },
     {
       "name": "share: the plain fallback (#run=v2p) opens and runs with all settings without CompressionStream/DecompressionStream, and the browser builds the same plain link",
       "ok": true,
-      "detail": "mode p, link 1098 chars, payload 799 bytes, drape 40 steps / 1195 particles, settings restored in plain mode, rebuilt link identical true; errors none"
+      "detail": "mode p, link 1231 chars, payload 899 bytes, drape 40 steps / 1195 particles, settings restored in plain mode, rebuilt link identical true; errors none"
     },
     {
       "name": "share: hand-set controls matching the run link give the same drape result as the auto-run link",
       "ok": true,
-      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 496 ms; run link: 40 steps, 1195 particles, 2080 triangles in 568 ms; counts equal true; errors none"
+      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 602 ms; run link: 40 steps, 1195 particles, 2080 triangles in 619 ms; counts equal true; errors none"
     },
     {
       "name": "share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
       "ok": true,
       "detail": "legacy link 968 chars, version 1, legacy flag true, ran true; defaults spacing 45 (45), substeps 1 (1), iterations 4 (4), wind 0 (0), avatar true (true), self-collision false (false); 40 steps, 766 particles; errors none"
+    },
+    {
+      "name": "share: an old #run=v2 link without body fields still opens and runs with the default body m/a_pose and the link's avatar",
+      "ok": true,
+      "detail": "old v2 link 1098 chars, version 2, ran true; body m/a_pose (controls m/a_pose), avatar false (link false, control false), measurements false, pose blend false, imported null; 1195 particles; errors none"
+    },
+    {
+      "name": "share: a #run=v2 link carries body size/pose and the imported avatar; a fresh page restores the same body, avatar and drape result",
+      "ok": true,
+      "detail": "link 4936 chars, carried body l/t_pose, avatar true, imported avatar; source 196 particles / 312 triangles, mesh 242/480; fresh 196 particles / 312 triangles, body l/t_pose (controls l/t_pose), avatar true (control true), imported mesh 242/480, max position delta 0.00e+0 m; errors none"
+    },
+    {
+      "name": "share: a desktop #run=v3p link carrying the full pattern and body/avatar fields opens and runs in the browser",
+      "ok": true,
+      "detail": "link 2359 chars, version 3, ran true, template \"\", pieces front,back, body l/t_pose, avatar true, 196 particles / 312 triangles, mesh mannequin 8088/14664; errors none"
     },
     {
       "name": "share: an over-cap link is refused before copy, with the length and cap shown and no truncation",
@@ -2039,7 +2064,7 @@
     {
       "name": "share: an over-cap run link is refused before copy, with the length and cap shown and no truncation",
       "ok": true,
-      "detail": "run link 12648 chars (4648 over 8,000), payload 12853 bytes, copy disabled true, warning \"Run link is 12,648 characters, 4,648 over the 8,000-character cap. Contributors: pattern edits (8 edits: 2 × r\""
+      "detail": "run link 12738 chars (4738 over 8,000), payload 12953 bytes, copy disabled true, warning \"Run link is 12,738 characters, 4,738 over the 8,000-character cap. Contributors: pattern edits (8 edits: 2 × r\""
     },
     {
       "name": "share: clicking the blocked run-link copy control does not copy or claim success",
@@ -2054,22 +2079,22 @@
     {
       "name": "share: undoing the long edit also restores the run link under the cap and re-enables its copy",
       "ok": true,
-      "detail": "535 chars, run copy enabled, identical to the first run link true"
+      "detail": "600 chars, run copy enabled, identical to the first run link true"
     },
     {
       "name": "share: pressing Copy run link names by name what the current document leaves out",
       "ok": true,
-      "detail": "copy message \"Copied 256 characters. Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.27, pitch 0.54, distance 2.3\"; names simulated mesh/drape, manual UV edits, view state, camera state, theme state, panel state; camera {\"yaw\":-0.27264013671875004,\"pitch\":0.54268017578125,\"dist\":2.35}; UV transforms 1, result 10 steps / 686 particles"
+      "detail": "copy message \"Copied 326 characters. Not carried from the current document: simulated mesh/drape (10 steps, 686 particles, 1,140 triangles); manual UV edits (0 manual seams, 1 island transform); view state (2D Pattern view); camera state (yaw -0.27, pitch 0.54, distance 2.3\"; names simulated mesh/drape, manual UV edits, view state, camera state, theme state, panel state; camera {\"yaw\":-0.27264013671875004,\"pitch\":0.54268017578125,\"dist\":2.35}; UV transforms 1, result 10 steps / 686 particles"
     },
     {
       "name": "share: with a short link the panel states no single setting alone can break the 8,000-character cap and gives the measured maximum",
       "ok": true,
-      "detail": "link 256 chars (headroom 7744), max single-setting add 4 chars, advice \"Cap check: run link is 256 / 8,000 characters (headroom 7,744). No single setting alone can break the cap: the most any one setting adds is 4 characters (measured over the page's allowed val\""
+      "detail": "link 326 chars (headroom 7674), max single-setting add 6 chars, advice \"Cap check: run link is 326 / 8,000 characters (headroom 7,674). No single setting alone can break the cap: the most any one setting adds is 6 characters (measured over the page's allowed val\""
     },
     {
       "name": "share: a tuned rename gives a fitting link that one page setting value alone pushes over the cap (found by measuring links)",
       "ok": true,
-      "detail": "name 7683 chars, link 8000 chars; steps = 20 gives 8002 chars (2 over)"
+      "detail": "name 7600 chars, link 8000 chars; steps = 20 gives 8002 chars (2 over)"
     },
     {
       "name": "share: before the user sets it, the Solver settings panel warns that one setting alone breaks the cap, by name and value",
@@ -2084,7 +2109,7 @@
     {
       "name": "share: after the setting is set, the over-cap warning names which setting pushed the link over and by how much",
       "ok": true,
-      "detail": "link 8002 chars (2 over), steps = 20 contribution 3 chars, contributors pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,683-character name) +7744 chars) +7796 | fabric preset = cotton_poplin +11 | mesh spacing = 45 +6 | substeps = 1 +6 | constraint iterations = 4 +6 | wind speed = 0 +4 | avatar placement = on +4 | self-collision = off +4 | steps = 20 +3; warning \"Run link is 8,002 characters, 2 over the 8,000-character cap. Contributors: pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,683-character name) +7744 chars) adds 7,796 chars; fabric preset = cotton_poplin adds 11 chars; mesh spacing = 45 add\""
+      "detail": "link 8002 chars (2 over), steps = 20 contribution 3 chars, contributors pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,600-character name) +7675 chars) +7724 | fabric preset = cotton_poplin +12 | self-collision = off +8 | avatar placement = on +7 | mesh spacing = 45 +6 | substeps = 1 +6 | constraint iterations = 4 +6 | wind speed = 0 +4 | steps = 20 +3; warning \"Run link is 8,002 characters, 2 over the 8,000-character cap. Contributors: pattern edits (2 edits: 2 × rename_piece; largest: rename_piece (7,600-character name) +7675 chars) adds 7,724 chars; fabric preset = cotton_poplin adds 12 chars; self-collision = off \""
     },
     {
       "name": "share: page has no console errors",
@@ -2479,7 +2504,7 @@
     {
       "name": "collision overlay is off by default, toggles on, draws contacts and reports contact pairs, depth, cost and frame",
       "ok": true,
-      "detail": "off before false; pairs 0, deepest 0.00 mm, 0.60 ms, frame 1/7; readout \"0 self-collision contact pair(s) · deepest 0.00 mm · overlay 0.60 ms · frame 1/7\"; canvas true"
+      "detail": "off before false; pairs 0, deepest 0.00 mm, 0.90 ms, frame 1/7; readout \"0 self-collision contact pair(s) · deepest 0.00 mm · overlay 0.90 ms · frame 1/7\"; canvas true"
     },
     {
       "name": "avatar import parses OBJ through the core importer and stores the summary; size and pose selections update",

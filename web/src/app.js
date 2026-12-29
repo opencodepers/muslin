@@ -37,6 +37,8 @@ const state = {
   viewMapping: false,
   importedAvatar: null,
   importedAvatarSummary: null,
+  avatarMeasurements: null,
+  poseBlend: null,
   steps: 60,
   spacingMm: 45,
   substeps: 1,
@@ -3200,7 +3202,7 @@ async function mapPatternOnAvatar() {
   setBusy("Mapping the pattern onto the avatar…");
   await new Promise((r) => setTimeout(r, 20));
   try {
-    const data = state.engine.avatarWrap({ bodySize: state.bodySize, bodyPose: state.bodyPose });
+    const data = state.engine.avatarWrap({ bodySize: state.bodySize, bodyPose: state.bodyPose, avatarMeasurements: state.avatarMeasurements || undefined, poseBlend: state.poseBlend || undefined, importedAvatar: state.importedAvatar || undefined });
     if (data.avatarMesh) setAvatarMeshData(data.avatarMesh);
     state.mapping = {
       positions: new Float32Array(data.positions),
@@ -3261,7 +3263,7 @@ async function runSimulation(overrides) {
   await new Promise((r) => setTimeout(r, 20));
   try {
     const params = {
-      template: state.template,
+      template: state.template || "drape",
       fabric: state.fabric,
       steps: state.steps,
       spacingMm: state.spacingMm,
@@ -3270,6 +3272,8 @@ async function runSimulation(overrides) {
       avatar: state.avatar || Boolean(state.importedAvatar),
       bodySize: state.bodySize,
       bodyPose: state.bodyPose,
+      avatarMeasurements: state.avatarMeasurements || undefined,
+      poseBlend: state.poseBlend || undefined,
       importedAvatar: state.importedAvatar || undefined,
       windSpeedMS: state.windSpeedMS,
       selfCollision: state.selfCollision,
@@ -3638,11 +3642,35 @@ function currentRunSettings() {
     windSpeedMS: state.windSpeedMS,
     avatar: state.avatar,
     selfCollision: state.selfCollision,
+    bodySize: state.bodySize,
+    bodyPose: state.bodyPose,
+    avatarMeasurements: state.avatarMeasurements || null,
+    poseBlend: state.poseBlend || null,
+    importedAvatar: state.importedAvatar || null,
+  };
+}
+function importedAvatarSummaryFrom(av) {
+  if (!av || typeof av !== "object") return null;
+  const vertices = Array.isArray(av.vertices_m) ? av.vertices_m.length : 0;
+  const triangles = Array.isArray(av.triangles) ? av.triangles.length : 0;
+  return {
+    name: String(av.name || "imported avatar"),
+    sourceFormat: String(av.source_format || "obj"),
+    vertices,
+    triangles,
+    animated: Boolean(av.animation),
   };
 }
 
 function describeRunSettings(run) {
-  return `${run.steps} steps, ${run.fabric} fabric, ${run.spacingMm} mm spacing, ${run.substeps} substep${run.substeps === 1 ? "" : "s"}, ${run.iterations} iteration${run.iterations === 1 ? "" : "s"}, ${run.windSpeedMS} m/s wind, avatar ${run.avatar ? "on" : "off"}, self-collision ${run.selfCollision ? "on" : "off"}`;
+  const size = run.bodySize || "m";
+  const pose = run.bodyPose || "a_pose";
+  const extras = [];
+  if (run.avatarMeasurements) extras.push("custom measurements");
+  if (run.poseBlend) extras.push("pose blend");
+  if (run.importedAvatar) extras.push(`imported avatar ${run.importedAvatar.name || "avatar"}`);
+  const body = `body ${size} ${pose}${extras.length ? ` (${extras.join(", ")})` : ""}`;
+  return `${run.steps} steps, ${run.fabric} fabric, ${run.spacingMm} mm spacing, ${run.substeps} substep${run.substeps === 1 ? "" : "s"}, ${run.iterations} iteration${run.iterations === 1 ? "" : "s"}, ${run.windSpeedMS} m/s wind, avatar ${run.avatar ? "on" : "off"}, self-collision ${run.selfCollision ? "on" : "off"}, ${body}`;
 }
 
 const FABRIC_IDS = FABRICS.map(([id]) => id);
@@ -3799,6 +3827,10 @@ function syncRunInputs() {
   if (self) self.checked = Boolean(state.selfCollision);
   const av = $("sim-avatar");
   if (av) av.checked = Boolean(state.avatar);
+  const size = $("sim-body-size");
+  if (size && Array.from(size.options).some((o) => o.value === state.bodySize)) size.value = state.bodySize;
+  const pose = $("sim-body-pose");
+  if (pose && Array.from(pose.options).some((o) => o.value === state.bodyPose)) pose.value = state.bodyPose;
 }
 
 /**
@@ -3812,7 +3844,8 @@ async function applyShareLink(raw, options = {}) {
   const t0 = performance.now();
   try {
     const parsed = await decodeShareLink(raw);
-    if (!state.templates.some((t) => t.id === parsed.template)) {
+    const isV3 = parsed.kind === "run" && parsed.version === 3;
+    if (!isV3 && !state.templates.some((t) => t.id === parsed.template)) {
       throw new Error(`unsupported template "${parsed.template}" in share link`);
     }
     if (parsed.kind === "run" && !FABRICS.some(([id]) => id === parsed.run.fabric)) {
@@ -3820,17 +3853,32 @@ async function applyShareLink(raw, options = {}) {
     }
     const oldJson = new TextDecoder().decode(state.engine.patternJson());
     let pattern;
-    try {
-      pattern = state.engine.newPattern({ template: parsed.template });
-      for (const op of parsed.ops) pattern = state.engine.edit(op);
-    } catch (e) {
-      restoreEngineFromJson(oldJson);
-      throw new Error(`could not replay the link's edits (${String((e && e.message) || e)}); the current pattern was kept`);
+    if (isV3) {
+      try {
+        pattern = state.engine.loadPattern(JSON.stringify(parsed.pattern));
+      } catch (e) {
+        restoreEngineFromJson(oldJson);
+        throw new Error(`could not load the link's full pattern (${String((e && e.message) || e)}); the current pattern was kept`);
+      }
+    } else {
+      try {
+        pattern = state.engine.newPattern({ template: parsed.template });
+        for (const op of parsed.ops) pattern = state.engine.edit(op);
+      } catch (e) {
+        restoreEngineFromJson(oldJson);
+        throw new Error(`could not replay the link's edits (${String((e && e.message) || e)}); the current pattern was kept`);
+      }
     }
     const ms = performance.now() - t0;
-    state.template = parsed.template;
-    state.avatar = currentTemplateInfo().avatar;
-    state.patternOrigin = "template";
+    if (isV3) {
+      state.template = "";
+      state.avatar = parsed.run.avatar;
+      state.patternOrigin = "file";
+    } else {
+      state.template = parsed.template;
+      state.avatar = currentTemplateInfo().avatar;
+      state.patternOrigin = "template";
+    }
     state.editLog = parsed.ops.slice();
     state.redoLog = [];
     state.edit = { piece: null, point: "start" };
@@ -3846,12 +3894,19 @@ async function applyShareLink(raw, options = {}) {
       state.windSpeedMS = parsed.run.windSpeedMS;
       state.selfCollision = parsed.run.selfCollision;
       if (parsed.run.avatar !== null && parsed.run.avatar !== undefined) state.avatar = parsed.run.avatar;
+      state.bodySize = parsed.run.bodySize || "m";
+      state.bodyPose = parsed.run.bodyPose || "a_pose";
+      state.avatarMeasurements = parsed.run.avatarMeasurements || null;
+      state.poseBlend = parsed.run.poseBlend || null;
+      state.importedAvatar = parsed.run.importedAvatar || null;
+      state.importedAvatarSummary = importedAvatarSummaryFrom(state.importedAvatar);
       syncRunInputs();
     }
     const modeWord = parsed.mode === "z" ? "deflate-raw" : "plain";
     const editsWord = `${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"}`;
+    const originWord = isV3 ? "full desktop" : `the ${parsed.template}`;
     const msg = parsed.kind === "run"
-      ? `Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${describeRunSettings(state)}). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
+      ? `Opened shared #run link: rebuilt ${originWord} pattern with ${isV3 ? "the link's pattern data" : editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${describeRunSettings(state)}). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
       : `Opened shared link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload). The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`;
     applyPattern(pattern, msg);
     const record = {
@@ -3864,7 +3919,7 @@ async function applyShareLink(raw, options = {}) {
       if (data) {
         record.ran = true;
         record.runResult = { steps: data.steps, particles: data.particles, triangles: data.triangles, wallMs: state.wallMs, simulatedTimeS: data.simulatedTimeS };
-        setMessage(`Opened shared #run link: rebuilt the ${parsed.template} pattern with ${editsWord} and ran the drape (${describeRunSettings(state)}): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+        setMessage(`Opened shared #run link: rebuilt ${originWord} pattern with ${isV3 ? "the link's pattern data" : editsWord} and ran the drape (${describeRunSettings(state)}): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
       } else {
         record.ok = false;
         record.error = "the drape run failed";
@@ -4820,7 +4875,7 @@ function renderPanelBody() {
       </div>
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="play"></span> Run link (opens straight into a run)</button>
-        <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision. Opening it rebuilds the pattern, restores all of those controls and starts the drape on load; two people with the same link get the same cloth because the same settings are applied. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser. Press Copy run link and the panel lists by name which parts of the current document the link leaves out, and what pushes the link over the cap if it does.</p>
+        <p class="tm-section-note">A run link (<code>#run=v2...</code>, same fragment and ${SHARE_LINK_MAX.toLocaleString("en-US")}-character cap; older <code>#run=v1...</code> links still open with page defaults for the new settings) carries the pattern and every setting the solver uses: steps, fabric preset, mesh spacing (mm), substeps, constraint iterations, wind speed (m/s), avatar placement and self-collision, plus the avatar body it was made with: body size (s/m/l), body pose (a_pose/t_pose/arms_down/sitting), optional custom avatar measurements, pose blend and an imported avatar mesh when it fits under the cap. Opening it rebuilds the pattern, restores all of those settings and body/avatar controls and starts the drape on load; two people with the same link get the same result because the same pattern and body/avatar settings are applied. older #run=v1... links still open with page defaults for the new settings, and older #run=v2 links without body fields still open with the default body m a_pose and no custom measurements, pose blend or imported avatar. Desktop #run=v3 links carry the full pattern and the same body/avatar fields and open in the browser too. The mesh is computed here, not carried: a run link holds no simulated mesh or drape state, and it cannot carry manual UV edits. The same template, edits and run settings give the same run link in this browser. Press Copy run link and the panel lists by name which parts of the current document the link leaves out, and what pushes the link over the cap if it does.</p>
         <p class="tm-section-note" id="share-run-state">Building the run link…</p>
         <p class="tm-section-note" id="share-run-single-warning" hidden></p>
         <div class="tm-btn-row">
@@ -5412,6 +5467,8 @@ window.__muslin = {
     bodySizes: state.avatarOptions.sizes.length,
     bodyPoses: state.avatarOptions.poses.length,
     importedAvatar: state.importedAvatarSummary ? { ...state.importedAvatarSummary } : null,
+    avatarMeasurements: state.avatarMeasurements ? true : false,
+    poseBlend: state.poseBlend ? true : false,
     avatarMesh: state.avatarMesh && state.drawnAvatar ? { ...state.drawnAvatar } : (state.avatarMesh ? { source: state.avatarMesh.source, vertices: state.avatarMesh.vertices, triangles: state.avatarMesh.triangles, bodySize: state.avatarMesh.bodySize, bodyPose: state.avatarMesh.bodyPose, draws: 0 } : null),
     mapping: state.mapping ? {
       active: state.viewMapping,
@@ -5659,6 +5716,7 @@ window.__muslin = {
   },
   uvDetail: () => state.uv,
   shareLink: () => (state.patternOrigin === "template" ? buildShareLink(location.href.split("#")[0], state.template, state.editLog) : Promise.resolve(null)),
+  patternJsonText: () => new TextDecoder().decode(state.engine.patternJson()),
   runLinkFor: (ops, run) => buildShareLink(location.href.split("#")[0], state.template, ops, { run: run || currentRunSettings() }),
   analyzeRun: (ops, run) => analyzeRunLink(location.href.split("#")[0], state.template, ops, run || currentRunSettings(), { fabrics: FABRIC_IDS }),
   notCarried: () => shareNotCarriedItems(),
