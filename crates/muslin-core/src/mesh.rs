@@ -119,6 +119,27 @@ pub struct SewingMeshReport {
     pub length_b_mm: f64,
     /// Number of stitch constraints created for this relation.
     pub stitch_constraints: usize,
+    /// Absorber choice stored on the relation (ease or gathering), when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ease: Option<crate::pattern::SeamEase>,
+    /// Smallest stitch spacing along seam A between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_a_min_mm: f64,
+    /// Largest stitch spacing along seam A between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_a_max_mm: f64,
+    /// Mean stitch spacing along seam A between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_a_mean_mm: f64,
+    /// Smallest stitch spacing along seam B between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_b_min_mm: f64,
+    /// Largest stitch spacing along seam B between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_b_max_mm: f64,
+    /// Mean stitch spacing along seam B between matched particles, in millimetres.
+    #[serde(default)]
+    pub spacing_b_mean_mm: f64,
 }
 
 /// Resolved target of a tack constraint between two particles (or a particle and a line).
@@ -763,26 +784,32 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             )));
         }
 
-        let intervals = ((length_a.min(length_b) / config.spacing_mm).round() as usize).max(2);
-        let mut created = 0usize;
-        for step in 0..=intervals {
-            let t_a = step as f64 / intervals as f64;
-            let t_b = if sewing.reverse_b { 1.0 - t_a } else { t_a };
-            let target_a = sample_polyline(&seam_a_points, t_a * length_a);
-            let target_b = sample_polyline(&seam_b_points, t_b * length_b);
-            let nearest_a = nearest_vertex(&seam_a_points, target_a);
-            let nearest_b = nearest_vertex(&seam_b_points, target_b);
+        // Stitch correspondence. `None` keeps the original equal-fraction sampling so old
+        // files simulate bit-identically. With an absorber chosen, every particle of the
+        // other seam is matched to the absorbing seam: `ease` spreads the difference evenly
+        // (uniform physical spacing on the other side), and `gather` warps the absorbing seam
+        // periodically so the extra length bunches into four gather bands while the ends stay
+        // matched. Both change which particles are stitched and the spacing along each seam.
+        let mut matched_arc_a: Vec<f64> = Vec::new();
+        let mut matched_arc_b: Vec<f64> = Vec::new();
+        let release = sewing.release_step.unwrap_or(usize::MAX);
+        let mut add_pair = |nearest_a: usize,
+                            nearest_b: usize,
+                            created: &mut usize,
+                            matched_arc_a: &mut Vec<f64>,
+                            matched_arc_b: &mut Vec<f64>| {
             let global_a = particle_offsets[piece_a_index] + seam_a_local[nearest_a];
             let global_b = particle_offsets[piece_b_index] + seam_b_local[nearest_b];
             if global_a == global_b {
-                continue;
+                return;
             }
+            matched_arc_a.push(arc_length_at(&seam_a_points, nearest_a));
+            matched_arc_b.push(arc_length_at(&seam_b_points, nearest_b));
             let key = if global_a < global_b {
                 (global_a, global_b)
             } else {
                 (global_b, global_a)
             };
-            let release = sewing.release_step.unwrap_or(usize::MAX);
             match stitch_map.entry(key) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(StitchTiming {
@@ -790,7 +817,7 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                         start_step: sewing.start_step,
                         release_step: release,
                     });
-                    created += 1;
+                    *created += 1;
                 }
                 std::collections::btree_map::Entry::Occupied(mut slot) => {
                     let timing = slot.get_mut();
@@ -802,7 +829,90 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
                     timing.release_step = timing.release_step.max(release);
                 }
             }
+        };
+        let mut created = 0usize;
+        match sewing.ease {
+            None => {
+                let intervals =
+                    ((length_a.min(length_b) / config.spacing_mm).round() as usize).max(2);
+                for step in 0..=intervals {
+                    let t_a = step as f64 / intervals as f64;
+                    let t_b = if sewing.reverse_b { 1.0 - t_a } else { t_a };
+                    let target_a = sample_polyline(&seam_a_points, t_a * length_a);
+                    let target_b = sample_polyline(&seam_b_points, t_b * length_b);
+                    let nearest_a = nearest_vertex(&seam_a_points, target_a);
+                    let nearest_b = nearest_vertex(&seam_b_points, target_b);
+                    add_pair(
+                        nearest_a,
+                        nearest_b,
+                        &mut created,
+                        &mut matched_arc_a,
+                        &mut matched_arc_b,
+                    );
+                }
+            }
+            Some(ease) => {
+                use crate::pattern::SeamEase;
+                let absorb_a = matches!(ease, SeamEase::AEase | SeamEase::AGather);
+                let gather = matches!(ease, SeamEase::AGather | SeamEase::BGather);
+                let abs_count = if absorb_a {
+                    seam_a_local.len()
+                } else {
+                    seam_b_local.len()
+                };
+                let other_count = if absorb_a {
+                    seam_b_local.len()
+                } else {
+                    seam_a_local.len()
+                };
+                if abs_count >= 2 && other_count >= 2 {
+                    // Ease uses one smooth band: the absorbing seam's stride shifts gentle
+                    // fullness toward the seam centre and stays monotonic (slope 0.75..1.25).
+                    // Gather uses two periodic bands (slope stays above 0.15) so the extra
+                    // material bunches into gather zones and adjacent zones stay tight.
+                    let amplitude = if gather {
+                        0.85 * 0.9 / (std::f64::consts::TAU * 2.0)
+                    } else {
+                        0.25 / std::f64::consts::TAU
+                    };
+                    let bands = if gather { 2.0 } else { 1.0 };
+                    let warp = |u: f64| -> f64 {
+                        (u + amplitude * (std::f64::consts::TAU * bands * u).sin()).clamp(0.0, 1.0)
+                    };
+                    for j in 0..other_count {
+                        let u = j as f64 / (other_count - 1) as f64;
+                        let abs_index = (warp(u) * (abs_count - 1) as f64).round() as usize;
+                        let abs_index = abs_index.min(abs_count - 1);
+                        let (nearest_a, nearest_b) = if absorb_a {
+                            // j runs along seam B; A is reversed when reverse_b is set.
+                            let a_index = if sewing.reverse_b {
+                                abs_count - 1 - abs_index
+                            } else {
+                                abs_index
+                            };
+                            (a_index, j)
+                        } else {
+                            // j runs along seam A; B is reversed when reverse_b is set.
+                            let b_index = if sewing.reverse_b {
+                                abs_count - 1 - abs_index
+                            } else {
+                                abs_index
+                            };
+                            (j, b_index)
+                        };
+                        add_pair(
+                            nearest_a,
+                            nearest_b,
+                            &mut created,
+                            &mut matched_arc_a,
+                            &mut matched_arc_b,
+                        );
+                    }
+                }
+            }
         }
+        let (spacing_a_min, spacing_a_max, spacing_a_mean) = spacing_stats(&mut matched_arc_a);
+        let (spacing_b_min, spacing_b_max, spacing_b_mean) = spacing_stats(&mut matched_arc_b);
 
         sewing_reports.push(SewingMeshReport {
             id: sewing.id.clone(),
@@ -818,6 +928,13 @@ pub fn build_topology(pattern: &Pattern, config: &MeshConfig) -> Result<ClothTop
             length_a_mm: length_a,
             length_b_mm: length_b,
             stitch_constraints: created,
+            ease: sewing.ease,
+            spacing_a_min_mm: spacing_a_min,
+            spacing_a_max_mm: spacing_a_max,
+            spacing_a_mean_mm: spacing_a_mean,
+            spacing_b_min_mm: spacing_b_min,
+            spacing_b_max_mm: spacing_b_max,
+            spacing_b_mean_mm: spacing_b_mean,
         });
     }
     let mut stitch_pairs = Vec::with_capacity(stitch_map.len());
@@ -980,6 +1097,40 @@ fn piece_index(pattern: &Pattern, piece_id: &str) -> Result<usize> {
         .iter()
         .position(|p| p.id == piece_id)
         .ok_or_else(|| MuslinError::Mesh(format!("piece '{piece_id}' not found")))
+}
+
+fn arc_length_at(points: &[Vec2], vertex: usize) -> f64 {
+    let mut total = 0.0;
+    for index in 1..=vertex.min(points.len().saturating_sub(1)) {
+        total += points[index - 1].distance(points[index]);
+    }
+    total
+}
+
+/// Min, max and mean gap between sorted stitch positions along one seam, in millimetres.
+fn spacing_stats(positions: &mut [f64]) -> (f64, f64, f64) {
+    if positions.len() < 2 {
+        return (0.0, 0.0, 0.0);
+    }
+    positions.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let mut min = f64::INFINITY;
+    let mut max = 0.0f64;
+    let mut sum = 0.0f64;
+    let mut count = 0usize;
+    for pair in positions.windows(2) {
+        let gap = pair[1] - pair[0];
+        if gap <= 1e-9 {
+            continue;
+        }
+        min = min.min(gap);
+        max = max.max(gap);
+        sum += gap;
+        count += 1;
+    }
+    if count == 0 {
+        return (0.0, 0.0, 0.0);
+    }
+    (min, max, sum / count as f64)
 }
 
 fn nearest_vertex(points: &[Vec2], target: Vec2) -> usize {
@@ -1808,6 +1959,83 @@ mod tests {
         let (front, back) = (&topo.pieces[0], &topo.pieces[1]);
         assert!((front.area_m2 - 0.15).abs() < 1e-9);
         assert!((back.area_m2 - 0.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn seam_ease_and_gather_redistribute_stitches_and_roundtrip() {
+        use crate::pattern::SeamEase;
+        let mut pattern = create_pattern(TemplateKind::Tshirt, None);
+        // Lengthen seam B of the first relation so the pair has a real length difference.
+        let relation = pattern.sewing[0].clone();
+        let piece_index = pattern
+            .pieces
+            .iter()
+            .position(|piece| piece.id == relation.b.piece)
+            .unwrap();
+        let segment_id = pattern.pieces[piece_index]
+            .seam_lines
+            .iter()
+            .find(|seam| seam.id == relation.b.seam)
+            .and_then(|seam| seam.segment_ids.first().cloned())
+            .unwrap();
+        let segment_index = pattern.pieces[piece_index]
+            .outline
+            .segment_index(&segment_id)
+            .unwrap();
+        let end = pattern.pieces[piece_index].outline.segments[segment_index]
+            .geometry
+            .to();
+        crate::edit::set_outline_point(
+            &mut pattern,
+            &relation.b.piece,
+            Some(&segment_id),
+            crate::edit::PointField::To,
+            Vec2::new(end.x + 60.0, end.y + 60.0),
+        )
+        .unwrap();
+
+        let pair_set = |topo: &ClothTopology| -> BTreeSet<[usize; 2]> {
+            topo.stitch_pairs.iter().copied().collect()
+        };
+        pattern.sewing[0].ease = None;
+        let plain = build_topology(&pattern, &config()).unwrap();
+        pattern.sewing[0].ease = Some(SeamEase::AEase);
+        let eased = build_topology(&pattern, &config()).unwrap();
+        pattern.sewing[0].ease = Some(SeamEase::AGather);
+        let gathered = build_topology(&pattern, &config()).unwrap();
+        assert!(eased.sewing_reports[0].length_a_mm != eased.sewing_reports[0].length_b_mm);
+        assert_eq!(eased.sewing_reports[0].ease, Some(SeamEase::AEase));
+        assert_eq!(gathered.sewing_reports[0].ease, Some(SeamEase::AGather));
+        assert_ne!(
+            pair_set(&eased),
+            pair_set(&gathered),
+            "ease and gather must pair different particles"
+        );
+        assert!(
+            pair_set(&eased) != pair_set(&plain) || pair_set(&gathered) != pair_set(&plain),
+            "ease/gather must change the stitch distribution from equal-fraction pairing"
+        );
+        assert!(eased.sewing_reports[0].stitch_constraints > 0);
+        assert!(
+            eased.sewing_reports[0].stitch_constraints
+                >= plain.sewing_reports[0].stitch_constraints
+        );
+        // Spacing along the seams is reported and differs between ease and gather.
+        let e = &eased.sewing_reports[0];
+        let g = &gathered.sewing_reports[0];
+        assert!(e.spacing_a_mean_mm > 0.0 && e.spacing_b_mean_mm > 0.0);
+        assert!(
+            (g.spacing_a_max_mm - g.spacing_a_min_mm) > (e.spacing_a_max_mm - e.spacing_a_min_mm),
+            "gather must bunch the absorbing seam more than ease: ease span {:.3}-{:.3}, gather span {:.3}-{:.3}",
+            e.spacing_a_min_mm, e.spacing_a_max_mm, g.spacing_a_min_mm, g.spacing_a_max_mm
+        );
+        // The choice and the resulting stitch pairs survive save and open.
+        let json = serde_json::to_string(&pattern).unwrap();
+        let reopened: Pattern = serde_json::from_str(&json).unwrap();
+        assert_eq!(reopened.sewing[0].ease, Some(SeamEase::AGather));
+        let reopened_topo = build_topology(&reopened, &config()).unwrap();
+        assert_eq!(reopened_topo.stitch_pairs, gathered.stitch_pairs);
+        assert_eq!(reopened_topo.sewing_reports, gathered.sewing_reports);
     }
 
     #[test]

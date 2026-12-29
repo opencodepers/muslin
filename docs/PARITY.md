@@ -39,7 +39,7 @@ Muslin is a Rust garment-pattern, sewing, cloth-simulation and 3D garment-author
 | 2D canvas | Pan/zoom, grid, selection, point/handle editing, drafting and dimensions | Desktop/browser versions audited separately; verify every control |
 | Outline editing | Lines/cubic Bezier, closure, point insertion/removal, handles, validation | Do not imply full CAD constraint solving |
 | Internal geometry | Darts, guides, grainlines, internal contours, notches, seam allowance | Verify each entity through save, simulation and export |
-| Sewing | Pair edges/segments, reverse direction, stages, ease/gather, validate lengths | Do not imply every commercial sewing mode |
+| Sewing | Pair edges/segments, reverse direction, stages, ease/gather, validate lengths | Do not imply every commercial sewing mode; ease/gather is a deterministic stitch-stride model (one smooth band vs two periodic bands), not a cloth-buckling gather model |
 | Seam mapping | Compare lengths, mismatch percent/tolerance, ease/gather choice | State solver pairing limitations |
 | Validation | Enumerate invalid geometry/sewing/internal-line conditions and highlight offending piece/segment | Implemented only for enumerated validator rules |
 | Templates | Create from built-in templates and examples | Not a commercial garment library |
