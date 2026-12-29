@@ -492,6 +492,7 @@ pub extern "C" fn tm_simulate() -> u32 {
                     "triangles": hole.triangles.iter().flat_map(|t| [t[0], t[1], t[2]]).collect::<Vec<u32>>(),
                 })
             }).collect::<Vec<Value>>(),
+            "sewing": result.sewing,
             "summary": result.summary,
             "config": {
                 "steps": config.steps,
@@ -2984,6 +2985,86 @@ mod tests {
             with_state(|s| Ok(s.message.clone())).unwrap()
         );
         assert_eq!(tm_undo(), 0);
+    }
+
+    #[test]
+    fn seam_ease_and_gather_change_web_stitch_distribution() {
+        use muslin_core::pattern::SeamEase;
+        use muslin_core::Pattern;
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        assert_eq!(tm_pattern_json(), 0);
+        let mut pattern: Pattern =
+            serde_json::from_slice(&with_state(|s| Ok(s.output.clone())).unwrap()).unwrap();
+        // Lengthen seam B of the first relation so the pair has a real difference.
+        let relation = pattern.sewing[0].clone();
+        let piece_index = pattern
+            .pieces
+            .iter()
+            .position(|p| p.id == relation.b.piece)
+            .unwrap();
+        let segment_id = pattern.pieces[piece_index]
+            .seam_lines
+            .iter()
+            .find(|seam| seam.id == relation.b.seam)
+            .and_then(|seam| seam.segment_ids.first().cloned())
+            .unwrap();
+        let segment_index = pattern.pieces[piece_index]
+            .outline
+            .segment_index(&segment_id)
+            .unwrap();
+        let end = pattern.pieces[piece_index].outline.segments[segment_index]
+            .geometry
+            .to();
+        muslin_core::edit::set_outline_point(
+            &mut pattern,
+            &relation.b.piece,
+            Some(&segment_id),
+            muslin_core::edit::PointField::To,
+            muslin_core::math::Vec2::new(end.x + 60.0, end.y + 60.0),
+        )
+        .unwrap();
+
+        let run = |ease: SeamEase| -> Value {
+            let mut candidate = pattern.clone();
+            candidate.sewing[0].ease = Some(ease);
+            send(&serde_json::to_string(&candidate).unwrap());
+            assert_eq!(
+                tm_load_pattern(),
+                0,
+                "{}",
+                with_state(|s| Ok(s.message.clone())).unwrap()
+            );
+            send(
+                r#"{"template":"tshirt","steps":4,"substeps":1,"iterations":4,"spacingMm":20,"fabric":"cotton_poplin","avatar":false}"#,
+            );
+            assert_eq!(
+                tm_simulate(),
+                0,
+                "{}",
+                with_state(|s| Ok(s.message.clone())).unwrap()
+            );
+            out_json()
+        };
+        let eased = run(SeamEase::AEase);
+        let gathered = run(SeamEase::AGather);
+        let e = &eased["sewing"][0];
+        let g = &gathered["sewing"][0];
+        assert_eq!(e["ease"], "a_ease");
+        assert_eq!(g["ease"], "a_gather");
+        assert!(
+            e["stitch_constraints"].as_u64().unwrap() > 0,
+            "ease stitches"
+        );
+        assert!(
+            g["spacing_a_max_mm"].as_f64().unwrap() - g["spacing_a_min_mm"].as_f64().unwrap()
+                > e["spacing_a_max_mm"].as_f64().unwrap() - e["spacing_a_min_mm"].as_f64().unwrap(),
+            "web gather must bunch the absorbing seam more than ease: ease {:?}, gather {:?}",
+            e,
+            g
+        );
+        assert_ne!(eased["positions"], gathered["positions"]);
     }
 
     #[test]
