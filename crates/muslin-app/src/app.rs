@@ -6973,12 +6973,6 @@ impl MuslinApp {
                             self.refresh_library();
                             self.modal = Some(ModalKind::Library);
                         }
-                        if icon_button(ui, "path", "Run link (open or copy)", false, true).clicked()
-                        {
-                            self.modal = Some(ModalKind::RunLink);
-                            self.run_link_error = None;
-                            self.modal_path.clear();
-                        }
                         ui.add_space(4.0);
                         ui.separator();
                         ui.add_space(4.0);
@@ -12011,6 +12005,28 @@ impl MuslinApp {
                 self.headless_scroll_offset =
                     (settings_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
+            ui.add_space(10.0);
+            section_label(ui, "Run link");
+            egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(
+                        RichText::new(
+                            "Open a shared run link or copy the current pattern and run as a #run=v3p link with the body and avatar it uses.",
+                        )
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                    );
+                    if action_button(ui, "path", "Open or copy run link", false, true).clicked() {
+                        self.modal = Some(ModalKind::RunLink);
+                        self.run_link_error = None;
+                        self.modal_path.clear();
+                    }
+                });
         }
     }
 

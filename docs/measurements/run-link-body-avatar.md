@@ -41,8 +41,8 @@ Proof screenshot: `docs/measurements/web-run-link-body-avatar.png`.
 `crates/muslin-app/src/run_link.rs` encodes and decodes `#run=v3p.<base64url
 JSON>` with the full pattern and run settings (`steps`, `fabric`, `spacingMm`,
 `substeps`, `iterations`, `windSpeedMS`, `avatar`, `selfCollision`, `bodySize`,
-`bodyPose`, `avatarMeasurements`, `poseBlend`, `importedAvatar`). The top bar
-has a **Run link (open or copy)** button and modal: paste a link and press
+`bodyPose`, `avatarMeasurements`, `poseBlend`, `importedAvatar`). The inspector bottom
+has a **Run link** section with **Open or copy run link** and a modal: paste a link and press
 **Open run link**, or press **Copy current run link**. Opening replaces the
 pattern and settings, including body size, pose, custom measurements, pose
 blend and imported avatar.
