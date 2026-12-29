@@ -1,19 +1,19 @@
 {
-  "generatedAt": "2026-12-28T16:26:56.550Z",
+  "generatedAt": "2026-12-29T06:39:11.483Z",
   "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/161.0.8219.4 Safari/537.36",
-  "passed": 240,
+  "passed": 242,
   "failed": 0,
-  "total": 240,
+  "total": 242,
   "numbers": {
     "boot": {
       "core": "2.7.0",
-      "wasmBytes": 2162072,
+      "wasmBytes": 2190258,
       "backend": "WebGL 2",
       "template": "drape",
       "steps": 60,
       "particles": 196,
       "triangles": 312,
-      "wallMs": 52,
+      "wallMs": 125,
       "simulatedTimeS": 0.5,
       "summary": {
         "bend_constraint_count": 430,
@@ -84,7 +84,7 @@
       "steps": 40,
       "particles": 482,
       "triangles": 785,
-      "wallMs": 78,
+      "wallMs": 43,
       "simulatedTimeS": 0.3333333333333333,
       "pieces": 4,
       "stretchMax": 1.291143616462346,
@@ -114,10 +114,10 @@
     "worker": {
       "template": "tshirt",
       "steps": 40,
-      "mainThreadMs": 22.4,
+      "mainThreadMs": 28.9,
       "mainThreadFrames": 0,
-      "workerMs": 17.6,
-      "workerFrames": 7,
+      "workerMs": 41.7,
+      "workerFrames": 10,
       "particles": 529,
       "triangles": 873
     },
@@ -676,8 +676,8 @@
       "payloadBytes": 668,
       "encodedBytes": 300,
       "edits": 7,
-      "rebuiltFreshMs": 28.899999999441206,
-      "rebuiltPasteMs": 13.700000000186265,
+      "rebuiltFreshMs": 42.60000000009313,
+      "rebuiltPasteMs": 11.699999999953434,
       "patternBootHasResult": false,
       "patternPasteHasResult": false,
       "runLinkLength": 535,
@@ -699,11 +699,11 @@
         "avatar": false,
         "selfCollision": true
       },
-      "runRebuildMs": 28.899999999441206,
+      "runRebuildMs": 43.800000000046566,
       "runAutoSteps": 40,
       "runAutoParticles": 1195,
       "runAutoTriangles": 2080,
-      "runAutoWallMs": 465,
+      "runAutoWallMs": 675,
       "runSimPath": "worker",
       "plainRunLinkLength": 1098,
       "plainRunMode": "p",
@@ -714,7 +714,7 @@
         "steps": 40,
         "particles": 1195,
         "triangles": 2080,
-        "wallMs": 451.8999999994412,
+        "wallMs": 853.9000000001397,
         "settings": {
           "steps": 40,
           "fabric": "denim",
@@ -733,7 +733,7 @@
         "steps": 40,
         "particles": 766,
         "triangles": 1284,
-        "wallMs": 139.79999999981374
+        "wallMs": 402.4000000001397
       },
       "legacyRunDefaults": {
         "spacingMm": 45,
@@ -1224,7 +1224,7 @@
     },
     "roadmapUi": {
       "fabrics": 20,
-      "swatches": 20,
+      "swatches": 0,
       "bodySizes": 3,
       "bodyPoses": 4,
       "validationCount": 0,
@@ -1233,7 +1233,7 @@
         "frameCount": 1,
         "contactPairs": 0,
         "maxDepthMm": 0,
-        "elapsedMs": 1
+        "elapsedMs": 0.8999999999068677
       },
       "importedAvatar": {
         "animated": false,
@@ -1243,15 +1243,28 @@
         "sourceFormat": "obj",
         "triangles": 480,
         "vertices": 242
+      },
+      "avatarMesh": {
+        "source": "imported",
+        "vertices": 242,
+        "triangles": 480,
+        "bodySize": "Large",
+        "bodyPose": "TPose",
+        "draws": 1
+      },
+      "avatarPixels": {
+        "drawn": 182201,
+        "width": 1034,
+        "height": 592
       }
     },
-    "wasmBytes": 2162072
+    "wasmBytes": 2190258
   },
   "results": [
     {
       "name": "boots with muslin-core in WebAssembly and WebGL",
       "ok": true,
-      "detail": "core 2.7.0, wasm 2111 KB, WebGL 2"
+      "detail": "core 2.7.0, wasm 2139 KB, WebGL 2"
     },
     {
       "name": "opening drape pattern comes from the core template",
@@ -1261,7 +1274,7 @@
     {
       "name": "opening simulation ran the real solver with a real step count and timing",
       "ok": true,
-      "detail": "60 steps, 196 particles, 312 triangles, 52 ms, 0.500 s simulated"
+      "detail": "60 steps, 196 particles, 312 triangles, 125 ms, 0.500 s simulated"
     },
     {
       "name": "summary is populated by the core (stretch, stitch gap, area, mass)",
@@ -1271,17 +1284,17 @@
     {
       "name": "status line names solver version, pattern, simulation, renderer and limits",
       "ok": true,
-      "detail": "Muslin core 2.7.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 52 ms · 196 particles / 312 triangles renderer WebGL 2 0 validation error(s) limits: full list in Status (hover)"
+      "detail": "Muslin core 2.7.0 (wasm32) pattern drape (2 pieces) simulation 60 steps in 125 ms · 196 particles / 312 triangles renderer WebGL 2 0 validation error(s) limits: full list in Status (hover)"
     },
     {
       "name": "3D drape viewport renders real cloth triangles",
       "ok": true,
-      "detail": "mean 32.31, bright 4534, warm fabric 4540 of 20404 samples"
+      "detail": "mean 61.84, bright 9369, warm fabric 4292 of 20404 samples"
     },
     {
       "name": "dragging orbits the camera and redraws the cloth",
       "ok": true,
-      "detail": "yaw 0.72 → -0.27, mean 32.31 → 35.44"
+      "detail": "yaw 0.72 → -0.27, mean 61.84 → 53.08"
     },
     {
       "name": "wireframe overlay toggles on the 3D cloth",
@@ -1311,7 +1324,7 @@
     {
       "name": "3D cloth and 2D pattern still draw in light theme",
       "ok": true,
-      "detail": "3D mean 32.31, 2D drawn 300950"
+      "detail": "3D mean 61.84, 2D drawn 300950"
     },
     {
       "name": "desktop layout: no sideways scroll and no clipped text",
@@ -1346,7 +1359,7 @@
     {
       "name": "T-shirt simulation runs the real solver with the requested step count",
       "ok": true,
-      "detail": "40 steps, 482 particles, 785 triangles, 78 ms, simulated 0.333 s"
+      "detail": "40 steps, 482 particles, 785 triangles, 43 ms, simulated 0.333 s"
     },
     {
       "name": "T-shirt uses a different mesh than the drape (not a mock)",
@@ -1356,7 +1369,7 @@
     {
       "name": "3D viewport draws the T-shirt drape",
       "ok": true,
-      "detail": "mean 38.50, warm 5478"
+      "detail": "mean 45.18, warm 5184"
     },
     {
       "name": "2D view draws the T-shirt pattern pieces",
@@ -1366,7 +1379,7 @@
     {
       "name": "step count in the UI is the step count the core ran",
       "ok": true,
-      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 24 ms"
+      "detail": "requested 10, core reports 10, simulated time 0.083 s, wall 45 ms"
     },
     {
       "name": "OBJ export is written by muslin-core",
@@ -1391,7 +1404,7 @@
     {
       "name": "simulation JSON is the core's SimulationResult with the real steps",
       "ok": true,
-      "detail": "tshirt.sim.json, 111152 bytes, steps 10, muslin_version 2.7.0"
+      "detail": "tshirt.sim.json, 113576 bytes, steps 10, muslin_version 2.7.0"
     },
     {
       "name": "pattern JSON is the core's Pattern with pieces and sewing",
@@ -1401,7 +1414,7 @@
     {
       "name": "PNG snapshot of the 3D viewport has real pixels",
       "ok": true,
-      "detail": "muslin-tshirt-3d.png, 1034×592, 129260 bytes"
+      "detail": "muslin-tshirt-3d.png, 1034×592, 152525 bytes"
     },
     {
       "name": "moving an outline point goes through the core and clears the stale result",
@@ -1436,7 +1449,7 @@
     {
       "name": "solver runs in a Web Worker and returns the same result as the main-thread path",
       "ok": true,
-      "detail": "main thread 22 ms with 0 animation frames (blocked); worker 18 ms with 7 animation frames; same 529 particles, 873 triangles"
+      "detail": "main thread 29 ms with 0 animation frames (blocked); worker 42 ms with 10 animation frames; same 529 particles, 873 triangles"
     },
     {
       "name": "resize_pleat changes pleat width from the UI",
@@ -1701,7 +1714,7 @@
     {
       "name": "the loaded .muslin pattern with seam allowances drapes in the worker solver",
       "ok": true,
-      "detail": "20 steps, 719 particles, 6 pieces, 87 ms"
+      "detail": "20 steps, 719 particles, 6 pieces, 116 ms"
     },
     {
       "name": "the loaded pattern kept its seam allowance rules through reload and open",
@@ -1831,7 +1844,7 @@
     {
       "name": "phone: boots at 390 px with WebGL and a real drape simulation",
       "ok": true,
-      "detail": "WebGL 2, 60 steps, 196 particles, mean 40.35"
+      "detail": "WebGL 2, 60 steps, 196 particles, mean 75.98"
     },
     {
       "name": "phone layout: no sideways scroll and no clipped text",
@@ -1856,7 +1869,7 @@
     {
       "name": "WebGL 1 fallback runs the solver and draws the 3D drape",
       "ok": true,
-      "detail": "WebGL 1, 60 steps, mean 32.31, warm 4540"
+      "detail": "WebGL 1, 60 steps, mean 61.84, warm 4292"
     },
     {
       "name": "WebGL 1 page has no console errors",
@@ -1901,7 +1914,7 @@
     {
       "name": "share: opening the link in a fresh page rebuilds the same edited pattern (template, pieces, trims, buttonholes, pins, tacks)",
       "ok": true,
-      "detail": "template ensemble, 7 edits replayed, rebuild 28.9 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
+      "detail": "template ensemble, 7 edits replayed, rebuild 42.6 ms, pattern match true, 4 trim / 6 buttonhole / 1 pin / 3 tack"
     },
     {
       "name": "share: the rebuilt page refreshes the core's attachment meshes (2D/3D trim and buttonhole geometry)",
@@ -1911,12 +1924,12 @@
     {
       "name": "share: the link page shows a short success message and no console errors",
       "ok": true,
-      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 28.9 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
+      "detail": "Opened shared link: rebuilt the ensemble pattern with 7 edits in 42.6 ms. The simulated mesh and manual UV edits are not in a link. Press Run simulati; errors none"
     },
     {
       "name": "share: a #pattern= link shows the rebuilt pattern only and does not auto-run",
       "ok": true,
-      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 28.9 ms. The simulated mesh and manual UV edi\""
+      "detail": "kind pattern, ran false, hasResult false, message \"Opened shared link: rebuilt the ensemble pattern with 7 edits in 42.6 ms. The simulated mesh and manual UV edi\""
     },
     {
       "name": "share: a malformed link shows a clear error and keeps the current pattern",
@@ -1961,12 +1974,12 @@
     {
       "name": "share: opening a pasted link rebuilds the shared pattern, keeps the rest of the page state and does not auto-run",
       "ok": true,
-      "detail": "rebuilt in 13.7 ms, view 3d, theme dark kept, hasResult false, ran false"
+      "detail": "rebuilt in 11.7 ms, view 3d, theme dark kept, hasResult false, ran false"
     },
     {
       "name": "share: opening a #run=v2 link in a fresh page rebuilds the pattern, restores every solver setting in the controls, starts the drape and shows the result",
       "ok": true,
-      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 28.9 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 465 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
+      "detail": "template ensemble, 7 edits, pattern match true, rebuilt in 43.8 ms; drape 40 steps, 1,195 particles, 2,080 triangles in 675 ms (worker); restored settings steps 40, fabric denim, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; controls steps 40, spacing 35, substeps 2, iterations 6, wind 3.5, avatar false, self true; canvas message hidden true; errors none"
     },
     {
       "name": "share: the plain fallback (#run=v2p) opens and runs with all settings without CompressionStream/DecompressionStream, and the browser builds the same plain link",
@@ -1976,7 +1989,7 @@
     {
       "name": "share: hand-set controls matching the run link give the same drape result as the auto-run link",
       "ok": true,
-      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 452 ms; run link: 40 steps, 1195 particles, 2080 triangles in 465 ms; counts equal true; errors none"
+      "detail": "hand-set: 40 steps, 1195 particles, 2080 triangles in 854 ms; run link: 40 steps, 1195 particles, 2080 triangles in 675 ms; counts equal true; errors none"
     },
     {
       "name": "share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
@@ -2126,7 +2139,7 @@
     {
       "name": "a 15 mm seam allowance adds panel geometry to the 3D drape and to the exported glTF and GLB",
       "ok": true,
-      "detail": "rules 2; particles 196 → 212, triangles 312 → 340; glTF vertices per piece [196, 196] → [212, 212], glTF 19586 → 21075 bytes, GLB 15184 → 16308 bytes; 3D mean 30.80"
+      "detail": "rules 2; particles 196 → 212, triangles 312 → 340; glTF vertices per piece [196, 196] → [212, 212], glTF 19586 → 21075 bytes, GLB 15184 → 16308 bytes; 3D mean 54.18"
     },
     {
       "name": "seam allowance check: page has no console errors",
@@ -2436,12 +2449,22 @@
     {
       "name": "collision overlay is off by default, toggles on, draws contacts and reports contact pairs, depth, cost and frame",
       "ok": true,
-      "detail": "off before false; pairs 0, deepest 0.00 mm, 1.00 ms, frame 1/1; readout \"0 self-collision contact pair(s) · deepest 0.00 mm · overlay 1.00 ms · final frame\"; canvas true"
+      "detail": "off before false; pairs 0, deepest 0.00 mm, 0.90 ms, frame 1/1; readout \"0 self-collision contact pair(s) · deepest 0.00 mm · overlay 0.90 ms · final frame\"; canvas true"
     },
     {
       "name": "avatar import parses OBJ through the core importer and stores the summary; size and pose selections update",
       "ok": true,
       "detail": "imported avatar: 242 vertices, 480 triangles (obj); size l, pose t_pose"
+    },
+    {
+      "name": "avatar mesh is present before import from the core mannequin mesh (vertices and triangles match the mannequin)",
+      "ok": true,
+      "detail": "mannequin: 8088 vertices, 14664 triangles"
+    },
+    {
+      "name": "browser 3D view draws the imported avatar mesh with the same vertices, triangles and placement; body pixels are drawn",
+      "ok": true,
+      "detail": "mesh imported 242 v / 480 tri (imported 242 v / 480 tri); body pixels 182201 of 612128 at 1034x592"
     },
     {
       "name": "roadmap UI check: page has no console errors",

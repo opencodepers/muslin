@@ -1621,39 +1621,29 @@ fn build_scene_vertices(
                 }
             }
         }
-        for part in if settings.imported_avatar.is_some() {
-            Vec::new()
-        } else {
-            mannequin_custom(
+        if settings.imported_avatar.is_none() {
+            let mesh = muslin_core::mannequin_mesh_custom(
                 settings.body_size,
                 settings.body_pose,
                 settings.avatar_measurements,
                 settings.pose_blend,
-            )
-        } {
-            let (mut part_vertices, mut part_indices) = match part {
-                BodyPrimitive::Ellipsoid { center, radii } => ellipsoid_mesh(
-                    [center.x as f32, center.y as f32, center.z as f32],
-                    [radii.x as f32, radii.y as f32, radii.z as f32],
-                    color,
-                    0.56,
-                    0.0,
-                ),
-                BodyPrimitive::Capsule { a, b, radius } => capsule_mesh(
-                    [a.x as f32, a.y as f32, a.z as f32],
-                    [b.x as f32, b.y as f32, b.z as f32],
-                    radius as f32,
-                    color,
-                    0.56,
-                    0.0,
-                ),
-            };
+            );
             let offset = vertices.len() as u32;
-            for index in &mut part_indices {
-                *index += offset;
+            for (index, position) in mesh.positions_m.iter().enumerate() {
+                let normal = mesh.normals_m[index];
+                vertices.push(MeshVertex {
+                    position: [position.x as f32, position.y as f32, position.z as f32],
+                    normal: [normal.x as f32, normal.y as f32, normal.z as f32],
+                    color: [color[0], color[1], color[2], 0.0],
+                    material: [0.56, 0.0, 0.0, 0.0],
+                    uv: [0.0, 0.0],
+                });
             }
-            vertices.append(&mut part_vertices);
-            indices.append(&mut part_indices);
+            for triangle in &mesh.triangles {
+                indices.push(offset + triangle[0]);
+                indices.push(offset + triangle[1]);
+                indices.push(offset + triangle[2]);
+            }
         }
     }
     if let Some(cloth) = cloth {
@@ -2043,160 +2033,6 @@ fn is_collision_point(p: Vec3, settings: &RenderSettings) -> bool {
         }
     }
     false
-}
-
-fn push_vertex(
-    vertices: &mut Vec<MeshVertex>,
-    position: [f32; 3],
-    normal: [f32; 3],
-    color: [f32; 3],
-    roughness: f32,
-    metallic: f32,
-) -> u32 {
-    let index = vertices.len() as u32;
-    vertices.push(MeshVertex {
-        position,
-        normal,
-        color: [color[0], color[1], color[2], 0.0],
-        material: [roughness, metallic, 0.0, 0.0],
-        uv: [0.0, 0.0],
-    });
-    index
-}
-
-fn ellipsoid_mesh(
-    center: [f32; 3],
-    radii: [f32; 3],
-    color: [f32; 3],
-    roughness: f32,
-    metallic: f32,
-) -> (Vec<MeshVertex>, Vec<u32>) {
-    let rings = 18usize;
-    let segments = 28usize;
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for ring in 0..=rings {
-        let theta = std::f32::consts::PI * ring as f32 / rings as f32;
-        let sin_t = theta.sin();
-        let cos_t = theta.cos();
-        for segment in 0..=segments {
-            let phi = std::f32::consts::TAU * segment as f32 / segments as f32;
-            let unit = [sin_t * phi.cos(), cos_t, sin_t * phi.sin()];
-            let position = [
-                center[0] + unit[0] * radii[0],
-                center[1] + unit[1] * radii[1],
-                center[2] + unit[2] * radii[2],
-            ];
-            let normal = normalize3([unit[0] / radii[0], unit[1] / radii[1], unit[2] / radii[2]]);
-            push_vertex(&mut vertices, position, normal, color, roughness, metallic);
-        }
-    }
-    let stride = segments + 1;
-    for ring in 0..rings {
-        for segment in 0..segments {
-            let a = (ring * stride + segment) as u32;
-            let b = ((ring + 1) * stride + segment) as u32;
-            let c = ((ring + 1) * stride + segment + 1) as u32;
-            let d = (ring * stride + segment + 1) as u32;
-            indices.extend_from_slice(&[a, b, d, d, b, c]);
-        }
-    }
-    (vertices, indices)
-}
-
-fn capsule_mesh(
-    a: [f32; 3],
-    b: [f32; 3],
-    radius: f32,
-    color: [f32; 3],
-    roughness: f32,
-    metallic: f32,
-) -> (Vec<MeshVertex>, Vec<u32>) {
-    let d = normalize3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
-    let helper = if d[1].abs() < 0.9 {
-        [0.0, 1.0, 0.0]
-    } else {
-        [1.0, 0.0, 0.0]
-    };
-    let u = normalize3(cross3([d[0], d[1], d[2]], helper));
-    let v = normalize3(cross3([d[0], d[1], d[2]], [u[0], u[1], u[2]]));
-    let mid = [
-        (a[0] + b[0]) * 0.5,
-        (a[1] + b[1]) * 0.5,
-        (a[2] + b[2]) * 0.5,
-    ];
-    let half = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt() * 0.5;
-    let cap_rings = 7usize;
-    let segments = 22usize;
-    let mut ring_defs: Vec<(f32, f32, f32)> = Vec::new();
-    for ring in 0..=cap_rings {
-        let angle = -std::f32::consts::FRAC_PI_2
-            + std::f32::consts::FRAC_PI_2 * ring as f32 / cap_rings as f32;
-        ring_defs.push((
-            -half + radius * angle.sin(),
-            radius * angle.cos(),
-            angle.sin(),
-        ));
-    }
-    for ring in 0..=cap_rings {
-        let angle = std::f32::consts::FRAC_PI_2 * ring as f32 / cap_rings as f32;
-        ring_defs.push((
-            half + radius * angle.sin(),
-            radius * angle.cos(),
-            angle.sin(),
-        ));
-    }
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-    for (axial, radial, normal_axial) in &ring_defs {
-        for segment in 0..=segments {
-            let phi = std::f32::consts::TAU * segment as f32 / segments as f32;
-            let (sin_p, cos_p) = phi.sin_cos();
-            let dir = [
-                u[0] * cos_p + v[0] * sin_p,
-                u[1] * cos_p + v[1] * sin_p,
-                u[2] * cos_p + v[2] * sin_p,
-            ];
-            let normal_scale = (radial / radius.max(1e-6)).clamp(0.0, 1.0);
-            let normal = [
-                dir[0] * normal_scale + d[0] * normal_axial,
-                dir[1] * normal_scale + d[1] * normal_axial,
-                dir[2] * normal_scale + d[2] * normal_axial,
-            ];
-            let position = [
-                mid[0] + d[0] * axial + dir[0] * radial,
-                mid[1] + d[1] * axial + dir[1] * radial,
-                mid[2] + d[2] * axial + dir[2] * radial,
-            ];
-            push_vertex(
-                &mut vertices,
-                position,
-                normalize3(normal),
-                color,
-                roughness,
-                metallic,
-            );
-        }
-    }
-    let stride = segments + 1;
-    for ring in 0..ring_defs.len() - 1 {
-        for segment in 0..segments {
-            let a = (ring * stride + segment) as u32;
-            let b = ((ring + 1) * stride + segment) as u32;
-            let c = ((ring + 1) * stride + segment + 1) as u32;
-            let e = (ring * stride + segment + 1) as u32;
-            indices.extend_from_slice(&[a, b, e, e, b, c]);
-        }
-    }
-    (vertices, indices)
-}
-
-fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {

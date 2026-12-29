@@ -193,8 +193,9 @@ Canvas 2D.
   (3D item handles move points, trims and buttonholes in the pattern plane
   only), and library management.
 - The wgpu studio renderer, fabric swatches on the
-  3D view, avatars beyond the parametric mannequin, OBJ/glTF avatar import,
-  animation clips, rigs, body motion and timeline playback.
+  3D view, avatars beyond the parametric mannequin and imported avatars
+  (the mannequin and imported avatar mesh are drawn in the 3D view from the
+  core mesh), animation clips, rigs, body motion and timeline playback.
 - Animated morph targets and validation reports, library save/load and the AI
   prompt/spec/sketch workflows. FBX export, textured OBJ/MTL/PNG, textured
   glTF/GLB with baked fabric and round-trip OBJ/FBX mesh import are now in the
@@ -217,8 +218,7 @@ Canvas 2D.
   link carries only run settings, steps and fabric preset, and the receiving
   browser computes the mesh; there are no server-side short links or link
   history); no fabric
-  textures or studio renderer; no avatar import, animation, rigs
-  or timeline; no validation
+  textures or studio renderer; no animation, rigs or timeline (avatar import, body collision and 3D avatar mesh drawing are in the browser); no validation
   reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
   Textured exports bake the cloth mesh's fabric paint only (512 px default; the
   OBJ set downloads three files: OBJ, MTL and PNG); mesh density applies to the

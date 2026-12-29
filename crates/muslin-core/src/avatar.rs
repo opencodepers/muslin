@@ -715,6 +715,244 @@ fn closest_point_on_segment(point: Vec3, a: Vec3, b: Vec3) -> Vec3 {
     a + ab * t
 }
 
+/// Triangle mesh of one visible avatar body, in metres with Y up.
+///
+/// The desktop renderer and the browser 3D view both draw this mesh, so the visible body
+/// and the collision primitives have the same measurements and placement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AvatarMesh {
+    /// Vertex positions in metres.
+    pub positions_m: Vec<Vec3>,
+    /// Per-vertex unit normals.
+    pub normals_m: Vec<Vec3>,
+    /// Triangle vertex indices.
+    pub triangles: Vec<[u32; 3]>,
+}
+
+fn avatar_norm3(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 1e-12 {
+        [v[0] / len, v[1] / len, v[2] / len]
+    } else {
+        [0.0, 1.0, 0.0]
+    }
+}
+
+fn avatar_cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn push_avatar_vertex(
+    positions: &mut Vec<Vec3>,
+    normals: &mut Vec<Vec3>,
+    position: [f32; 3],
+    normal: [f32; 3],
+) {
+    positions.push(Vec3::new(
+        position[0] as f64,
+        position[1] as f64,
+        position[2] as f64,
+    ));
+    normals.push(Vec3::new(
+        normal[0] as f64,
+        normal[1] as f64,
+        normal[2] as f64,
+    ));
+}
+
+fn avatar_ellipsoid_mesh(
+    center: [f32; 3],
+    radii: [f32; 3],
+    positions: &mut Vec<Vec3>,
+    normals: &mut Vec<Vec3>,
+    triangles: &mut Vec<[u32; 3]>,
+) {
+    let rings = 18usize;
+    let segments = 28usize;
+    let offset = positions.len() as u32;
+    for ring in 0..=rings {
+        let theta = std::f32::consts::PI * ring as f32 / rings as f32;
+        let sin_t = theta.sin();
+        let cos_t = theta.cos();
+        for segment in 0..=segments {
+            let phi = std::f32::consts::TAU * segment as f32 / segments as f32;
+            let unit = [sin_t * phi.cos(), cos_t, sin_t * phi.sin()];
+            let position = [
+                center[0] + unit[0] * radii[0],
+                center[1] + unit[1] * radii[1],
+                center[2] + unit[2] * radii[2],
+            ];
+            let normal = avatar_norm3([unit[0] / radii[0], unit[1] / radii[1], unit[2] / radii[2]]);
+            push_avatar_vertex(positions, normals, position, normal);
+        }
+    }
+    let stride = segments + 1;
+    for ring in 0..rings {
+        for segment in 0..segments {
+            let a = offset + (ring * stride + segment) as u32;
+            let b = offset + ((ring + 1) * stride + segment) as u32;
+            let c = offset + ((ring + 1) * stride + segment + 1) as u32;
+            let d = offset + (ring * stride + segment + 1) as u32;
+            triangles.extend_from_slice(&[[a, b, d], [d, b, c]]);
+        }
+    }
+}
+
+fn avatar_capsule_mesh(
+    a: [f32; 3],
+    b: [f32; 3],
+    radius: f32,
+    positions: &mut Vec<Vec3>,
+    normals: &mut Vec<Vec3>,
+    triangles: &mut Vec<[u32; 3]>,
+) {
+    let d = avatar_norm3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
+    let helper = if d[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let u = avatar_norm3(avatar_cross3(d, helper));
+    let v = avatar_norm3(avatar_cross3(d, u));
+    let mid = [
+        (a[0] + b[0]) * 0.5,
+        (a[1] + b[1]) * 0.5,
+        (a[2] + b[2]) * 0.5,
+    ];
+    let half = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt() * 0.5;
+    let cap_rings = 7usize;
+    let segments = 22usize;
+    let mut ring_defs: Vec<(f32, f32, f32)> = Vec::new();
+    for ring in 0..=cap_rings {
+        let angle = -std::f32::consts::FRAC_PI_2
+            + std::f32::consts::FRAC_PI_2 * ring as f32 / cap_rings as f32;
+        ring_defs.push((
+            -half + radius * angle.sin(),
+            radius * angle.cos(),
+            angle.sin(),
+        ));
+    }
+    for ring in 0..=cap_rings {
+        let angle = std::f32::consts::FRAC_PI_2 * ring as f32 / cap_rings as f32;
+        ring_defs.push((
+            half + radius * angle.sin(),
+            radius * angle.cos(),
+            angle.sin(),
+        ));
+    }
+    let offset = positions.len() as u32;
+    for (axial, radial, normal_axial) in &ring_defs {
+        for segment in 0..=segments {
+            let phi = std::f32::consts::TAU * segment as f32 / segments as f32;
+            let (sin_p, cos_p) = phi.sin_cos();
+            let dir = [
+                u[0] * cos_p + v[0] * sin_p,
+                u[1] * cos_p + v[1] * sin_p,
+                u[2] * cos_p + v[2] * sin_p,
+            ];
+            let normal_scale = (radial / radius.max(1e-6)).clamp(0.0, 1.0);
+            let normal = [
+                dir[0] * normal_scale + d[0] * normal_axial,
+                dir[1] * normal_scale + d[1] * normal_axial,
+                dir[2] * normal_scale + d[2] * normal_axial,
+            ];
+            let position = [
+                mid[0] + d[0] * axial + dir[0] * radial,
+                mid[1] + d[1] * axial + dir[1] * radial,
+                mid[2] + d[2] * axial + dir[2] * radial,
+            ];
+            push_avatar_vertex(positions, normals, position, avatar_norm3(normal));
+        }
+    }
+    let stride = segments + 1;
+    for ring in 0..ring_defs.len() - 1 {
+        for segment in 0..segments {
+            let a = offset + (ring * stride + segment) as u32;
+            let b = offset + ((ring + 1) * stride + segment) as u32;
+            let c = offset + ((ring + 1) * stride + segment + 1) as u32;
+            let e = offset + (ring * stride + segment + 1) as u32;
+            triangles.extend_from_slice(&[[a, b, e], [e, b, c]]);
+        }
+    }
+}
+
+/// Triangle mesh for the parametric mannequin with the chosen size, pose, measurements and
+/// pose blend. The desktop renderer uses this same function, so both clients draw the
+/// mannequin with identical vertices, normals and triangles.
+pub fn mannequin_mesh_custom(
+    size: BodySize,
+    pose: BodyPose,
+    custom: Option<AvatarMeasurements>,
+    blend: Option<PoseBlend>,
+) -> AvatarMesh {
+    let mut mesh = AvatarMesh {
+        positions_m: Vec::new(),
+        normals_m: Vec::new(),
+        triangles: Vec::new(),
+    };
+    for part in mannequin_custom(size, pose, custom, blend) {
+        match part {
+            BodyPrimitive::Ellipsoid { center, radii } => avatar_ellipsoid_mesh(
+                [center.x as f32, center.y as f32, center.z as f32],
+                [radii.x as f32, radii.y as f32, radii.z as f32],
+                &mut mesh.positions_m,
+                &mut mesh.normals_m,
+                &mut mesh.triangles,
+            ),
+            BodyPrimitive::Capsule { a, b, radius } => avatar_capsule_mesh(
+                [a.x as f32, a.y as f32, a.z as f32],
+                [b.x as f32, b.y as f32, b.z as f32],
+                radius as f32,
+                &mut mesh.positions_m,
+                &mut mesh.normals_m,
+                &mut mesh.triangles,
+            ),
+        }
+    }
+    mesh
+}
+
+/// Triangle mesh for the mannequin size and pose presets (A-pose, no custom measurements).
+pub fn mannequin_mesh(size: BodySize, pose: BodyPose) -> AvatarMesh {
+    mannequin_mesh_custom(size, pose, None, None)
+}
+
+/// Triangle mesh for an imported avatar at `time_s` seconds, with area-weighted normals.
+pub fn imported_avatar_mesh(
+    imported: &crate::body::ImportedAvatar,
+    time_s: f64,
+) -> Result<AvatarMesh> {
+    let positions = imported.posed_vertices_at(time_s)?;
+    let mut normals = vec![Vec3::zero(); positions.len()];
+    for triangle in &imported.triangles {
+        let [a, b, c] = *triangle;
+        let (a, b, c) = (a as usize, b as usize, c as usize);
+        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
+            continue;
+        }
+        let normal = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    for normal in &mut normals {
+        if normal.length_sq() > 1e-18 {
+            *normal = normal.normalize_or_zero();
+        } else {
+            *normal = Vec3::up();
+        }
+    }
+    Ok(AvatarMesh {
+        positions_m: positions,
+        normals_m: normals,
+        triangles: imported.triangles.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -834,4 +1072,65 @@ mod tests {
         };
         assert!(bad_measure.validate().is_err());
     }
+}
+
+#[test]
+fn mannequin_mesh_matches_primitives_and_pose_presets() {
+    let mesh = mannequin_mesh(BodySize::Medium, BodyPose::APose);
+    assert!(!mesh.positions_m.is_empty());
+    assert_eq!(mesh.positions_m.len(), mesh.normals_m.len());
+    assert!(!mesh.triangles.is_empty());
+    assert!(mesh
+        .triangles
+        .iter()
+        .all(|t| t.iter().all(|&i| (i as usize) < mesh.positions_m.len())));
+    let primitives = mannequin_for(BodySize::Medium, BodyPose::APose);
+    let mut min_p = [f64::INFINITY; 3];
+    let mut max_p = [f64::NEG_INFINITY; 3];
+    for part in &primitives {
+        let (a, b) = match part {
+            BodyPrimitive::Ellipsoid { center, radii } => (
+                [center.x - radii.x, center.y - radii.y, center.z - radii.z],
+                [center.x + radii.x, center.y + radii.y, center.z + radii.z],
+            ),
+            BodyPrimitive::Capsule { a, b, radius } => (
+                [
+                    a.x.min(b.x) - radius,
+                    a.y.min(b.y) - radius,
+                    a.z.min(b.z) - radius,
+                ],
+                [
+                    a.x.max(b.x) + radius,
+                    a.y.max(b.y) + radius,
+                    a.z.max(b.z) + radius,
+                ],
+            ),
+        };
+        for axis in 0..3 {
+            min_p[axis] = min_p[axis].min(a[axis]);
+            max_p[axis] = max_p[axis].max(b[axis]);
+        }
+    }
+    let mut min_m = [f64::INFINITY; 3];
+    let mut max_m = [f64::NEG_INFINITY; 3];
+    for p in &mesh.positions_m {
+        let values = [p.x, p.y, p.z];
+        for axis in 0..3 {
+            min_m[axis] = min_m[axis].min(values[axis]);
+            max_m[axis] = max_m[axis].max(values[axis]);
+        }
+    }
+    assert!((min_m[0] - min_p[0]).abs() < 1e-4 && (max_m[1] - max_p[1]).abs() < 1e-4);
+    // Every primitive is present in the mesh: a round vertex count for ellipsoids
+    // (19 * 29 = 551) and capsules (2 * 8 * 23 = 368).
+    assert!(mesh.positions_m.len() >= primitives.len() * 300);
+    let small = mannequin_mesh(BodySize::Small, BodyPose::APose);
+    let large = mannequin_mesh(BodySize::Large, BodyPose::APose);
+    assert!(
+        large.positions_m.iter().map(|p| p.y).fold(0.0, f64::max)
+            > small.positions_m.iter().map(|p| p.y).fold(0.0, f64::max)
+    );
+    let tpose = mannequin_mesh(BodySize::Medium, BodyPose::TPose);
+    let apose = mannequin_mesh(BodySize::Medium, BodyPose::APose);
+    assert_ne!(tpose.positions_m, apose.positions_m);
 }
