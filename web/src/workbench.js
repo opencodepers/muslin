@@ -144,9 +144,15 @@ const statusBar = StatusBar({ groups: [
   ["limits: 6 built-in templates · pattern editor · UV editor · full list in Status"],
 ] });
 
+const timeline = card("timeline", "Timeline playback", "IconButton / Button / SliderField: Play/Pause timeline, Previous/Next frame, Loop playback, 0.5x/1x/2x and scrub", [
+  row("idle", `${IconButton({ label: "Play timeline", icon: "play" })}${IconButton({ label: "Previous frame", icon: "skip-back", disabled: true })}${IconButton({ label: "Next frame", icon: "skip-forward", disabled: true })}${IconButton({ label: "Loop playback", icon: "rotate-ccw", selected: true })}${Button({ label: "1.0x", variant: "secondary" })}`),
+  row("playing", `${IconButton({ label: "Pause timeline", icon: "pause", selected: true })}${IconButton({ label: "Previous frame", icon: "skip-back" })}${IconButton({ label: "Next frame", icon: "skip-forward" })}${IconButton({ label: "Loop playback", icon: "rotate-ccw" })}${Button({ label: "2.0x", variant: "secondary" })}`),
+  row("scrub", SliderField({ id: "wb-timeline", label: "Timeline frame", value: 4, min: 0, max: 6, step: 1, hint: "Frame 5 / 7 | 0.50 s" })),
+].join(""));
+
 const main = `<main class="op-wb-main" id="wb-main">
   <div class="op-wb-intro">${Badge({ label: "dark / light", variant: "neutral" })}${Badge({ label: "comfortable / compact", variant: "neutral" })}${Badge({ label: "reduced motion", variant: "neutral" })}<span>Primitives: Button, IconButton, Tabs, SegmentedControl, SliderField, NumberField, TextField, Picker, ComboBox, Switch, Checkbox, Tooltip, Section, Disclosure, SplitPane, Table, Badge, Toast, Dialog, ScrollList, StatusBar, Toolbar, PanelHeader.</span></div>
-  <div class="op-wb-grid">${buttons}${fields}${combo}${slider}${tabs}${toggles}${feedback}${sections}${data}${layout}</div>
+  <div class="op-wb-grid">${buttons}${fields}${combo}${slider}${timeline}${tabs}${toggles}${feedback}${sections}${data}${layout}</div>
   <p class="op-wb-footer">Muslin design workbench · generated tokens from @adobe/spectrum-tokens 15.9.1 · the desktop equivalent is <code>muslin-editor --ui-demo spectrum-workbench</code>. Every future UI change adds a workbench case and a screenshot before merge.</p>
 </main>`;
 

@@ -13232,6 +13232,33 @@ impl MuslinApp {
         }
     }
 
+    fn timeline_toggle_play(&mut self) {
+        self.playing = !self.playing;
+        self.play_accum = 0.0;
+    }
+
+    fn timeline_step(&mut self, delta: isize) {
+        if self.frames.is_empty() {
+            return;
+        }
+        let last = self.frames.len() - 1;
+        self.current_frame = (self.current_frame as isize + delta).clamp(0, last as isize) as usize;
+        self.playing = false;
+        self.viewport_dirty = true;
+    }
+
+    fn timeline_toggle_loop(&mut self) {
+        self.loop_playback = !self.loop_playback;
+    }
+
+    fn timeline_cycle_speed(&mut self) {
+        self.playback_speed = match self.playback_speed {
+            speed if speed < 0.75 => 1.0,
+            speed if speed < 1.5 => 2.0,
+            _ => 0.5,
+        };
+    }
+
     fn draw_timeline(&mut self, ui: &mut Ui, size: Vec2) {
         let active_clip = self.selected_motion_clip();
         let mut markers: Vec<(usize, bool)> = Vec::new();
@@ -13284,8 +13311,7 @@ impl MuslinApp {
             )
             .clicked()
             {
-                self.playing = !self.playing;
-                self.play_accum = 0.0;
+                self.timeline_toggle_play();
             }
             if icon_button(
                 ui,
@@ -13306,9 +13332,7 @@ impl MuslinApp {
                     self.motion_time_s = clip.times_s[index];
                     self.playing = false;
                 } else if !self.frames.is_empty() {
-                    self.current_frame = self.current_frame.saturating_sub(1);
-                    self.playing = false;
-                    self.viewport_dirty = true;
+                    self.timeline_step(-1);
                 }
             }
             if icon_button(
@@ -13329,9 +13353,7 @@ impl MuslinApp {
                     self.motion_time_s = clip.times_s[index];
                     self.playing = false;
                 } else if !self.frames.is_empty() {
-                    self.current_frame = (self.current_frame + 1).min(self.frames.len() - 1);
-                    self.playing = false;
-                    self.viewport_dirty = true;
+                    self.timeline_step(1);
                 }
             }
             if icon_button(
@@ -13343,7 +13365,7 @@ impl MuslinApp {
             )
             .clicked()
             {
-                self.loop_playback = !self.loop_playback;
+                self.timeline_toggle_loop();
             }
             if action_button(
                 ui,
@@ -13355,11 +13377,7 @@ impl MuslinApp {
             .on_hover_text("Playback speed (click to cycle 0.5x, 1x, 2x)")
             .clicked()
             {
-                self.playback_speed = match self.playback_speed {
-                    speed if speed < 0.75 => 1.0,
-                    speed if speed < 1.5 => 2.0,
-                    _ => 0.5,
-                };
+                self.timeline_cycle_speed();
             }
             let label = if let Some(clip) = active_clip.as_ref().filter(|clip| clip.times_s.len() >= 2) {
                 let first = clip.times_s.first().copied().unwrap_or(0.0);
@@ -19233,5 +19251,49 @@ mod tests {
             glb.len()
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn timeline_controls_use_the_shared_state_names_and_step_frames() {
+        let mut app = test_app();
+        let pattern = app.pattern.clone();
+        let mut config = app.sim_config_for(&pattern);
+        config.avatar = false;
+        config.self_collision = false;
+        config.steps = 6;
+        config.spacing_mm = 60.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        let result = simulate_with_frames(&pattern, &config, 2, |_| {}).unwrap();
+        assert!(result.frames.len() >= 3, "frames {}", result.frames.len());
+        app.frames = result.frames.clone();
+        app.current_frame = app.frames.len() - 1;
+        app.result = Some(result);
+        app.playing = false;
+        app.viewport_dirty = false;
+        // Previous frame clamps at 0 and stops playback.
+        app.timeline_step(-1);
+        assert_eq!(app.current_frame, app.frames.len() - 2);
+        assert!(!app.playing);
+        assert!(app.viewport_dirty);
+        app.timeline_step(-100);
+        assert_eq!(app.current_frame, 0);
+        // Next frame clamps at the last frame.
+        app.timeline_step(100);
+        assert_eq!(app.current_frame, app.frames.len() - 1);
+        // Play/pause toggles the desktop `playing` state; loop and speed cycle 0.5x/1x/2x.
+        app.timeline_toggle_play();
+        assert!(app.playing);
+        app.timeline_toggle_play();
+        assert!(!app.playing);
+        let loop_before = app.loop_playback;
+        app.timeline_toggle_loop();
+        assert_eq!(app.loop_playback, !loop_before);
+        app.playback_speed = 1.0;
+        app.timeline_cycle_speed();
+        assert_eq!(app.playback_speed, 2.0);
+        app.timeline_cycle_speed();
+        assert_eq!(app.playback_speed, 0.5);
+        app.timeline_cycle_speed();
+        assert_eq!(app.playback_speed, 1.0);
     }
 }

@@ -165,6 +165,17 @@
               <span>triangles <b id="stat-triangles">–</b></span>
             </div>
           </div>
+          <div class="tm-timeline" id="timeline" role="group" aria-label="Timeline playback">
+            <div class="tm-timeline-controls">
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" id="tl-play" type="button" aria-label="Play timeline" title="Play timeline"><span data-icon="play"></span></button>
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" id="tl-prev" type="button" aria-label="Previous frame" title="Previous frame"><span data-icon="skip-back"></span></button>
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" id="tl-next" type="button" aria-label="Next frame" title="Next frame"><span data-icon="skip-forward"></span></button>
+              <button class="spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" id="tl-loop" type="button" aria-label="Loop playback" title="Loop playback" aria-pressed="true"><span data-icon="rotate-ccw"></span></button>
+              <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="tl-speed" type="button" title="Playback speed (click to cycle 0.5x, 1x, 2x)">1.0x</button>
+            </div>
+            <input class="spectrum-Slider-input tm-timeline-track" type="range" id="tl-track" min="0" max="0" step="1" value="0" aria-label="Timeline frame" disabled>
+            <span class="tm-timeline-label" id="tl-label">No simulation</span>
+          </div>
         </div>
         <div class="tm-previews" aria-label="Preview cards">
           <div class="tm-preview spectrum-Card" role="group" aria-label="Pattern preview">

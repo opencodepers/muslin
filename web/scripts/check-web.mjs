@@ -3473,6 +3473,41 @@ try {
       rAvRun.avatarMesh && rAvRun.avatarMesh.source === "imported" && rAvRun.avatarMesh.vertices === rAv.importedAvatar.vertices && rAvRun.avatarMesh.triangles === rAv.importedAvatar.triangles && avPix && avPix.drawn > 500 && avPix.avatar && avPix.avatar.vertices === rAv.importedAvatar.vertices,
       `mesh ${rAvRun.avatarMesh ? `${rAvRun.avatarMesh.source} ${rAvRun.avatarMesh.vertices} v / ${rAvRun.avatarMesh.triangles} tri (imported ${rAv.importedAvatar.vertices} v / ${rAv.importedAvatar.triangles} tri)` : "none"}; body pixels ${avPix ? avPix.drawn : "?"} of ${avPix ? avPix.width * avPix.height : "?"} at ${avPix ? `${avPix.width}x${avPix.height}` : "?"}`);
     await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-avatar-mesh.png") });
+    // Timeline playback: scrub, step, play/pause, loop and speed use the desktop state names.
+    const tlLast = await rp.evaluate(() => window.__muslin.status());
+    const tlPixLast = await rp.evaluate(() => window.__muslin.renderNow());
+    await rp.locator("#tl-prev").click();
+    const tlPrev = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.current_frame === 1 || s.current_frame < s.frames - 1; });
+    await rp.locator("#tl-next").click();
+    await rp.locator("#tl-track").evaluate((el) => { el.value = "0"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    const tlFirst = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.current_frame === 0; });
+    const tlPixFirst = await rp.evaluate(() => window.__muslin.renderNow());
+    const tlLabel = ((await rp.locator("#tl-label").textContent()) || "").trim();
+    const tlPixelDiff = tlPixLast && tlPixFirst ? Math.abs(tlPixLast.mean - tlPixFirst.mean) > 0.05 || tlPixLast.bright !== tlPixFirst.bright || tlPixLast.warm !== tlPixFirst.warm : false;
+    ok("browser timeline records frames from the core, scrubs and steps to another frame, and the cloth state changes",
+      tlLast.frames >= 2 && tlLast.frameSteps[0] === 0 && tlLast.current_frame === tlLast.frames - 1 && tlPrev.current_frame === tlLast.frames - 2 && tlFirst.current_frame === 0 && tlFirst.frameTimeS === 0 && tlLast.frameTimeS > 0 && tlPixelDiff && /^Frame 1 \/ \d+ \| 0\.00 s$/.test(tlLabel),
+      `${tlLast.frames} frames at steps ${tlLast.frameSteps.join(",")}; final frame ${tlLast.current_frame + 1}/${tlLast.frames} at ${tlLast.frameTimeS.toFixed(2)} s; previous -> ${tlPrev.current_frame + 1}/${tlPrev.frames}; scrub -> ${tlFirst.current_frame + 1}/${tlFirst.frames} at ${tlFirst.frameTimeS.toFixed(2)} s; pixels final mean ${tlPixLast ? tlPixLast.mean.toFixed(2) : "?"} bright ${tlPixLast ? tlPixLast.bright : "?"} vs frame 1 mean ${tlPixFirst ? tlPixFirst.mean.toFixed(2) : "?"} bright ${tlPixFirst ? tlPixFirst.bright : "?"}; label "${tlLabel}"`);
+    await rp.locator("#tl-speed").click();
+    const speed2 = await rp.evaluate(() => window.__muslin.status().playback_speed);
+    await rp.locator("#tl-speed").click();
+    const speed05 = await rp.evaluate(() => window.__muslin.status().playback_speed);
+    await rp.locator("#tl-speed").click();
+    const speed1 = await rp.evaluate(() => window.__muslin.status().playback_speed);
+    await rp.locator("#tl-loop").click();
+    const loopOff = await rp.evaluate(() => ({ loop: window.__muslin.status().loop_playback, pressed: document.getElementById("tl-loop").getAttribute("aria-pressed") }));
+    await rp.locator("#tl-loop").click();
+    await rp.locator("#tl-play").click();
+    const tlPlaying = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.playing; });
+    const playLabel = await rp.locator("#tl-play").getAttribute("aria-label");
+    await rp.waitForTimeout(500);
+    const tlAfterPlay = await rp.evaluate(() => window.__muslin.status());
+    await rp.locator("#tl-play").click();
+    const tlPaused = await waitStatus(rp, () => { const s = window.__muslin.status(); return !s.playing; });
+    const pauseLabel = await rp.locator("#tl-play").getAttribute("aria-label");
+    ok("browser timeline Play/Pause, Loop playback and 0.5x/1x/2x speed work with the desktop control names and state",
+      speed2 === 2 && speed05 === 0.5 && speed1 === 1 && loopOff.loop === false && loopOff.pressed === "false" && tlPlaying.playing === true && playLabel === "Pause timeline" && tlAfterPlay.current_frame !== tlPaused.current_frame && pauseLabel === "Play timeline" && tlPaused.loop_playback === true,
+      `speed 1 -> ${speed2} -> ${speed05} -> ${speed1}; loop off ${loopOff.loop} pressed ${loopOff.pressed}; play label "${playLabel}", frame ${tlPlaying.current_frame + 1} -> ${tlAfterPlay.current_frame + 1} after 500 ms; pause label "${pauseLabel}"`);
+    await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-timeline.png") });
     ok("roadmap UI check: page has no console errors", rErrors.length === 0, rErrors.join(" | "));
     numbers.roadmapUi = {
       fabrics: r0.fabrics,
@@ -3484,6 +3519,7 @@ try {
       importedAvatar: rAv.importedAvatar,
       avatarMesh: rAvRun.avatarMesh,
       avatarPixels: avPix ? { drawn: avPix.drawn, width: avPix.width, height: avPix.height } : null,
+      timeline: { frames: tlLast.frames, frameSteps: tlLast.frameSteps, currentFrame: tlLast.current_frame, frameTimeS: tlLast.frameTimeS },
     };
     await rCtx.close();
   }

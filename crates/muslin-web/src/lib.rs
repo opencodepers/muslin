@@ -435,7 +435,33 @@ pub extern "C" fn tm_simulate() -> u32 {
         config
             .validate()
             .map_err(|e| format!("simulation config error: {e}"))?;
-        let result = simulate(&pattern, &config).map_err(|e| format!("simulation failed: {e}"))?;
+        let record_frames = input
+            .get("frames")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let frame_stride = usize_of(&input, "frameStride", 10).clamp(1, 1000);
+        let result = if record_frames {
+            muslin_core::simulate_with_frames(&pattern, &config, frame_stride, |_| {})
+                .map_err(|e| format!("simulation failed: {e}"))?
+        } else {
+            simulate(&pattern, &config).map_err(|e| format!("simulation failed: {e}"))?
+        };
+        let frames: Vec<Value> = result
+            .frames
+            .iter()
+            .map(|frame| {
+                let flat: Vec<f32> = frame
+                    .positions_m
+                    .iter()
+                    .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+                    .collect();
+                json!({
+                    "step": frame.step,
+                    "simulatedTimeS": frame.simulated_time_s,
+                    "positions": flat,
+                })
+            })
+            .collect();
         let positions: Vec<f32> = result
             .positions_m
             .iter()
@@ -493,6 +519,8 @@ pub extern "C" fn tm_simulate() -> u32 {
             })).collect::<Vec<Value>>(),
             "positions": positions,
             "patternPositions": pattern_positions,
+            "frames": frames,
+            "frameStride": if record_frames { frame_stride } else { 0 },
             "avatarMesh": {
                 "source": if config.imported_avatar.is_some() { "imported" } else { "mannequin" },
                 "bodySize": format!("{:?}", config.body_size),
@@ -3211,5 +3239,47 @@ mod tests {
             indices[2].as_u64().unwrap(),
             expected.triangles[0][2] as u64
         );
+
+        // Timeline frames: same core `simulate_with_frames`, frame step and positions, and
+        // the final frame equals the result positions.
+        send(
+            r#"{"template":"drape","steps":20,"substeps":1,"iterations":4,"spacingMm":40,"fabric":"cotton_poplin","avatar":false,"frames":true,"frameStride":5}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let timeline = out_json();
+        let frames = timeline["frames"].as_array().unwrap();
+        assert!(
+            frames.len() >= 4,
+            "expected at least 4 frames, got {}",
+            frames.len()
+        );
+        assert_eq!(timeline["frameStride"].as_u64().unwrap(), 5);
+        let particles = timeline["particles"].as_u64().unwrap() as usize;
+        let mut last_step = 0;
+        for frame in frames {
+            let step = frame["step"].as_u64().unwrap() as usize;
+            assert!(step >= last_step);
+            last_step = step;
+            assert_eq!(frame["positions"].as_array().unwrap().len(), particles * 3);
+            assert!(frame["simulatedTimeS"].as_f64().unwrap() >= 0.0);
+        }
+        assert_eq!(frames.first().unwrap()["step"].as_u64().unwrap(), 0);
+        assert_ne!(
+            frames[0]["positions"],
+            frames[frames.len() - 1]["positions"]
+        );
+        let final_positions = timeline["positions"].as_array().unwrap();
+        let last_frame_positions = frames[frames.len() - 1]["positions"].as_array().unwrap();
+        assert_eq!(final_positions.len(), last_frame_positions.len());
+        for (a, b) in final_positions.iter().zip(last_frame_positions.iter()) {
+            assert_eq!(a.as_f64().unwrap() as f32, b.as_f64().unwrap() as f32);
+        }
+        // Without the option no frames are captured, so old outputs stay small.
+        send(
+            r#"{"template":"drape","steps":4,"substeps":1,"iterations":2,"spacingMm":40,"fabric":"cotton_poplin","avatar":false}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        assert_eq!(out_json()["frames"].as_array().unwrap().len(), 0);
+        assert_eq!(out_json()["frameStride"].as_u64().unwrap(), 0);
     }
 }
