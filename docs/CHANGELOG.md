@@ -12,6 +12,8 @@
 
 ## [Unreleased] - 2026-12-28 round 8: design-system gate (tokens tiers, 23 primitives, workbench, re-audit)
 
+- **Full engineering quality contract.** Expanded AGENTS.md to require end-to-end functionality, real pattern/simulation/export workflows, regression and failure-path tests, project-file integrity, security, reliability, performance, accessibility, cross-platform parity and evidence-based Spectrum 2 visual QA.
+
 Desktop 2.6.0, web 2.7.0-web.11. Work in branch `feat/design-system-workbench`.
 
 - **Tokens:** generator emits Tier 1 (2,737), Tier 2 (84) and Tier 3 (66) tokens, density blocks and reduced-motion off; `web/vendor/spectrum2.css` 6,481 lines / 6,416 custom property declarations; Rust module gets tier counts, `z`, `density_comfortable`, `density_compact`; desktop `--density comfortable|compact`.
