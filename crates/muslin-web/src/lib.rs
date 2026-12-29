@@ -420,6 +420,18 @@ pub extern "C" fn tm_simulate() -> u32 {
             config.imported_avatar = Some(avatar);
             config.avatar = true;
         }
+        if let Some(value) = input.get("avatarMeasurements").filter(|v| !v.is_null()) {
+            config.avatar_measurements = Some(
+                serde_json::from_value::<muslin_core::AvatarMeasurements>(value.clone())
+                    .map_err(|e| format!("avatar measurements error: {e}"))?,
+            );
+        }
+        if let Some(value) = input.get("poseBlend").filter(|v| !v.is_null()) {
+            config.pose_blend = Some(
+                serde_json::from_value::<muslin_core::PoseBlend>(value.clone())
+                    .map_err(|e| format!("pose blend error: {e}"))?,
+            );
+        }
         config
             .validate()
             .map_err(|e| format!("simulation config error: {e}"))?;
@@ -439,6 +451,31 @@ pub extern "C" fn tm_simulate() -> u32 {
             .iter()
             .flat_map(|p| [p.x as f32, p.y as f32])
             .collect();
+        let avatar_mesh = match &config.imported_avatar {
+            Some(imported) => muslin_core::imported_avatar_mesh(imported, 0.0)
+                .map_err(|e| format!("avatar mesh error: {e}"))?,
+            None => muslin_core::mannequin_mesh_custom(
+                config.body_size,
+                config.body_pose,
+                config.avatar_measurements,
+                config.pose_blend,
+            ),
+        };
+        let avatar_positions: Vec<f32> = avatar_mesh
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let avatar_normals: Vec<f32> = avatar_mesh
+            .normals_m
+            .iter()
+            .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32])
+            .collect();
+        let avatar_indices: Vec<u32> = avatar_mesh
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
         let out = json!({
             "ok": true,
             "coreVersion": muslin_core::VERSION,
@@ -456,6 +493,16 @@ pub extern "C" fn tm_simulate() -> u32 {
             })).collect::<Vec<Value>>(),
             "positions": positions,
             "patternPositions": pattern_positions,
+            "avatarMesh": {
+                "source": if config.imported_avatar.is_some() { "imported" } else { "mannequin" },
+                "bodySize": format!("{:?}", config.body_size),
+                "bodyPose": format!("{:?}", config.body_pose),
+                "vertices": avatar_mesh.positions_m.len(),
+                "triangles": avatar_mesh.triangles.len(),
+                "positions": avatar_positions,
+                "normals": avatar_normals,
+                "indices": avatar_indices,
+            },
             "triangleIndices": triangles,
             "trims": result.trims.iter().map(|trim| {
                 let verts = trim.evaluated_vertices(&result.positions_m, &result.triangles);
@@ -3110,6 +3157,59 @@ mod tests {
         );
         let imported = out_json();
         assert!(imported["summary"]["vertices"].as_u64().unwrap() > 0);
+
+        // The browser view draws the core mannequin/imported mesh, so the wasm output must
+        // carry exactly the desktop vertices and triangles.
+        send(
+            r#"{"template":"tshirt","steps":2,"substeps":1,"iterations":2,"spacingMm":40,"avatar":true}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let imported_mesh = out_json();
+        assert_eq!(imported_mesh["avatarMesh"]["source"], "imported");
+        assert_eq!(
+            imported_mesh["avatarMesh"]["vertices"].as_u64().unwrap(),
+            imported["summary"]["vertices"].as_u64().unwrap()
+        );
         assert_eq!(tm_avatar_clear(), 0);
+
+        send(
+            r#"{"template":"tshirt","steps":2,"substeps":1,"iterations":2,"spacingMm":40,"avatar":true,"bodySize":"l","bodyPose":"t_pose"}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let simulated = out_json();
+        let mesh = &simulated["avatarMesh"];
+        let expected = muslin_core::mannequin_mesh_custom(
+            muslin_core::BodySize::Large,
+            muslin_core::BodyPose::TPose,
+            None,
+            None,
+        );
+        assert_eq!(mesh["source"], "mannequin");
+        assert_eq!(
+            mesh["vertices"].as_u64().unwrap() as usize,
+            expected.positions_m.len()
+        );
+        assert_eq!(
+            mesh["triangles"].as_u64().unwrap() as usize,
+            expected.triangles.len()
+        );
+        let first = &mesh["positions"].as_array().unwrap()[0..3];
+        let expected_first = expected.positions_m[0];
+        assert_eq!(first[0].as_f64().unwrap() as f32, expected_first.x as f32);
+        assert_eq!(first[1].as_f64().unwrap() as f32, expected_first.y as f32);
+        assert_eq!(first[2].as_f64().unwrap() as f32, expected_first.z as f32);
+        let indices = mesh["indices"].as_array().unwrap();
+        assert_eq!(
+            indices[0].as_u64().unwrap(),
+            expected.triangles[0][0] as u64
+        );
+        assert_eq!(
+            indices[1].as_u64().unwrap(),
+            expected.triangles[0][1] as u64
+        );
+        assert_eq!(
+            indices[2].as_u64().unwrap(),
+            expected.triangles[0][2] as u64
+        );
     }
 }

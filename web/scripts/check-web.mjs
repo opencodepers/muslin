@@ -3460,6 +3460,19 @@ try {
     ok("avatar import parses OBJ through the core importer and stores the summary; size and pose selections update",
       rAv.importedAvatar && rAv.importedAvatar.vertices > 0 && rAv.importedAvatar.triangles > 0 && rAv.importedAvatar.sourceFormat === "obj" && rAv.bodySize === "l" && rAv.bodyPose === "t_pose",
       `imported ${rAv.importedAvatar ? `${rAv.importedAvatar.name}: ${rAv.importedAvatar.vertices} vertices, ${rAv.importedAvatar.triangles} triangles (${rAv.importedAvatar.sourceFormat})` : "none"}; size ${rAv.bodySize}, pose ${rAv.bodyPose}`);
+    ok("avatar mesh is present before import from the core mannequin mesh (vertices and triangles match the mannequin)",
+      r0.avatarMesh && r0.avatarMesh.source === "mannequin" && r0.avatarMesh.vertices > 0 && r0.avatarMesh.triangles > 0,
+      r0.avatarMesh ? `${r0.avatarMesh.source}: ${r0.avatarMesh.vertices} vertices, ${r0.avatarMesh.triangles} triangles` : "none");
+    await rp.click("#btn-run-panel");
+    const rAvRun = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.avatarMesh && s.avatarMesh.source === "imported" && s.avatarMesh.draws > 0; });
+    await rp.locator(".tm-rail-btn[data-panel=\"views\"]").click();
+    await rp.waitForTimeout(150);
+    await rp.evaluate(() => window.__muslin.renderNow());
+    const avPix = await rp.evaluate(() => window.__muslin.avatarPixels());
+    ok("browser 3D view draws the imported avatar mesh with the same vertices, triangles and placement; body pixels are drawn",
+      rAvRun.avatarMesh && rAvRun.avatarMesh.source === "imported" && rAvRun.avatarMesh.vertices === rAv.importedAvatar.vertices && rAvRun.avatarMesh.triangles === rAv.importedAvatar.triangles && avPix && avPix.drawn > 500 && avPix.avatar && avPix.avatar.vertices === rAv.importedAvatar.vertices,
+      `mesh ${rAvRun.avatarMesh ? `${rAvRun.avatarMesh.source} ${rAvRun.avatarMesh.vertices} v / ${rAvRun.avatarMesh.triangles} tri (imported ${rAv.importedAvatar.vertices} v / ${rAv.importedAvatar.triangles} tri)` : "none"}; body pixels ${avPix ? avPix.drawn : "?"} of ${avPix ? avPix.width * avPix.height : "?"} at ${avPix ? `${avPix.width}x${avPix.height}` : "?"}`);
+    await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-avatar-mesh.png") });
     ok("roadmap UI check: page has no console errors", rErrors.length === 0, rErrors.join(" | "));
     numbers.roadmapUi = {
       fabrics: r0.fabrics,
@@ -3469,6 +3482,8 @@ try {
       validationCount: r0.validationCount,
       collision: rCol.collision,
       importedAvatar: rAv.importedAvatar,
+      avatarMesh: rAvRun.avatarMesh,
+      avatarPixels: avPix ? { drawn: avPix.drawn, width: avPix.width, height: avPix.height } : null,
     };
     await rCtx.close();
   }
