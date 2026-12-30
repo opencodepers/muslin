@@ -1,6 +1,7 @@
 //! The Muslin desktop editor: state, 2D pattern canvas, 3D viewport, timeline, and inspector.
 
 use crate::icons::draw_icon;
+use crate::run_link::{decode_run_link, encode_run_link, RunLinkRun};
 use crate::spectrum::*;
 use eframe::egui::{
     self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Layout, PointerButton, Pos2,
@@ -145,6 +146,7 @@ enum ModalKind {
     AddPleat,
     Library,
     ImportPattern,
+    RunLink,
     ConfirmDiscard,
 }
 
@@ -465,6 +467,16 @@ pub struct AppSimSettings {
     pub body_motion: BodyMotion,
     /// Number of full body motion cycles over the run.
     pub body_motion_cycles: u32,
+    /// Optional run-link step count override.
+    pub steps: Option<u32>,
+    /// Optional run-link spacing override in millimetres.
+    pub spacing_mm: Option<f64>,
+    /// Optional run-link substeps override.
+    pub substeps: Option<u32>,
+    /// Optional run-link iteration override.
+    pub iterations: Option<u32>,
+    /// Optional run-link avatar on/off override.
+    pub force_avatar: Option<bool>,
 }
 
 impl Default for AppSimSettings {
@@ -491,6 +503,11 @@ impl Default for AppSimSettings {
             layer_settings: Vec::new(),
             body_motion: BodyMotion::None,
             body_motion_cycles: 1,
+            steps: None,
+            spacing_mm: None,
+            substeps: None,
+            iterations: None,
+            force_avatar: None,
         }
     }
 }
@@ -764,6 +781,7 @@ pub struct MuslinApp {
     line_drag_preview: Option<PVec2>,
     modal: Option<ModalKind>,
     modal_path: String,
+    run_link_error: Option<String>,
     export_format: ExportFormat,
     export_mesh_state: MeshState,
     export_retopo_quads: String,
@@ -980,6 +998,7 @@ impl MuslinApp {
             line_drag_start: None,
             line_drag_preview: None,
             modal: None,
+            run_link_error: None,
             modal_path: String::new(),
             export_format: ExportFormat::Obj,
             export_mesh_state: MeshState::Draped,
@@ -3663,13 +3682,23 @@ impl MuslinApp {
     }
 
     fn sim_config_for(&self, pattern: &Pattern) -> SimConfig {
-        let avatar = Self::uses_avatar(pattern) || self.settings.imported_avatar.is_some();
+        let avatar = self.settings.force_avatar.unwrap_or_else(|| {
+            Self::uses_avatar(pattern) || self.settings.imported_avatar.is_some()
+        });
         let mut config = SimConfig {
             avatar,
             imported_avatar: self.settings.imported_avatar.clone(),
-            steps: if avatar { 240 } else { 180 },
-            spacing_mm: 25.0,
-            iterations: if avatar { 12 } else { 8 },
+            steps: self
+                .settings
+                .steps
+                .map(|s| s as usize)
+                .unwrap_or(if avatar { 240 } else { 180 }),
+            spacing_mm: self.settings.spacing_mm.unwrap_or(25.0),
+            iterations: self
+                .settings
+                .iterations
+                .map(|s| s as usize)
+                .unwrap_or(if avatar { 12 } else { 8 }),
             body_size: self.settings.body_size,
             body_pose: self.settings.body_pose,
             self_collision: self.settings.self_collision,
@@ -3685,6 +3714,9 @@ impl MuslinApp {
             body_motion_cycles: self.settings.body_motion_cycles,
             ..SimConfig::default()
         };
+        if let Some(substeps) = self.settings.substeps {
+            config.substeps = substeps as usize;
+        }
         config.apply_fabric(self.settings.fabric);
         config.wind_speed_m_s = self.settings.wind_speed_m_s;
         config.wind_gust_m_s = self.settings.wind_gust_m_s;
@@ -4847,6 +4879,82 @@ impl MuslinApp {
         }
     }
 
+    /// Run settings and body/avatar currently in effect, for a stable run link.
+    fn current_run_link_run(&self, pattern: &Pattern) -> RunLinkRun {
+        let config = self.sim_config_for(pattern);
+        RunLinkRun {
+            steps: config.steps as u32,
+            fabric: self.settings.fabric,
+            spacing_mm: config.spacing_mm,
+            substeps: config.substeps as u32,
+            iterations: config.iterations as u32,
+            wind_speed_m_s: config.wind_speed_m_s,
+            avatar: config.avatar,
+            self_collision: config.self_collision,
+            body_size: config.body_size,
+            body_pose: config.body_pose,
+            avatar_measurements: config.avatar_measurements,
+            pose_blend: config.pose_blend,
+            imported_avatar: config.imported_avatar,
+        }
+    }
+
+    /// Builds a `#run=v3p.` link for the current pattern, run settings, body and avatar.
+    pub fn encode_current_run_link(&self) -> Result<String, String> {
+        let run = self.current_run_link_run(&self.pattern);
+        encode_run_link(&self.pattern, &run)
+    }
+
+    /// Opens a desktop run link: replaces the pattern and restores the run settings,
+    /// body and avatar it was made with. A bad link leaves the app unchanged.
+    pub fn open_run_link(&mut self, input: &str) -> Result<String, String> {
+        let data = decode_run_link(input)?;
+        let run = data.run.clone();
+        let can_sim = !self.headless && validation_issues(&data.pattern).is_empty();
+        self.pattern_path = None;
+        self.settings.steps = Some(run.steps);
+        self.settings.spacing_mm = Some(run.spacing_mm);
+        self.settings.substeps = Some(run.substeps);
+        self.settings.iterations = Some(run.iterations);
+        self.settings.fabric = run.fabric;
+        self.settings.wind_speed_m_s = run.wind_speed_m_s;
+        self.settings.self_collision = run.self_collision;
+        self.settings.body_size = run.body_size;
+        self.settings.body_pose = run.body_pose;
+        self.settings.avatar_measurements = run.avatar_measurements;
+        self.settings.pose_blend = run.pose_blend;
+        self.settings.imported_avatar = run.imported_avatar.clone();
+        self.settings.force_avatar = Some(run.avatar);
+        if run.imported_avatar.is_some() || run.avatar {
+            self.show_avatar = true;
+        }
+        self.replace_pattern(data.pattern, can_sim);
+        self.modal = None;
+        self.run_link_error = None;
+        let summary = format!(
+            "Opened run link ({} characters): {} pieces, body {} {} pose, {}, run {} steps, {} fabric, spacing {} mm, {} substeps, {} iterations, wind {} m/s, avatar {}, self-collision {}",
+            data.link_length,
+            self.pattern.pieces.len(),
+            run.body_size,
+            run.body_pose,
+            if run.avatar_measurements.is_some() {
+                "custom measurements"
+            } else {
+                "preset measurements"
+            },
+            run.steps,
+            run.fabric.as_str(),
+            run.spacing_mm,
+            run.substeps,
+            run.iterations,
+            run.wind_speed_m_s,
+            if run.avatar { "on" } else { "off" },
+            if run.self_collision { "on" } else { "off" }
+        );
+        self.status_message = summary.clone();
+        Ok(summary)
+    }
+
     fn open_path(&mut self, path: &str) {
         let path_buf = PathBuf::from(path.trim());
         if path.trim().is_empty() {
@@ -5818,6 +5926,8 @@ impl MuslinApp {
             ConfirmDiscard,
             ConfirmCancel,
             ImportPattern,
+            OpenRunLink,
+            CopyRunLink,
         }
         let mut action = Action::None;
         let title = match kind {
@@ -5836,6 +5946,7 @@ impl MuslinApp {
             ModalKind::AddPleat => "Add pleat",
             ModalKind::Library => "Pattern library",
             ModalKind::ImportPattern => "Import SVG or DXF pattern",
+            ModalKind::RunLink => "Run link",
             ModalKind::ConfirmDiscard => "Unsaved changes",
         };
         let screen = ctx.content_rect();
@@ -6099,6 +6210,51 @@ impl MuslinApp {
                                 action = Action::Close;
                             }
                         });
+                    }
+                    ModalKind::RunLink => {
+                        ui.label(
+                            RichText::new(
+                                "Open a saved run link: the pattern, run settings, body size, pose, custom measurements and imported avatar come with it.",
+                            )
+                            .color(muted()),
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::TextEdit::multiline(&mut self.modal_path)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(3)
+                                .font(FontId::new(12.0, FontFamily::Monospace))
+                                .hint_text("Paste a #run=v3p. link or full URL"),
+                        );
+                        if let Some(error) = &self.run_link_error {
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(error)
+                                    .size(TEXT_CAPTION)
+                                    .color(danger()),
+                            );
+                        }
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "download", "Open run link", true, true).clicked() {
+                                action = Action::OpenRunLink;
+                            }
+                            if action_button(ui, "path", "Copy current run link", false, true).clicked() {
+                                action = Action::CopyRunLink;
+                            }
+                            if action_button(ui, "x", "Cancel", false, true).clicked() {
+                                action = Action::Close;
+                            }
+                        });
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(format!(
+                                "Desktop format v3p (base64url JSON, no compression) · cap {} characters",
+                                crate::run_link::RUN_LINK_V3_MAX
+                            ))
+                            .size(TEXT_CAPTION)
+                            .color(muted()),
+                        );
                     }
                     ModalKind::ConfirmDiscard => {
                         ui.label(
@@ -6733,6 +6889,25 @@ impl MuslinApp {
                     }
                 }
             }
+            Action::OpenRunLink => {
+                let link = self.modal_path.clone();
+                match self.open_run_link(&link) {
+                    Ok(_) => {}
+                    Err(err) => self.run_link_error = Some(err),
+                }
+            }
+            Action::CopyRunLink => match self.encode_current_run_link() {
+                Ok(link) => {
+                    ctx.copy_text(link.clone());
+                    self.modal_path = link.clone();
+                    self.run_link_error = None;
+                    self.status_message = format!(
+                        "Copied run link ({} characters) for the current pattern, settings, body and avatar.",
+                        link.len()
+                    );
+                }
+                Err(err) => self.run_link_error = Some(err),
+            },
             Action::ConfirmDiscard => self.run_pending_action(ctx),
             Action::ConfirmCancel => {
                 self.pending_action = None;
@@ -11830,6 +12005,28 @@ impl MuslinApp {
                 self.headless_scroll_offset =
                     (settings_frame.response.rect.top() - top_bar_height() - 8.0).max(0.0);
             }
+            ui.add_space(10.0);
+            section_label(ui, "Run link");
+            egui::Frame::new()
+                .fill(surface_2())
+                .stroke(Stroke::new(1.0_f32, line()))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label(
+                        RichText::new(
+                            "Open a shared run link or copy the current pattern and run as a #run=v3p link with the body and avatar it uses.",
+                        )
+                        .size(TEXT_CAPTION)
+                        .color(muted()),
+                    );
+                    if action_button(ui, "path", "Open or copy run link", false, true).clicked() {
+                        self.modal = Some(ModalKind::RunLink);
+                        self.run_link_error = None;
+                        self.modal_path.clear();
+                    }
+                });
         }
     }
 
@@ -19295,5 +19492,219 @@ mod tests {
         assert_eq!(app.playback_speed, 0.5);
         app.timeline_cycle_speed();
         assert_eq!(app.playback_speed, 1.0);
+    }
+
+    #[test]
+    fn run_link_roundtrip_carries_body_and_avatar_and_restores_them() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Tshirt, None);
+        app.settings.fabric = FabricKind::Denim;
+        app.settings.steps = Some(60);
+        app.settings.spacing_mm = Some(35.0);
+        app.settings.substeps = Some(2);
+        app.settings.iterations = Some(6);
+        app.settings.wind_speed_m_s = 3.5;
+        app.settings.self_collision = true;
+        app.settings.body_size = BodySize::Large;
+        app.settings.body_pose = BodyPose::TPose;
+        app.settings.avatar_measurements = Some(AvatarMeasurements {
+            height_cm: 191.0,
+            chest_cm: 108.0,
+            waist_cm: 91.0,
+            hip_cm: 112.0,
+        });
+        app.settings.pose_blend = Some(PoseBlend {
+            from: BodyPose::APose,
+            to: BodyPose::TPose,
+            t: 0.4,
+        });
+        app.settings.imported_avatar = Some(ImportedAvatar {
+            name: "test-body".to_owned(),
+            source_format: "obj".to_owned(),
+            vertices_m: vec![
+                muslin_core::Vec3 {
+                    x: 0.0,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                muslin_core::Vec3 {
+                    x: 0.0,
+                    y: 1.0,
+                    z: 0.0,
+                },
+                muslin_core::Vec3 {
+                    x: 0.2,
+                    y: 0.0,
+                    z: 0.0,
+                },
+            ],
+            triangles: vec![[0, 1, 2]],
+            animation: None,
+        });
+        let link = app.encode_current_run_link().expect("encode run link");
+        assert!(link.starts_with("#run=v3p."), "prefix: {}", &link[..20]);
+        assert!(link.len() <= crate::run_link::RUN_LINK_V3_MAX);
+        let mut other = test_app();
+        other.pattern = create_pattern(TemplateKind::Panel, None);
+        other.settings.body_size = BodySize::Small;
+        other.settings.body_pose = BodyPose::Sitting;
+        other.settings.imported_avatar = None;
+        other.settings.avatar_measurements = None;
+        other.settings.pose_blend = None;
+        other.open_run_link(&link).expect("open run link");
+        assert_eq!(other.pattern.pieces.len(), app.pattern.pieces.len());
+        assert_eq!(other.settings.body_size, BodySize::Large);
+        assert_eq!(other.settings.body_pose, BodyPose::TPose);
+        assert_eq!(
+            other.settings.avatar_measurements,
+            Some(AvatarMeasurements {
+                height_cm: 191.0,
+                chest_cm: 108.0,
+                waist_cm: 91.0,
+                hip_cm: 112.0,
+            })
+        );
+        assert_eq!(
+            other.settings.pose_blend,
+            Some(PoseBlend {
+                from: BodyPose::APose,
+                to: BodyPose::TPose,
+                t: 0.4,
+            })
+        );
+        let avatar = other
+            .settings
+            .imported_avatar
+            .as_ref()
+            .expect("imported avatar");
+        assert_eq!(avatar.name, "test-body");
+        assert_eq!(avatar.vertices_m.len(), 3);
+        assert_eq!(avatar.triangles, vec![[0, 1, 2]]);
+        assert_eq!(other.settings.fabric, FabricKind::Denim);
+        assert_eq!(other.settings.steps, Some(60));
+        assert_eq!(other.settings.spacing_mm, Some(35.0));
+        assert_eq!(other.settings.substeps, Some(2));
+        assert_eq!(other.settings.iterations, Some(6));
+        assert_eq!(other.settings.wind_speed_m_s, 3.5);
+        assert!(other.settings.self_collision);
+        assert!(other.show_avatar);
+        let config = other.sim_config_for(&other.pattern);
+        assert_eq!(config.steps, 60);
+        assert_eq!(config.spacing_mm, 35.0);
+        assert_eq!(config.substeps, 2);
+        assert_eq!(config.iterations, 6);
+        assert_eq!(config.body_size, BodySize::Large);
+        assert_eq!(config.body_pose, BodyPose::TPose);
+        assert!(config.imported_avatar.is_some());
+        assert_eq!(
+            other.encode_current_run_link().unwrap(),
+            link,
+            "link is stable"
+        );
+    }
+
+    #[test]
+    fn old_run_link_without_body_or_avatar_opens_with_defaults_and_matches() {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        let payload = serde_json::json!({
+            "v": 3,
+            "p": pattern,
+            "r": {
+                "steps": 40,
+                "fabric": "cotton_poplin",
+                "spacingMm": 45.0,
+                "substeps": 1,
+                "iterations": 4,
+                "windSpeedMS": 0.0,
+                "avatar": true,
+                "selfCollision": false
+            }
+        });
+        let text = serde_json::to_string(&payload).unwrap();
+        let link = format!(
+            "#run=v3p.{}",
+            crate::run_link::b64url_encode(text.as_bytes())
+        );
+        let mut app = test_app();
+        app.settings.body_size = BodySize::Large;
+        app.settings.body_pose = BodyPose::Sitting;
+        app.settings.avatar_measurements = Some(AvatarMeasurements {
+            height_cm: 180.0,
+            chest_cm: 100.0,
+            waist_cm: 80.0,
+            hip_cm: 100.0,
+        });
+        app.settings.pose_blend = Some(PoseBlend {
+            from: BodyPose::APose,
+            to: BodyPose::Sitting,
+            t: 0.5,
+        });
+        app.settings.imported_avatar = Some(ImportedAvatar {
+            name: "old".to_owned(),
+            source_format: "obj".to_owned(),
+            vertices_m: vec![muslin_core::Vec3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            }],
+            triangles: vec![],
+            animation: None,
+        });
+        app.open_run_link(&link).expect("open old run link");
+        assert_eq!(app.pattern.pieces.len(), 4);
+        assert_eq!(app.settings.body_size, BodySize::Medium);
+        assert_eq!(app.settings.body_pose, BodyPose::APose);
+        assert_eq!(app.settings.avatar_measurements, None);
+        assert_eq!(app.settings.pose_blend, None);
+        assert_eq!(app.settings.imported_avatar, None);
+        assert_eq!(app.settings.steps, Some(40));
+        assert_eq!(app.settings.spacing_mm, Some(45.0));
+        assert_eq!(app.settings.substeps, Some(1));
+        assert_eq!(app.settings.iterations, Some(4));
+        assert_eq!(app.settings.force_avatar, Some(true));
+        let config = app.sim_config_for(&app.pattern);
+        assert_eq!(config.body_size, BodySize::Medium);
+        assert_eq!(config.body_pose, BodyPose::APose);
+        assert!(config.avatar);
+        assert!(config.imported_avatar.is_none());
+        assert_eq!(config.avatar_measurements, None);
+        assert_eq!(config.pose_blend, None);
+        assert_eq!(config.steps, 40);
+        assert_eq!(app.status_message, "Opened run link ({} characters): 4 pieces, body m a_pose pose, preset measurements, run 40 steps, cotton_poplin fabric, spacing 45 mm, 1 substeps, 4 iterations, wind 0 m/s, avatar on, self-collision off".replace("{}", &(link.len().to_string())));
+    }
+
+    #[test]
+    fn malformed_run_link_is_rejected_and_leaves_the_app_unchanged() {
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Panel, None);
+        app.settings.body_size = BodySize::Small;
+        app.settings.body_pose = BodyPose::ArmsDown;
+        let before = serde_json::to_string(&app.pattern).unwrap();
+        for bad in [
+            "",
+            "https://example.invalid/no-fragment",
+            "#run=v3p.",
+            "#run=v3p.!!!not-base64!!!",
+            "#run=v2p.e30",
+        ] {
+            let err = app.open_run_link(bad).expect_err("bad link must fail");
+            assert!(!err.is_empty(), "clear error for {bad:?}");
+            assert_eq!(serde_json::to_string(&app.pattern).unwrap(), before);
+            assert_eq!(app.settings.body_size, BodySize::Small);
+            assert_eq!(app.settings.body_pose, BodyPose::ArmsDown);
+        }
+        let mut app_large = test_app();
+        app_large.settings.body_size = BodySize::Large;
+        app_large.settings.body_pose = BodyPose::TPose;
+        let err = app_large
+            .open_run_link(&format!(
+                "{}{}",
+                "#run=v3p.",
+                "A".repeat(crate::run_link::RUN_LINK_V3_MAX)
+            ))
+            .expect_err("over-cap link must fail");
+        assert!(err.contains("above the"), "{err}");
+        assert_eq!(app_large.settings.body_size, BodySize::Large);
+        assert_eq!(app_large.settings.body_pose, BodyPose::TPose);
     }
 }

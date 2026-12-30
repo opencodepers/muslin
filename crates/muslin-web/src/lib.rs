@@ -660,6 +660,13 @@ pub extern "C" fn tm_avatar_wrap() -> u32 {
                     .map_err(|e| format!("pose blend error: {e}"))?,
             );
         }
+        let imported_override = match input.get("importedAvatar").filter(|v| !v.is_null()) {
+            Some(value) => Some(
+                serde_json::from_value::<muslin_core::ImportedAvatar>(value.clone())
+                    .map_err(|e| format!("imported avatar error: {e}"))?,
+            ),
+            None => None,
+        };
         let map = muslin_core::avatar_wrap_map(&pattern, &config).map_err(|e| e.to_string())?;
         let positions: Vec<f32> = map
             .positions_m
@@ -676,7 +683,8 @@ pub extern "C" fn tm_avatar_wrap() -> u32 {
             .iter()
             .flat_map(|t| [t[0], t[1], t[2]])
             .collect();
-        let avatar_mesh = match &s.imported_avatar {
+        let imported_for_mesh = imported_override.as_ref().or(s.imported_avatar.as_ref());
+        let avatar_mesh = match imported_for_mesh {
             Some(imported) => muslin_core::imported_avatar_mesh(imported, 0.0)
                 .map_err(|e| format!("avatar mesh error: {e}"))?,
             None => muslin_core::mannequin_mesh_custom(
@@ -716,7 +724,7 @@ pub extern "C" fn tm_avatar_wrap() -> u32 {
             "bodySize": config.body_size.as_str(),
             "bodyPose": config.body_pose.as_str(),
             "avatarMesh": {
-                "source": if s.imported_avatar.is_some() { "imported" } else { "mannequin" },
+                "source": if imported_for_mesh.is_some() { "imported" } else { "mannequin" },
                 "bodySize": format!("{:?}", config.body_size),
                 "bodyPose": format!("{:?}", config.body_pose),
                 "vertices": avatar_mesh.positions_m.len(),
@@ -3468,5 +3476,43 @@ mod tests {
         );
         send(r#"{"template":"tshirt"}"#);
         assert_eq!(tm_new(), 0);
+    }
+
+    #[test]
+    fn avatar_wrap_accepts_link_carried_imported_avatar() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        let text = std::fs::read_to_string("../../examples/avatar-body.obj").unwrap();
+        let imported = muslin_core::import_avatar_obj_str(&text, "avatar-body", 1.78).unwrap();
+        let input = json!({
+            "bodySize": "l",
+            "bodyPose": "t_pose",
+            "importedAvatar": imported,
+        });
+        send(&input.to_string());
+        assert_eq!(tm_avatar_wrap(), 0);
+        let mapped = out_json();
+        assert_eq!(mapped["avatarMesh"]["source"], "imported");
+        assert_eq!(mapped["avatarMesh"]["vertices"].as_u64().unwrap(), 242);
+        assert_eq!(mapped["avatarMesh"]["triangles"].as_u64().unwrap(), 480);
+        assert_eq!(
+            mapped["particles"].as_u64().unwrap() as usize,
+            muslin_core::avatar_wrap_map(
+                &{
+                    send("");
+                    assert_eq!(tm_pattern_json(), 0);
+                    serde_json::from_slice(&with_state(|s| Ok(s.output.clone())).unwrap()).unwrap()
+                },
+                &muslin_core::SimConfig {
+                    body_size: muslin_core::BodySize::Large,
+                    body_pose: muslin_core::BodyPose::TPose,
+                    ..muslin_core::SimConfig::default()
+                },
+            )
+            .unwrap()
+            .positions_m
+            .len()
+        );
     }
 }

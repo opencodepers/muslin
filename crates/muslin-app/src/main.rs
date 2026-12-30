@@ -3,6 +3,7 @@
 mod app;
 mod icons;
 mod primitives;
+mod run_link;
 mod screenshot;
 mod selection;
 mod spectrum;

@@ -103,18 +103,23 @@ Canvas 2D.
     and does **not** start a drape (the canvas shows "Press Run simulation").
   - **Run link** `#run=v2z.<data>` or `#run=v2p.<data>` (same encodings,
     same 8,000-character cap). The payload is JSON
-    `{"v":2,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>","spacingMm":<20..80>,"substeps":<1..4>,"iterations":<1..12>,"windSpeedMS":<0..10>,"avatar":<true|false>,"selfCollision":<true|false>}}`:
-    the pattern plus every setting the page passes to the solver. Opening a
-    run link in a fresh page, or pasting one into the panel and pressing
-    **Open link**, rebuilds the pattern, restores all eight settings in the
-    controls, starts the drape automatically in the Web Worker and shows the
-    result (steps, particles, triangles, wall time, the 3D drape and the
-    readout). The same pattern and settings give the same cloth as setting
-    the controls by hand and pressing Run. A run link does not start the
-    opening drape again. Older `#run=v1...` links (2.6.0-web.1: steps and
-    fabric only) still open and run; the missing settings take page/template
-    defaults: spacing 45 mm, 1 substep, 4 iterations, 0 m/s wind, avatar =
-    the template default, self-collision off.
+    `{"v":2,"t":"<template id>","e":[<edit ops>],"r":{"steps":<1..1000>,"fabric":"<preset id>","spacingMm":<20..80>,"substeps":<1..4>,"iterations":<1..12>,"windSpeedMS":<0..10>,"avatar":<true|false>,"selfCollision":<true|false>,"bodySize":"s|m|l","bodyPose":"a_pose|t_pose|arms_down|sitting","avatarMeasurements":<object|null>,"poseBlend":<object|null>,"importedAvatar":<object|null>}}`:
+    the pattern plus every setting the page passes to the solver, including
+    the body and avatar the run was made with. Opening a run link in a fresh
+    page, or pasting one into the panel and pressing **Open link**, rebuilds
+    the pattern, restores the solver settings, body size/pose and imported
+    avatar in the controls, starts the drape automatically in the Web Worker
+    and shows the result (steps, particles, triangles, wall time, the 3D drape
+    and the readout). The same pattern, run settings and body/avatar give the
+    same result as setting the controls by hand and pressing Run. A run link
+    does not start the opening drape again. Older `#run=v1...` links
+    (2.6.0-web.1: steps and fabric only) and `#run=v2...` links without body
+    fields still open and run; the missing settings take defaults: spacing
+    45 mm, 1 substep, 4 iterations, 0 m/s wind, avatar = the template default,
+    self-collision off, body `m` `a_pose`, no custom measurements, pose blend
+    or imported avatar. Desktop **Run link** links use
+    `#run=v3p.<data>`: a full pattern plus the same run and body/avatar
+    fields, under a 200,000-character cap; the browser opens them too.
   - **The mesh is computed, not carried:** neither link holds the simulated
     mesh or drape state; the receiving browser rebuilds the pattern and runs
     its own drape with the carried settings. Links are deterministic in the
@@ -133,10 +138,11 @@ Canvas 2D.
   over; if none can, they state the measured maximum any one setting adds and
   the headroom. Malformed,
   over-cap, unknown-template, invalid-run-settings and unsupported-version
-  (`v2...` pattern / `v3...` run) links show a clear error and keep the
+  (`v2...` pattern / `v4...` run) links show a clear error and keep the
   current pattern. **What a run link carries:** the template id, the edits
   and the solver settings (steps, fabric preset, mesh spacing, substeps,
-  constraint iterations, wind speed, avatar placement, self-collision).
+  constraint iterations, wind speed, avatar placement, self-collision, body
+  size, body pose, custom measurements, pose blend, imported avatar mesh).
   **Not in a link:** the simulated mesh/drape state (the mesh is computed
   here, not carried), manual UV edits (UV layout needs the simulated mesh),
   redo history, view, camera, theme and panel state, and a pattern opened from
@@ -221,9 +227,10 @@ Canvas 2D.
   share link
   for a pattern opened from a `.muslin` file, and no share link carrying the
   simulated mesh/drape, manual UV edits or the last simulation result (a run
-  link carries only run settings, steps and fabric preset, and the receiving
-  browser computes the mesh; there are no server-side short links or link
-  history); no fabric
+  link carries the pattern, solver settings and body/avatar settings; the
+  receiving browser computes the mesh; an imported avatar mesh is carried only
+  when the whole link fits under the cap; there are no server-side short links
+  or link history); no fabric
   textures or studio renderer; no animation clips, rigs or body motion (avatar import, body collision, 3D avatar mesh drawing, avatar mapping preview and timeline playback are in the browser); no validation
   reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
   Textured exports bake the cloth mesh's fabric paint only (512 px default; the

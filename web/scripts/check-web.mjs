@@ -1705,9 +1705,9 @@ try {
   ok("share: a malformed run link shows a clear error and keeps the current pattern",
     shRunBad.st.message.includes("malformed share link") && shareSnap(shRunBad.st) === keepBefore && /Not opened: malformed share link/.test(shRunBad.msg),
     shRunBad.msg.slice(0, 140));
-  const shRunOld = await tryPaste("#run=v3z.AAAA");
+  const shRunOld = await tryPaste("#run=v4z.AAAA");
   ok("share: an unsupported-version run link shows a clear error and keeps the current pattern",
-    shRunOld.st.message.includes("unsupported share link version v3") && /reads v1 and v2 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
+    shRunOld.st.message.includes("unsupported share link version v4") && /reads v1, v2 and v3 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
     shRunOld.msg.slice(0, 140));
   const badRunJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: "many", fabric: "denim" } })).toString("base64url");
   const shRunBadSteps = await tryPaste(`#run=v1p.${badRunJson}`);
@@ -1840,11 +1840,85 @@ try {
     wind: document.getElementById("sim-wind-n") ? document.getElementById("sim-wind-n").value : null,
     avatar: document.getElementById("sim-avatar") ? document.getElementById("sim-avatar").checked : null,
     self: document.getElementById("sim-self") ? document.getElementById("sim-self").checked : null,
+    bodySize: document.getElementById("sim-body-size") ? document.getElementById("sim-body-size").value : null,
+    bodyPose: document.getElementById("sim-body-pose") ? document.getElementById("sim-body-pose").value : null,
   }));
   ok("share: a legacy #run=v1 link (steps and fabric only) still opens and runs with page/template defaults for the new settings",
-    legacySt.shareBoot && legacySt.shareBoot.ok === true && legacySt.shareBoot.kind === "run" && legacySt.shareBoot.version === 1 && legacySt.shareBoot.ran === true && legacySt.shareBoot.run && legacySt.shareBoot.run.legacy === true && legacySt.shareBoot.run.steps === 40 && legacySt.shareBoot.run.fabric === "denim" && legacySt.stepsSetting === 40 && legacySt.fabric === "denim" && legacySt.spacingMm === 45 && legacySt.substeps === 1 && legacySt.iterations === 4 && legacySt.windSpeedMS === 0 && legacySt.selfCollision === false && legacySt.avatar === true && legacyUi.spacing === "45" && legacyUi.substeps === "1" && legacyUi.iterations === "4" && legacyUi.wind === "0" && legacyUi.avatar === true && legacyUi.self === false && legacySt.hasResult === true && legacySt.result && legacySt.result.steps === 40 && legacyErrors.length === 0,
+    legacySt.shareBoot && legacySt.shareBoot.ok === true && legacySt.shareBoot.kind === "run" && legacySt.shareBoot.version === 1 && legacySt.shareBoot.ran === true && legacySt.shareBoot.run && legacySt.shareBoot.run.legacy === true && legacySt.shareBoot.run.steps === 40 && legacySt.shareBoot.run.fabric === "denim" && legacySt.stepsSetting === 40 && legacySt.fabric === "denim" && legacySt.spacingMm === 45 && legacySt.substeps === 1 && legacySt.iterations === 4 && legacySt.windSpeedMS === 0 && legacySt.selfCollision === false && legacySt.avatar === true && legacySt.bodySize === "m" && legacySt.bodyPose === "a_pose" && legacySt.avatarMeasurements === false && legacySt.poseBlend === false && legacySt.importedAvatar === null && legacyUi.spacing === "45" && legacyUi.substeps === "1" && legacyUi.iterations === "4" && legacyUi.wind === "0" && legacyUi.avatar === true && legacyUi.self === false && legacyUi.bodySize === "m" && legacyUi.bodyPose === "a_pose" && legacySt.hasResult === true && legacySt.result && legacySt.result.steps === 40 && legacyErrors.length === 0,
     `legacy link ${legacyRunLink.length} chars, version ${legacySt.shareBoot ? legacySt.shareBoot.version : "?"}, legacy flag ${legacySt.shareBoot && legacySt.shareBoot.run ? legacySt.shareBoot.run.legacy : "?"}, ran ${legacySt.shareBoot ? legacySt.shareBoot.ran : "?"}; defaults spacing ${legacySt.spacingMm} (${legacyUi.spacing}), substeps ${legacySt.substeps} (${legacyUi.substeps}), iterations ${legacySt.iterations} (${legacyUi.iterations}), wind ${legacySt.windSpeedMS} (${legacyUi.wind}), avatar ${legacySt.avatar} (${legacyUi.avatar}), self-collision ${legacySt.selfCollision} (${legacyUi.self}); ${legacySt.result ? legacySt.result.steps : 0} steps, ${legacySt.result ? legacySt.result.particles : 0} particles; errors ${legacyErrors.join(" | ") || "none"}`);
   await legacyCtx.close();
+
+  // Old v2 run link (before body/avatar fields): opens with the default body m/a_pose and the link's avatar setting.
+  const oldV2Payload = { v: 2, t: runPayload.t, e: runPayload.e, r: {
+    steps: runPayload.r.steps, fabric: runPayload.r.fabric, spacingMm: runPayload.r.spacingMm,
+    substeps: runPayload.r.substeps, iterations: runPayload.r.iterations, windSpeedMS: runPayload.r.windSpeedMS,
+    avatar: runPayload.r.avatar, selfCollision: runPayload.r.selfCollision,
+  } };
+  const oldV2Link = plainBase + "#run=v2p." + Buffer.from(JSON.stringify(oldV2Payload)).toString("base64url");
+  const oldV2Errors = [];
+  const { context: oldV2Ctx, page: oldV2Pg } = await boot(browser, oldV2Link, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, oldV2Errors);
+  const oldV2St = await waitStatus(oldV2Pg, () => { const s = window.__muslin.status(); return s.shareBoot && s.shareBoot.ran && s.hasResult; }, 180000);
+  const oldV2Ui = await oldV2Pg.evaluate(() => ({
+    bodySize: document.getElementById("sim-body-size") ? document.getElementById("sim-body-size").value : null,
+    bodyPose: document.getElementById("sim-body-pose") ? document.getElementById("sim-body-pose").value : null,
+    avatar: document.getElementById("sim-avatar") ? document.getElementById("sim-avatar").checked : null,
+  }));
+  ok("share: an old #run=v2 link without body fields still opens and runs with the default body m/a_pose and the link's avatar",
+    oldV2St.shareBoot && oldV2St.shareBoot.ok === true && oldV2St.shareBoot.version === 2 && oldV2St.shareBoot.ran === true && oldV2St.template === "ensemble" && oldV2St.editCount === 7 && oldV2St.bodySize === "m" && oldV2St.bodyPose === "a_pose" && oldV2St.avatar === oldV2Payload.r.avatar && oldV2St.avatarMeasurements === false && oldV2St.poseBlend === false && oldV2St.importedAvatar === null && oldV2Ui.bodySize === "m" && oldV2Ui.bodyPose === "a_pose" && oldV2Ui.avatar === oldV2Payload.r.avatar && oldV2St.result && oldV2St.result.steps === oldV2Payload.r.steps && oldV2Errors.length === 0,
+    `old v2 link ${oldV2Link.length} chars, version ${oldV2St.shareBoot ? oldV2St.shareBoot.version : "?"}, ran ${oldV2St.shareBoot ? oldV2St.shareBoot.ran : "?"}; body ${oldV2St.bodySize}/${oldV2St.bodyPose} (controls ${oldV2Ui.bodySize}/${oldV2Ui.bodyPose}), avatar ${oldV2St.avatar} (link ${oldV2Payload.r.avatar}, control ${oldV2Ui.avatar}), measurements ${oldV2St.avatarMeasurements}, pose blend ${oldV2St.poseBlend}, imported ${oldV2St.importedAvatar}; ${oldV2St.result ? oldV2St.result.particles : 0} particles; errors ${oldV2Errors.join(" | ") || "none"}`);
+  await oldV2Ctx.close();
+
+  // New run link carrying body and avatar (l/t_pose + imported OBJ): a fresh page restores the same body, avatar and result.
+  const bodyErrors = [];
+  const { context: bodyCtx, page: bodyPg } = await boot(browser, base, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, bodyErrors);
+  await waitStatus(bodyPg, () => { const s = window.__muslin.status(); return s.hasResult && s.avatarMesh; }, 180000);
+  await bodyPg.selectOption("#sim-body-size", "l");
+  await bodyPg.selectOption("#sim-body-pose", "t_pose");
+  if (!(await bodyPg.isChecked("#sim-avatar"))) await bodyPg.check("#sim-avatar");
+  await bodyPg.setInputFiles("#avatar-file", path.join(here, "..", "..", "examples", "avatar-body.obj"));
+  await waitStatus(bodyPg, () => { const s = window.__muslin.status(); return s.bodySize === "l" && s.bodyPose === "t_pose" && s.avatar === true && s.importedAvatar && s.importedAvatar.vertices === 242; });
+  await bodyPg.click("#btn-run-panel");
+  const bodySrc = await waitStatus(bodyPg, () => { const s = window.__muslin.status(); return s.hasResult && s.avatarMesh && s.avatarMesh.source === "imported"; }, 180000);
+  const bodySrcSnap = await bodyPg.evaluate(() => window.__muslin.positionsSnapshot());
+  await bodyPg.click('.tm-rail-btn[data-panel="share"]');
+  await bodyPg.waitForTimeout(150);
+  await bodyPg.click("#btn-share");
+  const bodyShareSt = await waitStatus(bodyPg, () => { const s = window.__muslin.status(); return Boolean(s.shareRun) && document.getElementById("share-run-link") && document.getElementById("share-run-link").value.startsWith("http"); });
+  const bodyLink = await bodyPg.inputValue("#share-run-link");
+  const bodyLinkRun = bodyShareSt.shareRun.run || {};
+  const bodyFreshErrors = [];
+  const { context: bodyFreshCtx, page: bodyFresh } = await boot(browser, bodyLink, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, bodyFreshErrors);
+  const bodyFreshSt = await waitStatus(bodyFresh, () => { const s = window.__muslin.status(); return s.shareBoot && s.shareBoot.ran && s.hasResult && s.avatarMesh && s.avatarMesh.source === "imported"; }, 180000);
+  const bodyFreshSnap = await bodyFresh.evaluate(() => window.__muslin.positionsSnapshot());
+  const bodyFreshUi = await bodyFresh.evaluate(() => ({
+    bodySize: document.getElementById("sim-body-size") ? document.getElementById("sim-body-size").value : null,
+    bodyPose: document.getElementById("sim-body-pose") ? document.getElementById("sim-body-pose").value : null,
+    avatar: document.getElementById("sim-avatar") ? document.getElementById("sim-avatar").checked : null,
+    importText: (document.getElementById("avatar-import-status") || {}).textContent || "",
+  }));
+  let bodySnapDelta = Infinity;
+  if (Array.isArray(bodySrcSnap) && Array.isArray(bodyFreshSnap) && bodySrcSnap.length === bodyFreshSnap.length && bodySrcSnap.length > 0) {
+    bodySnapDelta = 0;
+    for (let i = 0; i < bodySrcSnap.length; i++) bodySnapDelta = Math.max(bodySnapDelta, Math.abs(bodySrcSnap[i] - bodyFreshSnap[i]));
+  }
+  ok("share: a #run=v2 link carries body size/pose and the imported avatar; a fresh page restores the same body, avatar and drape result",
+    bodyLink.length <= 8000 && bodyShareSt.shareRun.version === 2 && bodyLinkRun.bodySize === "l" && bodyLinkRun.bodyPose === "t_pose" && bodyLinkRun.avatar === true && bodyLinkRun.importedAvatar && bodyLinkRun.importedAvatar.vertices_m && bodyLinkRun.importedAvatar.vertices_m.length === 242 && bodyLinkRun.importedAvatar.triangles && bodyLinkRun.importedAvatar.triangles.length === 480 && bodyFreshSt.shareBoot && bodyFreshSt.shareBoot.ok === true && bodyFreshSt.shareBoot.ran === true && bodyFreshSt.bodySize === "l" && bodyFreshSt.bodyPose === "t_pose" && bodyFreshSt.avatar === true && bodyFreshUi.bodySize === "l" && bodyFreshUi.bodyPose === "t_pose" && bodyFreshUi.avatar === true && /242 vertices, 480 triangles/.test(bodyFreshUi.importText) && bodyFreshSt.importedAvatar && bodyFreshSt.importedAvatar.vertices === bodySrc.importedAvatar.vertices && bodyFreshSt.importedAvatar.triangles === bodySrc.importedAvatar.triangles && bodyFreshSt.avatarMesh.vertices === bodySrc.avatarMesh.vertices && bodyFreshSt.avatarMesh.triangles === bodySrc.avatarMesh.triangles && bodyFreshSt.result && bodyFreshSt.result.particles === bodySrc.result.particles && bodyFreshSt.result.triangles === bodySrc.result.triangles && bodySnapDelta < 1e-6 && bodyErrors.length === 0 && bodyFreshErrors.length === 0,
+    `link ${bodyLink.length} chars, carried body ${bodyLinkRun.bodySize}/${bodyLinkRun.bodyPose}, avatar ${bodyLinkRun.avatar}, imported ${bodyLinkRun.importedAvatar ? bodyLinkRun.importedAvatar.name : "none"}; source ${bodySrc.result ? bodySrc.result.particles : 0} particles / ${bodySrc.result ? bodySrc.result.triangles : 0} triangles, mesh ${bodySrc.avatarMesh ? bodySrc.avatarMesh.vertices + "/" + bodySrc.avatarMesh.triangles : "?"}; fresh ${bodyFreshSt.result ? bodyFreshSt.result.particles : 0} particles / ${bodyFreshSt.result ? bodyFreshSt.result.triangles : 0} triangles, body ${bodyFreshSt.bodySize}/${bodyFreshSt.bodyPose} (controls ${bodyFreshUi.bodySize}/${bodyFreshUi.bodyPose}), avatar ${bodyFreshSt.avatar} (control ${bodyFreshUi.avatar}), imported mesh ${bodyFreshSt.avatarMesh ? bodyFreshSt.avatarMesh.vertices + "/" + bodyFreshSt.avatarMesh.triangles : "?"}, max position delta ${Number.isFinite(bodySnapDelta) ? bodySnapDelta.toExponential(2) : "?"} m; errors ${[...bodyErrors, ...bodyFreshErrors].join(" | ") || "none"}`);
+  await bodyFresh.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-run-link-body-avatar.png") });
+  await bodyFreshCtx.close();
+
+  // Desktop #run=v3p link (full pattern + body/avatar fields) opens in the browser with the same pattern and body.
+  const v3Pattern = JSON.parse(await bodyPg.evaluate(() => window.__muslin.patternJsonText()));
+  const v3Payload = { v: 3, p: v3Pattern, r: { steps: 30, fabric: "cotton_poplin", spacingMm: 45, substeps: 1, iterations: 4, windSpeedMS: 0, avatar: true, selfCollision: false, bodySize: "l", bodyPose: "t_pose", avatarMeasurements: null, poseBlend: null, importedAvatar: null } };
+  const v3Link = plainBase + "#run=v3p." + Buffer.from(JSON.stringify(v3Payload)).toString("base64url");
+  const v3Errors = [];
+  const { context: v3Ctx, page: v3Pg } = await boot(browser, v3Link, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, v3Errors);
+  const v3St = await waitStatus(v3Pg, () => { const s = window.__muslin.status(); return s.shareBoot && s.shareBoot.ran && s.hasResult; }, 180000);
+  ok("share: a desktop #run=v3p link carrying the full pattern and body/avatar fields opens and runs in the browser",
+    v3St.shareBoot && v3St.shareBoot.ok === true && v3St.shareBoot.version === 3 && v3St.shareBoot.ran === true && v3St.template === "" && v3St.pattern && v3St.pattern.pieceIds.join(",") === v3Pattern.pieces.map((p) => p.id).join(",") && v3St.bodySize === "l" && v3St.bodyPose === "t_pose" && v3St.avatar === true && v3St.result && v3St.result.steps === 30 && v3St.result.particles > 0 && v3St.avatarMesh && v3St.avatarMesh.source === "mannequin" && v3Errors.length === 0,
+    `link ${v3Link.length} chars, version ${v3St.shareBoot ? v3St.shareBoot.version : "?"}, ran ${v3St.shareBoot ? v3St.shareBoot.ran : "?"}, template "${v3St.template}", pieces ${v3St.pattern ? v3St.pattern.pieceIds.join(",") : "?"}, body ${v3St.bodySize}/${v3St.bodyPose}, avatar ${v3St.avatar}, ${v3St.result ? v3St.result.particles : 0} particles / ${v3St.result ? v3St.result.triangles : 0} triangles, mesh ${v3St.avatarMesh ? v3St.avatarMesh.source + " " + v3St.avatarMesh.vertices + "/" + v3St.avatarMesh.triangles : "?"}; errors ${v3Errors.join(" | ") || "none"}`);
+  await v3Ctx.close();
+  await bodyCtx.close();
 
   // Over-cap: a long edit produces a link over 8,000 characters; the UI says so before any click and blocks copy.
   await sh.click('.tm-rail-btn[data-panel="pattern"]');
@@ -3505,7 +3579,7 @@ try {
     const tlPaused = await waitStatus(rp, () => { const s = window.__muslin.status(); return !s.playing; });
     const pauseLabel = await rp.locator("#tl-play").getAttribute("aria-label");
     ok("browser timeline Play/Pause, Loop playback and 0.5x/1x/2x speed work with the desktop control names and state",
-      speed2 === 2 && speed05 === 0.5 && speed1 === 1 && loopOff.loop === false && loopOff.pressed === "false" && tlPlaying.playing === true && playLabel === "Pause timeline" && tlAfterPlay.current_frame !== tlPaused.current_frame && pauseLabel === "Play timeline" && tlPaused.loop_playback === true,
+      speed2 === 2 && speed05 === 0.5 && speed1 === 1 && loopOff.loop === false && loopOff.pressed === "false" && tlPlaying.playing === true && playLabel === "Pause timeline" && tlAfterPlay.current_frame !== tlPlaying.current_frame && pauseLabel === "Play timeline" && tlPaused.playing === false && tlPaused.loop_playback === true,
       `speed 1 -> ${speed2} -> ${speed05} -> ${speed1}; loop off ${loopOff.loop} pressed ${loopOff.pressed}; play label "${playLabel}", frame ${tlPlaying.current_frame + 1} -> ${tlAfterPlay.current_frame + 1} after 500 ms; pause label "${pauseLabel}"`);
     await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-timeline.png") });
     // Avatar mapping preview: core avatar_wrap_map through wasm, same numbers as the
