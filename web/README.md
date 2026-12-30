@@ -30,9 +30,13 @@ Canvas 2D.
 - **Renderer:** `web/src/app.js` is plain ES modules. The 3D Drape view draws
   the final cloth positions from the solver as a two-sided shaded triangle mesh
   in WebGL 2 with an orbit camera and a wireframe overlay, with a WebGL 1
-  fallback (`?gl=1`, or when WebGL 2 is missing). The 2D Pattern view draws the
-  pattern pieces, internal lines, labels and bounds from the core's pattern
-  JSON on a Canvas 2D.
+  fallback (`?gl=1`, or when WebGL 2 is missing). The cloth samples the
+  core-baked fabric texture (`muslin_core::solid_fabric_texture`, 256 px) through
+  UVs taken from the simulation's pattern positions at a 160 mm repeat, so all
+  20 fabric presets and 4 paint patterns (plain, stripes, checks, denim_twill)
+  show on the cloth; weave contrast is centred on the texture mean so light and
+  dark presets both read. The 2D Pattern view draws the pattern pieces, internal
+  lines, labels and bounds from the core's pattern JSON on a Canvas 2D.
 - **App:** Adobe Spectrum 2 from one generated token layer
   (`web/vendor/spectrum2.css`, from `@adobe/spectrum-tokens` 15.9.1, see
   [docs/SPECTRUM2.md](../docs/SPECTRUM2.md)) and real Octicons, dark, light and
@@ -180,7 +184,8 @@ Canvas 2D.
   and stitch constraint counts, sewing relations, cloth area, fabric mass, mean
   drop, ground contact particles, stretch error max/mean, stitch gap max/mean,
   max speed and kinetic energy.
-- **Views:** 3D Drape (two-sided fabric shading, orbit, zoom, reset, wireframe
+- **Views:** 3D Drape (two-sided fabric shading with the core-baked fabric
+  texture mapped through pattern-position UVs, orbit, zoom, reset, wireframe
   overlay), 2D Pattern (outlines, internal lines, labels, bounds), the avatar
   body mesh from the core mannequin or imported avatar, the timeline bar
   (Play/Pause, Previous/Next frame, Loop playback, 0.5x/1x/2x speed, scrub) and
@@ -230,8 +235,10 @@ Canvas 2D.
   link carries the pattern, solver settings and body/avatar settings; the
   receiving browser computes the mesh; an imported avatar mesh is carried only
   when the whole link fits under the cap; there are no server-side short links
-  or link history); no fabric
-  textures or studio renderer; no animation clips, rigs or body motion (avatar import, body collision, 3D avatar mesh drawing, avatar mapping preview and timeline playback are in the browser); no validation
+  or link history); no studio renderer (the cloth uses its core-baked fabric
+  texture on the 3D cloth; trim materials stay flat base colour); no animation
+  clips, rigs or body motion (avatar import, body collision, 3D avatar mesh
+  drawing, avatar mapping preview and timeline playback are in the browser); no validation
   reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
   Textured exports bake the cloth mesh's fabric paint only (512 px default; the
   OBJ set downloads three files: OBJ, MTL and PNG); mesh density applies to the
