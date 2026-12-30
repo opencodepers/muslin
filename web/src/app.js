@@ -28,6 +28,8 @@ const state = {
   fabricPattern: "plain",
   fabrics: [],
   fabricPreviewImg: null,
+  fabricPreviewImgToken: -1,
+  fabricPreviewToken: 0,
   fabricPreviewUrl: "",
   bodySize: "m",
   bodyPose: "a_pose",
@@ -213,12 +215,12 @@ function mul4(a, b) {
 // WebGL setup for the 3D drape view.
 // ---------------------------------------------------------------------------
 const clothVS = `
-attribute vec3 a_pos; attribute vec3 a_nrm; attribute vec3 a_col;
-uniform mat4 u_mvp; uniform float u_pos_scale; varying vec3 v_nrm; varying vec3 v_col;
-void main() { v_nrm = a_nrm; v_col = a_col; gl_Position = u_mvp * vec4(a_pos * u_pos_scale, 1.0); }`;
+attribute vec3 a_pos; attribute vec3 a_nrm; attribute vec3 a_col; attribute vec2 a_uv;
+uniform mat4 u_mvp; uniform float u_pos_scale; varying vec3 v_nrm; varying vec3 v_col; varying vec2 v_uv;
+void main() { v_nrm = a_nrm; v_col = a_col; v_uv = a_uv; gl_Position = u_mvp * vec4(a_pos * u_pos_scale, 1.0); }`;
 const clothFS = `
 precision mediump float;
-varying vec3 v_nrm; varying vec3 v_col; uniform float u_wire;
+varying vec3 v_nrm; varying vec3 v_col; varying vec2 v_uv; uniform float u_wire; uniform float u_use_tex; uniform float u_tex_mean; uniform sampler2D u_tex;
 void main() {
   if (u_wire > 0.5) { gl_FragColor = vec4(0.96, 0.86, 0.62, 1.0); return; }
   vec3 n = normalize(v_nrm);
@@ -227,11 +229,17 @@ void main() {
   float d1 = abs(dot(n, l1));
   float d2 = abs(dot(n, l2));
   float rim = pow(1.0 - abs(n.z), 2.0) * 0.25;
-  vec3 c = v_col * (0.28 + 0.62 * d1 + 0.22 * d2) + vec3(0.12, 0.10, 0.08) * rim;
+  vec3 rimc = vec3(0.12, 0.10, 0.08) * rim;
+  // Core-baked fabric texture mapped by pattern-position UVs: its weave luminance
+  // modulates the warm cloth palette so every fabric pattern reads on the 3D cloth.
+  float tl = dot(texture2D(u_tex, v_uv).rgb, vec3(0.299, 0.587, 0.114));
+  float detail = clamp(1.0 + (tl - u_tex_mean) * 4.5, 0.55, 1.6);
+  vec3 base = mix(v_col, v_col * detail, u_use_tex);
+  vec3 c = base * (0.28 + 0.62 * d1 + 0.22 * d2) + rimc;
   gl_FragColor = vec4(pow(c, vec3(0.92)), 1.0);
 }`;
 
-const gfx = { prog: null, fill: null, wire: null };
+const gfx = { prog: null, fill: null, wire: null, fabricTex: null };
 
 function compileShader(type, src) {
   const gl = state.gl;
@@ -493,7 +501,7 @@ function updateDrag3dItemHandles() {
 function disposeView(view) {
   const gl = state.gl;
   if (!view || !gl) return;
-  for (const k of ["vbo", "nbo", "cbo", "ibo", "wireIbo"]) if (view[k]) gl.deleteBuffer(view[k]);
+  for (const k of ["vbo", "nbo", "cbo", "ubo", "ibo", "wireIbo"]) if (view[k]) gl.deleteBuffer(view[k]);
   if (view.avatar) for (const k of ["vbo", "nbo", "cbo", "ibo"]) if (view.avatar[k]) gl.deleteBuffer(view.avatar[k]);
   for (const overlay of view.overlays || []) {
     for (const part of [overlay.body, overlay.thread]) {
@@ -606,7 +614,7 @@ function buildClothView() {
   const can32 = state.gl2 || !!gl.getExtension("OES_element_index_uint");
   const IndexArray = use32 ? (can32 ? Uint32Array : Uint16Array) : Uint16Array;
   if (use32 && !can32) return;
-  function make(posArr, nrmArr, colArr, indices, elementType) {
+  function make(posArr, nrmArr, colArr, uvArr, indices, elementType) {
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, posArr, gl.STATIC_DRAW);
@@ -616,14 +624,36 @@ function buildClothView() {
     const cbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, cbo);
     gl.bufferData(gl.ARRAY_BUFFER, colArr, gl.STATIC_DRAW);
+    let ubo = null;
+    if (uvArr) {
+      ubo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, ubo);
+      gl.bufferData(gl.ARRAY_BUFFER, uvArr, gl.STATIC_DRAW);
+    }
     const ibo = gl.createBuffer();
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
-    return { vbo, nbo, cbo, ibo, count: indices.length, type: elementType };
+    return { vbo, nbo, cbo, ubo, ibo, count: indices.length, type: elementType };
   }
+  // Cloth UVs: the pattern-plane position in mm scaled to a 160 mm tile, so the
+  // core-baked fabric texture (muslin_core::solid_fabric_texture) repeats across
+  // each piece at a fixed physical scale. Missing pattern positions give zero UVs.
+  const pp = state.patternPositions;
+  const uv = new Float32Array(n * 2);
+  let uMin = Infinity, uMax = -Infinity, vMin = Infinity, vMax = -Infinity;
+  if (pp && pp.length >= n * 2) {
+    for (let i = 0; i < n; i++) {
+      const u = pp[i * 2] / 160, v = pp[i * 2 + 1] / 160;
+      uv[i * 2] = u; uv[i * 2 + 1] = v;
+      if (u < uMin) uMin = u; if (u > uMax) uMax = u;
+      if (v < vMin) vMin = v; if (v > vMax) vMax = v;
+    }
+  }
+  state.view3dUvMapped = Boolean(pp && pp.length >= n * 2);
+  state.view3dUvRange = state.view3dUvMapped ? [uMin, uMax, vMin, vMax] : null;
   const triIdx = new IndexArray(tris.length);
   triIdx.set(tris);
-  state.view3d = make(npos, nrm, col, triIdx, use32 && can32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT);
+  state.view3d = make(npos, nrm, col, uv, triIdx, use32 && can32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT);
   state.view3d.center = center;
   state.view3d.k = k;
   const wireArr = new IndexArray(wireIdx.length);
@@ -675,7 +705,7 @@ function buildClothView() {
       const AvIndexArray = avUse32 ? Uint32Array : Uint16Array;
       const aIdx = new AvIndexArray(av.indices.length);
       aIdx.set(av.indices);
-      state.view3d.avatar = make(apos, anrm, acol, aIdx, avUse32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT);
+      state.view3d.avatar = make(apos, anrm, acol, null, aIdx, avUse32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT);
       state.view3d.avatar.source = av.source;
       state.view3d.avatar.vertices = vn;
       state.view3d.avatar.triangles = av.indices.length / 3;
@@ -684,6 +714,44 @@ function buildClothView() {
     }
   }
   state.view2d = { pieces: state.pattern ? state.pattern.pieces : [] };
+}
+
+// Uploads the core-baked fabric preview image once per fabric/pattern change and
+// returns the WebGL texture used by the cloth fragment shader.
+function ensureFabricTexture() {
+  const gl = state.gl;
+  const img = state.fabricPreviewImg;
+  if (!gl || !img || state.fabricPreviewImgToken !== state.fabricPreviewToken || !img.complete || img.naturalWidth === 0) return null;
+  if (gfx.fabricTex && gfx.fabricTex.img === img && gfx.fabricTex.fabric === state.fabric && gfx.fabricTex.pattern === state.fabricPattern) return gfx.fabricTex;
+  if (gfx.fabricTex && gfx.fabricTex.tex) gl.deleteTexture(gfx.fabricTex.tex);
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  // Mean luminance of the baked texture, so the cloth shader centres the weave
+  // contrast for both light (cotton) and dark (denim) presets.
+  let mean = 0.8;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const c2 = cv.getContext("2d", { willReadFrequently: true });
+    c2.drawImage(img, 0, 0);
+    const d = c2.getImageData(0, 0, cv.width, cv.height).data;
+    let sum = 0, cnt = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      sum += (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      cnt++;
+    }
+    if (cnt) mean = sum / cnt;
+  } catch (e) {}
+  gfx.fabricTex = { tex, img, fabric: state.fabric, pattern: state.fabricPattern, size: img.naturalWidth, mean };
+  return gfx.fabricTex;
 }
 
 function draw3d(onlyOverlays = false, onlyAvatar = false) {
@@ -706,10 +774,19 @@ function draw3d(onlyOverlays = false, onlyAvatar = false) {
   const aPos = gl.getAttribLocation(gfx.prog, "a_pos");
   const aNrm = gl.getAttribLocation(gfx.prog, "a_nrm");
   const aCol = gl.getAttribLocation(gfx.prog, "a_col");
+  const aUv = gl.getAttribLocation(gfx.prog, "a_uv");
+  const fabricTex = ensureFabricTexture();
+  gl.activeTexture(gl.TEXTURE0);
+  if (fabricTex) gl.bindTexture(gl.TEXTURE_2D, fabricTex.tex);
+  gl.uniform1i(gl.getUniformLocation(gfx.prog, "u_tex"), 0);
+  gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_tex_mean"), fabricTex ? fabricTex.mean : 0.8);
+  gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_use_tex"), 0);
   const drawAvatar = () => {
     const avatar = mesh.avatar;
     if (!avatar) return;
+    if (aUv >= 0) gl.disableVertexAttribArray(aUv);
     gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 0);
+    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_use_tex"), 0);
     gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.0);
     gl.bindBuffer(gl.ARRAY_BUFFER, avatar.vbo);
     gl.enableVertexAttribArray(aPos);
@@ -740,21 +817,32 @@ function draw3d(onlyOverlays = false, onlyAvatar = false) {
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.cbo);
     gl.enableVertexAttribArray(aCol);
     gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 0, 0);
+    if (aUv >= 0 && mesh.ubo) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ubo);
+      gl.enableVertexAttribArray(aUv);
+      gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 0, 0);
+    } else if (aUv >= 0) gl.disableVertexAttribArray(aUv);
 
+    const texOn = fabricTex ? 1 : 0;
     gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 0);
+    gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_use_tex"), texOn);
     gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.ibo);
     gl.drawElements(gl.TRIANGLES, mesh.count, mesh.type, 0);
+    state.drawnTexture = fabricTex ? { mapped: true, source: "muslin_core::solid_fabric_texture", fabric: fabricTex.fabric, pattern: fabricTex.pattern, size: fabricTex.size, uvMapped: Boolean(state.view3dUvMapped), uvRange: state.view3dUvRange ? state.view3dUvRange.map((v) => Number(v.toFixed(3))) : null } : { mapped: false, source: "muslin_core::solid_fabric_texture", fabric: state.fabric, pattern: state.fabricPattern, size: 0, uvMapped: false, uvRange: null };
 
     if (state.wireframe) {
       gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 1);
+      gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_use_tex"), 0);
       gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.003);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.wireIbo);
       gl.drawElements(gl.LINES, mesh.wireCount, mesh.type, 0);
     }
   }
   // Trims and buttonholes: the simulation result's bound meshes at the final pose.
+  if (aUv >= 0) gl.disableVertexAttribArray(aUv);
   gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_wire"), 0);
+  gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_use_tex"), 0);
   gl.uniform1f(gl.getUniformLocation(gfx.prog, "u_pos_scale"), 1.0);
   let overlayDraws = 0;
   let overlayTriangles = 0;
@@ -907,7 +995,7 @@ function readGLPixels() {
   const h = canvas3d.height;
   const px = new Uint8Array(w * h * 4);
   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  let sum = 0, bright = 0, warm = 0, count = 0;
+  let sum = 0, bright = 0, warm = 0, count = 0, hash = 2166136261;
   const step = Math.max(1, Math.floor((w * h) / 20000));
   for (let i = 0; i < w * h; i += step) {
     const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
@@ -916,8 +1004,11 @@ function readGLPixels() {
     count++;
     if (lum > 80) bright++;
     if (r > g + 20 && r > b + 20) warm++;
+    hash = Math.imul(hash ^ r, 16777619);
+    hash = Math.imul(hash ^ g, 16777619);
+    hash = Math.imul(hash ^ b, 16777619);
   }
-  return { mode: "3d", width: w, height: h, mean: count ? sum / count : 0, bright, warm };
+  return { mode: "3d", width: w, height: h, mean: count ? sum / count : 0, bright, warm, hash: hash >>> 0 };
 }
 
 // ---------------------------------------------------------------------------
@@ -3580,13 +3671,19 @@ function refreshFabricPreview() {
     if (!png || !png.length) return;
     if (state.fabricPreviewUrl) URL.revokeObjectURL(state.fabricPreviewUrl);
     state.fabricPreviewUrl = URL.createObjectURL(new Blob([png], { type: "image/png" }));
+    const token = ++state.fabricPreviewToken;
     const img = new Image();
     img.onload = () => {
+      // Drop a load that finished after a newer fabric or pattern was chosen.
+      if (token !== state.fabricPreviewToken) return;
       state.fabricPreviewImg = img;
+      state.fabricPreviewImgToken = token;
       drawPreviews();
+      if (state.gl && state.view3d) draw3d();
     };
     img.src = state.fabricPreviewUrl;
   } catch (err) {
+    state.fabricPreviewToken++;
     state.fabricPreviewImg = null;
     drawPreviews();
   }
@@ -4181,7 +4278,7 @@ function renderPanelBody() {
           <label class="tm-edit-field"><span>Texture preview pattern</span><select class="spectrum-Picker-input" id="fabric-preview-pattern">
             ${[["plain", "Plain weave"], ["stripes", "Stripes"], ["checks", "Checks"], ["denim_twill", "Denim twill"]].map(([id, label]) => `<option value="${id}"${id === state.fabricPattern ? " selected" : ""}>${label}</option>`).join("")}
           </select></label>
-          <p class="tm-section-note" id="fabric-preview-note">The texture preview thumbnail is baked by <code>muslin_core::solid_fabric_texture</code> from the preset's material colour and the chosen paint pattern; it is a 2D preview, the 3D view uses the solver's fabric material.</p>
+          <p class="tm-section-note" id="fabric-preview-note">The texture is baked by <code>muslin_core::solid_fabric_texture</code> from the preset's material colour and the chosen paint pattern. The 3D cloth samples the same texture through pattern-position UVs at a 160 mm repeat.</p>
         </div>
         <div class="tm-row-toggle"><label for="sim-avatar">Avatar placement and body collision</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="sim-avatar"${state.avatar ? " checked" : ""}></div>
         <p class="tm-section-note">${info.name}: ${info.avatar ? "built for avatar placement; the mannequin collides with the cloth." : "built for flat simulation on the ground."}</p>
@@ -5462,6 +5559,7 @@ window.__muslin = {
     fabricPattern: state.fabricPattern,
     fabrics: state.fabrics.length,
     fabricPreviewLoaded: Boolean(state.fabricPreviewImg),
+    clothTexture3d: state.drawnTexture ? { ...state.drawnTexture } : null,
     bodySize: state.bodySize,
     bodyPose: state.bodyPose,
     bodySizes: state.avatarOptions.sizes.length,

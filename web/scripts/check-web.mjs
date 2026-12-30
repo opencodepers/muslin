@@ -3511,6 +3511,19 @@ try {
     ok("clicking a fabric swatch changes the fabric and the core-baked texture preview pattern",
       rSw.fabric === "denim" && rSw.fabricPattern === "denim_twill" && rSw.fabricPreviewLoaded === true,
       `fabric ${rSw.fabric}, pattern ${rSw.fabricPattern}, preview ${rSw.fabricPreviewLoaded}`);
+    // 3D cloth texture mapping: the same core-baked PNG is sampled on the cloth through
+    // pattern-position UVs, and two paint patterns give visibly different triangles.
+    await rp.click('.tm-view-tab[data-view="3d"]');
+    const rTex = await waitStatus(rp, () => { const s = window.__muslin.status(); const t = s.clothTexture3d; return s.view === "3d" && t && t.mapped && t.fabric === "denim" && t.pattern === "denim_twill"; });
+    const pxTexA = await rp.evaluate(() => window.__muslin.renderNow());
+    await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-cloth-texture.png") });
+    await rp.selectOption("#fabric-preview-pattern", "plain");
+    const rTexPlain = await waitStatus(rp, () => { const s = window.__muslin.status(); const t = s.clothTexture3d; return t && t.mapped && t.fabric === "denim" && t.pattern === "plain"; });
+    const pxTexB = await rp.evaluate(() => window.__muslin.renderNow());
+    const uvR = rTex.clothTexture3d.uvRange || [0, 0, 0, 0];
+    ok("browser 3D cloth maps the core-baked fabric texture onto the cloth through pattern-position UVs",
+      rTex.clothTexture3d.mapped === true && rTex.clothTexture3d.uvMapped === true && rTex.clothTexture3d.source === "muslin_core::solid_fabric_texture" && rTex.clothTexture3d.fabric === "denim" && rTex.clothTexture3d.pattern === "denim_twill" && rTex.clothTexture3d.size === 256 && uvR[1] - uvR[0] > 0.5 && uvR[3] - uvR[2] > 0.5 && rTexPlain.clothTexture3d.mapped === true && rTexPlain.clothTexture3d.pattern === "plain" && pxTexA && pxTexB && pxTexA.mode === "3d" && pxTexA.hash !== pxTexB.hash,
+      `texture ${rTex.clothTexture3d.source} ${rTex.clothTexture3d.size}px ${rTex.clothTexture3d.fabric}/${rTex.clothTexture3d.pattern}, uvMapped ${rTex.clothTexture3d.uvMapped}, uv range u ${uvR[0]}..${uvR[1]} v ${uvR[2]}..${uvR[3]} (160 mm repeat); pixels ${pxTexA ? pxTexA.width : 0}x${pxTexA ? pxTexA.height : 0} denim_twill hash ${pxTexA ? pxTexA.hash : "?"} mean ${pxTexA ? pxTexA.mean.toFixed(2) : "?"} vs plain hash ${pxTexB ? pxTexB.hash : "?"} mean ${pxTexB ? pxTexB.mean.toFixed(2) : "?"}`);
     const sewText = (await rp.locator("#sew-preview").textContent()) || "";
     ok("seam mapping preview shows both seam lengths and the difference before a relation is added, with an absorber picker",
       /Seam A [0-9.]+ mm · Seam B [0-9.]+ mm · difference/.test(sewText) && (await rp.locator("#sew-ease option").count()) === 5 && (await rp.locator("#sew-ease").count()) === 1,
