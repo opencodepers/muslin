@@ -183,10 +183,10 @@ pub use sewing::{
     SewingProposal, UnpairedSeam, DEFAULT_TOLERANCE_PERCENT,
 };
 pub use sim::{
-    simulate, simulate_with_frames, LayerSetting, PressureMode, ResultButtonhole,
-    ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim, ResultTrimBody,
-    ResultZipperTooth, SimConfig, SimulationFrame, SimulationResult, SimulationSummary, SolverKind,
-    RESULT_SCHEMA_VERSION,
+    avatar_wrap_map, simulate, simulate_with_frames, AvatarWrapMap, LayerSetting, PressureMode,
+    ResultButtonhole, ResultPieceRegion, ResultSeamLine, ResultTack, ResultTackTarget, ResultTrim,
+    ResultTrimBody, ResultZipperTooth, SimConfig, SimulationFrame, SimulationResult,
+    SimulationSummary, SolverKind, RESULT_SCHEMA_VERSION,
 };
 pub use sketch::{sketch_from_png, sketch_from_svg, sketch_to_draft, SketchOptions, SketchTrace};
 pub use templates::{create_pattern, TemplateKind};

@@ -3508,6 +3508,37 @@ try {
       speed2 === 2 && speed05 === 0.5 && speed1 === 1 && loopOff.loop === false && loopOff.pressed === "false" && tlPlaying.playing === true && playLabel === "Pause timeline" && tlAfterPlay.current_frame !== tlPaused.current_frame && pauseLabel === "Play timeline" && tlPaused.loop_playback === true,
       `speed 1 -> ${speed2} -> ${speed05} -> ${speed1}; loop off ${loopOff.loop} pressed ${loopOff.pressed}; play label "${playLabel}", frame ${tlPlaying.current_frame + 1} -> ${tlAfterPlay.current_frame + 1} after 500 ms; pause label "${pauseLabel}"`);
     await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-timeline.png") });
+    // Avatar mapping preview: core avatar_wrap_map through wasm, same numbers as the
+    // desktop initial drape placement (frame 0) and the same error on an impossible map.
+    if (await rp.locator("#view-collision").isChecked()) await rp.locator("#view-collision").uncheck();
+    await rp.locator("#btn-map-avatar").click();
+    const rMap = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.mapping && s.mapping.active && s.mapping.particles > 0; });
+    const mapPix = await rp.evaluate(() => window.__muslin.renderNow());
+    const mapText = ((await rp.locator("#map-status").textContent()) || "").trim();
+    const firstDelta = rMap.frameFirstPosition && rMap.mapping.firstPosition
+      ? Math.max(...rMap.mapping.firstPosition.map((v, i) => Math.abs(v - rMap.frameFirstPosition[i]))) : null;
+    ok("browser avatar mapping returns the core wrap placement on the body with the same numbers as the drape frame 0",
+      rMap.mapping.active === true && rMap.mapping.particles > 100 && rMap.mapping.triangles > 100 && rMap.mapping.layerSpacingM > 0 && firstDelta !== null && firstDelta < 1e-6 && mapPix && mapPix.bright > 100 && /Showing mapped preview: \d+ particles, \d+ triangles on the l t_pose avatar/.test(mapText),
+      `${rMap.mapping.particles} particles, ${rMap.mapping.triangles} triangles, layer spacing ${(rMap.mapping.layerSpacingM * 1000).toFixed(1)} mm on ${rMap.mapping.bodySize} ${rMap.mapping.bodyPose}; first mapped position [${rMap.mapping.firstPosition.map((v) => v.toFixed(4)).join(", ")}] vs drape frame 0 [${rMap.frameFirstPosition.map((v) => v.toFixed(4)).join(", ")}], max delta ${firstDelta.toExponential(2)}; render bright ${mapPix ? mapPix.bright : "?"}; "${mapText}"`);
+    await rp.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-avatar-mapping.png") });
+    await rp.locator(".tm-rail-btn[data-panel=\"pattern\"]").click();
+    await rp.waitForTimeout(150);
+    await rp.selectOption("#sim-template", "tshirt");
+    await waitStatus(rp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    await rp.selectOption("#edit-piece", "front");
+    await rp.locator("#btn-remove-piece").click();
+    const rm1 = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.pattern && !s.pattern.pieceIds.includes("front") && s.pattern.pieceIds.length === 3; });
+    await rp.selectOption("#edit-piece", "back");
+    await rp.locator("#btn-remove-piece").click();
+    const rm2 = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.pattern && !s.pattern.pieceIds.includes("back") && s.pattern.pieceIds.length === 2; });
+    await rp.locator(".tm-rail-btn[data-panel=\"views\"]").click();
+    await rp.waitForTimeout(150);
+    await rp.locator("#btn-map-avatar").click();
+    const rMapErr = await waitStatus(rp, () => { const s = window.__muslin.status(); return s.mapping && s.mapping.error; });
+    const errText = ((await rp.locator("#map-status").textContent()) || "").trim();
+    ok("browser avatar mapping refuses an impossible mapping with the exact core error wording",
+      rm1.pattern.pieceIds.length === 3 && rm2.pattern.pieceIds.length === 2 && rMapErr.mapping.active === false && rMapErr.mapping.error === "simulation error: avatar layout needs at least one body piece" && errText === "Mapping refused: simulation error: avatar layout needs at least one body piece",
+      `pieces left ${rm2.pattern.pieceIds.join(", ")}; error "${rMapErr.mapping.error}"; status "${errText}"`);
     ok("roadmap UI check: page has no console errors", rErrors.length === 0, rErrors.join(" | "));
     numbers.roadmapUi = {
       fabrics: r0.fabrics,
@@ -3520,6 +3551,7 @@ try {
       avatarMesh: rAvRun.avatarMesh,
       avatarPixels: avPix ? { drawn: avPix.drawn, width: avPix.width, height: avPix.height } : null,
       timeline: { frames: tlLast.frames, frameSteps: tlLast.frameSteps, currentFrame: tlLast.current_frame, frameTimeS: tlLast.frameTimeS },
+      mapping: { particles: rMap.mapping.particles, triangles: rMap.mapping.triangles, layerSpacingM: rMap.mapping.layerSpacingM, firstPosition: rMap.mapping.firstPosition, frameFirstPosition: rMap.frameFirstPosition, error: rMapErr.mapping.error },
     };
     await rCtx.close();
   }

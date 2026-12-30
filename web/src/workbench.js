@@ -150,9 +150,14 @@ const timeline = card("timeline", "Timeline playback", "IconButton / Button / Sl
   row("scrub", SliderField({ id: "wb-timeline", label: "Timeline frame", value: 4, min: 0, max: 6, step: 1, hint: "Frame 5 / 7 | 0.50 s" })),
 ].join(""));
 
+const mapping = card("mapping", "Avatar mapping preview", "Button / note: Map pattern on avatar (core avatar_wrap_map through wasm), status and refusal text", [
+  row("mapped", `${Button({ label: "Map pattern on avatar", variant: "secondary", icon: "rocket" })}<p class="tm-section-note">Showing mapped preview: 546 particles, 960 triangles on the l t_pose avatar, layer spacing 6.3 mm.</p>`),
+  row("refused", `${Button({ label: "Map pattern on avatar", variant: "secondary", icon: "rocket" })}<p class="tm-section-note tm-share-warning" role="alert">Mapping refused: simulation error: avatar layout needs at least one body piece</p>`),
+].join(""));
+
 const main = `<main class="op-wb-main" id="wb-main">
   <div class="op-wb-intro">${Badge({ label: "dark / light", variant: "neutral" })}${Badge({ label: "comfortable / compact", variant: "neutral" })}${Badge({ label: "reduced motion", variant: "neutral" })}<span>Primitives: Button, IconButton, Tabs, SegmentedControl, SliderField, NumberField, TextField, Picker, ComboBox, Switch, Checkbox, Tooltip, Section, Disclosure, SplitPane, Table, Badge, Toast, Dialog, ScrollList, StatusBar, Toolbar, PanelHeader.</span></div>
-  <div class="op-wb-grid">${buttons}${fields}${combo}${slider}${timeline}${tabs}${toggles}${feedback}${sections}${data}${layout}</div>
+  <div class="op-wb-grid">${buttons}${fields}${combo}${slider}${timeline}${mapping}${tabs}${toggles}${feedback}${sections}${data}${layout}</div>
   <p class="op-wb-footer">Muslin design workbench · generated tokens from @adobe/spectrum-tokens 15.9.1 · the desktop equivalent is <code>muslin-editor --ui-demo spectrum-workbench</code>. Every future UI change adds a workbench case and a screenshot before merge.</p>
 </main>`;
 

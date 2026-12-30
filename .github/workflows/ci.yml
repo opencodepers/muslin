@@ -63,7 +63,9 @@ jobs:
             mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libx11-6 libxcursor1 \
             libxrandr2 libxi6 libx11-xcb1 libgl1 libwayland-client0
       - name: Run workspace tests
-        run: cargo test --workspace --locked
+        run: |
+          cargo test --workspace --locked --exclude muslin-app
+          cargo test -p muslin-app --locked -- --test-threads=1
       - name: CLI smoke test (Unix)
         if: runner.os != 'Windows'
         shell: bash

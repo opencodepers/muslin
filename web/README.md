@@ -175,7 +175,11 @@ Canvas 2D.
   drop, ground contact particles, stretch error max/mean, stitch gap max/mean,
   max speed and kinetic energy.
 - **Views:** 3D Drape (two-sided fabric shading, orbit, zoom, reset, wireframe
-  overlay) and 2D Pattern (outlines, internal lines, labels, bounds).
+  overlay), 2D Pattern (outlines, internal lines, labels, bounds), the avatar
+  body mesh from the core mannequin or imported avatar, the timeline bar
+  (Play/Pause, Previous/Next frame, Loop playback, 0.5x/1x/2x speed, scrub) and
+  **Map pattern on avatar** (core `avatar_wrap_map` wrap placement preview with
+  the same numbers and error wording as the desktop drape, without a solver run).
 - **Export:** OBJ, glTF 2.0 and binary GLB of the last result, an SVG preview,
   the full simulation JSON (`SimulationResult`), the pattern JSON (`Pattern`)
   and PNG snapshots of either view.
@@ -220,7 +224,7 @@ Canvas 2D.
   link carries only run settings, steps and fabric preset, and the receiving
   browser computes the mesh; there are no server-side short links or link
   history); no fabric
-  textures or studio renderer; no animation clips, rigs or body motion (avatar import, body collision, 3D avatar mesh drawing and timeline playback are in the browser); no validation
+  textures or studio renderer; no animation clips, rigs or body motion (avatar import, body collision, 3D avatar mesh drawing, avatar mapping preview and timeline playback are in the browser); no validation
   reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
   Textured exports bake the cloth mesh's fabric paint only (512 px default; the
   OBJ set downloads three files: OBJ, MTL and PNG); mesh density applies to the
