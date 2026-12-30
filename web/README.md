@@ -204,9 +204,10 @@ Canvas 2D.
 - **Still desktop-only in editing:** trim texture/sheen/roughness shading
   (only the flat fabric base colour is drawn), changing trim
   spacing/size/angle or buttonhole angle/length by dragging (they stay
-  numeric fields), a rotation handle on a selection inside the 3D view
-  (3D item handles move points, trims and buttonholes in the pattern plane
-  only), and library management.
+  numeric fields), multi-select in the 3D view (3D item handles move one
+  selected point, trim or buttonhole at a time in the pattern plane only;
+  the selected piece has a 3D move ring and rotation knob), and library
+  management.
 - The wgpu studio renderer, fabric swatches on the
   3D view, avatars beyond the parametric mannequin and imported avatars
   (the mannequin and imported avatar mesh are drawn in the 3D view from the
