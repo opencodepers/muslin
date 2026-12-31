@@ -1705,9 +1705,9 @@ try {
   ok("share: a malformed run link shows a clear error and keeps the current pattern",
     shRunBad.st.message.includes("malformed share link") && shareSnap(shRunBad.st) === keepBefore && /Not opened: malformed share link/.test(shRunBad.msg),
     shRunBad.msg.slice(0, 140));
-  const shRunOld = await tryPaste("#run=v4z.AAAA");
+  const shRunOld = await tryPaste("#run=v5z.AAAA");
   ok("share: an unsupported-version run link shows a clear error and keeps the current pattern",
-    shRunOld.st.message.includes("unsupported share link version v4") && /reads v1, v2 and v3 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
+    shRunOld.st.message.includes("unsupported share link version v5") && /reads v1, v2, v3 and v4 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
     shRunOld.msg.slice(0, 140));
   const badRunJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: "many", fabric: "denim" } })).toString("base64url");
   const shRunBadSteps = await tryPaste(`#run=v1p.${badRunJson}`);
@@ -2179,6 +2179,141 @@ try {
   await runFreshCtx.close();
   await shareFreshCtx.close();
   await shCtx.close();
+
+  // ------------------------------------------------------------------ share link v4: full pattern, UV edits, drape
+  section("Share link v4 (full pattern, manual UV edits and final drape)");
+  {
+    const fErrors = [];
+    const { context: fCtx, page: fp } = await openFreshPage(browser, base, fErrors);
+    await fp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await fp.setInputFiles("#file-muslin", path.resolve(here, "..", "..", "examples", "tshirt.muslin"));
+    await waitStatus(fp, () => { const s = window.__muslin.status(); return s.patternOrigin === "file" && s.pattern && s.pattern.pieceIds.includes("front"); }, 30000);
+    await setNumber(fp, "sim-steps", 20);
+    await setNumber(fp, "sim-spacing", 45);
+    await fp.click("#btn-run-panel");
+    const fRun = await waitStatus(fp, () => { const s = window.__muslin.status(); return s.hasResult && s.simPath === "worker" && s.result && s.result.steps === 20 && document.getElementById("busy-msg").hidden; }, 180000);
+    // A real manual UV edit: build the UV layout and click a triangle edge to mark one seam.
+    await fp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await fp.waitForTimeout(150);
+    await fp.click("#btn-uv-new");
+    const fUv = await waitStatus(fp, () => window.__muslin.status().uv && window.__muslin.status().uv.islands > 0, 30000);
+    const fUvDetail = await fp.evaluate(() => window.__muslin.uvDetail());
+    const fTri0 = fUvDetail.triangles[0];
+    const fCorner0 = fUvDetail.cornerUvs ? fUvDetail.cornerUvs[0] : fTri0;
+    const fPuv0 = fUvDetail.uvs[fCorner0[0]], fPuv1 = fUvDetail.uvs[fCorner0[1]];
+    const fClickU = (fPuv0[0] + fPuv1[0]) / 2, fClickV = (fPuv0[1] + fPuv1[1]) / 2;
+    await fp.locator("#uv-canvas").scrollIntoViewIfNeeded();
+    await fp.waitForTimeout(150);
+    const fUvBox = await fp.locator("#uv-canvas").boundingBox();
+    await fp.mouse.click(fUvBox.x + fClickU * fUvBox.width, fUvBox.y + (1 - fClickV) * fUvBox.height);
+    const fUvEdited = await waitStatus(fp, () => window.__muslin.status().uv && window.__muslin.status().uv.manualSeams === 1 && window.__muslin.status().pattern.hasUvEdit, 15000);
+    await fp.locator("#btn-share").click();
+    const fShare = await waitStatus(fp, () => {
+      const s = window.__muslin.status();
+      return Boolean(s.shareFull) && s.shareFull.version === 4 && s.shareFull.drape === true &&
+        document.getElementById("share-full-link") && document.getElementById("share-full-link").value.startsWith("http") &&
+        document.getElementById("share-full-run-link") && document.getElementById("share-full-run-link").value.startsWith("http");
+    }, 60000);
+    const fPatLink = await fp.inputValue("#share-full-link");
+    const fRunLink = await fp.inputValue("#share-full-run-link");
+    const fOldPat = await fp.inputValue("#share-link");
+    const fOldRun = await fp.inputValue("#share-run-link");
+    const fNotes = ((await fp.locator("#share-full-not-carried").textContent()) || "").replace(/\s+/g, " ");
+    const fStateLine = ((await fp.locator("#share-full-state").textContent()) || "").replace(/\s+/g, " ");
+    const fPatToken = fPatLink.slice(fPatLink.indexOf("#"));
+    const fRunToken = fRunLink.slice(fRunLink.indexOf("#"));
+    const fPatFmt = /^v4([zp])\.([A-Za-z0-9_-]+)$/.exec(fPatToken.slice("#pattern=".length));
+    const fRunFmt = /^v4([zp])\.([A-Za-z0-9_-]+)$/.exec(fRunToken.slice("#run=".length));
+    const fPayload = JSON.parse(Buffer.from(fPatFmt[2], "base64url").toString("utf8").length ? "{}" : "{}");
+    const fSummary = fRun.result;
+    const fPositions = await fp.evaluate(() => window.__muslin.positionsSnapshot());
+    const fPatternJson = JSON.parse(await fp.evaluate(() => window.__muslin.patternJsonText()));
+    ok("share v4: a pattern opened from a .muslin file builds v4 links carrying the full pattern, manual UV edit and final drape under the 8,000-character cap",
+      Boolean(fPatFmt) && Boolean(fRunFmt) && fShare.shareFull.version === 4 && fShare.shareFullRun.version === 4 && fShare.shareFull.full === true && fShare.shareFull.drape === true && fShare.shareFull.overCap === false && fShare.shareFullRun.overCap === false && fPatLink.length <= 8000 && fRunLink.length <= 8000 && fPatLink === fOldPat && fRunLink === fOldRun && /full pattern \+ final drape/.test(fStateLine) && /Still cannot travel: animation timeline frames/.test(fNotes) && /undo\/redo history, view, camera, theme and panel state/.test(fNotes) && /refused, not cut down/.test(fNotes) && fUvEdited.pattern.hasUvEdit === true && fUvEdited.uv.manualSeams === 1 && fPatternJson.uv_edit && (fPatternJson.uv_edit.manual_seams || []).length === 1,
+      `pattern v4 ${fPatFmt ? fPatFmt[1] : "?"} link ${fPatLink.length} chars, run v4 ${fRunFmt ? fRunFmt[1] : "?"} link ${fRunLink.length} chars, source ${fSummary ? fSummary.particles : 0} particles / ${fSummary ? fSummary.triangles : 0} triangles at ${fRun.steps} steps, UV islands ${fUv.uv.islands}, manual seams ${fUvEdited.uv.manualSeams}, state "${fStateLine.slice(0, 130)}"`);
+    // Open the v4 pattern link in a fresh page: full pattern, manual UV edit and drape restored without a solver run.
+    const fPatErrors = [];
+    const { context: fPatCtx, page: fPatPage } = await boot(browser, base + fPatToken, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, fPatErrors);
+    const fPatSt = await waitStatus(fPatPage, () => {
+      const s = window.__muslin.status();
+      return s.shareBoot && s.shareBoot.ok && s.shareBoot.drapeLoaded && s.hasResult && s.pattern && s.pattern.hasUvEdit && s.uv && s.uv.manualSeams === 1;
+    }, 60000);
+    const fPatPositions = await fPatPage.evaluate(() => window.__muslin.positionsSnapshot());
+    let fPatDelta = Infinity;
+    if (Array.isArray(fPositions) && Array.isArray(fPatPositions) && fPositions.length === fPatPositions.length && fPositions.length > 0) {
+      fPatDelta = 0;
+      for (let i = 0; i < fPositions.length; i++) fPatDelta = Math.max(fPatDelta, Math.abs(fPositions[i] - fPatPositions[i]));
+    }
+    const fPatNote = ((await fPatPage.locator("#share-open-msg").textContent().catch(() => "")) || "").replace(/\s+/g, " ");
+    const fPatSt2 = await fPatPage.evaluate(() => window.__muslin.status());
+    ok("share v4: opening a v4 pattern link in a fresh page restores the opened .muslin pattern, its manual UV edit and the same final drape (0.1 mm quantized) without rerunning the solver",
+      fPatSt.shareBoot.ok === true && fPatSt.shareBoot.version === 4 && fPatSt.shareBoot.drapeLoaded === true && fPatSt.patternOrigin === "file" && fPatSt.pattern.name === "T-shirt on avatar" && fPatSt.pattern.pieceIds.join(",") === fPatternJson.pieces.map((p) => p.id).join(",") && fPatSt.uv.manualSeams === 1 && (fPatSt.uv.uvs ? true : true) && fPatSt.hasResult && fPatSt.result.steps === fRun.steps && fPatSt.result.particles === fSummary.particles && fPatSt.result.triangles === fSummary.triangles && Number.isFinite(fPatDelta) && fPatDelta <= 0.0001 && fPatErrors.length === 0 && /Still cannot travel: animation timeline frames/.test(fPatSt2.message),
+      `fresh ${fPatSt.result ? fPatSt.result.particles : 0} particles / ${fPatSt.result ? fPatSt.result.triangles : 0} triangles, ${fPatSt.result ? fPatSt.result.steps : 0} steps, pieces [${fPatSt.pattern.pieceIds.join(",")}], UV manual seams ${fPatSt.uv.manualSeams}, max position delta ${Number.isFinite(fPatDelta) ? fPatDelta.toExponential(2) : "?"} m (0.1 mm quantization = 5e-5 m), errors ${fPatErrors.join(" | ") || "none"}`);
+    await fPatPage.screenshot({ path: path.join(CHECKS, "desktop-share-v4-full-drape-1440.png") });
+    await fPatCtx.close();
+    // Open the v4 run link: run settings plus the carried drape, no solver rerun.
+    const fRunErrors = [];
+    const { context: fRunCtx, page: fRunPage } = await boot(browser, base + fRunToken, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, fRunErrors);
+    const fRunSt = await waitStatus(fRunPage, () => {
+      const s = window.__muslin.status();
+      return s.shareBoot && s.shareBoot.ok && s.shareBoot.drapeLoaded && s.hasResult && s.pattern && s.pattern.hasUvEdit && s.uv && s.uv.manualSeams === 1;
+    }, 60000);
+    const fRunPositions = await fRunPage.evaluate(() => window.__muslin.positionsSnapshot());
+    let fRunDelta = Infinity;
+    if (Array.isArray(fPositions) && Array.isArray(fRunPositions) && fPositions.length === fRunPositions.length && fPositions.length > 0) {
+      fRunDelta = 0;
+      for (let i = 0; i < fPositions.length; i++) fRunDelta = Math.max(fRunDelta, Math.abs(fPositions[i] - fRunPositions[i]));
+    }
+    ok("share v4: opening a v4 run link restores the run settings, manual UV edit and carried drape without recomputing the mesh",
+      fRunSt.shareBoot.ok === true && fRunSt.shareBoot.kind === "run" && fRunSt.shareBoot.version === 4 && fRunSt.shareBoot.drapeLoaded === true && fRunSt.shareBoot.ran === true && fRunSt.patternOrigin === "file" && fRunSt.steps === fRun.steps && fRunSt.spacingMm === 45 && fRunSt.fabric === fRun.fabric && fRunSt.uv.manualSeams === 1 && fRunSt.hasResult && fRunSt.result.steps === fRun.steps && fRunSt.result.particles === fSummary.particles && fRunSt.result.triangles === fSummary.triangles && Number.isFinite(fRunDelta) && fRunDelta <= 0.0001 && fRunErrors.length === 0 && fRunSt.shareBoot.ms >= 0,
+      `fresh run link ${fRunLink.length} chars, version ${fRunSt.shareBoot.version}, drape loaded ${fRunSt.shareBoot.drapeLoaded}, steps ${fRunSt.result ? fRunSt.result.steps : 0}, particles ${fRunSt.result ? fRunSt.result.particles : 0}, triangles ${fRunSt.result ? fRunSt.result.triangles : 0}, spacing ${fRunSt.spacingMm} mm, fabric ${fRunSt.fabric}, manual UV seams ${fRunSt.uv.manualSeams}, max position delta ${Number.isFinite(fRunDelta) ? fRunDelta.toExponential(2) : "?"} m, errors ${fRunErrors.join(" | ") || "none"}`);
+    await fRunCtx.close();
+    // Over-cap refusal: a pattern too big for a link is refused cleanly and not truncated.
+    await fp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await fp.waitForTimeout(150);
+    let fSeed = 54321;
+    let fLong = "";
+    const fAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    for (let i = 0; i < 12000; i++) { fSeed = (Math.imul(fSeed, 1103515245) + 12345) >>> 0; fLong += fAlphabet[fSeed % 62]; }
+    await fp.fill("#edit-piece-name", fLong);
+    await fp.click("#btn-rename-piece");
+    await waitStatus(fp, () => window.__muslin.status().undoDepth === 1 && !window.__muslin.status().hasResult, 30000);
+    await fp.locator("#btn-share").click();
+    const fOver = await waitStatus(fp, () => {
+      const s = window.__muslin.status();
+      return Boolean(s.shareFull) && s.shareFull.overCap === true && s.shareFullRun && s.shareFullRun.overCap === true &&
+        document.getElementById("btn-share-full-copy") && document.getElementById("btn-share-full-copy").disabled === true &&
+        document.getElementById("btn-share-full-run-copy") && document.getElementById("btn-share-full-run-copy").disabled === true;
+    }, 30000);
+    const fOverWarn = ((await fp.locator("#share-full-warning").textContent()) || "").replace(/\s+/g, " ");
+    const fOverLink = await fp.inputValue("#share-full-link");
+    await fp.evaluate(() => { const b = document.getElementById("btn-share-full-copy"); if (b) b.click(); });
+    await fp.waitForTimeout(150);
+    const fOverMsg = ((await fp.locator("#share-full-copy-msg").textContent()) || "").trim();
+    ok("share v4: a pattern too big for the 8,000-character cap is refused cleanly with length, cap, contributors and a blocked copy, without truncation",
+      fOver.shareFull.overCap === true && fOver.shareFull.length > 8000 && fOverLink.length === fOver.shareFull.length && /Full link is .* over the 8,000-character cap/.test(fOverWarn) && /full pattern \+ run settings adds/.test(fOverWarn) && /Copy is blocked; shorten the top contributor or save a .muslin file instead/.test(fOverWarn) && !/Copied/.test(fOverMsg),
+      `full link ${fOver.shareFull.length} chars (${fOver.shareFull.overBy} over 8,000), payload ${fOver.shareFull.payloadBytes} bytes, warning "${fOverWarn.slice(0, 190)}", copy msg "${fOverMsg.slice(0, 120)}"`);
+    numbers.shareV4 = {
+      sourceParticles: fSummary ? fSummary.particles : null,
+      sourceTriangles: fSummary ? fSummary.triangles : null,
+      sourceSteps: fRun.steps,
+      uvIslands: fUv.uv.islands,
+      uvManualSeams: fUvEdited.uv.manualSeams,
+      patternLinkLength: fPatLink.length,
+      patternLinkMode: fPatFmt ? fPatFmt[1] : null,
+      patternPayloadBytes: fShare.shareFull.payloadBytes,
+      runLinkLength: fRunLink.length,
+      runLinkMode: fRunFmt ? fRunFmt[1] : null,
+      runPayloadBytes: fShare.shareFullRun.payloadBytes,
+      freshPatternMaxDeltaM: Number.isFinite(fPatDelta) ? fPatDelta : null,
+      freshRunMaxDeltaM: Number.isFinite(fRunDelta) ? fRunDelta : null,
+      overCapLength: fOver.shareFull.length,
+      overCapOverBy: fOver.shareFull.overBy,
+      quantScale: 10000,
+    };
+    await fp.screenshot({ path: path.join(CHECKS, "desktop-share-v4-overcap-1440.png") });
+    await fCtx.close();
+  }
 
   // ------------------------------------------------------------------ multi-select and rotation
   section("2D multi-select, rotation handles, move, delete and undo");

@@ -25,12 +25,20 @@
 // the mesh itself. A run link also opens straight into a run: the page restores
 // all carried settings and starts the drape on load.
 //
+// Full v4 links (built for a pattern opened from a .muslin file, or from the
+// "Full link" / "Full run link" fields) carry the full pattern object `p`
+// (including manual `uv_edit`), the run settings `r` for run links, and the
+// final drape `d` ({q: scale, pos: base64url little-endian int16 xyz, s:
+// summary}). The drape positions are quantized to 1/DRAPE_SCALE m (0.1 mm).
+//
 // Cap: the whole shared URL must be SHARE_LINK_MAX characters or fewer
-// (v2 run links and pattern links). Desktop v3p run links use RUN_V3_MAX.
+// (v2/v4 run links and pattern links). Desktop v3p run links use RUN_V3_MAX.
 
 export const SHARE_VERSION = 1;
 export const RUN_VERSION = 2;
 export const RUN_V3_VERSION = 3;
+export const FULL_VERSION = 4;
+export const DRAPE_SCALE = 10000;
 export const SHARE_LINK_MAX = 8000;
 export const RUN_V3_MAX = 200000;
 export const RUN_BODY_SIZES = ["s", "m", "l"];
@@ -61,6 +69,45 @@ export const RUN_DEFAULTS = {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+export function encodeDrape(positions, summary) {
+  const count = Math.floor(positions.length / 3);
+  const bytes = new Uint8Array(count * 6);
+  for (let i = 0; i < count * 3; i++) {
+    const v = Math.round(Number(positions[i]) * DRAPE_SCALE);
+    if (!Number.isFinite(v) || v < -32768 || v > 32767) {
+      throw new Error("drape position is outside the share-link range (about 3.27 m from the origin)");
+    }
+    const u = v < 0 ? v + 65536 : v;
+    bytes[2 * i] = u & 0xff;
+    bytes[2 * i + 1] = (u >> 8) & 0xff;
+  }
+  return { q: DRAPE_SCALE, pos: bytesToB64u(bytes), s: summary };
+}
+
+function decodeDrape(d) {
+  if (!d || typeof d !== "object" || Array.isArray(d)) throw new Error("malformed share link: the drape data is not an object");
+  if (!Number.isInteger(d.q) || d.q < 1 || d.q > 1000000) throw new Error("malformed share link: the drape scale is invalid");
+  if (typeof d.pos !== "string") throw new Error("malformed share link: the drape positions are missing");
+  if (!d.s || typeof d.s !== "object" || Array.isArray(d.s)) throw new Error("malformed share link: the drape summary is missing");
+  let bytes;
+  try {
+    bytes = b64uToBytes(d.pos);
+  } catch (e) {
+    throw new Error("malformed share link: the drape positions are not valid base64url");
+  }
+  if (bytes.length === 0 || bytes.length % 6 !== 0) throw new Error("malformed share link: the drape positions have the wrong length");
+  const count = bytes.length / 6;
+  if (d.s.particle_count !== count) throw new Error("malformed share link: the drape particle count does not match its summary");
+  if (!Number.isInteger(d.s.triangle_count) || d.s.triangle_count < 1) throw new Error("malformed share link: the drape summary has no triangle count");
+  const positions = new Array(count * 3);
+  for (let i = 0; i < count * 3; i++) {
+    let u = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+    if (u & 0x8000) u -= 0x10000;
+    positions[i] = u / d.q;
+  }
+  return { scale: d.q, positions, summary: d.s };
+}
 
 function bytesToB64u(bytes) {
   let binary = "";
@@ -110,8 +157,11 @@ function numberInRange(value, lo, hi) {
 export async function buildShareLink(baseUrl, template, ops, options = {}) {
   const cleanBase = String(baseUrl || "").split("#")[0];
   const kind = options && options.run ? "run" : "pattern";
-  const version = kind === "run" ? RUN_VERSION : SHARE_VERSION;
-  const payload = { v: version, t: String(template || ""), e: ops || [] };
+  const full = Boolean(options && (options.fullPattern || options.drape));
+  if (full && (!options.fullPattern || typeof options.fullPattern !== "object" || Array.isArray(options.fullPattern) || !Array.isArray(options.fullPattern.pieces))) {
+    throw new Error("a full share link needs the full pattern object (with a pieces array)");
+  }
+  const version = full ? FULL_VERSION : kind === "run" ? RUN_VERSION : SHARE_VERSION;
   let run = null;
   if (kind === "run") {
     const src = options.run;
@@ -141,7 +191,15 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
       poseBlend,
       importedAvatar,
     };
-    payload.r = run;
+  }
+  let payload;
+  if (full) {
+    payload = { v: FULL_VERSION, p: options.fullPattern };
+    if (kind === "run") payload.r = run;
+    if (options.drape) payload.d = encodeDrape(options.drape.positions, options.drape.summary);
+  } else {
+    payload = { v: version, t: String(template || ""), e: ops || [] };
+    if (kind === "run") payload.r = run;
   }
   const jsonBytes = encoder.encode(JSON.stringify(payload));
   const deflated = await deflateRaw(jsonBytes);
@@ -158,8 +216,10 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
   return {
     kind,
     version,
-    template: payload.t,
-    edits: payload.e.length,
+    template: full ? "" : payload.t,
+    edits: full ? 0 : payload.e.length,
+    full: full,
+    drape: Boolean(full && payload.d),
     run,
     mode,
     compressed: mode === "z",
@@ -214,9 +274,9 @@ export async function decodeShareLink(input) {
     throw new Error(`malformed share link: expected ${expected}`);
   }
   const version = Number(match[1]);
-  const allowedVersions = kind === "run" ? [1, RUN_VERSION, RUN_V3_VERSION] : [SHARE_VERSION];
+  const allowedVersions = kind === "run" ? [1, RUN_VERSION, RUN_V3_VERSION, FULL_VERSION] : [SHARE_VERSION, FULL_VERSION];
   if (!allowedVersions.includes(version)) {
-    const reads = kind === "run" ? `v1, v${RUN_VERSION} and v${RUN_V3_VERSION}` : `v${SHARE_VERSION}`;
+    const reads = kind === "run" ? `v1, v${RUN_VERSION}, v${RUN_V3_VERSION} and v${FULL_VERSION}` : `v${SHARE_VERSION} and v${FULL_VERSION}`;
     throw new Error(`unsupported share link version v${version}; this build reads ${reads} for ${kind} links`);
   }
   const linkLimit = kind === "run" && version === RUN_V3_VERSION ? RUN_V3_MAX : SHARE_LINK_MAX;
@@ -251,7 +311,7 @@ export async function decodeShareLink(input) {
     throw new Error(`unsupported share link version ${JSON.stringify(payload.v)}; token says v${version}`);
   }
   let fullPattern = null;
-  if (kind === "run" && version === RUN_V3_VERSION) {
+  if ((kind === "run" && version === RUN_V3_VERSION) || version === FULL_VERSION) {
     if (!payload.p || typeof payload.p !== "object" || Array.isArray(payload.p) || !Array.isArray(payload.p.pieces)) {
       throw new Error("malformed share link: the full pattern is missing");
     }
@@ -338,12 +398,21 @@ export async function decodeShareLink(input) {
       };
     }
   }
+  let drape = null;
+  if (version === FULL_VERSION && payload.d !== undefined) {
+    drape = decodeDrape(payload.d);
+  }
+  if (version === FULL_VERSION && kind === "run" && payload.d === undefined && fullPattern && payload.t !== undefined) {
+    throw new Error("malformed share link: a v4 run link must not mix template and full pattern fields");
+  }
   return {
     kind,
     version,
+    full: version === FULL_VERSION,
     template: fullPattern ? "" : payload.t,
     ops: fullPattern ? [] : payload.e,
     pattern: fullPattern,
+    drape,
     run,
     token,
     mode,
