@@ -287,6 +287,7 @@ pub fn import_pattern_str(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn import_report(
     pattern: &Pattern,
     format: PatternFormat,

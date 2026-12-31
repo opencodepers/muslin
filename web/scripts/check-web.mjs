@@ -3782,7 +3782,7 @@ try {
     const importResults = [];
     for (const [fileName, format, ignored] of [
       ["metadata_sample.svg", "svg", ["SVG attribute data-ignored", "SVG element text", "SVG element title", "SVG presentation attribute fill"]],
-      ["metadata_sample.dxf", "dxf", ["DXF entity TEXT", "DXF group code 62", "DXF header $ACADVER"]],
+      ["metadata_sample.dxf", "dxf", ["DXF group code 62", "DXF header $ACADVER"]],
     ]) {
       const fixture = path.resolve(here, "..", "..", "examples", "patterns", fileName);
       await rp.setInputFiles("#file-pattern", fixture);
@@ -3800,6 +3800,20 @@ try {
         `${fileName}: pieces ${rep.piece_count}, grain ${rep.grainline_count}, notches ${rep.notch_count} (${notch ? `${notch.kind} t=${notch.t} depth=${notch.depth_mm} label=${notch.label}` : "none"}), allowances ${rep.seam_allowance_count} [${allowances.map((r) => `${r.piece}:${r.segment ?? "*"}=${r.allow_mm}`).join(", ")}], ignored [${rep.ignored_metadata.join(", ")}], note "${note.slice(0, 180)}"`);
       importResults.push({ fileName, report: rep });
     }
+    // CAD fixture: bulge arc, SPLINE tolerance, nested scaled/rotated INSERT, TEXT annotation,
+    // HATCH refusal and missing-block refusal, all named in the core report and the note.
+    const cadFixture = path.resolve(here, "..", "..", "examples", "patterns", "cad_sample.dxf");
+    await rp.setInputFiles("#file-pattern", cadFixture);
+    const cadSt = await waitStatus(rp, () => {
+      const s = window.__muslin.status();
+      return s.patternOrigin === "file" && s.patternImport && s.patternImport.format === "dxf" && s.patternImport.piece_count === 2 && s.patternImport.annotation_count === 1 && Array.isArray(s.patternImport.annotations) && s.patternImport.annotations.length === 1 && s.patternImport.annotations[0].text === "CAD grade note";
+    }, 120000);
+    const cadNote = ((await rp.locator("#pattern-import-note").textContent()) || "").replace(/\s+/g, " ").trim();
+    const cadRep = cadSt.patternImport;
+    ok("browser imports the CAD DXF fixture: bulge and SPLINE approximations with tolerance, nested INSERT blocks, TEXT annotations and named HATCH/missing-block refusals",
+      cadRep.piece_count === 2 && cadRep.annotation_count === 1 && (cadRep.annotations || []).length === 1 && cadRep.annotations[0].text === "CAD grade note" && (cadRep.approximations || []).length === 2 && cadRep.approximations.every((a) => /0\.10 mm|0\.25 mm/.test(a)) && (cadRep.refusals || []).length === 2 && cadRep.refusals.some((r) => /HATCH/.test(r) && /ANSI31/.test(r)) && cadRep.refusals.some((r) => /NOPE/.test(r)) && /1 annotations/.test(cadNote) && /Approximations: .*0\.10 mm.*0\.25 mm/.test(cadNote) && /Refusals: .*HATCH.*NOPE/.test(cadNote),
+      `pieces ${cadRep.piece_count}, annotations ${cadRep.annotation_count} (${(cadRep.annotations || []).map((a) => a.text).join(", ")}), approximations ${(cadRep.approximations || []).length}, refusals ${(cadRep.refusals || []).length}; note "${cadNote.slice(0, 200)}"`);
+    numbers.patternImportCad = cadRep;
     numbers.patternImport = importResults;
     await rCtx.close();
     // Browser animation clips, rigs and body motion: shared core implementation.
