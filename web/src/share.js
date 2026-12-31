@@ -38,8 +38,11 @@ export const SHARE_VERSION = 1;
 export const RUN_VERSION = 2;
 export const RUN_V3_VERSION = 3;
 export const FULL_VERSION = 4;
+export const V5_VERSION = 5;
 export const DRAPE_SCALE = 10000;
 export const SHARE_LINK_MAX = 8000;
+export const V5_MAX = 64000;
+export const V5_MAX_FRAMES = 120;
 export const RUN_V3_MAX = 200000;
 export const RUN_BODY_SIZES = ["s", "m", "l"];
 export const RUN_BODY_POSES = ["a_pose", "t_pose", "arms_down", "sitting"];
@@ -109,6 +112,63 @@ function decodeDrape(d) {
   return { scale: d.q, positions, summary: d.s };
 }
 
+export function encodeTimeline(frames) {
+  if (!Array.isArray(frames)) throw new Error("v5 timeline frames must be an array");
+  if (frames.length > V5_MAX_FRAMES) {
+    throw new Error(`v5 link refuses the timeline: it has ${frames.length} frames, above the ${V5_MAX_FRAMES}-frame limit; only ${V5_MAX_FRAMES} frames can travel`);
+  }
+  const out = [];
+  for (const frame of frames) {
+    const positions = frame && frame.positions ? Array.from(frame.positions) : null;
+    if (!positions || positions.length === 0 || positions.length % 3 !== 0) {
+      throw new Error("v5 link timeline frame has no particle positions");
+    }
+    const count = positions.length / 3;
+    const bytes = new Uint8Array(count * 6);
+    for (let i = 0; i < count * 3; i++) {
+      const v = Math.round(Number(positions[i]) * DRAPE_SCALE);
+      if (!Number.isFinite(v) || v < -32768 || v > 32767) {
+        throw new Error("v5 link timeline frame position is outside the share-link range (about 3.27 m from the origin)");
+      }
+      const u = v < 0 ? v + 65536 : v;
+      bytes[2 * i] = u & 0xff;
+      bytes[2 * i + 1] = (u >> 8) & 0xff;
+    }
+    out.push({ s: Number(frame.step) || 0, t: Number(frame.simulatedTimeS) || 0, p: bytesToB64u(bytes) });
+  }
+  return { q: DRAPE_SCALE, f: out };
+}
+
+function decodeTimeline(t, particleCount) {
+  if (!t || typeof t !== "object" || Array.isArray(t)) throw new Error("malformed share link: the v5 timeline is not an object");
+  if (t.q !== DRAPE_SCALE) throw new Error("malformed share link: the v5 timeline scale is invalid");
+  if (!Array.isArray(t.f) || t.f.length === 0) throw new Error("malformed share link: the v5 timeline has no frames");
+  if (t.f.length > V5_MAX_FRAMES) throw new Error(`malformed share link: the v5 timeline has ${t.f.length} frames, above the ${V5_MAX_FRAMES}-frame limit`);
+  const frames = [];
+  let lastTime = -Infinity;
+  for (const frame of t.f) {
+    if (!frame || typeof frame !== "object" || Array.isArray(frame) || typeof frame.p !== "string") {
+      throw new Error("malformed share link: a v5 timeline frame is invalid");
+    }
+    let bytes;
+    try { bytes = b64uToBytes(frame.p); } catch (e) { throw new Error("malformed share link: a v5 timeline frame is not valid base64url"); }
+    if (bytes.length === 0 || bytes.length % 6 !== 0) throw new Error("malformed share link: a v5 timeline frame has the wrong length");
+    const count = bytes.length / 6;
+    if (particleCount && count !== particleCount) throw new Error("malformed share link: a v5 timeline frame particle count does not match the drape");
+    const positions = new Array(count * 3);
+    for (let i = 0; i < count * 3; i++) {
+      let u = bytes[2 * i] | (bytes[2 * i + 1] << 8);
+      if (u & 0x8000) u -= 0x10000;
+      positions[i] = u / DRAPE_SCALE;
+    }
+    const time = Number(frame.t);
+    if (!Number.isFinite(time) || time < lastTime) throw new Error("malformed share link: v5 timeline frame times are not in order");
+    lastTime = time;
+    frames.push({ step: Number(frame.s) || 0, simulatedTimeS: time, positions });
+  }
+  return frames;
+}
+
 function bytesToB64u(bytes) {
   let binary = "";
   const chunk = 0x8000;
@@ -157,11 +217,12 @@ function numberInRange(value, lo, hi) {
 export async function buildShareLink(baseUrl, template, ops, options = {}) {
   const cleanBase = String(baseUrl || "").split("#")[0];
   const kind = options && options.run ? "run" : "pattern";
-  const full = Boolean(options && (options.fullPattern || options.drape));
+  const v5 = Boolean(options && options.v5);
+  const full = Boolean(options && (options.fullPattern || options.drape || v5));
   if (full && (!options.fullPattern || typeof options.fullPattern !== "object" || Array.isArray(options.fullPattern) || !Array.isArray(options.fullPattern.pieces))) {
     throw new Error("a full share link needs the full pattern object (with a pieces array)");
   }
-  const version = full ? FULL_VERSION : kind === "run" ? RUN_VERSION : SHARE_VERSION;
+  const version = v5 ? V5_VERSION : full ? FULL_VERSION : kind === "run" ? RUN_VERSION : SHARE_VERSION;
   let run = null;
   if (kind === "run") {
     const src = options.run;
@@ -193,7 +254,18 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
     };
   }
   let payload;
-  if (full) {
+  let timelineMeta = null;
+  if (v5) {
+    payload = { v: V5_VERSION, p: options.fullPattern };
+    if (kind === "run") payload.r = run;
+    if (options.drape) payload.d = encodeDrape(options.drape.positions, options.drape.summary);
+    if (options.timeline) {
+      payload.t = encodeTimeline(options.timeline);
+      timelineMeta = { frames: payload.t.f.length, scale: payload.t.q };
+    }
+    if (options.rig) payload.g = options.rig;
+    if (options.view) payload.c = options.view;
+  } else if (full) {
     payload = { v: FULL_VERSION, p: options.fullPattern };
     if (kind === "run") payload.r = run;
     if (options.drape) payload.d = encodeDrape(options.drape.positions, options.drape.summary);
@@ -213,13 +285,18 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
   const prefix = kind === "run" ? RUN_HASH_PREFIX : SHARE_HASH_PREFIX;
   const hash = prefix + token;
   const link = cleanBase + hash;
+  const cap = version === V5_VERSION ? V5_MAX : SHARE_LINK_MAX;
   return {
     kind,
     version,
     template: full ? "" : payload.t,
     edits: full ? 0 : payload.e.length,
     full: full,
+    v5,
     drape: Boolean(full && payload.d),
+    timelineFrames: timelineMeta ? timelineMeta.frames : 0,
+    rigClips: payload.g && Array.isArray(payload.g.clips) ? payload.g.clips.length : 0,
+    viewState: Boolean(payload.c),
     run,
     mode,
     compressed: mode === "z",
@@ -227,9 +304,9 @@ export async function buildShareLink(baseUrl, template, ops, options = {}) {
     hash,
     link,
     length: link.length,
-    cap: SHARE_LINK_MAX,
-    overCap: link.length > SHARE_LINK_MAX,
-    overBy: Math.max(0, link.length - SHARE_LINK_MAX),
+    cap,
+    overCap: link.length > cap,
+    overBy: Math.max(0, link.length - cap),
     payloadBytes: jsonBytes.length,
     encodedBytes: body.length,
     urlBytes: link.length,
@@ -274,12 +351,12 @@ export async function decodeShareLink(input) {
     throw new Error(`malformed share link: expected ${expected}`);
   }
   const version = Number(match[1]);
-  const allowedVersions = kind === "run" ? [1, RUN_VERSION, RUN_V3_VERSION, FULL_VERSION] : [SHARE_VERSION, FULL_VERSION];
+  const allowedVersions = kind === "run" ? [1, RUN_VERSION, RUN_V3_VERSION, FULL_VERSION, V5_VERSION] : [SHARE_VERSION, FULL_VERSION, V5_VERSION];
   if (!allowedVersions.includes(version)) {
-    const reads = kind === "run" ? `v1, v${RUN_VERSION}, v${RUN_V3_VERSION} and v${FULL_VERSION}` : `v${SHARE_VERSION} and v${FULL_VERSION}`;
+    const reads = kind === "run" ? `v1, v${RUN_VERSION}, v${RUN_V3_VERSION}, v${FULL_VERSION} and v${V5_VERSION}` : `v${SHARE_VERSION}, v${FULL_VERSION} and v${V5_VERSION}`;
     throw new Error(`unsupported share link version v${version}; this build reads ${reads} for ${kind} links`);
   }
-  const linkLimit = kind === "run" && version === RUN_V3_VERSION ? RUN_V3_MAX : SHARE_LINK_MAX;
+  const linkLimit = kind === "run" && version === RUN_V3_VERSION ? RUN_V3_MAX : version === V5_VERSION ? V5_MAX : SHARE_LINK_MAX;
   if (linkLength > linkLimit) {
     throw new Error(`share link is ${linkLength} characters, above the ${linkLimit.toLocaleString("en-US")}-character cap`);
   }
@@ -311,7 +388,7 @@ export async function decodeShareLink(input) {
     throw new Error(`unsupported share link version ${JSON.stringify(payload.v)}; token says v${version}`);
   }
   let fullPattern = null;
-  if ((kind === "run" && version === RUN_V3_VERSION) || version === FULL_VERSION) {
+  if ((kind === "run" && version === RUN_V3_VERSION) || version === FULL_VERSION || version === V5_VERSION) {
     if (!payload.p || typeof payload.p !== "object" || Array.isArray(payload.p) || !Array.isArray(payload.p.pieces)) {
       throw new Error("malformed share link: the full pattern is missing");
     }
@@ -399,20 +476,44 @@ export async function decodeShareLink(input) {
     }
   }
   let drape = null;
-  if (version === FULL_VERSION && payload.d !== undefined) {
+  if ((version === FULL_VERSION || version === V5_VERSION) && payload.d !== undefined) {
     drape = decodeDrape(payload.d);
   }
   if (version === FULL_VERSION && kind === "run" && payload.d === undefined && fullPattern && payload.t !== undefined) {
     throw new Error("malformed share link: a v4 run link must not mix template and full pattern fields");
   }
+  let timeline = null;
+  let rig = null;
+  let viewState = null;
+  if (version === V5_VERSION) {
+    const particleCount = drape ? drape.summary.particle_count : (payload.d && payload.d.s ? payload.d.s.particle_count : 0);
+    if (payload.t !== undefined) timeline = decodeTimeline(payload.t, particleCount);
+    if (payload.g !== undefined && payload.g !== null) {
+      if (typeof payload.g !== "object" || Array.isArray(payload.g) || !Array.isArray(payload.g.joints) || !Array.isArray(payload.g.clips)) {
+        throw new Error("malformed share link: the v5 rig clips are invalid");
+      }
+      rig = payload.g;
+    }
+    if (payload.c !== undefined && payload.c !== null) {
+      if (typeof payload.c !== "object" || Array.isArray(payload.c)) throw new Error("malformed share link: the v5 view state is invalid");
+      viewState = payload.c;
+    }
+    if (kind === "run" && payload.d === undefined && payload.t !== undefined && !payload.p) {
+      throw new Error("malformed share link: a v5 run link must not mix template and full pattern fields");
+    }
+  }
   return {
     kind,
     version,
-    full: version === FULL_VERSION,
+    full: version === FULL_VERSION || version === V5_VERSION,
+    v5: version === V5_VERSION,
     template: fullPattern ? "" : payload.t,
     ops: fullPattern ? [] : payload.e,
     pattern: fullPattern,
     drape,
+    timeline,
+    rig,
+    viewState,
     run,
     token,
     mode,

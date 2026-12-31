@@ -1705,9 +1705,9 @@ try {
   ok("share: a malformed run link shows a clear error and keeps the current pattern",
     shRunBad.st.message.includes("malformed share link") && shareSnap(shRunBad.st) === keepBefore && /Not opened: malformed share link/.test(shRunBad.msg),
     shRunBad.msg.slice(0, 140));
-  const shRunOld = await tryPaste("#run=v5z.AAAA");
+  const shRunOld = await tryPaste("#run=v6z.AAAA");
   ok("share: an unsupported-version run link shows a clear error and keeps the current pattern",
-    shRunOld.st.message.includes("unsupported share link version v5") && /reads v1, v2, v3 and v4 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
+    shRunOld.st.message.includes("unsupported share link version v6") && /reads v1, v2, v3, v4 and v5 for run links/.test(shRunOld.st.message) && shareSnap(shRunOld.st) === keepBefore,
     shRunOld.msg.slice(0, 140));
   const badRunJson = Buffer.from(JSON.stringify({ v: 1, t: "ensemble", e: [], r: { steps: "many", fabric: "denim" } })).toString("base64url");
   const shRunBadSteps = await tryPaste(`#run=v1p.${badRunJson}`);
@@ -3863,6 +3863,131 @@ try {
   }
 
   numbers.wasmBytes = st0.wasmBytes;
+  // ------------------------------------------------------------------ share link v5
+  section("Share link v5 (timeline frames, rig clips and view/camera/theme/panel state)");
+  {
+    const vErrors = [];
+    const { context: vCtx, page: vp } = await openFreshPage(browser, base, vErrors);
+    await vp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await vp.waitForTimeout(150);
+    await vp.selectOption("#sim-template", "tshirt");
+    await waitStatus(vp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await vp.locator("#sim-avatar").isChecked())) await vp.locator("#sim-avatar").check();
+    if (!(await vp.locator("#sim-rig").isChecked())) await vp.locator("#sim-rig").check();
+    await vp.click("#btn-run-panel");
+    await waitStatus(vp, () => { const s = window.__muslin.status(); return s.hasResult && s.simPath === "worker" && s.result && s.rig && document.getElementById("busy-msg").hidden; }, 180000);
+    const vSource = await vp.evaluate(() => {
+      window.__muslin.applyFrame(1);
+      const s = window.__muslin.status();
+      return { frames: s.frames, current_frame: s.current_frame, rig: s.rig, particles: s.result.particles, triangles: s.result.triangles, steps: s.result.steps };
+    });
+    await vp.click('[data-theme-mode="light"]');
+    await vp.click('.tm-view-tab[data-view="2d"]');
+    await vp.locator('.tm-rail-btn[data-panel="views"]').click();
+    await vp.waitForTimeout(100);
+    if ((await vp.locator("#tl-loop").getAttribute("aria-pressed")) === "true") await vp.click("#tl-loop");
+    await vp.click("#tl-speed");
+    await vp.evaluate(() => window.__muslin.applyFrame(1));
+    const vBefore = await vp.evaluate(() => window.__muslin.status());
+    await vp.locator("#btn-share").click();
+    const vShare = await waitStatus(vp, () => {
+      const s = window.__muslin.status();
+      return Boolean(s.shareV5) && s.shareV5.version === 5 && s.shareV5.drape === true && s.shareV5.timelineFrames >= 2 && s.shareV5.rigClips === 2 && s.shareV5.viewState === true &&
+        document.getElementById("share-v5-link") && document.getElementById("share-v5-link").value.startsWith("http") && document.getElementById("btn-share-v5-copy") && !document.getElementById("btn-share-v5-copy").disabled;
+    }, 60000);
+    const vLink = await vp.inputValue("#share-v5-link");
+    const vRunLink = await vp.inputValue("#share-v5-run-link");
+    const vToken = vLink.slice(vLink.indexOf("#"));
+    const vRunToken = vRunLink.slice(vRunLink.indexOf("#"));
+    const vFmt = /^v5([zp])\.([A-Za-z0-9_-]+)$/.exec(vToken.slice("#pattern=".length));
+    const vRunFmt = /^v5([zp])\.([A-Za-z0-9_-]+)$/.exec(vRunToken.slice("#run=".length));
+    const vStateText = ((await vp.locator("#share-v5-state").textContent()) || "").replace(/\s+/g, " ");
+    const vRunStateText = ((await vp.locator("#share-v5-run-state").textContent()) || "").replace(/\s+/g, " ");
+    const vNotes = ((await vp.locator("#share-v5-not-carried").textContent()) || "").replace(/\s+/g, " ");
+    const vAnalysis = vShare.shareV5PatAnalysis;
+    ok("share v5: builds v5 pattern and run links with timeline frames, rig clips and view/camera/theme/panel state under the measured 64,000-character cap",
+      Boolean(vFmt) && Boolean(vRunFmt) && vShare.shareV5.v5 === true && vShare.shareV5Run.v5 === true && vShare.shareV5.cap === 64000 && vShare.shareV5Run.cap === 64000 && !vShare.shareV5.overCap && !vShare.shareV5Run.overCap && vLink.length <= 64000 && vRunLink.length <= 64000 && vLink.length > 8000 && /Format v5/.test(vStateText) && /timeline frames/.test(vStateText) && /rig clips/.test(vStateText) && /view\/camera\/theme\/panel state/.test(vStateText) && /64,000/.test(vNotes) && /Still cannot travel/.test(vNotes) && /trim\/buttonhole\/tack overlays/.test(vNotes) && /undo\/redo history/.test(vNotes) && vAnalysis && Array.isArray(vAnalysis.contributors) && vAnalysis.contributors.some((c) => /timeline frames/.test(c.name)) && vAnalysis.contributors.some((c) => /rig clips/.test(c.name)) && vAnalysis.contributors.some((c) => /view, camera, theme and panel state/.test(c.name)),
+      `v5 pattern link ${vLink.length} chars (${vFmt ? vFmt[1] : "?"}), payload ${vShare.shareV5.payloadBytes} bytes, carrier ${JSON.stringify({ frames: vShare.shareV5.timelineFrames, rigClips: vShare.shareV5.rigClips, viewState: vShare.shareV5.viewState })}, run link ${vRunLink.length} chars (${vRunFmt ? vRunFmt[1] : "?"}); state "${vStateText.slice(0, 150)}"; notes "${vNotes.slice(0, 160)}"`);
+    // Clean refusal for an over-cap v5 link built through the same share.js code.
+    const vOverProbe = await vp.evaluate(async () => {
+      const sh = await import("./src/share.js");
+      const pattern = JSON.parse(window.__muslin.patternJsonText());
+      const one = { step: 0, simulatedTimeS: 0, positions: new Array(60).fill(0.01) };
+      const frames = [];
+      for (let i = 0; i < 120; i++) frames.push({ ...one, step: i, simulatedTimeS: i / 12, positions: new Array(60).fill(0.01 * (i + 1)) });
+      const hugeRig = { schema_version: 1, joints: [{ name: "root", parent: null, rest_position_m: [0, 0, 0], local_translation_m: [0, 0, 0] }], skin_joints: [0], vertex_joints: [], vertex_weights: [], source_frame_count: 1, clips: Array.from({ length: 8 }, (_, c) => ({ name: "clip" + c, times_s: Array.from({ length: 300 }, (_, i) => i / 30), tracks: [{ joint: 0, rotations: Array.from({ length: 300 }, (_, i) => [Math.sin(i * 1.2345 + c) * 0.3, Math.cos(i * 0.9876 + c) * 0.3, Math.sin(i * 0.5551 + c) * 0.3, Math.cos(i * 1.1111 + c) * 0.9]) }] })) };
+      const out = await sh.buildShareLink(location.href.split("#")[0], "", [], { v5: true, fullPattern: pattern, timeline: frames, rig: hugeRig, view: { view: "2d", panel: "share", theme: "light" } });
+      let refused = "";
+      try { await sh.decodeShareLink(out.link); } catch (e) { refused = String(e.message || e); }
+      return { length: out.length, cap: out.cap, overCap: out.overCap, overBy: out.overBy, refused };
+    });
+    ok("share v5: an over-cap v5 link is refused cleanly with its measured length, 64,000-character cap and a named reason, not cut down",
+      vOverProbe.overCap === true && vOverProbe.length > 64000 && vOverProbe.cap === 64000 && vOverProbe.overBy === vOverProbe.length - 64000 && /above the 64,000-character cap/.test(vOverProbe.refused),
+      `over-cap link ${vOverProbe.length} chars (${vOverProbe.overBy} over the 64,000 cap), decode error "${vOverProbe.refused.slice(0, 140)}"`);
+    // Open the v5 link in a fresh page: timeline frames, rig clips, view, camera, theme, panel and playback state restore without running the solver.
+    const vvErrors = [];
+    const { context: vvCtx, page: vv } = await boot(browser, base + vToken, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, vvErrors);
+    const vFresh = await waitStatus(vv, () => {
+      const s = window.__muslin.status();
+      return s.shareBoot && s.shareBoot.ok && s.shareBoot.version === 5 && s.shareBoot.drapeLoaded && s.hasResult && s.frames >= 2;
+    }, 60000);
+    const vFreshState = await vv.evaluate(() => ({
+      theme: document.documentElement.getAttribute("data-color-mode"),
+      frameTimesS: window.__muslin.status().frameTimesS,
+      currentFrame: window.__muslin.status().current_frame,
+      loop: window.__muslin.status().loop_playback,
+      speed: window.__muslin.status().playback_speed,
+      rigFull: window.__muslin.status().rigFull,
+      view: window.__muslin.status().view,
+      panel: window.__muslin.status().panel,
+      camera: window.__muslin.status().camera,
+      message: window.__muslin.status().message,
+      boot: window.__muslin.status().shareBoot,
+    }));
+    const vSameCam = Math.abs(vFreshState.camera.yaw - vBefore.camera.yaw) < 1e-6 && Math.abs(vFreshState.camera.pitch - vBefore.camera.pitch) < 1e-6 && Math.abs(vFreshState.camera.dist - vBefore.camera.dist) < 1e-6;
+    const vFreshRig = vFreshState.rigFull && vFreshState.rigFull.joints === 13 && vFreshState.rigFull.clips.length === 2 && vFreshState.rigFull.clips.every((c) => c.timesS.length >= 2 && c.tracks.length >= 1 && c.tracks.every((t) => t.keys === c.timesS.length));
+    ok("share v5: opening a v5 link in a fresh page restores the timeline frames, rig clips, view, camera, theme, panel and playback state",
+      vFresh.shareBoot.version === 5 && vFresh.shareBoot.drapeLoaded === true && vFresh.shareBoot.timelineFramesCarried === vSource.frames && vFresh.frames === vSource.frames && vFresh.frameTimesS.length === vSource.frames && vFresh.frameTimesS.every((t, i) => Math.abs(t - i / 12) < 1e-6) && vFreshState.currentFrame === vSource.current_frame && vFreshState.loop === false && Math.abs(vFreshState.speed - vBefore.playback_speed) < 1e-9 && vFreshState.theme === "light" && vFreshState.view === "2d" && vFreshState.panel === "share" && vSameCam && vFreshState.rigFull && vFreshRig && vFresh.shareBoot.rigClipsCarried === 2 && vvErrors.length === 0 && /v5 link/.test(vFreshState.message) && /Still cannot travel/.test(vFreshState.message),
+      `fresh frames ${vFresh.frames}/${vSource.frames}, frame times [${vFresh.frameTimesS.map((t) => t.toFixed(3)).join(", ")}], current ${vFreshState.currentFrame}, speed ${vFreshState.speed}x, loop ${vFreshState.loop}, theme ${vFreshState.theme}, view ${vFreshState.view}, panel ${vFreshState.panel}, camera ${JSON.stringify(vFreshState.camera)} vs ${JSON.stringify(vBefore.camera)}, rig joints ${vFreshState.rigFull ? vFreshState.rigFull.joints : 0}, clips ${vFreshState.rigFull ? vFreshState.rigFull.clips.map((c) => `${c.name}:${c.timesS.length} keys/${c.tracks.length} tracks`).join(",") : "none"}, console errors ${vvErrors.length}`);
+    ok("share v5: opening a v5 link produces no console errors and old v1-v4 links still open (covered by the earlier share sections)",
+      vvErrors.length === 0, vvErrors.join(" | "));
+    numbers.shareV5 = {
+      sourceFrames: vSource.frames,
+      sourceParticles: vSource.particles,
+      sourceTriangles: vSource.triangles,
+      sourceSteps: vSource.steps,
+      patternLinkLength: vLink.length,
+      patternLinkMode: vFmt ? vFmt[1] : null,
+      patternPayloadBytes: vShare.shareV5.payloadBytes,
+      runLinkLength: vRunLink.length,
+      runLinkMode: vRunFmt ? vRunFmt[1] : null,
+      runPayloadBytes: vShare.shareV5Run.payloadBytes,
+      cap: vShare.shareV5.cap,
+      timelineFrames: vShare.shareV5.timelineFrames,
+      rigClips: vShare.shareV5.rigClips,
+      rigJoints: vSource.rig ? vSource.rig.jointCount : null,
+      viewState: vShare.shareV5.viewState,
+      restoredFrames: vFresh.frames,
+      restoredCurrentFrame: vFreshState.currentFrame,
+      restoredPlaybackSpeed: vFreshState.speed,
+      restoredLoop: vFreshState.loop,
+      restoredTheme: vFreshState.theme,
+      restoredView: vFreshState.view,
+      restoredPanel: vFreshState.panel,
+      restoredCamera: vFreshState.camera,
+      restoredRigClips: vFreshState.rigFull ? vFreshState.rigFull.clips.map((c) => ({ name: c.name, keys: c.timesS.length, tracks: c.tracks.length })) : [],
+      overCapLength: vOverProbe.length,
+      overCapOverBy: vOverProbe.overBy,
+      overCapCap: vOverProbe.cap,
+      overCapError: vOverProbe.refused,
+      contributors: vAnalysis ? vAnalysis.contributors.map((c) => ({ name: c.name, chars: c.chars })) : [],
+      notCarried: vNotes,
+    };
+    await vp.screenshot({ path: path.join(CHECKS, "desktop-share-v5-1440.png") });
+    await vvCtx.close();
+    await vCtx.close();
+  }
+
   const report = {
     generatedAt: new Date().toISOString(),
     userAgent: await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua; })(),

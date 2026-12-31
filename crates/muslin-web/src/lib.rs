@@ -2880,6 +2880,16 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
                 kind: n.kind,
             })
             .collect();
+        let shared_rig: Option<muslin_core::rig::RigData> = match input.get("rig") {
+            Some(value) if !value.is_null() => {
+                let rig: muslin_core::rig::RigData = serde_json::from_value(value.clone())
+                    .map_err(|e| format!("shared rig error: {e}"))?;
+                rig.validate(positions.len())
+                    .map_err(|e| format!("shared rig is not valid: {e}"))?;
+                Some(rig)
+            }
+            _ => None,
+        };
         let result = SimulationResult {
             schema_version: muslin_core::RESULT_SCHEMA_VERSION,
             muslin_version: muslin_core::VERSION.to_owned(),
@@ -2899,7 +2909,7 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
             trims: Vec::new(),
             buttonholes: Vec::new(),
             avatar_mesh: None,
-            rig: None,
+            rig: shared_rig,
         };
         result
             .validate()
@@ -3007,6 +3017,24 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
             s.result.as_ref().map(|r| r.triangles.len()).unwrap_or(0),
             s.result.as_ref().map(|r| r.summary.step_count).unwrap_or(0),
         );
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Full rig JSON (`RigData`, including joint clips with rotations/translations) of the current result; `null` when no rig.
+#[no_mangle]
+pub extern "C" fn tm_rig_json() -> u32 {
+    let r = with_state(|s| {
+        let text = match s.result.as_ref().and_then(|result| result.rig.as_ref()) {
+            Some(rig) => serde_json::to_string(rig).map_err(|e| e.to_string())?,
+            None => "null".to_owned(),
+        };
+        s.output = text.into_bytes();
+        s.message = "ok".to_owned();
         Ok(())
     });
     match r {
