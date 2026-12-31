@@ -2788,13 +2788,22 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
         }
         let mut positions = Vec::with_capacity(flat.len() / 3);
         for chunk in flat.chunks(3) {
-            let x = chunk[0].as_f64().ok_or_else(|| "shared drape position is not a number".to_string())?;
-            let y = chunk[1].as_f64().ok_or_else(|| "shared drape position is not a number".to_string())?;
-            let z = chunk[2].as_f64().ok_or_else(|| "shared drape position is not a number".to_string())?;
+            let x = chunk[0]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
+            let y = chunk[1]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
+            let z = chunk[2]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
             positions.push(muslin_core::math::Vec3::new(x, y, z));
         }
         let mut config = SimConfig::default();
-        let fabric_name = input.get("fabric").and_then(Value::as_str).unwrap_or("cotton_poplin");
+        let fabric_name = input
+            .get("fabric")
+            .and_then(Value::as_str)
+            .unwrap_or("cotton_poplin");
         let fabric = FabricKind::from_str(fabric_name).map_err(|e| format!("fabric error: {e}"))?;
         config.apply_fabric(fabric);
         config.steps = usize_of(&input, "steps", 80).clamp(1, 1000);
@@ -2803,8 +2812,14 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
         config.spacing_mm = f64_of(&input, "spacingMm", 45.0).clamp(5.0, 120.0);
         config.flatten_tolerance_mm = f64_of(&input, "flattenToleranceMm", 0.5).clamp(0.05, 2.0);
         config.wind_speed_m_s = f64_of(&input, "windSpeedMS", 0.0).max(0.0);
-        config.avatar = input.get("avatar").and_then(Value::as_bool).unwrap_or(false);
-        config.self_collision = input.get("selfCollision").and_then(Value::as_bool).unwrap_or(false);
+        config.avatar = input
+            .get("avatar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        config.self_collision = input
+            .get("selfCollision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if let Some(size) = input.get("bodySize").and_then(Value::as_str) {
             config.body_size = muslin_core::BodySize::from_str(size)
                 .map_err(|e| format!("body size error: {e}"))?;
@@ -2813,7 +2828,9 @@ pub extern "C" fn tm_load_shared_drape() -> u32 {
             config.body_pose = muslin_core::BodyPose::from_str(pose)
                 .map_err(|e| format!("body pose error: {e}"))?;
         }
-        config.validate().map_err(|e| format!("shared drape config error: {e}"))?;
+        config
+            .validate()
+            .map_err(|e| format!("shared drape config error: {e}"))?;
         let topology = muslin_core::mesh::build_topology(&pattern, &config.mesh_config())
             .map_err(|e| format!("shared drape topology error: {e}"))?;
         if topology.pattern_positions_mm.len() != positions.len() {
