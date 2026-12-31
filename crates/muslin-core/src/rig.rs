@@ -1093,10 +1093,8 @@ pub fn set_clip_key(
             track.translations.resize(key_count, local);
         }
         track.translations[time_index] = t;
-    } else if !track.translations.is_empty() {
-        if track.translations.len() != key_count {
-            track.translations.resize(key_count, local);
-        }
+    } else if !track.translations.is_empty() && track.translations.len() != key_count {
+        track.translations.resize(key_count, local);
     }
     Ok(clip_name.to_owned())
 }
