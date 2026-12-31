@@ -153,6 +153,12 @@ export async function loadEngine(url) {
       call(ex.tm_load_pattern());
       return JSON.parse(outputText());
     },
+    /** Imports SVG or DXF pattern text through `muslin_core::import_pattern_str`. */
+    importPattern(text) {
+      writeInput(text);
+      call(ex.tm_import_pattern());
+      return JSON.parse(outputText());
+    },
     /** Loads a simulation result computed by another wasm instance (worker). */
     loadResult(text) {
       writeInput(text);

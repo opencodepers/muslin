@@ -8,14 +8,15 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, InternalLine, InternalLineKind, PathSegment, Pattern, PatternPiece, Pleat,
-    SeamLine, SeamRef, SegmentGeometry, SewingRelation, UNITS_MM,
+    BezierPath, InternalLine, InternalLineKind, NotchKind, PathSegment, Pattern, PatternPiece,
+    Pleat, SeamAllowanceRule, SeamLine, SeamRef, SegmentGeometry, SewingRelation, UNITS_MM,
 };
 use crate::pattern_export::{scale_pattern_geometry, xml_unescape};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 /// Supported pattern source formats.
@@ -102,10 +103,18 @@ pub struct PatternImportReport {
     pub hole_count: usize,
     /// Imported grain line count.
     pub grainline_count: usize,
+    /// Imported notch count.
+    pub notch_count: usize,
+    /// Imported seam allowance rule count (piece default and per-edge rules).
+    pub seam_allowance_count: usize,
     /// Seam lines created from matching piece edges.
     pub seam_count: usize,
     /// Sewing relations created from matching piece edges.
     pub sewing_relation_count: usize,
+    /// Metadata present in the file that this importer ignores, as stable labels
+    /// (for example `SVG element text` or `DXF layer MUSLIN_SEAM`), sorted.
+    #[serde(default)]
+    pub ignored_metadata: Vec<String>,
     /// Wall-clock import time measured inside the importer, in milliseconds.
     pub elapsed_ms: f64,
 }
@@ -113,8 +122,27 @@ pub struct PatternImportReport {
 #[derive(Clone, Debug)]
 enum RawRole {
     Piece,
-    Hole { piece_ref: Option<String> },
-    Grain { piece_ref: Option<String> },
+    Hole {
+        piece_ref: Option<String>,
+    },
+    Grain {
+        piece_ref: Option<String>,
+    },
+    Notch {
+        id: Option<String>,
+        piece_ref: Option<String>,
+        segment: Option<String>,
+        t: f64,
+        kind: NotchKind,
+        depth_mm: f64,
+        label: Option<String>,
+    },
+    Allowance {
+        piece_ref: Option<String>,
+        segment: Option<String>,
+        mm: f64,
+        edges: Vec<(String, f64)>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -164,7 +192,12 @@ pub fn import_pattern_str(
     format: PatternFormat,
     options: &PatternImportOptions,
 ) -> Result<(Pattern, PatternImportReport)> {
+    #[cfg(not(target_arch = "wasm32"))]
     let started = Instant::now();
+    #[cfg(not(target_arch = "wasm32"))]
+    let elapsed_ms = || started.elapsed().as_secs_f64() * 1000.0;
+    #[cfg(target_arch = "wasm32")]
+    let elapsed_ms = || 0.0_f64;
     options.validate()?;
     // Exported Muslin files carry the full pattern JSON as metadata; restore it exactly.
     let metadata = match format {
@@ -178,17 +211,21 @@ pub fn import_pattern_str(
             ))
         })?;
         finalize_metadata_pattern(&mut pattern, name, options)?;
+        let ignored = ignored_metadata(source, format);
+        let elapsed = elapsed_ms();
         return Ok((
             pattern.clone(),
-            import_report(&pattern, format, "mm", options.scale, started),
+            import_report(&pattern, format, "mm", options.scale, elapsed, ignored),
         ));
     }
     if format == PatternFormat::Svg && source.contains("muslin-piece") {
         let mut pattern = parse_muslin_svg_pattern(source, name, options)?;
         finalize_metadata_pattern(&mut pattern, name, options)?;
+        let ignored = ignored_metadata(source, format);
+        let elapsed = elapsed_ms();
         return Ok((
             pattern.clone(),
-            import_report(&pattern, format, "mm", options.scale, started),
+            import_report(&pattern, format, "mm", options.scale, elapsed, ignored),
         ));
     }
     let raw = match format {
@@ -198,9 +235,11 @@ pub fn import_pattern_str(
     let scale = raw.mm_per_unit * options.scale;
     let pattern = build_pattern(name, &raw, scale, options)?;
     pattern.validate()?;
+    let ignored = ignored_metadata(source, format);
+    let elapsed = elapsed_ms();
     Ok((
         pattern.clone(),
-        import_report(&pattern, format, &raw.source_units, scale, started),
+        import_report(&pattern, format, &raw.source_units, scale, elapsed, ignored),
     ))
 }
 
@@ -209,7 +248,8 @@ fn import_report(
     format: PatternFormat,
     source_units: &str,
     mm_per_unit: f64,
-    started: Instant,
+    elapsed_ms: f64,
+    ignored_metadata: Vec<String>,
 ) -> PatternImportReport {
     let hole_count = pattern
         .pieces
@@ -235,9 +275,12 @@ fn import_report(
         piece_count: pattern.pieces.len(),
         hole_count,
         grainline_count,
+        notch_count: pattern.notches.len(),
+        seam_allowance_count: pattern.seam_allowances.len(),
         seam_count,
         sewing_relation_count: pattern.sewing.len(),
-        elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
+        ignored_metadata,
+        elapsed_ms,
     }
 }
 
@@ -309,6 +352,8 @@ fn parse_muslin_svg_pattern(
     let mut pieces: Vec<PatternPiece> = Vec::new();
     let mut darts: Vec<(String, InternalLine)> = Vec::new();
     let mut pleats: Vec<Pleat> = Vec::new();
+    let mut notches: Vec<crate::pattern::Notch> = Vec::new();
+    let mut allowances: Vec<SeamAllowanceRule> = Vec::new();
     let mut index = 0usize;
     let mut seg_counter = 0usize;
     while let Some(rel) = source[index..].find("<path") {
@@ -424,6 +469,62 @@ fn parse_muslin_svg_pattern(
                     }
                 }
             }
+            "muslin-notch" => {
+                let kind = attrs
+                    .get("data-kind")
+                    .and_then(|value| value.parse::<NotchKind>().ok())
+                    .unwrap_or_default();
+                let t = attrs
+                    .get("data-t")
+                    .and_then(|value| value.trim().parse::<f64>().ok())
+                    .unwrap_or(0.5);
+                let depth_mm = attrs
+                    .get("data-depth-mm")
+                    .and_then(|value| value.trim().parse::<f64>().ok())
+                    .unwrap_or(8.0);
+                if !piece_id.is_empty() {
+                    notches.push(crate::pattern::Notch {
+                        id: attrs
+                            .get("data-notch-id")
+                            .cloned()
+                            .filter(|value| !value.trim().is_empty())
+                            .unwrap_or_else(|| format!("notch-{}", notches.len() + 1)),
+                        piece: piece_id,
+                        segment: attrs.get("data-segment-id").cloned().unwrap_or_default(),
+                        t,
+                        kind,
+                        depth_mm,
+                        label: attrs
+                            .get("data-label")
+                            .cloned()
+                            .filter(|value| !value.trim().is_empty()),
+                    });
+                }
+            }
+            "muslin-seam-allowance" => {
+                let mm = attrs
+                    .get("data-allowance-mm")
+                    .and_then(|value| value.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                if !piece_id.is_empty() && mm > 0.0 {
+                    allowances.push(SeamAllowanceRule {
+                        piece: piece_id.clone(),
+                        segment: None,
+                        allow_mm: mm,
+                    });
+                }
+                for (segment, allow_mm) in
+                    parse_edge_allowances(attrs.get("data-edge-allowances").map(String::as_str))
+                {
+                    if !piece_id.is_empty() {
+                        allowances.push(SeamAllowanceRule {
+                            piece: piece_id.clone(),
+                            segment: Some(segment),
+                            allow_mm,
+                        });
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -456,15 +557,54 @@ fn parse_muslin_svg_pattern(
         trims: Vec::new(),
         buttonholes: Vec::new(),
 
-        notches: Vec::new(),
-        seam_allowances: Vec::new(),
+        notches,
+        seam_allowances: allowances,
         uv_edit: None,
     })
+}
+
+fn parse_edge_allowances(text: Option<&str>) -> Vec<(String, f64)> {
+    let Some(text) = text else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in text.split(',') {
+        let mut parts = item.splitn(2, ':');
+        let (Some(segment), Some(mm)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let segment = segment.trim();
+        let Ok(mm) = mm.trim().parse::<f64>() else {
+            continue;
+        };
+        if !segment.is_empty() && mm.is_finite() && mm > 0.0 {
+            out.push((segment.to_owned(), mm));
+        }
+    }
+    out
 }
 
 fn import_error(message: impl Into<String>) -> MuslinError {
     MuslinError::InvalidPattern(message.into())
 }
+
+type PendingAllowance = (
+    Option<String>,
+    Option<String>,
+    f64,
+    Vec<(String, f64)>,
+    Vec<Vec2>,
+);
+type PendingNotch = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    f64,
+    NotchKind,
+    f64,
+    Option<String>,
+    Vec<Vec2>,
+);
 
 fn build_pattern(
     name: &str,
@@ -475,6 +615,8 @@ fn build_pattern(
     let mut pieces: Vec<PatternPiece> = Vec::new();
     let mut pending_holes: Vec<(Option<String>, String, Vec<Vec2>)> = Vec::new();
     let mut pending_grains: Vec<(Option<String>, String, Vec<Vec2>)> = Vec::new();
+    let mut pending_allowances: Vec<PendingAllowance> = Vec::new();
+    let mut pending_notches: Vec<PendingNotch> = Vec::new();
     let mut piece_names: BTreeSet<String> = BTreeSet::new();
     let mut piece_index = 0usize;
     for shape in &raw.shapes {
@@ -525,6 +667,43 @@ fn build_pattern(
                         shape.points.iter().map(|p| *p * scale).collect(),
                     ));
                 }
+            }
+            RawRole::Notch {
+                ref id,
+                ref piece_ref,
+                ref segment,
+                t,
+                kind,
+                depth_mm,
+                ref label,
+            } => {
+                pending_notches.push((
+                    id.clone(),
+                    piece_ref.clone(),
+                    segment.clone(),
+                    t,
+                    kind,
+                    depth_mm * scale,
+                    label.clone(),
+                    shape.points.iter().map(|p| *p * scale).collect(),
+                ));
+            }
+            RawRole::Allowance {
+                ref piece_ref,
+                ref segment,
+                mm,
+                ref edges,
+            } => {
+                pending_allowances.push((
+                    piece_ref.clone(),
+                    segment.clone(),
+                    mm * scale,
+                    edges
+                        .iter()
+                        .map(|(seg, value)| (seg.clone(), value * scale))
+                        .collect(),
+                    shape.points.iter().map(|p| *p * scale).collect(),
+                ));
             }
         }
     }
@@ -584,7 +763,7 @@ fn build_pattern(
     if options.sew_matching_edges {
         find_matching_edges(&mut pieces, &mut sewing);
     }
-    Ok(Pattern {
+    let mut pattern = Pattern {
         schema_version: crate::pattern::SCHEMA_VERSION,
         units: UNITS_MM.to_owned(),
         name: name.to_owned(),
@@ -599,7 +778,51 @@ fn build_pattern(
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
-    })
+    };
+    for (reference, segment, mm, edges, points) in pending_allowances {
+        let index = assign_piece(&pattern.pieces, reference.as_deref(), &points);
+        let piece_id = pattern.pieces[index].id.clone();
+        if let Some(segment) = segment {
+            crate::markings::set_edge_seam_allowance(&mut pattern, &piece_id, &segment, mm)?;
+        } else {
+            crate::markings::set_piece_seam_allowance(&mut pattern, &piece_id, mm)?;
+        }
+        for (edge, value) in edges {
+            crate::markings::set_edge_seam_allowance(&mut pattern, &piece_id, &edge, value)?;
+        }
+    }
+    let mut notch_ids: BTreeSet<String> = BTreeSet::new();
+    for (id, reference, segment, t, kind, depth_mm, label, points) in pending_notches {
+        let index = assign_piece(&pattern.pieces, reference.as_deref(), &points);
+        let piece = &pattern.pieces[index];
+        let piece_id = piece.id.clone();
+        let segment = match segment.filter(|s| !s.trim().is_empty()) {
+            Some(segment) => segment,
+            None => piece
+                .outline
+                .segments
+                .first()
+                .map(|segment| segment.id.clone())
+                .ok_or_else(|| import_error("notch must name an outline segment"))?,
+        };
+        let notch_id = id
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| format!("notch-{}", pattern.notches.len() + 1));
+        if !notch_ids.insert(notch_id.clone()) {
+            continue;
+        }
+        crate::markings::add_notch(
+            &mut pattern,
+            &piece_id,
+            &segment,
+            t,
+            kind,
+            depth_mm,
+            label,
+            Some(notch_id),
+        )?;
+    }
+    Ok(pattern)
 }
 
 fn unique_internal_id(piece: &PatternPiece, base: &str) -> String {
@@ -886,7 +1109,9 @@ fn parse_svg(source: &str) -> Result<RawFile> {
                         } => RawRole::Grain {
                             piece_ref: piece_ref.clone().or(parent_ref),
                         },
-                        RawRole::Piece => RawRole::Piece,
+                        RawRole::Piece | RawRole::Notch { .. } | RawRole::Allowance { .. } => {
+                            RawRole::Piece
+                        }
                     }
                 } else {
                     RawRole::Piece
@@ -983,6 +1208,74 @@ fn parse_svg(source: &str) -> Result<RawFile> {
                     }
                     _ => Vec::new(),
                 };
+                let read_f64 = |key: &str, default: f64| -> f64 {
+                    attrs
+                        .get(key)
+                        .and_then(|value| value.trim().parse::<f64>().ok())
+                        .unwrap_or(default)
+                };
+                if attrs.contains_key("data-allowance-mm") || role_text.contains("seam-allowance") {
+                    let piece_ref = attrs
+                        .get("data-piece-id")
+                        .cloned()
+                        .or_else(|| attrs.get("data-piece").cloned())
+                        .filter(|value| !value.trim().is_empty());
+                    let segment = attrs
+                        .get("data-segment-id")
+                        .cloned()
+                        .filter(|value| !value.trim().is_empty());
+                    let mm = read_f64("data-allowance-mm", 0.0);
+                    let edges = parse_edge_allowances(
+                        attrs.get("data-edge-allowances").map(String::as_str),
+                    );
+                    shapes.push(RawShape {
+                        name: raw_name,
+                        role: RawRole::Allowance {
+                            piece_ref,
+                            segment,
+                            mm,
+                            edges,
+                        },
+                        points,
+                    });
+                    continue;
+                }
+                if attrs.contains_key("data-notch-id") || role_text.contains("notch") {
+                    let piece_ref = attrs
+                        .get("data-piece-id")
+                        .cloned()
+                        .or_else(|| attrs.get("data-piece").cloned())
+                        .filter(|value| !value.trim().is_empty());
+                    let segment = attrs
+                        .get("data-segment-id")
+                        .cloned()
+                        .filter(|value| !value.trim().is_empty());
+                    let kind = attrs
+                        .get("data-kind")
+                        .and_then(|value| value.parse::<NotchKind>().ok())
+                        .unwrap_or_default();
+                    let label = attrs
+                        .get("data-label")
+                        .cloned()
+                        .filter(|value| !value.trim().is_empty());
+                    shapes.push(RawShape {
+                        name: raw_name,
+                        role: RawRole::Notch {
+                            id: attrs
+                                .get("data-notch-id")
+                                .cloned()
+                                .filter(|value| !value.trim().is_empty()),
+                            piece_ref,
+                            segment,
+                            t: read_f64("data-t", 0.5),
+                            kind,
+                            depth_mm: read_f64("data-depth-mm", 8.0),
+                            label,
+                        },
+                        points,
+                    });
+                    continue;
+                }
                 if points.len() >= 2 {
                     shapes.push(RawShape {
                         name: raw_name,
@@ -1303,6 +1596,7 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
     let mut vertex_y: Option<f64> = None;
     let mut current_layer = String::new();
     let mut current_entity = String::new();
+    let mut entity_meta: Option<String> = None;
     let mut line_start: Option<Vec2> = None;
     let mut line_end: Option<Vec2> = None;
     let mut circle_center: Option<Vec2> = None;
@@ -1333,7 +1627,13 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                                 } else {
                                     points.pop();
                                 }
-                                push_dxf_shape(&mut shapes, &layer, points, closed);
+                                push_dxf_shape(
+                                    &mut shapes,
+                                    &layer,
+                                    points,
+                                    closed,
+                                    entity_meta.take().as_deref(),
+                                );
                             }
                         }
                     } else if current_entity == "VERTEX" {
@@ -1345,13 +1645,13 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                     } else if current_entity == "LINE" {
                         if let (Some(a), Some(b)) = (line_start.take(), line_end.take()) {
                             let layer = current_layer.clone();
-                            if layer.to_ascii_lowercase().contains("grain") {
-                                shapes.push(RawShape {
-                                    name: String::new(),
-                                    role: RawRole::Grain { piece_ref: None },
-                                    points: vec![a, b],
-                                });
-                            }
+                            push_dxf_shape(
+                                &mut shapes,
+                                &layer,
+                                vec![a, b],
+                                false,
+                                entity_meta.take().as_deref(),
+                            );
                         }
                     } else if current_entity == "CIRCLE" {
                         if let (Some(center), Some(radius)) =
@@ -1363,11 +1663,12 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                                     center + Vec2::new(radius * a.cos(), radius * a.sin())
                                 })
                                 .collect();
-                            push_dxf_shape(&mut shapes, &current_layer, points, true);
+                            push_dxf_shape(&mut shapes, &current_layer, points, true, None);
                         }
                     }
                 }
                 let upper = value.to_ascii_uppercase();
+                entity_meta = None;
                 if upper == "ENDSEC" {
                     if in_poly {
                         if poly_points.len() >= 3 {
@@ -1376,6 +1677,7 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                                 &poly_layer,
                                 poly_points.clone(),
                                 poly_closed,
+                                None,
                             );
                         }
                         in_poly = false;
@@ -1403,6 +1705,7 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                                     &poly_layer,
                                     poly_points.clone(),
                                     poly_closed,
+                                    None,
                                 );
                             }
                             in_poly = false;
@@ -1425,6 +1728,9 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
                 }
             }
             1 if in_entities && current_entity == "LINE" => {}
+            1000 if in_entities => {
+                entity_meta = Some(value.clone());
+            }
             8 => {
                 current_layer = value.clone();
                 if pending_lwpoly.is_some() {
@@ -1549,15 +1855,95 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
     })
 }
 
-fn push_dxf_shape(shapes: &mut Vec<RawShape>, layer: &str, mut points: Vec<Vec2>, closed: bool) {
+fn parse_meta_fields(meta: &str) -> (String, std::collections::HashMap<String, String>) {
+    let meta = meta.trim();
+    let (tag, rest) = match meta.find(char::is_whitespace) {
+        Some(index) => (&meta[..index], &meta[index..]),
+        None => (meta, ""),
+    };
+    let mut fields = std::collections::HashMap::new();
+    for part in rest.split(';') {
+        if let Some((key, value)) = part.split_once('=') {
+            fields.insert(key.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+    (tag.trim().to_owned(), fields)
+}
+
+fn push_dxf_shape(
+    shapes: &mut Vec<RawShape>,
+    layer: &str,
+    mut points: Vec<Vec2>,
+    closed: bool,
+    meta: Option<&str>,
+) {
     let lower = layer.to_ascii_lowercase();
     let clean_name = layer
         .trim_start_matches("PIECE_")
         .trim_start_matches("piece_")
         .trim()
         .to_owned();
-    let is_piece_layer =
-        lower.starts_with("piece") || (!lower.contains("hole") && !lower.contains("grain"));
+    let meta_fields = meta.map(parse_meta_fields);
+    if lower.contains("notch") {
+        if let Some((tag, fields)) = &meta_fields {
+            if tag == "MUSLIN_NOTCH" {
+                let kind = fields
+                    .get("kind")
+                    .and_then(|value| value.parse::<NotchKind>().ok())
+                    .unwrap_or_default();
+                let t = fields
+                    .get("t")
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(0.5);
+                let depth_mm = fields
+                    .get("depth_mm")
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(8.0);
+                shapes.push(RawShape {
+                    name: "Notch".to_owned(),
+                    role: RawRole::Notch {
+                        id: fields.get("id").cloned(),
+                        piece_ref: fields
+                            .get("piece")
+                            .cloned()
+                            .or_else(|| extract_piece_ref(&lower)),
+                        segment: fields.get("segment").cloned(),
+                        t,
+                        kind,
+                        depth_mm,
+                        label: fields.get("label").cloned().filter(|v| !v.is_empty()),
+                    },
+                    points,
+                });
+            }
+        }
+        return;
+    }
+    if lower.contains("seam_allowance") || lower.contains("seam-allowance") {
+        if let Some((tag, fields)) = &meta_fields {
+            if tag == "MUSLIN_SA" {
+                let mm = fields
+                    .get("allow_mm")
+                    .and_then(|value| value.parse::<f64>().ok())
+                    .unwrap_or(0.0);
+                let edges = parse_edge_allowances(fields.get("edges").map(String::as_str));
+                shapes.push(RawShape {
+                    name: "Seam allowance".to_owned(),
+                    role: RawRole::Allowance {
+                        piece_ref: fields
+                            .get("piece")
+                            .cloned()
+                            .or_else(|| extract_piece_ref(&lower)),
+                        segment: fields.get("segment").cloned().filter(|v| !v.is_empty()),
+                        mm,
+                        edges,
+                    },
+                    points,
+                });
+            }
+        }
+        return;
+    }
     if lower.contains("hole") {
         if points.len() >= 3 {
             shapes.push(RawShape {
@@ -1578,13 +1964,24 @@ fn push_dxf_shape(shapes: &mut Vec<RawShape>, layer: &str, mut points: Vec<Vec2>
                 points,
             });
         }
-    } else if is_piece_layer && (closed || points.len() >= 3) && points.len() >= 3 {
+    } else if lower.starts_with("muslin_") && !lower.contains("piece") {
+        // Seam, internal, dart, and pleat layers are drawing metadata; ignored.
+    } else if (lower.starts_with("piece") || (!lower.contains("hole") && !lower.contains("grain")))
+        && (closed || points.len() >= 3)
+        && points.len() >= 3
+    {
         let first = points[0];
         if first.distance(*points.last().unwrap()) <= 1e-6 {
             points.pop();
         }
+        let name = meta_fields
+            .as_ref()
+            .filter(|(tag, _)| tag == "MUSLIN_PIECE")
+            .and_then(|(_, fields)| fields.get("id").cloned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or(clean_name);
         shapes.push(RawShape {
-            name: clean_name,
+            name,
             role: RawRole::Piece,
             points,
         });
@@ -1596,6 +1993,189 @@ fn extract_piece_ref(layer_lower: &str) -> Option<String> {
     let tokens: Vec<&str> = layer_lower.split(|c| separators.contains(&c)).collect();
     tokens
         .iter()
-        .find(|token| !matches!(**token, "hole" | "grain" | "piece" | "layer" | "cut"))
+        .find(|token| {
+            !matches!(
+                **token,
+                "hole"
+                    | "grain"
+                    | "grainline"
+                    | "piece"
+                    | "layer"
+                    | "cut"
+                    | "muslin"
+                    | "notch"
+                    | "seam"
+                    | "allowance"
+                    | "internal"
+                    | "dart"
+                    | "pleat"
+            )
+        })
         .map(|token| (*token).to_owned())
+}
+
+/// Metadata present in the source that this importer deliberately ignores.
+/// The list is sorted and de-duplicated; it names every ignored item by kind and key.
+fn ignored_metadata(source: &str, format: PatternFormat) -> Vec<String> {
+    match format {
+        PatternFormat::Svg => ignored_svg_metadata(source),
+        PatternFormat::Dxf => ignored_dxf_metadata(source),
+    }
+}
+
+fn ignored_svg_metadata(source: &str) -> Vec<String> {
+    let mut ignored: BTreeSet<String> = BTreeSet::new();
+    let recognized_attrs = [
+        "data-name",
+        "data-role",
+        "data-piece",
+        "data-layer",
+        "data-piece-id",
+        "data-piece-name",
+        "data-line-id",
+        "data-line-name",
+        "data-kind",
+        "data-json",
+        "data-notch-id",
+        "data-segment-id",
+        "data-t",
+        "data-depth-mm",
+        "data-label",
+        "data-allowance-mm",
+        "data-edge-allowances",
+        "data-pleat-id",
+        "data-width",
+        "data-depth",
+        "data-seam-id",
+        "data-seam-name",
+        "data-segment-indices",
+        "data-schema",
+    ];
+    let presentation = [
+        "fill",
+        "stroke",
+        "stroke-width",
+        "stroke-dasharray",
+        "stroke-linecap",
+        "opacity",
+        "transform",
+    ];
+    let ignored_elements = [
+        "text",
+        "style",
+        "desc",
+        "image",
+        "use",
+        "symbol",
+        "clippath",
+        "mask",
+        "filter",
+        "script",
+        "foreignobject",
+    ];
+    let mut index = 0usize;
+    while let Some(rel) = source[index..].find('<') {
+        let start = index + rel;
+        let Some(end_rel) = source[start..].find('>') else {
+            break;
+        };
+        let end = start + end_rel;
+        let tag = source[start + 1..end].trim();
+        index = end + 1;
+        if tag.starts_with('!') || tag.starts_with('?') || tag.starts_with('/') {
+            continue;
+        }
+        let tag = tag.trim_end_matches('/').trim();
+        let name_end = tag.find(|c: char| c.is_whitespace()).unwrap_or(tag.len());
+        let tag_name = tag[..name_end].to_ascii_lowercase();
+        let attrs = parse_attrs(&tag[name_end..]);
+        if ignored_elements.contains(&tag_name.as_str()) || tag_name == "title" {
+            ignored.insert(format!("SVG element {tag_name}"));
+        }
+        if tag_name == "metadata" && !tag.contains("muslin-pattern-json") {
+            ignored.insert("SVG metadata element (not the Muslin pattern JSON)".to_owned());
+        }
+        if matches!(
+            tag_name.as_str(),
+            "path" | "polygon" | "polyline" | "line" | "rect" | "circle"
+        ) {
+            for key in attrs.keys() {
+                if key.starts_with("data-") && !recognized_attrs.contains(&key.as_str()) {
+                    ignored.insert(format!("SVG attribute {key}"));
+                }
+                if presentation.contains(&key.as_str()) {
+                    ignored.insert(format!("SVG presentation attribute {key}"));
+                }
+            }
+        }
+    }
+    ignored.into_iter().collect()
+}
+
+fn ignored_dxf_metadata(source: &str) -> Vec<String> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut pairs: Vec<(i32, String)> = Vec::new();
+    let mut i = 0usize;
+    while i + 1 < lines.len() {
+        if let Ok(code) = lines[i].trim().parse::<i32>() {
+            pairs.push((code, lines[i + 1].trim().to_owned()));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    let mut ignored: BTreeSet<String> = BTreeSet::new();
+    let mut section = String::new();
+    let mut current_entity = String::new();
+    let mut index = 0usize;
+    while index < pairs.len() {
+        let (code, value) = &pairs[index];
+        match *code {
+            0 => {
+                let upper = value.to_ascii_uppercase();
+                if upper == "SECTION" {
+                    section.clear();
+                    if let Some((next_code, next_value)) = pairs.get(index + 1) {
+                        if *next_code == 2 {
+                            section = next_value.to_ascii_uppercase();
+                        }
+                    }
+                } else if upper == "ENDSEC" {
+                    section.clear();
+                } else if section == "ENTITIES"
+                    && !matches!(
+                        upper.as_str(),
+                        "LWPOLYLINE" | "POLYLINE" | "VERTEX" | "SEQEND" | "LINE" | "CIRCLE"
+                    )
+                {
+                    ignored.insert(format!("DXF entity {upper}"));
+                }
+                current_entity = upper;
+            }
+            2 if section.is_empty() || section == "HEADER" => {}
+            9 if section == "HEADER" && value != "$INSUNITS" => {
+                ignored.insert(format!("DXF header {value}"));
+            }
+            8 if section == "ENTITIES" => {
+                let lower = value.to_ascii_lowercase();
+                if lower.starts_with("muslin_")
+                    && !lower.contains("piece")
+                    && !lower.contains("hole")
+                    && !lower.contains("grain")
+                    && !lower.contains("notch")
+                    && !lower.contains("allowance")
+                {
+                    ignored.insert(format!("DXF layer {value}"));
+                }
+            }
+            62 | 6 | 38 | 39 | 42 | 43 | 210 | 370
+                if section == "ENTITIES" && !current_entity.is_empty() =>
+            {
+                ignored.insert(format!("DXF group code {code}"));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    ignored.into_iter().collect()
 }
