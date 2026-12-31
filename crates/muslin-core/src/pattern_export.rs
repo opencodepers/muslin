@@ -404,11 +404,24 @@ pub fn export_pattern_svg(pattern: &Pattern) -> String {
         }
         d.push_str(" Z");
         let default_mm = crate::markings::piece_allowance(pattern, &piece.id);
+        let edge_rules: Vec<String> = pattern
+            .seam_allowances
+            .iter()
+            .filter(|rule| rule.piece == piece.id && rule.segment.is_some())
+            .map(|rule| {
+                format!(
+                    "{}:{}",
+                    rule.segment.as_deref().unwrap_or(""),
+                    fmt_num(rule.allow_mm)
+                )
+            })
+            .collect();
         let _ = writeln!(
             svg,
-            "      <path class=\"muslin-seam-allowance\" data-piece-id=\"{}\" data-allowance-mm=\"{}\" d=\"{}\"/>",
+            "      <path class=\"muslin-seam-allowance\" data-piece-id=\"{}\" data-allowance-mm=\"{}\" data-edge-allowances=\"{}\" d=\"{}\"/>",
             xml_escape(&piece.id),
             fmt_num(default_mm),
+            xml_escape(&edge_rules.join(",")),
             d
         );
     }
@@ -427,13 +440,14 @@ pub fn export_pattern_svg(pattern: &Pattern) -> String {
             };
             let _ = writeln!(
                 svg,
-                "      <path class=\"muslin-notch\" data-notch-id=\"{}\" data-piece-id=\"{}\" data-segment-id=\"{}\" data-kind=\"{}\" data-t=\"{}\" data-depth-mm=\"{}\" d=\"{}\"/>",
+                "      <path class=\"muslin-notch\" data-notch-id=\"{}\" data-piece-id=\"{}\" data-segment-id=\"{}\" data-kind=\"{}\" data-t=\"{}\" data-depth-mm=\"{}\" data-label=\"{}\" d=\"{}\"/>",
                 xml_escape(&notch.id),
                 xml_escape(&notch.piece),
                 xml_escape(&notch.segment),
                 notch.kind.as_str(),
                 fmt_num(notch.t),
                 fmt_num(notch.depth_mm),
+                xml_escape(notch.label.as_deref().unwrap_or("")),
                 crate::markings::notch_path_d(&geometry.lines)
             );
         }
@@ -512,6 +526,7 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
             outline.pop();
         }
         push_lwpoly(&mut dxf, "MUSLIN_PIECE", &outline, true);
+        push_pair(&mut dxf, 1000, &format!("MUSLIN_PIECE id={}", piece.id));
         for seam in &piece.seam_lines {
             let mut points: Vec<Vec2> = Vec::new();
             for (index, segment) in piece.outline.segments.iter().enumerate() {
@@ -580,6 +595,29 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
                     ring.pop();
                 }
                 push_lwpoly(&mut dxf, "MUSLIN_SEAM_ALLOWANCE", &ring, true);
+                let default_mm = crate::markings::piece_allowance(pattern, &piece.id);
+                let edge_rules: Vec<String> = pattern
+                    .seam_allowances
+                    .iter()
+                    .filter(|rule| rule.piece == piece.id && rule.segment.is_some())
+                    .map(|rule| {
+                        format!(
+                            "{}:{}",
+                            rule.segment.as_deref().unwrap_or(""),
+                            fmt_num(rule.allow_mm)
+                        )
+                    })
+                    .collect();
+                push_pair(
+                    &mut dxf,
+                    1000,
+                    &format!(
+                        "MUSLIN_SA piece={};allow_mm={};edges={}",
+                        piece.id,
+                        fmt_num(default_mm),
+                        edge_rules.join(",")
+                    ),
+                );
             }
         }
         for notch in &pattern.notches {
@@ -589,8 +627,19 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
             let Some(geometry) = crate::markings::notch_geometry(piece, notch, 0.2) else {
                 continue;
             };
+            let meta = format!(
+                "MUSLIN_NOTCH id={};piece={};segment={};kind={};t={};depth_mm={};label={}",
+                notch.id,
+                notch.piece,
+                notch.segment,
+                notch.kind.as_str(),
+                fmt_num(notch.t),
+                fmt_num(notch.depth_mm),
+                notch.label.as_deref().unwrap_or("")
+            );
             for (a, b) in geometry.lines {
                 push_line(&mut dxf, "MUSLIN_NOTCH", a, b);
+                push_pair(&mut dxf, 1000, &meta);
             }
         }
     }
@@ -659,6 +708,12 @@ pub(crate) fn scale_pattern_geometry(pattern: &mut Pattern, factor: f64) {
                 scale_point(&mut dart.leg_b);
             }
         }
+    }
+    for rule in &mut pattern.seam_allowances {
+        rule.allow_mm *= factor;
+    }
+    for notch in &mut pattern.notches {
+        notch.depth_mm *= factor;
     }
     for pleat in &mut pattern.pleats {
         scale_point(&mut pleat.start);

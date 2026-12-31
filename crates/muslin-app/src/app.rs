@@ -765,6 +765,7 @@ pub struct MuslinApp {
     pattern_import_layer: i32,
     pattern_import_sew: bool,
     pattern_import_error: Option<String>,
+    pattern_import_note: Option<String>,
     viewport_renderer: Option<Result<ViewportRenderer, String>>,
     viewport_texture: Option<TextureHandle>,
     viewport_texture_size: [u32; 2],
@@ -983,6 +984,7 @@ impl MuslinApp {
             pattern_import_layer: 0,
             pattern_import_sew: true,
             pattern_import_error: None,
+            pattern_import_note: None,
             viewport_renderer: None,
             viewport_texture: None,
             viewport_texture_size: [0, 0],
@@ -6201,6 +6203,10 @@ impl MuslinApp {
                             ui.add_space(4.0);
                             ui.label(RichText::new(error).size(TEXT_CAPTION).color(danger()));
                         }
+                        if let Some(note) = &self.pattern_import_note {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(note).size(TEXT_CAPTION).color(muted()));
+                        }
                         ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             if action_button(ui, "upload", "Import", true, true).clicked() {
@@ -6873,18 +6879,28 @@ impl MuslinApp {
                         self.pattern_import_error = None;
                         self.replace_pattern(pattern, !self.headless);
                         self.view.initialized = false;
-                        self.status_message = format!(
-                            "Imported {}: {} pieces, {} holes, {} grain lines, {} seam lines, {} seams ({:.2} ms)",
-                            report.format,
+                        let ignored = if report.ignored_metadata.is_empty() {
+                            "none".to_owned()
+                        } else {
+                            report.ignored_metadata.join(", ")
+                        };
+                        let note = format!(
+                            "{} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} seam lines, {} seams ({:.2} ms); ignored metadata: {}",
                             report.piece_count,
                             report.hole_count,
                             report.grainline_count,
+                            report.notch_count,
+                            report.seam_allowance_count,
                             report.seam_count,
                             report.sewing_relation_count,
-                            report.elapsed_ms
+                            report.elapsed_ms,
+                            ignored
                         );
+                        self.pattern_import_note = Some(note.clone());
+                        self.status_message = format!("Imported {}: {note}", report.format);
                     }
                     Err(err) => {
+                        self.pattern_import_note = None;
                         self.pattern_import_error = Some(format!("Import failed: {err}"));
                     }
                 }

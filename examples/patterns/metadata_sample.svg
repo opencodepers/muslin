@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700mm" height="420mm" viewBox="0 0 700 420">
+  <title>Muslin metadata fixture: notches, seam allowance and grainline</title>
+  <text x="10" y="10">ignored label</text>
+  <path id="front" data-name="front" data-role="piece" data-ignored="note" fill="none" d="M 50 50 L 300 50 L 300 350 L 50 350 Z"/>
+  <line id="front_grain" data-role="grain" data-piece="front" x1="175" y1="90" x2="175" y2="310"/>
+  <path id="back" data-name="back" data-role="piece" d="M 380 50 L 630 50 L 630 330 L 380 330 Z"/>
+  <path class="muslin-notch" data-notch-id="notch-1" data-piece-id="front" data-segment-id="p0" data-kind="v" data-t="0.4" data-depth-mm="9.5" data-label="center" d="M 150 50 L 149.5 55 L 150.5 55 Z"/>
+  <path class="muslin-seam-allowance" data-piece-id="front" data-allowance-mm="12" data-edge-allowances="p1:8" d="M 38 38 L 312 38 L 312 362 L 38 362 Z"/>
+  <path class="muslin-seam-allowance" data-piece-id="back" data-allowance-mm="10" data-edge-allowances="" d="M 368 38 L 642 38 L 642 342 L 368 342 Z"/>
+</svg>

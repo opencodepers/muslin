@@ -93,6 +93,7 @@ Canvas 2D.
   material is stored in the pattern, saved in `.muslin`, reported in
   `status().pattern.trims` and `status().simTrims`, and its full PBR factors
   are used for the trim material in glTF/GLB export.
+- **Pattern import:** the Pattern panel's **Import SVG or DXF pattern** file input reads an SVG or DXF pattern through wasm `tm_import_pattern` (core `import_pattern_str`), sets the imported pattern and reports pieces, holes, grain lines, notches, seam allowance rules and every ignored metadata item in the note under the input. Fixtures: `examples/patterns/metadata_sample.svg` and `.dxf`.
 - **Project files:** **Save .muslin** downloads the current pattern document
   (including seam allowance rules and `Pattern::uv_edit`); **Open .muslin
   file** validates and loads one through `Pattern::from_json`. A saved edited

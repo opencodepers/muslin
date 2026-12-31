@@ -26,6 +26,7 @@ use muslin_core::pattern::{
     Buttonhole, NotchKind, PinGroup, PinTarget, Pleat, PleatKind, Tack, TackTarget, Trim,
     TrimAttachment, TrimKind,
 };
+use muslin_core::pattern_import::{import_pattern_str, PatternFormat, PatternImportOptions};
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::texture::{FabricPaint, FabricPattern};
@@ -2454,6 +2455,64 @@ pub extern "C" fn tm_undo() -> u32 {
 #[no_mangle]
 pub extern "C" fn tm_redo() -> u32 {
     let r = with_state(|s| swap_pattern(s, false));
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Import an SVG or DXF pattern file through the core parser
+/// (`muslin_core::import_pattern_str`), including outlines, holes, grain lines, notches,
+/// piece and per-edge seam allowances, matching-edge seams, and the exact ignored-metadata
+/// report. The input buffer holds the UTF-8 file text; the format is detected from the text.
+#[no_mangle]
+pub extern "C" fn tm_import_pattern() -> u32 {
+    let r = with_state(|s| {
+        let text = String::from_utf8(s.input.clone())
+            .map_err(|e| format!("pattern file is not UTF-8: {e}"))?;
+        if text.trim().is_empty() {
+            return Err("choose an SVG or DXF pattern file first".to_string());
+        }
+        let trimmed = text.trim_start();
+        let (format, label) = if trimmed.starts_with('<') {
+            (PatternFormat::Svg, "svg")
+        } else if text.contains("SECTION") {
+            (PatternFormat::Dxf, "dxf")
+        } else {
+            return Err(
+                "unsupported pattern file: expected an SVG document or an ASCII DXF with a SECTION"
+                    .to_string(),
+            );
+        };
+        let options = PatternImportOptions::default();
+        let (pattern, report) = import_pattern_str(&text, "imported_pattern", format, &options)
+            .map_err(|e| format!("pattern import failed: {e}"))?;
+        let ignored = if report.ignored_metadata.is_empty() {
+            "none".to_owned()
+        } else {
+            report.ignored_metadata.join(", ")
+        };
+        let out = serde_json::to_string(&json!({ "pattern": pattern, "report": report }))
+            .map_err(|e| e.to_string())?;
+        s.pattern = Some(pattern);
+        s.result = None;
+        s.undo.clear();
+        s.redo.clear();
+        s.uv_doc = None;
+        s.uv_layout = None;
+        s.message = format!(
+            "Imported {} pattern: {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules; ignored metadata: {}",
+            label,
+            report.piece_count,
+            report.hole_count,
+            report.grainline_count,
+            report.notch_count,
+            report.seam_allowance_count,
+            ignored
+        );
+        s.output = out.into_bytes();
+        Ok(())
+    });
     match r {
         Some(()) => 0,
         None => 1,

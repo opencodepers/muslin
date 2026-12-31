@@ -58,6 +58,7 @@ const state = {
   validation: [],
   pattern: null,
   patternOrigin: "template",
+  patternImport: null,
   editLog: [],
   redoLog: [],
   share: null,
@@ -2621,6 +2622,36 @@ function removeSelectedPiece() {
   if (!piece) return;
   editAction({ op: "remove_piece", piece: piece.id }, `Removed piece ${piece.id}`);
 }
+function importPatternFile(file) {
+  if (!file) return;
+  setBusy("Importing SVG or DXF pattern…");
+  return new Promise((resolve) => setTimeout(resolve, 20)).then(async () => {
+    try {
+      const text = await file.text();
+      const t0 = performance.now();
+      const res = state.engine.importPattern(text);
+      state.patternImport = res.report;
+      state.patternOrigin = "file";
+      state.template = "imported";
+      state.editLog = [];
+      state.redoLog = [];
+      state.edit = { piece: null, point: "start" };
+      state.editSel = {};
+      state.uv = null;
+      state.uvIsland = 0;
+      state.undoDepth = 0;
+      state.redoDepth = 0;
+      const report = res.report;
+      const ignored = report.ignored_metadata && report.ignored_metadata.length ? report.ignored_metadata.join(", ") : "none";
+      applyPattern(res.pattern, `Imported ${file.name} (${report.format}) through muslin-core in ${(performance.now() - t0).toFixed(1)} ms: ${report.piece_count} pieces, ${report.hole_count} holes, ${report.grainline_count} grain lines, ${report.notch_count} notches, ${report.seam_allowance_count} seam allowance rules; ignored metadata: ${ignored}.`);
+    } catch (err) {
+      state.patternImport = null;
+      setMessage(String(err.message || err), true);
+    } finally {
+      setBusy(null);
+    }
+  });
+}
 function openMuslinFile(file) {
   if (!file) return;
   setBusy("Opening .muslin pattern…");
@@ -4330,6 +4361,8 @@ function renderPanelBody() {
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="file-binary"></span> Project (.muslin)</button>
         <p class="tm-section-note">Open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as a <code>.muslin</code> file. The file holds the pattern document; open it again after a reload to continue editing.</p>
         <label class="tm-edit-field"><span>Open .muslin file</span><input class="spectrum-TextField-input" type="file" id="file-muslin" accept=".muslin,.json"></label>
+        <label class="tm-edit-field"><span>Import SVG or DXF pattern</span><input class="spectrum-TextField-input" type="file" id="file-pattern" accept=".svg,.dxf"></label>
+        <p class="tm-section-note" id="pattern-import-note">${state.patternImport ? `Imported ${esc(state.patternImport.format)}: ${state.patternImport.piece_count} pieces, ${state.patternImport.grainline_count} grain lines, ${state.patternImport.notch_count} notches, ${state.patternImport.seam_allowance_count} seam allowance rules. Ignored metadata: ${state.patternImport.ignored_metadata && state.patternImport.ignored_metadata.length ? state.patternImport.ignored_metadata.map(esc).join(", ") : "none"}.` : "Reads SVG or DXF outlines, holes, grain lines, notches, piece and per-edge seam allowances, and matching-edge seams through muslin_core::import_pattern_str; the report lists every ignored metadata item."}</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-save-muslin" type="button">Save .muslin</button>
           <span class="tm-section-note" id="muslin-doc-note">${state.undoDepth ? `Edited, ${state.undoDepth} undo step${state.undoDepth === 1 ? "" : "s"}` : "No edits in history"}</span>
@@ -4856,6 +4889,11 @@ function renderPanelBody() {
     $("file-muslin").addEventListener("change", (ev) => {
       const file = ev.target.files && ev.target.files[0];
       if (file) openMuslinFile(file);
+    });
+    const filePattern = $("file-pattern");
+    if (filePattern) filePattern.addEventListener("change", (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (file) importPatternFile(file);
     });
     drawUvCanvas();
     return;
@@ -5544,6 +5582,7 @@ window.__muslin = {
     panel: state.panel,
     template: state.template,
     patternOrigin: state.patternOrigin,
+    patternImport: state.patternImport ? { ...state.patternImport, ignored_metadata: (state.patternImport.ignored_metadata || []).slice() } : null,
     editCount: state.editLog.length,
     redoCount: state.redoLog.length,
     share: state.share ? { available: !state.share.overCap, edits: state.share.edits, length: state.share.length, cap: state.share.cap, overCap: state.share.overCap, overBy: state.share.overBy, payloadBytes: state.share.payloadBytes, encodedBytes: state.share.encodedBytes, compressed: state.share.compressed, version: state.share.version, mode: state.share.mode, kind: state.share.kind || "pattern" } : null,
@@ -5652,7 +5691,7 @@ window.__muslin = {
         uvSeams: p.uv_edit && p.uv_edit.manual_seams ? p.uv_edit.manual_seams.length : 0,
         pleats: (p.pleats || []).map((pl) => ({ id: pl.id, piece: pl.piece, name: pl.name, width_mm: pl.width_mm, depth_mm: pl.depth_mm, kind: pl.kind })),
         darts,
-        notches: (p.notches || []).map((n) => ({ id: n.id, piece: n.piece, segment: n.segment, t: n.t, kind: n.kind, depth_mm: n.depth_mm })),
+        notches: (p.notches || []).map((n) => ({ id: n.id, piece: n.piece, segment: n.segment, t: n.t, kind: n.kind, depth_mm: n.depth_mm, label: n.label ?? null })),
         seamLines,
         segmentCounts: (p.pieces || []).map((pc) => (pc.outline && pc.outline.segments ? pc.outline.segments.length : 0)),
       };

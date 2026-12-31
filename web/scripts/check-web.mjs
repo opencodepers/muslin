@@ -188,8 +188,8 @@ async function setNumber(page, id, value) {
   }, { id, value });
 }
 
-async function waitStatus(page, predicate, timeout = 120000) {
-  await page.waitForFunction(predicate, null, { timeout });
+async function waitStatus(page, predicate, timeout = 120000, arg = null) {
+  await page.waitForFunction(predicate, arg, { timeout });
   return page.evaluate(() => window.__muslin.status());
 }
 
@@ -3640,6 +3640,32 @@ try {
       timeline: { frames: tlLast.frames, frameSteps: tlLast.frameSteps, currentFrame: tlLast.current_frame, frameTimeS: tlLast.frameTimeS },
       mapping: { particles: rMap.mapping.particles, triangles: rMap.mapping.triangles, layerSpacingM: rMap.mapping.layerSpacingM, firstPosition: rMap.mapping.firstPosition, frameFirstPosition: rMap.frameFirstPosition, error: rMapErr.mapping.error },
     };
+    // Pattern import: SVG and DXF outlines with notch, seam-allowance and grainline
+    // metadata through muslin_core::import_pattern_str.
+    await rp.locator(".tm-rail-btn[data-panel=\"pattern\"]").click();
+    await rp.waitForTimeout(150);
+    const importResults = [];
+    for (const [fileName, format, ignored] of [
+      ["metadata_sample.svg", "svg", ["SVG attribute data-ignored", "SVG element text", "SVG element title", "SVG presentation attribute fill"]],
+      ["metadata_sample.dxf", "dxf", ["DXF entity TEXT", "DXF group code 62", "DXF header $ACADVER"]],
+    ]) {
+      const fixture = path.resolve(here, "..", "..", "examples", "patterns", fileName);
+      await rp.setInputFiles("#file-pattern", fixture);
+      const stImp = await waitStatus(rp, (fmt) => {
+        const s = window.__muslin.status();
+        return s.patternOrigin === "file" && s.patternImport && s.patternImport.format === fmt && s.pattern && s.pattern.pieceIds.includes("front") && s.pattern.pieceIds.includes("back");
+      }, 120000, format);
+      const note = ((await rp.locator("#pattern-import-note").textContent()) || "").replace(/\s+/g, " ").trim();
+      const rep = stImp.patternImport;
+      const notch = stImp.pattern.notches[0] || null;
+      const allowances = stImp.pattern.seamAllowances || [];
+      const okImport = rep.piece_count === 2 && rep.grainline_count === 1 && rep.notch_count === 1 && rep.seam_allowance_count === 3 && rep.ignored_metadata.length === ignored.length && rep.ignored_metadata.every((v, i) => v === ignored[i]) && notch && notch.id === "notch-1" && notch.piece === "front" && notch.segment === "p0" && notch.kind === "v" && Math.abs(notch.t - 0.4) < 1e-9 && Math.abs(notch.depth_mm - 9.5) < 1e-9 && notch.label === "center" && allowances.some((r) => r.piece === "front" && r.segment === null && Math.abs(r.allow_mm - 12) < 1e-9) && allowances.some((r) => r.piece === "front" && r.segment === "p1" && Math.abs(r.allow_mm - 8) < 1e-9) && allowances.some((r) => r.piece === "back" && r.segment === null && Math.abs(r.allow_mm - 10) < 1e-9) && note.includes("1 notches") && note.includes("3 seam allowance rules") && ignored.every((label) => note.includes(label));
+      ok(`browser imports ${format.toUpperCase()} pattern metadata: outlines, grain line, notch and piece/per-edge seam allowances, with the exact ignored-metadata report`,
+        okImport,
+        `${fileName}: pieces ${rep.piece_count}, grain ${rep.grainline_count}, notches ${rep.notch_count} (${notch ? `${notch.kind} t=${notch.t} depth=${notch.depth_mm} label=${notch.label}` : "none"}), allowances ${rep.seam_allowance_count} [${allowances.map((r) => `${r.piece}:${r.segment ?? "*"}=${r.allow_mm}`).join(", ")}], ignored [${rep.ignored_metadata.join(", ")}], note "${note.slice(0, 180)}"`);
+      importResults.push({ fileName, report: rep });
+    }
+    numbers.patternImport = importResults;
     await rCtx.close();
   }
 

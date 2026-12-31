@@ -1925,19 +1925,27 @@ fn run() -> Result<()> {
             if args.json {
                 writeln!(stdout, "{}", serde_json::to_string_pretty(&report)?)?;
             } else {
+                let ignored = if report.ignored_metadata.is_empty() {
+                    "none".to_owned()
+                } else {
+                    report.ignored_metadata.join(", ")
+                };
                 writeln!(
                     stdout,
-                    "Imported {} pattern '{}': {} pieces, {} holes, {} grain lines, {} seam lines, {} sewing relations ({:.3} ms, {:.3} mm/unit, source units {})",
+                    "Imported {} pattern '{}': {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} seam lines, {} sewing relations ({:.3} ms, {:.3} mm/unit, source units {}); ignored metadata: {}",
                     report.format,
                     args.input.display(),
                     report.piece_count,
                     report.hole_count,
                     report.grainline_count,
+                    report.notch_count,
+                    report.seam_allowance_count,
                     report.seam_count,
                     report.sewing_relation_count,
                     report.elapsed_ms,
                     report.mm_per_unit,
-                    report.source_units
+                    report.source_units,
+                    ignored
                 )?;
                 if let Some(output) = &args.output {
                     writeln!(stdout, "Saved {}", output.display())?;

@@ -316,7 +316,7 @@ Decisions D-109+ are recorded in [DECISIONS.md](DECISIONS.md); release notes are
 - [ ] Collaboration, cloud, and plugin surfaces.
 - [x] Manual UV seam/packing editor and field-aligned edge-loop retopology: v2.1.0 adds hand-picked UV seams in 3D and atlas, island move/rotate/scale/repack with live overlap and undo/redo, plus field-aligned edge-loop retopo reporting quad ratio, loop count, boundary edges, surface distance, and field alignment (target-edge mode kept).
 - [ ] Neural or learned pattern/image generation and photographic texture painting (v2.0.0 uses deterministic procedural generation and procedural atlas paint).
-- [x] Industry interchange and pipeline integrations: v1.8.0 imports SVG/DXF patterns; v1.9.0 adds SVG/DXF pattern export with darts and pleats, and BVH/ASCII FBX motion-capture import with retime and blend; v2.1.0 adds pattern notches and per-piece/per-edge seam allowance, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation. Binary FBX, SVG/DXF re-import of notch/seam-allowance metadata, and full DCC pipeline integrations remain open.
+- [x] Industry interchange and pipeline integrations: v1.8.0 imports SVG/DXF patterns; v1.9.0 adds SVG/DXF pattern export with darts and pleats, and BVH/ASCII FBX motion-capture import with retime and blend; v2.1.0 adds pattern notches and per-piece/per-edge seam allowance, drawn in 2D, exported to SVG/DXF, and carried into the sewn simulation; round 10 closes SVG/DXF import of notch, seam-allowance and grainline metadata with an explicit ignored-metadata report. Binary FBX and full DCC pipeline integrations remain open.
 - [x] Measured solver performance work on named machines (v1.4.0: before/after table on host `bmbp3lu6s4`; v1.8.0: compact spatial-hash self-collision on `k11fifbu5e`); further optimisation remains open.
 
 ## v2.1.0 - Manual UV, edge loops and seam allowance (2026-12-23, shipped)
@@ -326,7 +326,8 @@ Decisions D-109+ are recorded in [DECISIONS.md](DECISIONS.md); release notes are
 - [x] Pattern notches (single/double/V) and per-piece/per-edge seam allowance, shown in the 2D pattern, written to SVG/DXF export, and carried into the sewn simulation. CLI `add-notch`/`set-notch`/`remove-notch`/`list-notches`/`set-seam-allowance`/`list-seam-allowances`; six MCP tools.
 - [x] UI at full quality with Primer light/dark tokens, Octicon SVGs only, no typed glyphs/emoji, no half panels; six new 1440x900 screenshots (`v21-*`).
 - [x] Docs and release: README, CHANGELOG, ROADMAP, MATRIX, DECISIONS (D-115+), SPEC, CLI, MCP, EXPORT, AI, PERFORMANCE, `docs/releases/v2.1.0.md`, benchmark JSON/MD on VM `w8f40yayit`; annotated tag `v2.1.0`, GitHub Release with Linux x86_64, macOS arm64, Windows x86_64 archives, source archive, per-file `.sha256`, combined checksums verified with `sha256sum -c`.
-- [ ] Open after v2.1.0: pattern SVG/DXF import of notch/seam-allowance metadata; signed/notarised macOS builds; binary FBX; full DCC integrations; collaboration/cloud/plugins; neural or photographic generation.
+- [x] Pattern SVG/DXF import of notch, seam-allowance and grainline metadata (2026-12-31): `muslin-core::pattern_import` restores notches and piece/per-edge allowance rules from embedded metadata and plain exported entities; `PatternImportReport` adds `notch_count`, `seam_allowance_count` and exact `ignored_metadata`; CLI/desktop/browser surface the counts and ignored fields; fixtures `examples/patterns/metadata_sample.{svg,dxf}` and round-trip tests in `crates/muslin-core/tests/v27_pattern_import_metadata.rs`.
+- [ ] Open after v2.1.0: signed/notarised macOS builds; binary FBX; full DCC integrations; collaboration/cloud/plugins; neural or photographic generation.
 
 ## Cross-cutting work
 
