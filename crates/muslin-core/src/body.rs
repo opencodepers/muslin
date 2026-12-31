@@ -1248,6 +1248,44 @@ fn json_vec4(value: Option<&Value>, default: [f64; 4]) -> [f64; 4] {
     ]
 }
 
+/// List the animation clip names in a glTF 2.0 or GLB document, in file order.
+pub fn gltf_animation_names(bytes: &[u8]) -> Result<Vec<String>> {
+    let document: Value = if bytes.len() >= 12 && &bytes[0..4] == b"glTF" {
+        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap_or([0; 4]));
+        if version != 2 {
+            return Err(MuslinError::Simulation(format!(
+                "unsupported GLB version {version} (expected 2)"
+            )));
+        }
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap_or([0; 4])) as usize;
+        if 20 + json_len > bytes.len() {
+            return Err(MuslinError::Simulation(
+                "GLB JSON chunk is truncated".to_owned(),
+            ));
+        }
+        serde_json::from_slice(&bytes[20..20 + json_len])
+            .map_err(|err| MuslinError::Simulation(format!("invalid GLB JSON: {err}")))?
+    } else {
+        serde_json::from_slice(bytes)
+            .map_err(|err| MuslinError::Simulation(format!("invalid glTF JSON: {err}")))?
+    };
+    Ok(document
+        .get("animations")
+        .and_then(Value::as_array)
+        .map(|animations| {
+            animations
+                .iter()
+                .filter_map(|animation| {
+                    animation
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// Import a glTF 2.0 or GLB avatar. `clip` selects an animation by name (default: the first).
 pub fn import_avatar_gltf_bytes(
     bytes: &[u8],

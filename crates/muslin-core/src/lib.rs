@@ -47,10 +47,11 @@ pub mod uv_edit;
 pub mod validation;
 
 pub use avatar::{
-    imported_avatar_mesh, inflated_mannequin, inflated_mannequin_custom, inflated_mannequin_for,
-    mannequin, mannequin_custom, mannequin_for, mannequin_from_spec, mannequin_mesh,
-    mannequin_mesh_custom, AvatarMeasurements, AvatarMesh, AvatarSpec, BodyMotion, BodyPose,
-    BodyPrimitive, BodySize, PoseBlend,
+    avatar_mesh_from_positions, body_motion_phase, imported_avatar_mesh, inflated_mannequin,
+    inflated_mannequin_custom, inflated_mannequin_for, mannequin, mannequin_custom, mannequin_for,
+    mannequin_from_spec, mannequin_mesh, mannequin_mesh_animated, mannequin_mesh_custom,
+    AvatarMeasurements, AvatarMesh, AvatarSpec, BodyMotion, BodyPose, BodyPrimitive, BodySize,
+    PoseBlend,
 };
 pub use bench::{
     benchmark_scenes, machine_info, run_benchmark_scenes, run_benchmarks, BenchmarkMachine,

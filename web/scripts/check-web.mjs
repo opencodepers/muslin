@@ -3667,6 +3667,64 @@ try {
     }
     numbers.patternImport = importResults;
     await rCtx.close();
+    // Browser animation clips, rigs and body motion: shared core implementation.
+    const aCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const ap = await aCtx.newPage();
+    const aErrors = [];
+    ap.on("console", (m) => { if (m.type() === "error") aErrors.push(m.text()); });
+    ap.on("pageerror", (e) => aErrors.push("pageerror: " + e.message));
+    await ap.goto(base);
+    await ap.waitForFunction(() => window.__muslin && window.__muslin.status().ready, null, { timeout: 120000 });
+    await ap.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await ap.waitForTimeout(150);
+    await ap.selectOption("#sim-template", "tshirt");
+    await waitStatus(ap, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await ap.locator("#sim-avatar").isChecked())) await ap.locator("#sim-avatar").check();
+    await ap.selectOption("#sim-body-motion", "walk");
+    await ap.waitForTimeout(150);
+    if (!(await ap.locator("#sim-rig").isChecked())) await ap.locator("#sim-rig").check();
+    await ap.click("#btn-run-panel");
+    const wSt = await waitStatus(ap, () => { const s = window.__muslin.status(); return s.result && s.bodyMotion === "walk" && s.rig; });
+    const walkA = await ap.evaluate(() => { window.__muslin.applyFrame(0); return window.__muslin.status(); });
+    const walkB = await ap.evaluate(() => { window.__muslin.applyFrame(3); return window.__muslin.status(); });
+    const walkBodyDelta = Math.abs((walkB.bodyFrame.checksum || 0) - (walkA.bodyFrame.checksum || 0));
+    const walkClothDelta = Math.hypot((walkB.clothCentroidXZ || [0, 0])[0] - (walkA.clothCentroidXZ || [0, 0])[0], (walkB.clothCentroidXZ || [0, 0])[1] - (walkA.clothCentroidXZ || [0, 0])[1]);
+    const wTimes = wSt.frameTimesS || [];
+    const wRateOk = wTimes.length === 7 && Math.abs(wSt.frameIntervalS - 1 / 12) < 1e-9 && Math.abs(wSt.playbackIntervalS - 1 / 12) < 1e-9 && wTimes.every((t, i) => Math.abs(t - i / 12) < 1e-9) && wSt.result && wSt.result.simulatedTimeS === 0.5;
+    const wClips = (wSt.rig && wSt.rig.clips) || [];
+    const wRigOk = wSt.rig && wSt.rig.jointCount === 13 && wClips.length === 2 && wClips.some((c) => c.name === "walk" && c.timesS.length === 7 && c.trackCount === 7) && wClips.some((c) => c.name === "turn" && c.timesS.length === 7 && c.trackCount === 1) && wClips.every((c) => c.timesS.every((t, i) => Math.abs(t - i / 12) < 1e-9));
+    ok("browser body motion Walk moves the jointed mannequin, the cloth follows it through core collision, and the rig bakes walk/turn clips on the frame times",
+      wRigOk && wRateOk && wSt.bodyMotionPeakDisplacementM > 0.001 && walkBodyDelta > 1e-3 && walkClothDelta > 1e-4 && walkA.bodyFrame.bodyMotion === "walk" && walkB.bodyFrame.bodyMotion === "walk" && walkA.bodyFrame.vertices === 8088 && walkB.bodyFrame.vertices === 8088,
+      `${wSt.result.particles} particles, ${wSt.result.triangles} triangles, ${wSt.result.steps} steps in ${wSt.message.match(/in (\d+) ms/)?.[1] || "?"} ms; peak cloth centroid displacement ${(wSt.bodyMotionPeakDisplacementM * 1000).toFixed(2)} mm; body vertex checksum delta frame 0 -> 3 ${walkBodyDelta.toFixed(1)}; cloth centroid delta ${(walkClothDelta * 1000).toFixed(2)} mm; rig ${wSt.rig ? wSt.rig.jointCount : 0} joints, clips ${wClips.map((c) => c.name + ":" + c.timesS.length + " keys/" + c.trackCount + " tracks").join(", ")}; frame interval ${wSt.frameIntervalS.toFixed(5)} s = ${(1 / wSt.frameIntervalS).toFixed(2)} fps; frame times [${wTimes.map((t) => t.toFixed(4)).join(", ")}}]`);
+    await ap.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-body-motion.png") });
+    await ap.selectOption("#sim-body-motion", "none");
+    await ap.waitForTimeout(150);
+    await ap.setInputFiles("#avatar-file", path.resolve(here, "..", "..", "examples", "avatar-rigged.glb"));
+    const impSt = await waitStatus(ap, () => { const s = window.__muslin.status(); return s.importedAvatar && s.importedAvatar.animated && s.importedAvatar.clips && s.importedAvatar.clips.includes("sway"); }, 60000);
+    const clipChoice = await ap.locator("#avatar-clip").inputValue();
+    await ap.click("#btn-run-panel");
+    const cSt = await waitStatus(ap, () => { const s = window.__muslin.status(); return s.result && s.importedAvatar && s.importedAvatar.animated && s.bodyFrame && s.bodyFrame.bodyMotion === "clip"; });
+    const clipFrames = [];
+    for (const idx of [0, 2, 4, 6]) {
+      const s = await ap.evaluate((i) => { window.__muslin.applyFrame(i); return window.__muslin.status(); }, idx);
+      clipFrames.push({ index: idx, timeS: s.bodyFrame.simulatedTimeS, bodyMotion: s.bodyFrame.bodyMotion, checksum: s.bodyFrame.checksum, centroid: s.clothCentroidXZ });
+    }
+    const cTimes = cSt.frameTimesS || [];
+    const cRateOk = cTimes.length === 7 && Math.abs(cSt.frameIntervalS - 1 / 12) < 1e-9 && Math.abs(cSt.playbackIntervalS - 1 / 12) < 1e-9 && cTimes.every((t, i) => Math.abs(t - i / 12) < 1e-9) && cSt.result.simulatedTimeS === 0.5;
+    const cBodyDelta = Math.max(...clipFrames.map((f) => f.checksum)) - Math.min(...clipFrames.map((f) => f.checksum));
+    const cClothDelta = Math.hypot(clipFrames[3].centroid[0] - clipFrames[0].centroid[0], clipFrames[3].centroid[1] - clipFrames[0].centroid[1]);
+    const clipTimesOk = clipFrames.every((f) => f.bodyMotion === "clip" && Math.abs(f.timeS - f.index / 12) < 1e-9);
+    ok("browser plays the imported glTF clip at the core frame rate: body pose and cloth follow the clip, and playback uses the simulated frame interval",
+      impSt.importedAvatar.clip === "sway" && impSt.importedAvatar.clips.length === 1 && impSt.importedAvatar.durationS === 2 && clipChoice === "sway" && clipTimesOk && cRateOk && cBodyDelta > 1e-3 && cClothDelta > 1e-3 && cSt.avatarMesh && cSt.avatarMesh.source === "imported" && cSt.result.particles === 482,
+      `imported ${impSt.importedAvatar.sourceFormat} ${impSt.importedAvatar.vertices} vertices/${impSt.importedAvatar.triangles} triangles, clip ${impSt.importedAvatar.clip} ${impSt.importedAvatar.durationS} s, select "${clipChoice}"; run ${cSt.result.particles} particles, ${cSt.result.triangles} triangles, ${cSt.result.steps} steps in ${cSt.message.match(/in (\d+) ms/)?.[1] || "?"} ms; frame interval ${cSt.frameIntervalS.toFixed(5)} s = ${(1 / cSt.frameIntervalS).toFixed(2)} fps; body checksum range ${cBodyDelta.toFixed(1)}; cloth centroid delta frame 0 -> 6 ${(cClothDelta * 1000).toFixed(2)} mm; clip frames ${clipFrames.map((f) => f.index + "@" + f.timeS.toFixed(4) + "s").join(", ")}`);
+    await ap.screenshot({ path: path.join(here, "..", "..", "docs", "measurements", "web-gltf-clip.png") });
+    numbers.animation = {
+      bodyMotion: { particles: wSt.result.particles, triangles: wSt.result.triangles, steps: wSt.result.steps, peakDisplacementM: wSt.bodyMotionPeakDisplacementM, bodyChecksumDelta: walkBodyDelta, clothCentroidDeltaM: walkClothDelta, frameIntervalS: wSt.frameIntervalS, frameTimesS: wTimes, rigJoints: wSt.rig.jointCount, rigClips: wClips.map((c) => ({ name: c.name, keys: c.timesS.length, tracks: c.trackCount })) },
+      gltfClip: { clip: impSt.importedAvatar.clip, durationS: impSt.importedAvatar.durationS, vertices: impSt.importedAvatar.vertices, triangles: impSt.importedAvatar.triangles, particles: cSt.result.particles, triangles: cSt.result.triangles, steps: cSt.result.steps, frameIntervalS: cSt.frameIntervalS, frameTimesS: cTimes, bodyChecksumRange: cBodyDelta, clothCentroidDeltaM: cClothDelta, frames: clipFrames },
+      pageErrors: aErrors,
+    };
+    ok("animation check: page has no console errors", aErrors.length === 0, aErrors.join(" | "));
+    await aCtx.close();
   }
 
   numbers.wasmBytes = st0.wasmBytes;

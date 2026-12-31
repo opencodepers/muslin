@@ -53,6 +53,8 @@ struct State {
     pattern: Option<Pattern>,
     result: Option<SimulationResult>,
     imported_avatar: Option<muslin_core::ImportedAvatar>,
+    avatar_bytes: Vec<u8>,
+    last_config: Option<SimConfig>,
     undo: Vec<Pattern>,
     redo: Vec<Pattern>,
     uv_doc: Option<UvEditDocument>,
@@ -68,6 +70,8 @@ impl State {
             pattern: None,
             result: None,
             imported_avatar: None,
+            avatar_bytes: Vec::new(),
+            last_config: None,
             undo: Vec::new(),
             redo: Vec::new(),
             uv_doc: None,
@@ -417,6 +421,19 @@ pub extern "C" fn tm_simulate() -> u32 {
                     .map_err(|e| format!("imported avatar error: {e}"))?,
             ),
         };
+        if let Some(motion) = input.get("bodyMotion").and_then(Value::as_str) {
+            config.body_motion = muslin_core::BodyMotion::from_str(motion)
+                .map_err(|e| format!("body motion error: {e}"))?;
+        }
+        config.body_motion_cycles = input
+            .get("bodyMotionCycles")
+            .and_then(Value::as_u64)
+            .map(|v| v.clamp(1, 100) as u32)
+            .unwrap_or(config.body_motion_cycles);
+        config.rig_animation = input
+            .get("rigAnimation")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         if let Some(avatar) = imported {
             config.imported_avatar = Some(avatar);
             config.avatar = true;
@@ -456,10 +473,16 @@ pub extern "C" fn tm_simulate() -> u32 {
                     .iter()
                     .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
                     .collect();
+                let body: Option<Vec<f32>> = frame.body_positions_m.as_ref().map(|b| {
+                    b.iter()
+                        .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+                        .collect()
+                });
                 json!({
                     "step": frame.step,
                     "simulatedTimeS": frame.simulated_time_s,
                     "positions": flat,
+                    "bodyPositions": body,
                 })
             })
             .collect();
@@ -526,12 +549,35 @@ pub extern "C" fn tm_simulate() -> u32 {
                 "source": if config.imported_avatar.is_some() { "imported" } else { "mannequin" },
                 "bodySize": format!("{:?}", config.body_size),
                 "bodyPose": format!("{:?}", config.body_pose),
+                "animated": config.imported_avatar.as_ref().map(|a| a.is_animated()).unwrap_or(false),
+                "clip": config.imported_avatar.as_ref().and_then(|a| a.animation_name()),
+                "durationS": config.imported_avatar.as_ref().map(|a| a.duration_s()).unwrap_or(0.0),
                 "vertices": avatar_mesh.positions_m.len(),
                 "triangles": avatar_mesh.triangles.len(),
                 "positions": avatar_positions,
                 "normals": avatar_normals,
                 "indices": avatar_indices,
             },
+            "bodyMotion": config.body_motion.as_str(),
+            "bodyMotionCycles": config.body_motion_cycles,
+            "bodyMotionPeakDisplacementM": result.summary.body_motion_peak_displacement_m,
+            "rigAnimation": config.rig_animation,
+            "rig": result.rig.as_ref().map(|rig| {
+                json!({
+                    "jointCount": rig.joints.len(),
+                    "joints": rig.joints.iter().map(|j| json!({
+                        "name": j.name,
+                        "parent": j.parent,
+                        "restPositionM": j.rest_position_m,
+                        "localTranslationM": j.local_translation_m,
+                    })).collect::<Vec<Value>>(),
+                    "clips": rig.clips.iter().map(|c| json!({
+                        "name": c.name,
+                        "timesS": c.times_s,
+                        "trackCount": c.tracks.len(),
+                    })).collect::<Vec<Value>>(),
+                })
+            }),
             "triangleIndices": triangles,
             "trims": result.trims.iter().map(|trim| {
                 let verts = trim.evaluated_vertices(&result.positions_m, &result.triangles);
@@ -579,6 +625,9 @@ pub extern "C" fn tm_simulate() -> u32 {
                 "fabric": fabric.as_str(),
                 "avatar": config.avatar,
                 "windSpeedMS": config.wind_speed_m_s,
+                "bodyMotion": config.body_motion.as_str(),
+                "bodyMotionCycles": config.body_motion_cycles,
+                "rigAnimation": config.rig_animation,
             },
         });
         if reset || s.pattern.is_none() {
@@ -587,6 +636,7 @@ pub extern "C" fn tm_simulate() -> u32 {
             s.redo.clear();
         }
         s.result = Some(result);
+        s.last_config = Some(config);
         s.uv_doc = None;
         s.uv_layout = None;
         s.output = out.to_string().into_bytes();
@@ -896,7 +946,7 @@ pub extern "C" fn tm_avatar_import() -> u32 {
             muslin_core::import_avatar_gltf_bytes(&bytes, "avatar", 1.78, None, None)
                 .map_err(|e| format!("avatar import error: {e}"))?
         } else {
-            let text = String::from_utf8(bytes)
+            let text = String::from_utf8(bytes.clone())
                 .map_err(|e| format!("avatar OBJ is not valid UTF-8 text: {e}"))?;
             muslin_core::import_avatar_obj_str(&text, "avatar", 1.78)
                 .map_err(|e| format!("avatar import error: {e}"))?
@@ -904,6 +954,11 @@ pub extern "C" fn tm_avatar_import() -> u32 {
         avatar
             .validate()
             .map_err(|e| format!("avatar import error: {e}"))?;
+        let clips: Vec<String> = if matches!(avatar.source_format.as_str(), "gltf" | "glb") {
+            muslin_core::body::gltf_animation_names(&bytes).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let summary = json!({
             "name": avatar.name,
             "sourceFormat": avatar.source_format,
@@ -912,6 +967,7 @@ pub extern "C" fn tm_avatar_import() -> u32 {
             "animated": avatar.is_animated(),
             "durationS": avatar.duration_s(),
             "clip": avatar.animation_name(),
+            "clips": clips,
         });
         let text = serde_json::to_string(&json!({ "summary": summary, "avatar": avatar }))
             .map_err(|e| e.to_string())?;
@@ -921,6 +977,7 @@ pub extern "C" fn tm_avatar_import() -> u32 {
             avatar.triangles.len()
         );
         s.imported_avatar = Some(avatar);
+        s.avatar_bytes = bytes;
         s.output = text.into_bytes();
         Ok(())
     });
@@ -935,8 +992,149 @@ pub extern "C" fn tm_avatar_import() -> u32 {
 pub extern "C" fn tm_avatar_clear() -> u32 {
     let r = with_state(|s| {
         s.imported_avatar = None;
+        s.avatar_bytes.clear();
         s.output = b"{}".to_vec();
         s.message = "Imported avatar cleared".to_owned();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Select an animation clip by name on the imported glTF/GLB avatar held on the main engine.
+/// Input is JSON `{ "clip": "<name>" }`; output matches `tm_avatar_import` (`summary` + `avatar`).
+#[no_mangle]
+pub extern "C" fn tm_avatar_clip() -> u32 {
+    let r = with_state(|s| {
+        if s.avatar_bytes.is_empty() {
+            return Err("no imported glTF/GLB avatar to select a clip on".to_string());
+        }
+        let input: Value = if s.input.trim_ascii().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&s.input).map_err(|e| format!("invalid JSON input: {e}"))?
+        };
+        let clip = input
+            .get("clip")
+            .and_then(Value::as_str)
+            .filter(|c| !c.is_empty())
+            .ok_or_else(|| "avatar clip error: clip name is required".to_string())?;
+        let bytes = s.avatar_bytes.clone();
+        let avatar =
+            muslin_core::import_avatar_gltf_bytes(&bytes, "avatar", 1.78, Some(clip), None)
+                .map_err(|e| format!("avatar import error: {e}"))?;
+        avatar
+            .validate()
+            .map_err(|e| format!("avatar import error: {e}"))?;
+        let clips = muslin_core::body::gltf_animation_names(&bytes).unwrap_or_default();
+        let summary = json!({
+            "name": avatar.name,
+            "sourceFormat": avatar.source_format,
+            "vertices": avatar.vertices_m.len(),
+            "triangles": avatar.triangles.len(),
+            "animated": avatar.is_animated(),
+            "durationS": avatar.duration_s(),
+            "clip": avatar.animation_name(),
+            "clips": clips,
+        });
+        let text = serde_json::to_string(&json!({ "summary": summary, "avatar": avatar }))
+            .map_err(|e| e.to_string())?;
+        s.message = format!(
+            "Avatar clip selected: {}",
+            avatar.animation_name().unwrap_or("none")
+        );
+        s.imported_avatar = Some(avatar);
+        s.output = text.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
+/// Animated body mesh for one captured simulation frame. Input is JSON `{ "frame": <index> }`.
+/// For an imported glTF/GLB clip it returns the posed vertices recorded by the solver at that
+/// frame; for built-in body motion it meshes the mannequin at the same phase the solver used.
+#[no_mangle]
+pub extern "C" fn tm_body_frame() -> u32 {
+    let r = with_state(|s| {
+        let result = s
+            .result
+            .as_ref()
+            .ok_or_else(|| "no simulation result yet: run the simulation first".to_string())?;
+        let input: Value = if s.input.trim_ascii().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_slice(&s.input).map_err(|e| format!("invalid JSON input: {e}"))?
+        };
+        let index = input.get("frame").and_then(Value::as_u64).unwrap_or(0) as usize;
+        let frame = result.frames.get(index).ok_or_else(|| {
+            format!(
+                "frame {index} out of range ({} frames)",
+                result.frames.len()
+            )
+        })?;
+        let (mesh, motion, phase) = if let Some(body) = &frame.body_positions_m {
+            (
+                muslin_core::avatar_mesh_from_positions(body, &result.triangles),
+                "clip".to_owned(),
+                0.0,
+            )
+        } else if let Some(config) = &s.last_config {
+            if config.body_motion == muslin_core::BodyMotion::None {
+                return Err("this result has no animated body".to_string());
+            }
+            let phase =
+                muslin_core::body_motion_phase(config.body_motion_cycles, config.steps, frame.step);
+            (
+                muslin_core::mannequin_mesh_animated(
+                    config.body_size,
+                    config.body_pose,
+                    config.avatar_measurements,
+                    config.pose_blend,
+                    config.body_motion,
+                    phase,
+                ),
+                config.body_motion.as_str().to_owned(),
+                phase,
+            )
+        } else {
+            return Err("this result has no animated body".to_string());
+        };
+        let positions: Vec<f32> = mesh
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let normals: Vec<f32> = mesh
+            .normals_m
+            .iter()
+            .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32])
+            .collect();
+        let indices: Vec<u32> = mesh
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let out = json!({
+            "ok": true,
+            "frame": index,
+            "step": frame.step,
+            "simulatedTimeS": frame.simulated_time_s,
+            "bodyMotion": motion,
+            "phase": phase,
+            "vertices": mesh.positions_m.len(),
+            "triangles": mesh.triangles.len(),
+            "positions": positions,
+            "normals": normals,
+            "indices": indices,
+        });
+        s.output = serde_json::to_string(&out)
+            .map_err(|e| e.to_string())?
+            .into_bytes();
         Ok(())
     });
     match r {
@@ -2572,6 +2770,7 @@ pub extern "C" fn tm_load_result() -> u32 {
             result.summary.step_count,
             result.positions_m.len()
         );
+        s.last_config = Some(result.config.clone());
         s.result = Some(result);
         s.uv_doc = None;
         s.uv_layout = None;

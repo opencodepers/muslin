@@ -1936,13 +1936,9 @@ where
             }
         }
         if config.body_motion != BodyMotion::None && !base_body.is_empty() {
-            let progress = if config.steps > 1 {
-                (step as f64 - 1.0) / (config.steps as f64 - 1.0)
-            } else {
-                0.0
-            };
-            let phase = std::f64::consts::TAU * config.body_motion_cycles as f64 * progress;
-            body = animate_body_primitives(&base_body, config.body_motion, phase);
+            let phase =
+                crate::avatar::body_motion_phase(config.body_motion_cycles, config.steps, step);
+            body = crate::avatar::animate_body_primitives(&base_body, config.body_motion, phase);
         }
         let active_sewing_stage = active_sewing_stage(step);
         for i in 0..n {
@@ -3436,120 +3432,6 @@ fn centroid_xz(positions: &[Vec3]) -> Vec2 {
         sum.y += p.z;
     }
     sum * (1.0 / positions.len() as f64)
-}
-
-/// Apply a procedural walk or turn pose to the inflated mannequin primitives. Limb parts are
-/// classified by their anchor position, so no per-pose index table is needed.
-fn animate_body_primitives(
-    base: &[crate::avatar::BodyPrimitive],
-    motion: BodyMotion,
-    phase: f64,
-) -> Vec<crate::avatar::BodyPrimitive> {
-    use crate::avatar::BodyPrimitive;
-    let anchor = |part: &BodyPrimitive| -> Vec3 {
-        match part {
-            BodyPrimitive::Ellipsoid { center, .. } => *center,
-            BodyPrimitive::Capsule { a, b, .. } => (*a + *b) * 0.5,
-        }
-    };
-    let rotate_x = |point: Vec3, pivot: Vec3, angle: f64| -> Vec3 {
-        let local = point - pivot;
-        let (s, c) = angle.sin_cos();
-        pivot
-            + Vec3::new(
-                local.x,
-                local.y * c - local.z * s,
-                local.y * s + local.z * c,
-            )
-    };
-    let rotate_y = |point: Vec3, angle: f64| -> Vec3 {
-        let (s, c) = angle.sin_cos();
-        Vec3::new(
-            point.x * c + point.z * s,
-            point.y,
-            -point.x * s + point.z * c,
-        )
-    };
-    match motion {
-        BodyMotion::None => base.to_vec(),
-        BodyMotion::Walk => {
-            let swing = 0.38 * phase.sin();
-            let bob = 0.004 * (1.0 - (2.0 * phase).cos());
-            base.iter()
-                .map(|part| {
-                    let a = anchor(part);
-                    let y_shift = Vec3::new(0.0, bob, 0.0);
-                    if a.y < 0.90 && a.x.abs() > 0.02 {
-                        // Leg: rotate about the hip joint on its side.
-                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
-                        let hip = Vec3::new(side * 0.085, 0.88 + bob, 0.0);
-                        let angle = side * swing;
-                        match part {
-                            BodyPrimitive::Ellipsoid { center, radii } => {
-                                BodyPrimitive::Ellipsoid {
-                                    center: rotate_x(*center, hip, angle),
-                                    radii: *radii,
-                                }
-                            }
-                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
-                                a: rotate_x(*a, hip, angle),
-                                b: rotate_x(*b, hip, angle),
-                                radius: *radius,
-                            },
-                        }
-                    } else if a.y > 1.02 && a.x.abs() > 0.20 {
-                        // Arm: swing opposite the same-side leg from the shoulder.
-                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
-                        let shoulder = Vec3::new(side * 0.205, 1.39 + bob, 0.0);
-                        let angle = -side * 0.55 * swing;
-                        match part {
-                            BodyPrimitive::Ellipsoid { center, radii } => {
-                                BodyPrimitive::Ellipsoid {
-                                    center: rotate_x(*center, shoulder, angle),
-                                    radii: *radii,
-                                }
-                            }
-                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
-                                a: rotate_x(*a, shoulder, angle),
-                                b: rotate_x(*b, shoulder, angle),
-                                radius: *radius,
-                            },
-                        }
-                    } else {
-                        match part {
-                            BodyPrimitive::Ellipsoid { center, radii } => {
-                                BodyPrimitive::Ellipsoid {
-                                    center: *center + y_shift,
-                                    radii: *radii,
-                                }
-                            }
-                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
-                                a: *a + y_shift,
-                                b: *b + y_shift,
-                                radius: *radius,
-                            },
-                        }
-                    }
-                })
-                .collect()
-        }
-        BodyMotion::Turn => {
-            let yaw = 0.85 * phase.sin();
-            base.iter()
-                .map(|part| match part {
-                    BodyPrimitive::Ellipsoid { center, radii } => BodyPrimitive::Ellipsoid {
-                        center: rotate_y(*center, yaw),
-                        radii: *radii,
-                    },
-                    BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
-                        a: rotate_y(*a, yaw),
-                        b: rotate_y(*b, yaw),
-                        radius: *radius,
-                    },
-                })
-                .collect()
-        }
-    }
 }
 
 fn project_distance(
