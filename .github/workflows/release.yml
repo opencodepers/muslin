@@ -42,6 +42,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 libx11-6 libxcursor1 \
             libxrandr2 libxi6 libx11-xcb1 libgl1 libwayland-client0
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends dpkg-dev
       - name: Build release binaries
         run: cargo build --release --locked -p muslin-cli -p muslin-app
       - name: Verify binary versions
@@ -54,14 +57,37 @@ jobs:
             ./target/release/muslin --version
             ./target/release/muslin-editor --version
           fi
-      - name: Package (Unix)
+      - name: Package (Unix archive)
         if: runner.os != 'Windows'
         shell: bash
         env:
           TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
           LABEL: ${{ matrix.label }}
         run: bash scripts/package-unix.sh "$TAG" "$LABEL"
-      - name: Package (Windows)
+      - name: Package Linux .deb and AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+          LABEL: ${{ matrix.label }}
+        run: bash scripts/package-linux.sh "$TAG" "$LABEL"
+      - name: Package macOS unsigned dmg
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+          LABEL: ${{ matrix.label }}
+        run: bash scripts/package-macos.sh "$TAG" "$LABEL"
+      - name: Ensure NSIS is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $makensis = Join-Path ${env:ProgramFiles(x86)} "NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          if (-not (Test-Path $makensis)) { throw "NSIS makensis.exe not found" }
+      - name: Package (Windows portable zip and NSIS installer)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -75,7 +101,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
         run: |
           shopt -s nullglob
-          files=(dist/*.tar.gz dist/*.zip dist/*.sha256)
+          files=(dist/*.tar.gz dist/*.zip dist/*.deb dist/*.AppImage dist/*.dmg dist/*.exe dist/*.sha256)
           if [ ${#files[@]} -eq 0 ]; then
             echo "No release files were produced"
             exit 1
@@ -88,6 +114,10 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.deb
+            dist/*.AppImage
+            dist/*.dmg
+            dist/*.exe
             dist/*.sha256
           if-no-files-found: error
 
@@ -112,6 +142,30 @@ jobs:
           cat "muslin-${TAG}-source.tar.gz.sha256"
           gh release upload "$TAG" "muslin-${TAG}-source.tar.gz" "muslin-${TAG}-source.tar.gz.sha256" --clobber -R "$GITHUB_REPOSITORY"
 
+  installer-notes:
+    name: Release notes installer and unsigned macOS note
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+      - name: Append installer section to the GitHub release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag || github.ref_name }}
+        run: |
+          notes="$(mktemp)"
+          gh release view "$TAG" --json body -q .body -R "$GITHUB_REPOSITORY" > "$notes"
+          if ! grep -q "Installers and packages" "$notes"; then
+            { cat "$notes"; printf '\n\n'; cat packaging/RELEASE_NOTES_INSTALLERS.md; } > "$notes.new"
+            gh release edit "$TAG" --notes-file "$notes.new" -R "$GITHUB_REPOSITORY"
+            echo "Appended installer and unsigned macOS note to release notes"
+          else
+            echo "Release notes already contain the installer note"
+          fi
+
   checksums:
     name: Combined SHA-256 checksums
     needs: [build, source]
@@ -126,10 +180,12 @@ jobs:
         run: |
           mkdir -p collected
           cd collected
-          gh release download "$TAG" --pattern 'muslin-*.tar.gz' --pattern 'muslin-*.zip' --clobber -R "$GITHUB_REPOSITORY"
+          gh release download "$TAG" --pattern 'muslin-*.tar.gz' --pattern 'muslin-*.zip' \
+            --pattern 'muslin-*.deb' --pattern 'muslin-*.AppImage' --pattern 'muslin-*.dmg' \
+            --pattern 'muslin-*-setup.exe' --clobber -R "$GITHUB_REPOSITORY"
           ls -1
           shopt -s nullglob
-          files=(*.tar.gz *.zip)
+          files=(*.tar.gz *.zip *.deb *.AppImage *.dmg *-setup.exe)
           if [ ${#files[@]} -eq 0 ]; then
             echo "No release archives were found"
             exit 1
