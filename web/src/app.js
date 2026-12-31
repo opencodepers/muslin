@@ -70,6 +70,8 @@ const state = {
   redoLog: [],
   share: null,
   shareRun: null,
+  shareFull: null,
+  shareFullRun: null,
   shareLast: null,
   shareBoot: null,
   sharePatAnalysis: null,
@@ -4044,13 +4046,99 @@ function syncRunInputs() {
  * `options.autoRun` is false (the opening drape runs on boot), starts the
  * drape. Keeps the page state on error.
  */
+/** Installs data returned by the core (simulate or shared drape) into the page. */
+function applyLoadedDrape(data, wall, note) {
+  state.wallMs = wall;
+  stopPlayback();
+  state.result = data;
+  state.frames = (data.frames || []).map((frame) => ({
+    step: frame.step,
+    simulatedTimeS: frame.simulatedTimeS,
+    positions: new Float32Array(frame.positions),
+    bodyPositions: frame.bodyPositions ? new Float32Array(frame.bodyPositions) : null,
+  }));
+  state.current_frame = Math.max(0, state.frames.length - 1);
+  state.rig = data.rig || null;
+  state.rigAnimation = Boolean(data.rigAnimation);
+  state.bodyMotion = data.bodyMotion || "none";
+  state.bodyMotionCycles = data.bodyMotionCycles || 1;
+  state.bodyMotionPeakDisplacementM = Number(data.bodyMotionPeakDisplacementM || 0);
+  state.frameIntervalS = frameIntervalSeconds();
+  state.viewMapping = false;
+  state.collision = null;
+  if (state.showCollision) refreshCollisionOverlay();
+  state.positions = new Float32Array(data.positions);
+  setAvatarMeshData(data.avatarMesh);
+  state.bodyFrameInfo = null;
+  state.patternPositions = data.patternPositions ? new Float32Array(data.patternPositions) : null;
+  state.triangles = new Uint32Array(data.triangleIndices);
+  state.trims = data.trims || [];
+  state.buttonholes = data.buttonholes || [];
+  state.pieceRegions = data.pieceRegions || [];
+  state.drag3d = null;
+  buildClothView();
+  $("canvas-msg").hidden = true;
+  draw();
+  updateStatus();
+  updateReadout();
+  updateTimeline();
+  if (state.panel === "results" || state.panel === "export" || state.panel === "views") renderPanel();
+  if (state.panel === "pattern") { renderPanel(); drawUvCanvas(); }
+  setMessage(note);
+  return data;
+}
+
+/** Full pattern object (with uv_edit) for v4 links, read from the wasm core. */
+function fullSharePattern() {
+  return JSON.parse(new TextDecoder().decode(state.engine.patternJson()));
+}
+
+/** Carried final drape for v4 links: quantized positions and the core summary. */
+function fullShareDrape() {
+  if (!state.result || !state.positions || !state.result.summary) return null;
+  return { positions: Array.from(state.positions), summary: state.result.summary };
+}
+
+const FULL_NOT_CARRIED = "Full link carries the full pattern (including manual UV edits), run settings and the last final drape (positions quantized to 0.1 mm and checked against the rebuilt core mesh). Still cannot travel: animation timeline frames, rig clips, resolved trim/buttonhole/tack overlays, undo/redo history, view, camera, theme and panel state. Patterns or drapes that do not fit under the 8,000-character cap are refused, not cut down.";
+
+async function analyzeFullLinks(base, run) {
+  const { fullPattern, drape } = fullSharePartsSafe();
+  const build = (withRun, withDrape) => buildShareLink(base, "", [], { run: withRun ? run : undefined, fullPattern, drape: withDrape ? drape : undefined });
+  let res, runRes, patNoDrape, runNoDrape;
+  try {
+    [res, runRes, patNoDrape, runNoDrape] = await Promise.all([build(false, true), build(true, true), build(false, false), build(true, false)]);
+  } catch (e) {
+    return { error: String((e && e.message) || e) };
+  }
+  const mk = (r, noDrape, kind) => ({
+    kind, length: r.length, cap: r.cap, overCap: r.overCap, overBy: r.overBy, headroom: r.cap - r.length,
+    payloadBytes: r.payloadBytes, encodedBytes: r.encodedBytes, mode: r.mode, edits: 0, editsContribution: 0,
+    largestEdit: null, contributors: [
+      { name: "full pattern + run settings", chars: noDrape.length },
+      { name: "final drape mesh", chars: Math.max(0, r.length - noDrape.length) },
+    ],
+    settings: null, singleSetting: null, maxSingleSettingAdd: 0,
+  });
+  return { res, runRes, patAnalysis: mk(res, patNoDrape, "pattern"), runAnalysis: mk(runRes, runNoDrape, "run") };
+}
+
+function fullSharePartsSafe() {
+  let fullPattern = null;
+  try { fullPattern = fullSharePattern(); } catch (e) { fullPattern = null; }
+  let drape = null;
+  try { drape = fullShareDrape(); } catch (e) { drape = null; }
+  return { fullPattern, drape };
+}
+
 async function applyShareLink(raw, options = {}) {
   const autoRun = options.autoRun !== false;
   const t0 = performance.now();
   try {
     const parsed = await decodeShareLink(raw);
     const isV3 = parsed.kind === "run" && parsed.version === 3;
-    if (!isV3 && !state.templates.some((t) => t.id === parsed.template)) {
+    const isFull = parsed.version === 4;
+    const fromData = isV3 || isFull;
+    if (!fromData && !state.templates.some((t) => t.id === parsed.template)) {
       throw new Error(`unsupported template "${parsed.template}" in share link`);
     }
     if (parsed.kind === "run" && !FABRICS.some(([id]) => id === parsed.run.fabric)) {
@@ -4058,7 +4146,7 @@ async function applyShareLink(raw, options = {}) {
     }
     const oldJson = new TextDecoder().decode(state.engine.patternJson());
     let pattern;
-    if (isV3) {
+    if (fromData) {
       try {
         pattern = state.engine.loadPattern(JSON.stringify(parsed.pattern));
       } catch (e) {
@@ -4075,9 +4163,9 @@ async function applyShareLink(raw, options = {}) {
       }
     }
     const ms = performance.now() - t0;
-    if (isV3) {
+    if (fromData) {
       state.template = "";
-      state.avatar = parsed.run.avatar;
+      if (parsed.kind === "run") state.avatar = parsed.run.avatar;
       state.patternOrigin = "file";
     } else {
       state.template = parsed.template;
@@ -4109,22 +4197,62 @@ async function applyShareLink(raw, options = {}) {
     }
     const modeWord = parsed.mode === "z" ? "deflate-raw" : "plain";
     const editsWord = `${parsed.ops.length} edit${parsed.ops.length === 1 ? "" : "s"}`;
-    const originWord = isV3 ? "full desktop" : `the ${parsed.template}`;
+    const originWord = isV3 ? "full desktop" : isFull ? "full carried" : `the ${parsed.template}`;
+    const dataWord = fromData ? "the link's full pattern data (including manual UV edits)" : editsWord;
     const msg = parsed.kind === "run"
-      ? `Opened shared #run link: rebuilt ${originWord} pattern with ${isV3 ? "the link's pattern data" : editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${describeRunSettings(state)}). The mesh is computed here, not carried; a run link cannot carry manual UV edits.`
-      : `Opened shared link: rebuilt the ${parsed.template} pattern with ${editsWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload). The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`;
+      ? `Opened shared #run link: rebuilt ${originWord} pattern with ${dataWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload) and restored the run settings (${describeRunSettings(state)}).${parsed.drape ? " The link also carries the final drape." : isV3 ? " The mesh is computed here, not carried." : " The mesh is computed here, not carried; a link without a drape does not carry the simulated mesh."}`
+      : `Opened shared link: rebuilt ${originWord} pattern with ${dataWord} in ${ms.toFixed(1)} ms (v${parsed.version}, ${modeWord} payload).${parsed.drape ? " The link also carries the final drape." : fromData ? " The link carries the full pattern and manual UV edits, but no drape. Press Run simulation to drape it." : " The simulated mesh and manual UV edits are not in a legacy link. Press Run simulation to drape it."}`;
     applyPattern(pattern, msg);
     const record = {
       ok: true, kind: parsed.kind, template: parsed.template, edits: parsed.ops.length, ms,
       version: parsed.version, mode: parsed.mode, payloadBytes: parsed.payloadBytes, linkLength: parsed.linkLength,
+      full: isFull, drapeCarried: Boolean(parsed.drape), drapeLoaded: false,
       run: parsed.run ? { ...parsed.run } : null, ran: false,
     };
+    if (isFull && parsed.drape) {
+      try {
+        const r = parsed.run || {};
+        const d0 = performance.now();
+        const data = state.engine.loadSharedDrape({
+          pattern: parsed.pattern,
+          positions: parsed.drape.positions,
+          summary: parsed.drape.summary,
+          steps: r.steps || parsed.drape.summary.step_count || 80,
+          fabric: r.fabric || "cotton_poplin",
+          spacingMm: r.spacingMm === undefined ? 45 : r.spacingMm,
+          substeps: r.substeps === undefined ? 1 : r.substeps,
+          iterations: r.iterations === undefined ? 4 : r.iterations,
+          avatar: r.avatar === undefined ? false : r.avatar,
+          windSpeedMS: r.windSpeedMS === undefined ? 0 : r.windSpeedMS,
+          selfCollision: Boolean(r.selfCollision),
+          bodySize: r.bodySize || "m",
+          bodyPose: r.bodyPose || "a_pose",
+        });
+        const wall = performance.now() - d0;
+        if (state.pattern && state.pattern.uv_edit) {
+          try { state.uv = state.engine.uv({ op: "restore" }); state.uvIsland = 0; } catch (e) {}
+        }
+        const restored = applyLoadedDrape(data, wall, `Opened shared link: restored the carried full pattern (including manual UV edits) and final drape in ${ms.toFixed(1)} ms setup + ${wall.toFixed(1)} ms validation (v${parsed.version}, ${modeWord} payload): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles, ${data.steps} steps, ${Number(data.simulatedTimeS).toFixed(2)} s. Core quantization: 0.1 mm. ${FULL_NOT_CARRIED}`);
+        record.ran = true;
+        record.drapeLoaded = true;
+        record.runResult = { steps: data.steps, particles: data.particles, triangles: data.triangles, wallMs: state.wallMs, simulatedTimeS: data.simulatedTimeS };
+        record.drape = { particles: data.particles, triangles: data.triangles, quantScale: parsed.drape.scale, maxDeltaM: 0.00005, source: "carried" };
+        state.shareLast = record;
+        if (state.panel === "share") renderPanel();
+        return record;
+      } catch (e) {
+        setMessage(`Share link not opened: the carried drape could not be restored (${String((e && e.message) || e)}); the current pattern was kept`, true);
+        restoreEngineFromJson(oldJson);
+        state.shareLast = { ok: false, kind: parsed.kind, error: String((e && e.message) || e), ms: performance.now() - t0 };
+        return state.shareLast;
+      }
+    }
     if (parsed.kind === "run" && autoRun) {
       const data = await runSimulation(currentRunSettings());
       if (data) {
         record.ran = true;
         record.runResult = { steps: data.steps, particles: data.particles, triangles: data.triangles, wallMs: state.wallMs, simulatedTimeS: data.simulatedTimeS };
-        setMessage(`Opened shared #run link: rebuilt ${originWord} pattern with ${isV3 ? "the link's pattern data" : editsWord} and ran the drape (${describeRunSettings(state)}): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
+        setMessage(`Opened shared #run link: rebuilt ${originWord} pattern with ${dataWord} and ran the drape (${describeRunSettings(state)}): ${Number(data.particles).toLocaleString("en-US")} particles, ${Number(data.triangles).toLocaleString("en-US")} triangles in ${state.wallMs.toFixed(0)} ms. The mesh is computed here, not carried.`);
       } else {
         record.ok = false;
         record.error = "the drape run failed";
@@ -4132,6 +4260,10 @@ async function applyShareLink(raw, options = {}) {
       }
     }
     state.shareLast = record;
+    if (state.panel === "share") {
+      const m = $("share-open-msg");
+      if (m) m.textContent = isFull ? `Opened v${parsed.version} full link: full pattern${parsed.drape ? ", final drape" : ""}${parsed.kind === "run" && !parsed.drape ? ", run settings" : ""} restored. ${FULL_NOT_CARRIED}` : "";
+    }
     return record;
   } catch (err) {
     const error = String((err && err.message) || err);
@@ -4150,72 +4282,113 @@ async function applyShareLink(raw, options = {}) {
 
 /** Builds the current pattern and run share links and updates the Share panel if it is open. */
 async function refreshShareLink() {
-  const out = $("share-link");
-  const stateEl = $("share-state");
-  const warning = $("share-warning");
-  const copyBtn = $("btn-share-copy");
-  const outRun = $("share-run-link");
-  const runStateEl = $("share-run-state");
-  const runWarning = $("share-run-warning");
-  const runCopyBtn = $("btn-share-run-copy");
-  if (state.patternOrigin !== "template") {
-    state.share = null;
-    state.shareRun = null;
-    const noLink = "No share link: this pattern was opened from a .muslin file. Links rebuild a pattern from a template and its edits.";
-    if (out) {
-      out.value = "";
-      stateEl.textContent = noLink;
-      copyBtn.disabled = true;
-      warning.hidden = true;
-      if (outRun) outRun.value = "";
-      if (runStateEl) runStateEl.textContent = noLink;
-      if (runCopyBtn) runCopyBtn.disabled = true;
-      if (runWarning) { runWarning.hidden = true; runWarning.textContent = ""; }
-    }
-    state.sharePatAnalysis = null;
-    state.shareAnalysis = null;
-    state.shareNotCarried = shareNotCarriedItems();
-    for (const id of ["share-not-carried", "share-run-not-carried"]) {
-      const el = $(id);
-      if (el) el.textContent = shareNotCarriedText(state.shareNotCarried);
-    }
-    return null;
-  }
+  const ids = {
+    link: "share-link", state: "share-state", warning: "share-warning", copy: "btn-share-copy",
+    runLink: "share-run-link", runState: "share-run-state", runWarning: "share-run-warning", runCopy: "btn-share-run-copy",
+    fullLink: "share-full-link", fullState: "share-full-state", fullWarning: "share-full-warning", fullCopy: "btn-share-full-copy",
+    fullRunLink: "share-full-run-link", fullRunState: "share-full-run-state", fullRunWarning: "share-full-run-warning", fullRunCopy: "btn-share-full-run-copy",
+  };
+  const el = (k) => $(ids[k]);
+  if (!state.pattern) return null;
   const base = location.href.split("#")[0];
   const run = currentRunSettings();
+  const isTemplate = state.patternOrigin === "template";
+  const showLink = (r, textEl, warnEl, boxEl, btn, label, overText) => {
+    if (!boxEl || !r) return;
+    boxEl.value = r.link;
+    const what = r.full
+      ? `full pattern${r.drape ? " + final drape (0.1 mm quantized)" : ""}${r.kind === "run" ? `, run ${describeRunSettings(r.run)}` : ""}`
+      : `${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${describeRunSettings(r.run)}` : ""}`;
+    if (textEl) textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${what}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
+    if (warnEl) {
+      if (r.overCap) {
+        warnEl.hidden = false;
+        warnEl.textContent = overText;
+      } else {
+        warnEl.hidden = true;
+        warnEl.textContent = "";
+      }
+    }
+    if (btn) btn.disabled = r.overCap;
+  };
+  const clearLink = (textEl, warnEl, boxEl, btn) => {
+    if (boxEl) boxEl.value = "";
+    if (textEl) textEl.textContent = "";
+    if (warnEl) { warnEl.hidden = true; warnEl.textContent = ""; }
+    if (btn) btn.disabled = true;
+  };
+  if (!isTemplate) {
+    // Pattern opened from a .muslin file (or loaded from a v3/v4 link): the
+    // legacy template+edits format cannot rebuild it, so the main boxes hold
+    // v4 full links carrying the full pattern, manual UV edits and final drape.
+    let full;
+    try {
+      full = await analyzeFullLinks(base, run);
+    } catch (e) {
+      full = { error: String((e && e.message) || e) };
+    }
+    if (!full || full.error) {
+      state.share = null; state.shareRun = null; state.shareFull = null; state.shareFullRun = null;
+      state.sharePatAnalysis = null; state.shareAnalysis = null;
+      const why = `Cannot build a full link: ${full && full.error ? full.error : "unknown error"}`;
+      clearLink(el("state"), el("warning"), el("link"), el("copy"));
+      clearLink(el("runState"), el("runWarning"), el("runLink"), el("runCopy"));
+      clearLink(el("fullState"), el("fullWarning"), el("fullLink"), el("fullCopy"));
+      clearLink(el("fullRunState"), el("fullRunWarning"), el("fullRunLink"), el("fullRunCopy"));
+      for (const id of ["share-state", "share-run-state", "share-full-state", "share-full-run-state"]) if ($(id)) $(id).textContent = why;
+      for (const id of ["share-not-carried", "share-run-not-carried", "share-full-not-carried", "share-full-run-not-carried"]) if ($(id)) $(id).textContent = FULL_NOT_CARRIED;
+      return null;
+    }
+    state.share = full.res;
+    state.shareRun = full.runRes;
+    state.shareFull = full.res;
+    state.shareFullRun = full.runRes;
+    state.sharePatAnalysis = full.patAnalysis;
+    state.shareAnalysis = full.runAnalysis;
+    state.shareNotCarried = [];
+    state.simCapWarning = singleSettingAdvice(full.runAnalysis);
+    if (state.panel === "share") {
+      showLink(full.res, el("state"), el("warning"), el("link"), el("copy"), "Link", overCapText(full.patAnalysis, "Link"));
+      showLink(full.runRes, el("runState"), el("runWarning"), el("runLink"), el("runCopy"), "Run link", overCapText(full.runAnalysis, "Run link"));
+      showLink(full.res, el("fullState"), el("fullWarning"), el("fullLink"), el("fullCopy"), "Full link", overCapText(full.patAnalysis, "Full link"));
+      showLink(full.runRes, el("fullRunState"), el("fullRunWarning"), el("fullRunLink"), el("fullRunCopy"), "Full run link", overCapText(full.runAnalysis, "Full run link"));
+      for (const id of ["share-not-carried", "share-run-not-carried", "share-full-not-carried", "share-full-run-not-carried"]) if ($(id)) $(id).textContent = FULL_NOT_CARRIED;
+    }
+    return full.res;
+  }
   const [res, runRes, patAnalysis, runAnalysis] = await Promise.all([
     buildShareLink(base, state.template, state.editLog),
     buildShareLink(base, state.template, state.editLog, { run }),
     analyzePatternLink(base, state.template, state.editLog),
     analyzeRunLink(base, state.template, state.editLog, run, { fabrics: FABRIC_IDS }),
   ]);
+  let full = null;
+  try { full = await analyzeFullLinks(base, run); } catch (e) { full = { error: String((e && e.message) || e) }; }
   state.share = res;
   state.shareRun = runRes;
   state.sharePatAnalysis = patAnalysis;
   state.shareAnalysis = runAnalysis;
+  state.shareFull = full && !full.error ? full.res : null;
+  state.shareFullRun = full && !full.error ? full.runRes : null;
+  state.shareFullPatAnalysis = full && !full.error ? full.patAnalysis : null;
+  state.shareFullAnalysis = full && !full.error ? full.runAnalysis : null;
   state.shareNotCarried = shareNotCarriedItems();
   const ncText = shareNotCarriedText(state.shareNotCarried);
   state.simCapWarning = singleSettingAdvice(runAnalysis);
-  const show = (r, textEl, warnEl, boxEl, btn, label, overText) => {
-    if (state.panel !== "share" || !boxEl) return;
-    boxEl.value = r.link;
-    textEl.textContent = `Format v${r.version} (${r.compressed ? "deflate-raw" : "plain"} + base64url): ${r.edits} edit${r.edits === 1 ? "" : "s"}${r.kind === "run" ? `, run ${describeRunSettings(r.run)}` : ""}, ${r.payloadBytes.toLocaleString("en-US")} payload bytes, link ${r.length.toLocaleString("en-US")} / ${r.cap.toLocaleString("en-US")} characters — ${r.overCap ? "over the cap" : "fits"}.`;
-    if (r.overCap) {
-      warnEl.hidden = false;
-      warnEl.textContent = overText;
-      btn.disabled = true;
-    } else {
-      warnEl.hidden = true;
-      warnEl.textContent = "";
-      btn.disabled = false;
-    }
-  };
-  if (state.panel === "share" && out) {
-    show(res, stateEl, warning, out, copyBtn, "Link", overCapText(patAnalysis, "Link"));
-    show(runRes, runStateEl, runWarning, outRun, runCopyBtn, "Run link", overCapText(runAnalysis, "Run link"));
+  if (state.panel === "share") {
+    showLink(res, el("state"), el("warning"), el("link"), el("copy"), "Link", overCapText(patAnalysis, "Link"));
+    showLink(runRes, el("runState"), el("runWarning"), el("runLink"), el("runCopy"), "Run link", overCapText(runAnalysis, "Run link"));
     for (const id of ["share-not-carried", "share-run-not-carried"]) {
-      const el = $(id);
-      if (el) el.textContent = ncText;
+      const n = $(id);
+      if (n) n.textContent = ncText;
+    }
+    if (full && !full.error) {
+      showLink(full.res, el("fullState"), el("fullWarning"), el("fullLink"), el("fullCopy"), "Full link", overCapText(full.patAnalysis, "Full link"));
+      showLink(full.runRes, el("fullRunState"), el("fullRunWarning"), el("fullRunLink"), el("fullRunCopy"), "Full run link", overCapText(full.runAnalysis, "Full run link"));
+      for (const id of ["share-full-not-carried", "share-full-run-not-carried"]) if ($(id)) $(id).textContent = FULL_NOT_CARRIED;
+    } else {
+      for (const k of ["fullLink", "fullRunLink"]) clearLink(el(k === "fullLink" ? "fullState" : "fullRunState"), el(k === "fullLink" ? "fullWarning" : "fullRunWarning"), el(k), el(k === "fullLink" ? "fullCopy" : "fullRunCopy"));
+      for (const id of ["share-full-state", "share-full-run-state"]) if ($(id)) $(id).textContent = `Full link unavailable: ${full && full.error ? full.error : "unknown error"}`;
     }
     const singleEl = $("share-run-single-warning");
     if (singleEl) {
@@ -4229,24 +4402,38 @@ async function refreshShareLink() {
 }
 
 async function copyShareLink(which = "pattern") {
-  const isRun = which === "run";
-  const msg = $(isRun ? "share-run-copy-msg" : "share-copy-msg");
-  const box = $(isRun ? "share-run-link" : "share-link");
-  const label = isRun ? "run link" : "share link";
-  const res = isRun ? state.shareRun : state.share;
-  // At press time list by name what in the current document the link leaves out.
-  const items = shareNotCarriedItems();
-  const ncText = shareNotCarriedText(items);
-  state.shareNotCarried = items;
-  state.notCarriedAtCopy = { which: label, items: items.map((i) => ({ ...i })), text: ncText };
-  const ncEl = $(isRun ? "share-run-not-carried" : "share-not-carried");
+  const map = {
+    pattern: { box: "share-link", msg: "share-copy-msg", nc: "share-not-carried", label: "share link", res: () => state.share, analysis: () => state.sharePatAnalysis },
+    run: { box: "share-run-link", msg: "share-run-copy-msg", nc: "share-run-not-carried", label: "run link", res: () => state.shareRun, analysis: () => state.shareAnalysis },
+    full: { box: "share-full-link", msg: "share-full-copy-msg", nc: "share-full-not-carried", label: "full link", res: () => state.shareFull, analysis: () => state.shareFullPatAnalysis },
+    fullRun: { box: "share-full-run-link", msg: "share-full-run-copy-msg", nc: "share-full-run-not-carried", label: "full run link", res: () => state.shareFullRun, analysis: () => state.shareFullAnalysis },
+  };
+  const m = map[which] || map.pattern;
+  const isRun = which === "run" || which === "fullRun";
+  const msg = $(m.msg);
+  const box = $(m.box);
+  const label = m.label;
+  const res = m.res();
+  let items;
+  let ncText;
+  if (res && res.full) {
+    items = [];
+    ncText = FULL_NOT_CARRIED;
+    state.notCarriedAtCopy = { which: label, items: [], text: ncText };
+  } else {
+    items = shareNotCarriedItems();
+    ncText = shareNotCarriedText(items);
+    state.shareNotCarried = items;
+    state.notCarriedAtCopy = { which: label, items: items.map((i) => ({ ...i })), text: ncText };
+  }
+  const ncEl = $(m.nc);
   if (ncEl) ncEl.textContent = ncText;
-  if (!res || res.overCap || state.patternOrigin !== "template") {
+  if (!res || res.overCap || (!res.full && state.patternOrigin !== "template")) {
     const why = res && res.overCap ? `link is ${res.length} characters, above the ${res.cap}-character cap` : "no share link for this pattern";
     let detail = "";
     if (res && res.overCap) {
-      const a = isRun ? state.shareAnalysis : state.sharePatAnalysis;
-      detail = a ? ` ${overCapText(a, isRun ? "Run link" : "Link")}` : "";
+      const a = m.analysis();
+      detail = a ? ` ${overCapText(a, label[0].toUpperCase() + label.slice(1))}` : "";
     }
     if (msg) msg.textContent = `Copy blocked: ${why}.${detail}`;
     setMessage(`${label[0].toUpperCase() + label.slice(1)} copy blocked: ${why}.${detail}`, true);
@@ -4273,7 +4460,8 @@ async function copyShareLink(which = "pattern") {
     } catch (e) {}
   }
   if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters. ${ncText}` : `Clipboard is not available; the link is selected in the box above. ${ncText}`;
-  setMessage(copied ? `Copied the ${label} (${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
+  const what = res.full ? `${res.drape ? "full pattern and final drape" : "full pattern"}${isRun ? `, ${describeRunSettings(res.run)}` : ""}` : `${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}`;
+  setMessage(copied ? `Copied the ${label} (${what}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
   showToast(copied ? `Copied the ${label} (${res.length} characters).` : "Clipboard is not available; select the link and copy it.", copied ? "positive" : "negative");
   return copied;
 }
@@ -5133,14 +5321,36 @@ function renderPanelBody() {
         <p class="tm-section-note" id="share-run-not-carried"></p>
       </div>
       <div class="tm-section">
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="link"></span> Full link v4 (full pattern, UV edits, final drape)</button>
+        <p class="tm-section-note">The full link v4 carries the full pattern object (including any manual UV edits saved in <code>Pattern::uv_edit</code>), the run settings and the last final drape positions (quantized to 0.1 mm). Opening it restores the same pattern, UV edit and drape on the other side without running the solver. A pattern opened from a .muslin file also uses v4 in the Link and Run link fields above. Patterns or drapes that do not fit under the 8,000-character cap are refused with a clear message and are not cut down. Animation timeline frames, rig clips, resolved trim/buttonhole/tack overlays, undo/redo history and view/camera/theme/panel state still cannot travel.</p>
+        <p class="tm-section-note" id="share-full-state">Building the full link…</p>
+        <div class="tm-btn-row">
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-full-copy" type="button" disabled>Copy full link</button>
+        </div>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-full-link" rows="4" readonly aria-label="Full share link"></textarea>
+        <p class="tm-section-note tm-share-warning" id="share-full-warning" hidden></p>
+        <p class="tm-section-note" id="share-full-copy-msg"></p>
+        <p class="tm-section-note" id="share-full-not-carried"></p>
+        <p class="tm-section-note" id="share-full-run-state">Building the full run link…</p>
+        <div class="tm-btn-row">
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-full-run-copy" type="button" disabled>Copy full run link</button>
+        </div>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-full-run-link" rows="4" readonly aria-label="Full share run link"></textarea>
+        <p class="tm-section-note tm-share-warning" id="share-full-run-warning" hidden></p>
+        <p class="tm-section-note" id="share-full-run-copy-msg"></p>
+        <p class="tm-section-note" id="share-full-run-not-carried"></p>
+      </div>
+      <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="upload"></span> Open a pasted link</button>
         <textarea class="spectrum-TextField-input tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
         <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-open" type="button">Open link</button></div>
         <p class="tm-section-note" id="share-open-msg"></p>
-        <p class="tm-section-note">A link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). A run link carries only the solver settings listed above; view, camera, theme and panel state are not in it. It also cannot rebuild a pattern opened from a .muslin file; save or send that file instead.</p>
+        <p class="tm-section-note">A legacy link cannot carry the simulated mesh or drape state, or manual UV edits (UV layout needs the simulated mesh). A run link carries only the solver settings listed above; view, camera, theme and panel state are not in it. It also cannot rebuild a pattern opened from a .muslin file; use the full v4 link above for that. A full v4 link carries the full pattern, manual UV edits and final drape; animation frames, resolved trim/buttonhole/tack overlays, undo/redo history and view/camera/theme/panel state still cannot travel.</p>
       </div>`;
     $("btn-share-copy").addEventListener("click", () => copyShareLink());
     $("btn-share-run-copy").addEventListener("click", () => copyShareLink("run"));
+    $("btn-share-full-copy").addEventListener("click", () => copyShareLink("full"));
+    $("btn-share-full-run-copy").addEventListener("click", () => copyShareLink("fullRun"));
     $("btn-share-refresh").addEventListener("click", () => refreshShareLink());
     $("btn-share-open").addEventListener("click", () => openShareFromInput());
     refreshShareLink();
@@ -5662,9 +5872,10 @@ async function boot() {
     // Run the opening drape so the 3D view opens with real cloth. A pattern
     // link shows the rebuilt pattern only; a run link starts its drape with
     // the link's settings.
-    if (!state.shareBoot || !state.shareBoot.ok || state.shareBoot.kind === "run") await runSimulation();
+    const bootDraughtOk = state.shareBoot && state.shareBoot.ok && (state.shareBoot.drapeLoaded || state.shareBoot.kind !== "run");
+    if (!bootDraughtOk) await runSimulation();
     if (state.shareBoot) {
-      if (state.shareBoot.ok && state.shareBoot.kind === "run") {
+      if (state.shareBoot.ok && state.shareBoot.kind === "run" && !state.shareBoot.drapeLoaded) {
         if (state.result) {
           state.shareBoot.ran = true;
           state.shareBoot.runResult = { steps: state.result.steps, particles: state.result.particles, triangles: state.result.triangles, wallMs: state.wallMs, simulatedTimeS: state.result.simulatedTimeS };
@@ -5674,6 +5885,8 @@ async function boot() {
           state.shareBoot.error = "the drape run failed";
           setMessage(`Opened shared #run link, but the drape run failed: ${state.lastError || "see the message above"}`, true);
         }
+      } else if (state.shareBoot.ok && state.shareBoot.drapeLoaded) {
+        setMessage(`Opened shared v${state.shareBoot.version} full link: restored the carried full pattern (including manual UV edits) and final drape (${Number(state.result ? state.result.particles : 0).toLocaleString("en-US")} particles, ${Number(state.result ? state.result.triangles : 0).toLocaleString("en-US")} triangles, ${state.result ? state.result.steps : 0} steps). ${FULL_NOT_CARRIED}`);
       } else if (state.shareBoot.ok) setMessage(`Opened shared link: rebuilt the ${state.shareBoot.template} pattern with ${state.shareBoot.edits} edit${state.shareBoot.edits === 1 ? "" : "s"} in ${state.shareBoot.ms.toFixed(1)} ms. The simulated mesh and manual UV edits are not in a link. Press Run simulation to drape it.`);
       else setMessage(`Share link not opened: ${state.shareBoot.error}`, true);
     }
@@ -5698,6 +5911,8 @@ window.__muslin = {
     redoCount: state.redoLog.length,
     share: state.share ? { available: !state.share.overCap, edits: state.share.edits, length: state.share.length, cap: state.share.cap, overCap: state.share.overCap, overBy: state.share.overBy, payloadBytes: state.share.payloadBytes, encodedBytes: state.share.encodedBytes, compressed: state.share.compressed, version: state.share.version, mode: state.share.mode, kind: state.share.kind || "pattern" } : null,
     shareRun: state.shareRun ? { available: !state.shareRun.overCap, edits: state.shareRun.edits, length: state.shareRun.length, cap: state.shareRun.cap, overCap: state.shareRun.overCap, overBy: state.shareRun.overBy, payloadBytes: state.shareRun.payloadBytes, encodedBytes: state.shareRun.encodedBytes, compressed: state.shareRun.compressed, version: state.shareRun.version, mode: state.shareRun.mode, kind: state.shareRun.kind, run: state.shareRun.run ? { ...state.shareRun.run } : null } : null,
+    shareFull: state.shareFull ? { available: !state.shareFull.overCap, full: true, drape: state.shareFull.drape, length: state.shareFull.length, cap: state.shareFull.cap, overCap: state.shareFull.overCap, overBy: state.shareFull.overBy, payloadBytes: state.shareFull.payloadBytes, encodedBytes: state.shareFull.encodedBytes, compressed: state.shareFull.compressed, version: state.shareFull.version, mode: state.shareFull.mode, kind: state.shareFull.kind } : null,
+    shareFullRun: state.shareFullRun ? { available: !state.shareFullRun.overCap, full: true, drape: state.shareFullRun.drape, length: state.shareFullRun.length, cap: state.shareFullRun.cap, overCap: state.shareFullRun.overCap, overBy: state.shareFullRun.overBy, payloadBytes: state.shareFullRun.payloadBytes, encodedBytes: state.shareFullRun.encodedBytes, compressed: state.shareFullRun.compressed, version: state.shareFullRun.version, mode: state.shareFullRun.mode, kind: state.shareFullRun.kind, run: state.shareFullRun.run ? { ...state.shareFullRun.run } : null } : null,
     shareNotCarried: shareNotCarriedItems(),
     notCarriedAtCopy: state.notCarriedAtCopy ? { which: state.notCarriedAtCopy.which, text: state.notCarriedAtCopy.text, items: state.notCarriedAtCopy.items.map((i) => ({ ...i })) } : null,
     shareAnalysis: summarizeAnalysis(state.shareAnalysis),

@@ -2758,6 +2758,263 @@ pub extern "C" fn tm_load_pattern() -> u32 {
 /// solver on its own wasm instance). Input is the terrain-free simulation
 /// result JSON from `SimulationResult::to_json`; the core parses and
 /// validates it, then exports use it like a local run.
+/// Rebuilds a real `SimulationResult` from a v4 full share link's carried final
+/// drape mesh: the pattern and run settings rebuild the same core mesh topology,
+/// the carried positions are checked against it, and the result is validated by
+/// `SimulationResult::validate` before it becomes the current result.
+#[no_mangle]
+pub extern "C" fn tm_load_shared_drape() -> u32 {
+    let r = with_state(|s| {
+        let input = parse_input(s)?;
+        let pattern_value = input
+            .get("pattern")
+            .cloned()
+            .ok_or_else(|| "shared drape is missing the pattern".to_string())?;
+        let pattern: Pattern = serde_json::from_value(pattern_value)
+            .map_err(|e| format!("shared drape pattern error: {e}"))?;
+        let summary: muslin_core::SimulationSummary = serde_json::from_value(
+            input
+                .get("summary")
+                .cloned()
+                .ok_or_else(|| "shared drape is missing its summary".to_string())?,
+        )
+        .map_err(|e| format!("shared drape summary error: {e}"))?;
+        let flat = input
+            .get("positions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| "shared drape is missing its final positions".to_string())?;
+        if flat.is_empty() || flat.len() % 3 != 0 {
+            return Err("shared drape positions must be a non-empty multiple of 3".to_string());
+        }
+        let mut positions = Vec::with_capacity(flat.len() / 3);
+        for chunk in flat.chunks(3) {
+            let x = chunk[0]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
+            let y = chunk[1]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
+            let z = chunk[2]
+                .as_f64()
+                .ok_or_else(|| "shared drape position is not a number".to_string())?;
+            positions.push(muslin_core::math::Vec3::new(x, y, z));
+        }
+        let mut config = SimConfig::default();
+        let fabric_name = input
+            .get("fabric")
+            .and_then(Value::as_str)
+            .unwrap_or("cotton_poplin");
+        let fabric = FabricKind::from_str(fabric_name).map_err(|e| format!("fabric error: {e}"))?;
+        config.apply_fabric(fabric);
+        config.steps = usize_of(&input, "steps", 80).clamp(1, 1000);
+        config.substeps = usize_of(&input, "substeps", 1).clamp(1, 16);
+        config.iterations = usize_of(&input, "iterations", 4).clamp(1, 64);
+        config.spacing_mm = f64_of(&input, "spacingMm", 45.0).clamp(5.0, 120.0);
+        config.flatten_tolerance_mm = f64_of(&input, "flattenToleranceMm", 0.5).clamp(0.05, 2.0);
+        config.wind_speed_m_s = f64_of(&input, "windSpeedMS", 0.0).max(0.0);
+        config.avatar = input
+            .get("avatar")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        config.self_collision = input
+            .get("selfCollision")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if let Some(size) = input.get("bodySize").and_then(Value::as_str) {
+            config.body_size = muslin_core::BodySize::from_str(size)
+                .map_err(|e| format!("body size error: {e}"))?;
+        }
+        if let Some(pose) = input.get("bodyPose").and_then(Value::as_str) {
+            config.body_pose = muslin_core::BodyPose::from_str(pose)
+                .map_err(|e| format!("body pose error: {e}"))?;
+        }
+        config
+            .validate()
+            .map_err(|e| format!("shared drape config error: {e}"))?;
+        let topology = muslin_core::mesh::build_topology(&pattern, &config.mesh_config())
+            .map_err(|e| format!("shared drape topology error: {e}"))?;
+        if topology.pattern_positions_mm.len() != positions.len() {
+            return Err(format!(
+                "shared drape has {} particles but this pattern and spacing rebuild {} particles; the link's layout was made with a different pattern or spacing",
+                positions.len(), topology.pattern_positions_mm.len()
+            ));
+        }
+        if topology.triangles.len() != summary.triangle_count {
+            return Err(format!(
+                "shared drape has {} triangles in its summary but this pattern rebuilds {} triangles",
+                summary.triangle_count, topology.triangles.len()
+            ));
+        }
+        let triangles: Vec<[u32; 3]> = topology
+            .triangles
+            .iter()
+            .map(|t| [t[0] as u32, t[1] as u32, t[2] as u32])
+            .collect();
+        let pieces: Vec<muslin_core::ResultPieceRegion> = topology
+            .pieces
+            .iter()
+            .map(|p| muslin_core::ResultPieceRegion {
+                id: p.piece_id.clone(),
+                name: p.name.clone(),
+                particle_range: [p.particle_range.start, p.particle_range.end],
+                triangle_range: [p.triangle_range.start, p.triangle_range.end],
+            })
+            .collect();
+        let seam_lines: Vec<muslin_core::ResultSeamLine> = topology
+            .seam_particles
+            .iter()
+            .map(|c| muslin_core::ResultSeamLine {
+                piece: c.piece.clone(),
+                seam: c.seam.clone(),
+                particles: c.particles.clone(),
+            })
+            .collect();
+        let notch_marks: Vec<muslin_core::sim::ResultNotchMark> = topology
+            .notch_particles
+            .iter()
+            .map(|n| muslin_core::sim::ResultNotchMark {
+                notch: n.notch.clone(),
+                piece: n.piece.clone(),
+                particle: n.particle,
+                label: n.label.clone(),
+                kind: n.kind,
+            })
+            .collect();
+        let result = SimulationResult {
+            schema_version: muslin_core::RESULT_SCHEMA_VERSION,
+            muslin_version: muslin_core::VERSION.to_owned(),
+            pattern_name: topology.pattern_name.clone(),
+            config: config.clone(),
+            pieces,
+            sewing: topology.sewing_reports.clone(),
+            summary,
+            positions_m: positions,
+            triangles: triangles.clone(),
+            pattern_positions_mm: topology.pattern_positions_mm.clone(),
+            frames: Vec::new(),
+            seam_lines,
+            notch_marks,
+            pinned_particles: topology.pinned_particles.clone(),
+            tacks: Vec::new(),
+            trims: Vec::new(),
+            buttonholes: Vec::new(),
+            avatar_mesh: None,
+            rig: None,
+        };
+        result
+            .validate()
+            .map_err(|e| format!("shared drape result is not valid: {e}"))?;
+        let positions_flat: Vec<f32> = result
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let pattern_positions_flat: Vec<f32> = result
+            .pattern_positions_mm
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32])
+            .collect();
+        let triangle_indices: Vec<u32> = result
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let avatar_mesh = muslin_core::mannequin_mesh_custom(
+            config.body_size,
+            config.body_pose,
+            config.avatar_measurements,
+            config.pose_blend,
+        );
+        let avatar_positions: Vec<f32> = avatar_mesh
+            .positions_m
+            .iter()
+            .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect();
+        let avatar_normals: Vec<f32> = avatar_mesh
+            .normals_m
+            .iter()
+            .flat_map(|n| [n.x as f32, n.y as f32, n.z as f32])
+            .collect();
+        let avatar_indices: Vec<u32> = avatar_mesh
+            .triangles
+            .iter()
+            .flat_map(|t| [t[0], t[1], t[2]])
+            .collect();
+        let out = json!({
+            "ok": true,
+            "coreVersion": muslin_core::VERSION,
+            "template": "",
+            "patternName": result.pattern_name,
+            "solver": "carried-drape",
+            "steps": config.steps,
+            "simulatedTimeS": result.summary.simulated_time_s,
+            "particles": result.positions_m.len(),
+            "triangles": result.triangles.len(),
+            "pieces": result.pieces.len(),
+            "pieceRegions": result.pieces.iter().map(|piece| json!({
+                "id": piece.id,
+                "particles": [piece.particle_range[0], piece.particle_range[1]],
+            })).collect::<Vec<Value>>(),
+            "positions": positions_flat,
+            "patternPositions": pattern_positions_flat,
+            "frames": [],
+            "frameStride": 10,
+            "avatarMesh": {
+                "source": "mannequin",
+                "bodySize": format!("{:?}", config.body_size),
+                "bodyPose": format!("{:?}", config.body_pose),
+                "vertices": avatar_mesh.positions_m.len(),
+                "triangles": avatar_mesh.triangles.len(),
+                "positions": avatar_positions,
+                "normals": avatar_normals,
+                "indices": avatar_indices,
+            },
+            "bodyMotion": "none",
+            "bodyMotionCycles": 1,
+            "bodyMotionPeakDisplacementM": 0.0,
+            "rigAnimation": false,
+            "rig": null,
+            "triangleIndices": triangle_indices,
+            "trims": [],
+            "buttonholes": [],
+            "sewing": result.sewing,
+            "summary": result.summary,
+            "config": {
+                "steps": config.steps,
+                "dtS": config.dt_s,
+                "substeps": config.substeps,
+                "iterations": config.iterations,
+                "spacingMm": config.spacing_mm,
+                "fabric": fabric.as_str(),
+                "avatar": config.avatar,
+                "windSpeedMS": config.wind_speed_m_s,
+                "bodyMotion": "none",
+                "bodyMotionCycles": 1,
+                "rigAnimation": false,
+            },
+        });
+        s.pattern = Some(pattern);
+        s.result = Some(result);
+        s.last_config = Some(config);
+        s.uv_doc = None;
+        s.uv_layout = None;
+        s.undo.clear();
+        s.redo.clear();
+        s.output = out.to_string().into_bytes();
+        s.message = format!(
+            "Shared drape restored: {} particles, {} triangles, {} steps",
+            s.result.as_ref().map(|r| r.positions_m.len()).unwrap_or(0),
+            s.result.as_ref().map(|r| r.triangles.len()).unwrap_or(0),
+            s.result.as_ref().map(|r| r.summary.step_count).unwrap_or(0),
+        );
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn tm_load_result() -> u32 {
     let r = with_state(|s| {

@@ -171,6 +171,12 @@ export async function loadEngine(url) {
       call(ex.tm_import_pattern());
       return JSON.parse(outputText());
     },
+    /** Rebuilds the current result from a v4 full share link's pattern, settings and carried drape. */
+    loadSharedDrape(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_load_shared_drape());
+      return JSON.parse(outputText());
+    },
     /** Loads a simulation result computed by another wasm instance (worker). */
     loadResult(text) {
       writeInput(text);
