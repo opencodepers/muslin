@@ -33,6 +33,13 @@ const state = {
   fabricPreviewUrl: "",
   bodySize: "m",
   bodyPose: "a_pose",
+  bodyMotion: "none",
+  bodyMotionCycles: 1,
+  rigAnimation: false,
+  rig: null,
+  bodyMotionPeakDisplacementM: 0,
+  frameIntervalS: null,
+  bodyFrameInfo: null,
   avatarOptions: { sizes: [], poses: [] },
   mapping: null,
   mappingError: null,
@@ -3399,6 +3406,9 @@ async function runSimulation(overrides) {
       importedAvatar: state.importedAvatar || undefined,
       windSpeedMS: state.windSpeedMS,
       selfCollision: state.selfCollision,
+      bodyMotion: state.bodyMotion,
+      bodyMotionCycles: state.bodyMotionCycles,
+      rigAnimation: state.rigAnimation,
       frames: true,
       frameStride: 10,
     };
@@ -3424,13 +3434,21 @@ async function runSimulation(overrides) {
       step: frame.step,
       simulatedTimeS: frame.simulatedTimeS,
       positions: new Float32Array(frame.positions),
+      bodyPositions: frame.bodyPositions ? new Float32Array(frame.bodyPositions) : null,
     }));
     state.current_frame = Math.max(0, state.frames.length - 1);
+    state.rig = data.rig || null;
+    state.rigAnimation = Boolean(data.rigAnimation);
+    state.bodyMotion = data.bodyMotion || state.bodyMotion;
+    state.bodyMotionCycles = data.bodyMotionCycles || state.bodyMotionCycles;
+    state.bodyMotionPeakDisplacementM = Number(data.bodyMotionPeakDisplacementM || 0);
+    state.frameIntervalS = frameIntervalSeconds();
     state.viewMapping = false;
     state.collision = null;
     if (state.showCollision) refreshCollisionOverlay();
     state.positions = new Float32Array(data.positions);
     setAvatarMeshData(data.avatarMesh);
+    updateBodyForFrame(state.current_frame);
     state.patternPositions = data.patternPositions ? new Float32Array(data.patternPositions) : null;
     state.triangles = new Uint32Array(data.triangleIndices);
     state.trims = data.trims || [];
@@ -3478,11 +3496,53 @@ function stopPlayback() {
     state.playRaf = null;
   }
 }
+function frameIntervalSeconds() {
+  const n = state.frames.length;
+  if (n > 1) {
+    const span = state.frames[n - 1].simulatedTimeS - state.frames[0].simulatedTimeS;
+    if (span > 0) return span / (n - 1);
+  }
+  return 1 / 12;
+}
+function updateBodyForFrame(index) {
+  const frame = state.frames[index];
+  if (!frame || !state.result) return;
+  const animatedClip = state.importedAvatarSummary && state.importedAvatarSummary.animated;
+  const moving = (state.bodyMotion && state.bodyMotion !== "none") || animatedClip;
+  if (!moving) {
+    state.bodyFrameInfo = null;
+    return;
+  }
+  try {
+    const m = state.engine.bodyFrame(index);
+    if (!state.avatarMesh) {
+      setAvatarMeshData(m);
+    } else {
+      state.avatarMesh.vertices = m.vertices;
+      state.avatarMesh.triangles = m.triangles;
+      state.avatarMesh.positions = new Float32Array(m.positions);
+      state.avatarMesh.normals = new Float32Array(m.normals);
+      state.avatarMesh.indices = new Uint32Array(m.indices);
+    }
+    state.bodyFrameInfo = {
+      frame: index,
+      step: m.step,
+      simulatedTimeS: m.simulatedTimeS,
+      bodyMotion: m.bodyMotion,
+      phase: m.phase,
+      vertices: m.vertices,
+      triangles: m.triangles,
+    };
+  } catch (err) {
+    state.bodyFrameInfo = { frame: index, error: String(err.message || err) };
+  }
+}
 function applyFrame(index, keepPlaying = false) {
   if (!state.frames.length) return;
   const i = Math.max(0, Math.min(state.frames.length - 1, index));
   state.current_frame = i;
   state.positions = state.frames[i].positions;
+  updateBodyForFrame(i);
   state.drag3d = null;
   buildClothView();
   draw();
@@ -3496,7 +3556,7 @@ function tickPlayback(ts) {
   const dt = Math.min(0.25, Math.max(0, (ts - state.playLast) / 1000));
   state.playLast = ts;
   state.playAccum += dt;
-  const interval = 1 / (12 * Math.max(0.25, state.playback_speed));
+  const interval = frameIntervalSeconds() / Math.max(0.25, state.playback_speed);
   const advance = Math.floor(state.playAccum / interval);
   if (advance > 0) {
     state.playAccum -= advance * interval;
@@ -3742,7 +3802,7 @@ function updateStatus() {
       : "muslin-core validator: no pattern issues";
   }
   updateChrome();
-  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · no animation clip playback or texture mapping on the 3D cloth in the browser · renderer ${esc(state.backend)}`;
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · animation clips (glTF/GLB import, clip picker, playback posed by the core at the simulated frame times), built-in Walk/Turn body motion that moves the jointed mannequin collision body and the cloth, rig animation (13 joints, walk/turn clips on the frame times), 3D cloth texture mapping · renderer ${esc(state.backend)}`;
   $("status-limits").textContent = "limits: full list in Status (hover)";
   $("status-limits").title = fullLimits;
 }
@@ -3787,6 +3847,23 @@ function importedAvatarSummaryFrom(av) {
     vertices,
     triangles,
     animated: Boolean(av.animation),
+    clip: av.animation && av.animation.name ? String(av.animation.name) : null,
+    durationS: av.animation && Number.isFinite(Number(av.animation.duration_s)) ? Number(av.animation.duration_s) : 0,
+    clips: av.animation && av.animation.name ? [String(av.animation.name)] : [],
+  };
+}
+function bodyFrameStatus() {
+  const m = state.avatarMesh;
+  const p = m && m.positions;
+  const mid = p ? Math.floor(p.length / 6) * 3 : 0;
+  let checksum = 0;
+  if (p) {
+    for (let i = 0; i < p.length; i++) checksum += (i + 1) * p[i];
+  }
+  return {
+    ...(state.bodyFrameInfo || {}),
+    checksum,
+    sample: p && p.length >= 3 ? [p[0], p[1], p[2], p[mid], p[mid + 1], p[mid + 2], p[p.length - 3], p[p.length - 2], p[p.length - 1]] : null,
   };
 }
 
@@ -4316,8 +4393,13 @@ function renderPanelBody() {
         <div class="tm-avatar-block">
           ${rowSelect("sim-body-size", "Avatar size", state.bodySize, avatarSizes(), "desktop sizes")}
           ${rowSelect("sim-body-pose", "Avatar pose", state.bodyPose, avatarPoses(), "desktop poses")}
+          ${rowSelect("sim-body-motion", "Body motion", state.bodyMotion, [["none", "None"], ["walk", "Walk cycle"], ["turn", "Turn cycle"]], "desktop body motion")}
+          <label class="tm-edit-field"><span>Motion cycles</span><input class="spectrum-NumberField-input" type="number" id="sim-motion-cycles" min="1" max="100" step="1" value="${state.bodyMotionCycles}"></label>
+          <div class="tm-row-toggle"><label for="sim-rig">Rig animation (13-joint skeleton and walk/turn clips)</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="sim-rig"${state.rigAnimation ? " checked" : ""}></div>
           <label class="tm-edit-field"><span>Import avatar (OBJ, glTF or GLB)</span><input class="spectrum-TextField-input" type="file" id="avatar-file" accept=".obj,.gltf,.glb"></label>
-          <p class="tm-section-note" id="avatar-import-status">${state.importedAvatarSummary ? `Imported ${esc(state.importedAvatarSummary.name)} (${esc(state.importedAvatarSummary.sourceFormat)}): ${state.importedAvatarSummary.vertices.toLocaleString("en-US")} vertices, ${state.importedAvatarSummary.triangles.toLocaleString("en-US")} triangles. Used for body collision in the next run.${state.importedAvatarSummary.animated ? " Animation clips are not played in the browser." : ""}` : "No avatar file imported. Import uses the core OBJ/glTF/GLB reader; the imported mesh is used for body collision in the drape. The browser draws the imported mesh in the 3D view; animation clips are not played."}</p>
+          <p class="tm-section-note" id="avatar-import-status">${state.importedAvatarSummary ? `Imported ${esc(state.importedAvatarSummary.name)} (${esc(state.importedAvatarSummary.sourceFormat)}): ${state.importedAvatarSummary.vertices.toLocaleString("en-US")} vertices, ${state.importedAvatarSummary.triangles.toLocaleString("en-US")} triangles. Used for body collision in the next run.${state.importedAvatarSummary.animated ? ` Animated glTF clip "${esc(state.importedAvatarSummary.clip || "")}" (${Number(state.importedAvatarSummary.durationS || 0).toFixed(2)} s) is played in the timeline.` : ""}` : "No avatar file imported. Import uses the core OBJ/glTF/GLB reader; the imported mesh is used for body collision in the drape. The browser draws the imported mesh in the 3D view and plays glTF animation clips in the timeline."}</p>
+          ${state.importedAvatarSummary && state.importedAvatarSummary.clips && state.importedAvatarSummary.clips.length > 0 ? rowSelect("avatar-clip", "Animation clip", state.importedAvatarSummary.clip || state.importedAvatarSummary.clips[0], state.importedAvatarSummary.clips.map((c) => [c, c]), "glTF clips in the file") : ""}
+          <p class="tm-section-note" id="motion-status">${state.bodyMotion !== "none" ? `Body motion ${esc(state.bodyMotion)} × ${state.bodyMotionCycles} cycles; peak cloth centroid displacement ${(Number(state.bodyMotionPeakDisplacementM || 0) * 1000).toFixed(1)} mm.` : "Body motion off."}${state.rig ? ` Rig: ${state.rig.jointCount} joints, clips ${state.rig.clips.map((c) => c.name).join("/")} (${state.rig.clips.length ? state.rig.clips[0].timesS.length : 0} keys).` : ""}${state.frameIntervalS ? ` Timeline frame interval ${state.frameIntervalS.toFixed(5)} s (${(1 / state.frameIntervalS).toFixed(2)} fps at 1x).` : ""}</p>
           <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-avatar-clear" type="button"${state.importedAvatar ? "" : " disabled"}>Remove imported avatar</button></div>
         </div>
       </div>
@@ -4747,6 +4829,35 @@ function renderPanelBody() {
     });
     $("sim-body-size").addEventListener("change", (ev) => { state.bodySize = ev.target.value; scheduleCapWarning(); });
     $("sim-body-pose").addEventListener("change", (ev) => { state.bodyPose = ev.target.value; scheduleCapWarning(); });
+    $("sim-body-motion").addEventListener("change", (ev) => {
+      state.bodyMotion = ev.target.value;
+      if (state.bodyMotion !== "none") {
+        state.avatar = true;
+        const av = $("sim-avatar");
+        if (av) av.checked = true;
+      }
+      renderPanel();
+    });
+    $("sim-motion-cycles").addEventListener("change", (ev) => {
+      state.bodyMotionCycles = Math.max(1, Math.min(100, Math.round(Number(ev.target.value) || 1)));
+      ev.target.value = String(state.bodyMotionCycles);
+    });
+    $("sim-rig").addEventListener("change", (ev) => { state.rigAnimation = ev.target.checked; });
+    const clipSel = $("avatar-clip");
+    if (clipSel) {
+      clipSel.addEventListener("change", (ev) => {
+        try {
+          const imported = state.engine.avatarClip(ev.target.value);
+          state.importedAvatar = imported.avatar;
+          state.importedAvatarSummary = { ...imported.summary, clips: imported.summary.clips || [] };
+          state.avatar = true;
+          setMessage(`Selected glTF clip "${imported.summary.clip || ev.target.value}" (${Number(imported.summary.durationS || 0).toFixed(2)} s, ${imported.summary.clips.length} clip(s) in the file). Run the simulation to drape over it.`);
+          renderPanel();
+        } catch (err) {
+          setMessage(String(err.message || err), true);
+        }
+      });
+    }
     $("avatar-file").addEventListener("change", async (ev) => {
       const file = ev.target.files && ev.target.files[0];
       if (!file) return;
@@ -4754,7 +4865,7 @@ function renderPanelBody() {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = state.engine.avatarImport(bytes);
         state.importedAvatar = imported.avatar;
-        state.importedAvatarSummary = imported.summary;
+        state.importedAvatarSummary = { ...imported.summary, clips: imported.summary.clips || [] };
         state.avatar = true;
         renderPanel();
         setMessage(`Imported ${imported.summary.name}: ${imported.summary.vertices.toLocaleString("en-US")} vertices, ${imported.summary.triangles.toLocaleString("en-US")} triangles (${imported.summary.sourceFormat}). Run the simulation to drape over it.`);
@@ -5090,7 +5201,7 @@ function renderPanelBody() {
       </div>
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="alert"></span> Not in the browser build</button>
-        <p class="tm-section-note">Animated morph targets, rig export, animation clips and body motion, texture mapping on the 3D cloth, library management (saving a single pattern file works), and the desktop wgpu studio renderer. (OBJ/glTF/GLB avatar import, 3D avatar mesh drawing and validation reports are now in the browser.) FBX, textured OBJ/MTL/PNG, textured glTF/GLB and mesh-density (decimation/remesh) exports are written by the core here; OBJ and FBX can be parsed back through the core importers.</p>
+        <p class="tm-section-note">Animated morph targets, rig export of edited skeletons/IK, library management (saving a single pattern file works), and the desktop wgpu studio renderer. (OBJ/glTF/GLB avatar import with glTF clip playback, built-in Walk/Turn body motion with a jointed mannequin collision body, 13-joint rig and walk/turn clip summaries, 3D avatar mesh drawing, texture mapping on the 3D cloth and validation reports are now in the browser.) FBX, textured OBJ/MTL/PNG, textured glTF/GLB and mesh-density (decimation/remesh) exports are written by the core here; OBJ and FBX can be parsed back through the core importers.</p>
         <p class="tm-section-note">Pattern editing here covers what <code>muslin_core::edit</code> and <code>muslin_core::markings</code> expose through the ABI: outline points (move, add, remove), grading, pieces (rename, duplicate, remove, blank polygon piece), full darts (add, set intake, remove, rotate, move, transfer), pleats (resize, add, remove), notches, seam lines, seam allowance rules and sewing relations. The solver runs in a Web Worker; the page loads the returned result back into the core for exports.</p>
       </div>`;
     $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
@@ -5391,7 +5502,7 @@ function buildStatusBody() {
       <li><strong>Pattern editing:</strong> move, add (split a segment) or remove outline points, grade with the core's M-based size table (XS–XXL), rename, duplicate, remove or draw blank polygon pieces, add/remove full darts and set intake, rotate, move or transfer darts, resize/add/remove pleats, add and remove notches and seam lines, set piece and per-edge seam allowances, sew or unsew seam lines, add/remove trims (button, zipper, piping) with a material from the 20 core fabric presets and kind-specific controls (buttonhole link and fasten/unfasten for buttons; open fraction for zippers; no extra controls for piping), add/remove buttonholes, drag trim and buttonhole ring handles in the 2D pattern view (trim: start along its edge and offset from it; buttonhole: centre) with one core edit per drag and one undo step, shift+click and rubber-band drag-select to select points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances together (markers drawn from the core anchors), drag the selection centre handle to move them, drag the rotation handle (44 px above the centre) to rotate them around the selection centre, or press Delete/Backspace or the panel button to delete them — each action is one <code>muslin_core::edit::transform_selection</code> or <code>delete_selection</code> call and one undo step; in the 3D view the selected piece has a move ring and rotation knob and each selected point, trim or buttonhole has its own drag handle that moves only that item in the pattern plane; a tack can target a point, a line, a whole outline segment or a whole seam line (edge target); undo also works after a saved <code>.muslin</code> file is opened — and add/remove pin groups and tacks — all through <code>muslin_core::edit</code> and <code>muslin_core::markings</code>. Each accepted edit is validated, undoable (8 steps) and the next simulation runs on the edited pattern.</li>
       <li><strong>UV editor:</strong> after a simulation, build a seam-aware UV layout through <code>muslin_core::uv_edit::UvEditDocument</code>, mark or unmark manual seams on mesh edges, move/rotate/scale islands, repack, and undo/redo. The edit is stored in <code>Pattern::uv_edit</code> and saved in <code>.muslin</code>; OBJ (final pose and animation frames), glTF and GLB exports use the manual UV layout when it is present (with per-corner seams and island transforms); textured exports use the same layout. Manual UV edits are carried through decimation and remesh: the Export panel's mesh-density controls (decimate triangle target, uniform remesh, target edge mm) apply the core's QEM decimation/uniform remesh on the split manual-UV mesh, and the core report lists before/after counts and UV stretch and area distortion.</li>
       <li><strong>Trims and buttonholes in the views:</strong> the 2D pattern view draws every trim and buttonhole from the core's own trim mesh builders (<code>tm_attachments</code>), and the 3D view draws the simulated trim and buttonhole meshes bound to the cloth. Existing trims, buttonholes, pin groups and tacks can be edited in place (<code>set_trim</code>, <code>set_buttonhole</code>, <code>set_pin</code>, <code>set_tack</code>) or removed. A trim's material is one of the 20 <code>muslin_core</code> fabric presets: it is stored in the pattern, saved in <code>.muslin</code>, carried into the simulation result and used for the trim material in glTF/GLB export. The core reports each preset's base colour (linear RGB); the 2D view fills the trim mesh with its sRGB value and the 3D view uploads the linear value and lights it with the same shader as the cloth. Only the base colour is drawn: no texture, sheen or roughness, so very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle look close. No colour is invented: all 20 presets have a base colour in <code>muslin_core::fabric</code>. Buttonholes stay red and thread/teeth keep the accent colour. In the 2D view every trim and buttonhole has a ring handle: dragging a trim handle maps the pointer onto the trim's attachment edge and calls <code>set_trim</code> with a new start and offset; dragging a buttonhole handle calls <code>set_buttonhole</code> with a new centre. One drag is one edit and one undo step; the preview mesh follows the pointer rigidly and the core recomputes placement on release.</li>
-      <li><strong>Validation, seam hints, collision and fabric/avatar:</strong> every pattern validation error from the core validator is listed with the offending piece and segment highlighted in the 2D view, selected on click, and counted in the status bar. Seam preview shows both seam lengths, the difference in millimetres and percent, warns past 15% before the relation exists, and asks which side absorbs the difference as ease or gathering (stored on the relation; the core mesher pairs the seams differently for ease, gather, or the old equal-fraction default and reports stitch count plus spacing per seam). A toggleable collision overlay (off by default) draws self-collision contacts coloured shallow/deep from <code>muslin_core::collision_overlay_vec3</code> with pair count, deepest depth, build time and final-frame index. Fabric swatches, the 20 fabric presets and core-baked 2D texture preview come from the core; avatar S/M/L sizes and A/T/arms-down/sitting poses come from the core enums; OBJ, glTF and GLB avatars import through the core parser, feed body collision on the next run and are drawn in the 3D view from the same core mesh (<code>imported_avatar_mesh</code>); the mannequin is drawn from <code>mannequin_mesh_custom</code>. The browser timeline plays the core frames (<code>simulate_with_frames</code>): Play/Pause timeline, Previous frame, Next frame, Loop playback, 0.5x/1x/2x speed and a scrub slider with the desktop state names (<code>frames</code>, <code>current_frame</code>, <code>playing</code>, <code>loop_playback</code>, <code>playback_speed</code>) and label Frame X / Y. Not in the browser: animation clips, rigs, body motion and texture mapping on the 3D cloth.</li>
+      <li><strong>Validation, seam hints, collision and fabric/avatar:</strong> every pattern validation error from the core validator is listed with the offending piece and segment highlighted in the 2D view, selected on click, and counted in the status bar. Seam preview shows both seam lengths, the difference in millimetres and percent, warns past 15% before the relation exists, and asks which side absorbs the difference as ease or gathering (stored on the relation; the core mesher pairs the seams differently for ease, gather, or the old equal-fraction default and reports stitch count plus spacing per seam). A toggleable collision overlay (off by default) draws self-collision contacts coloured shallow/deep from <code>muslin_core::collision_overlay_vec3</code> with pair count, deepest depth, build time and final-frame index. Fabric swatches, the 20 fabric presets and core-baked 2D texture preview come from the core; avatar S/M/L sizes and A/T/arms-down/sitting poses come from the core enums; OBJ, glTF and GLB avatars import through the core parser, feed body collision on the next run and are drawn in the 3D view from the same core mesh (<code>imported_avatar_mesh</code>); the mannequin is drawn from <code>mannequin_mesh_custom</code>. The browser timeline plays the core frames (<code>simulate_with_frames</code>): Play/Pause timeline, Previous frame, Next frame, Loop playback, 0.5x/1x/2x speed and a scrub slider with the desktop state names (<code>frames</code>, <code>current_frame</code>, <code>playing</code>, <code>loop_playback</code>, <code>playback_speed</code>) and label Frame X / Y; playback uses the frame spacing from the core frame times divided by speed. Shared core animation: imported glTF/GLB clips are picked by name and posed by the core at each captured frame time, built-in Walk/Turn body motion moves the jointed mannequin that the cloth collides with (<code>animate_body_primitives</code>/<code>mannequin_mesh_animated</code>), and the rig summary (13 joints, walk/turn clips keyed on the solver frame times) comes from <code>generate_rig</code>. Not in the browser: rig export/editing and texture mapping on trims.</li>
       <li><strong>Project files:</strong> open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as <code>.muslin</code>; an edited pattern and its saved UV edit survive a page reload by saving and opening the file.</li>
       <li><strong>Share link (no backend):</strong> the Share button builds a versioned link (<code>#pattern=v1z...</code> or <code>v1p...</code>) in the URL fragment with the template id and the edit operations, compressed with deflate-raw and base64url where the browser supports it. Opening the link rebuilds the pattern by replaying the edits through <code>muslin_core::edit</code>. The whole URL must be at or under 8,000 characters; a longer link is refused before copy, with the length and cap shown. A link does not carry the simulated mesh/drape or manual UV edits, and an opened <code>.muslin</code> file has no share link.</li>
       <li><strong>Thread:</strong> the cloth solver runs in a Web Worker with its own wasm instance; the page sends the current pattern JSON and settings, and loads the returned result back into the core for exports.</li>
@@ -5403,7 +5514,7 @@ function buildStatusBody() {
     <ul>
       <li>Multi-select covers points, pieces, darts, trims, buttonholes, pins (point targets only; a seam pin has no free 2D position), tacks, pleats and piece seam allowances; a seam allowance has no 2D position, so a move leaves it unchanged while Delete removes its rules. Drag-select takes anchors inside the band. Deleting a point that a seam line uses is refused by the core with an error while nothing changes. A share link does not carry a .muslin file, the simulated mesh, manual UV edits or the last simulation result.</li>
       <li>Trim and buttonhole drag limits: a trim handle changes only its start along the attached edge and its offset from the edge (clamped to the edge length); it cannot change the attachment edge, spacing, size or angle. A buttonhole handle changes only its centre; angle and length stay numeric fields. Rotation is around the selection's bounding-box centre only (or 90° steps with the panel button); the 3D drag ring moves the selected piece in the pattern X/Y plane only (world Z is ignored) and needs a simulated cloth. Trim colour limits: only the flat base colour of the fabric preset is drawn (no texture, sheen or roughness); light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white and organza and tulle are close; buttonholes stay red and thread/teeth keep the accent. The 3D item handles move one selected point, trim or buttonhole at a time in the pattern plane (world Z is ignored); a line-target tack stays a line when edited, and an edge target follows a whole outline segment or seam line. Textured exports bake the fabric-paint PNG only for the cloth (no trim materials in the texture atlas).</li>
-      <li>The wgpu studio renderer, textures and fabric paint on the 3D cloth, fabric swatches on the 3D view, animation clips, rigs and body motion.</li>
+      <li>The wgpu studio renderer, fabric swatches on the 3D view, rig export/editing and trim texture/shading.</li>
       <li>Animated morph targets, library save/load and the AI prompt/spec/sketch workflows (FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports and validation reports are in the Export/Inspector panels).</li>
       <li>The desktop library browser and MCP server/CLI. A single <code>.muslin</code> pattern file opens and saves here; the desktop's newer project workflow around the library is not in the page.</li>
     </ul>
@@ -5607,6 +5718,27 @@ window.__muslin = {
     avatarMeasurements: state.avatarMeasurements ? true : false,
     poseBlend: state.poseBlend ? true : false,
     avatarMesh: state.avatarMesh && state.drawnAvatar ? { ...state.drawnAvatar } : (state.avatarMesh ? { source: state.avatarMesh.source, vertices: state.avatarMesh.vertices, triangles: state.avatarMesh.triangles, bodySize: state.avatarMesh.bodySize, bodyPose: state.avatarMesh.bodyPose, draws: 0 } : null),
+    bodyMotion: state.bodyMotion,
+    bodyMotionCycles: state.bodyMotionCycles,
+    bodyMotionPeakDisplacementM: state.bodyMotionPeakDisplacementM,
+    rigAnimation: state.rigAnimation,
+    rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips } : null,
+    frameIntervalS: state.frameIntervalS,
+    playbackIntervalS: frameIntervalSeconds() / Math.max(0.25, state.playback_speed),
+    frameTimesS: state.frames.map((f) => f.simulatedTimeS),
+    clothCentroidXZ: (() => {
+      const p = state.positions;
+      if (!p || p.length < 3) return null;
+      let x = 0;
+      let z = 0;
+      const n = Math.floor(p.length / 3);
+      for (let i = 0; i < n; i++) {
+        x += p[i * 3];
+        z += p[i * 3 + 2];
+      }
+      return [x / n, z / n];
+    })(),
+    bodyFrame: bodyFrameStatus(),
     mapping: state.mapping ? {
       active: state.viewMapping,
       particles: state.mapping.particles,
@@ -5872,6 +6004,7 @@ window.__muslin = {
   },
   positionsSnapshot: () => (state.positions ? Array.from(state.positions) : null),
   mapPatternOnAvatar: () => mapPatternOnAvatar(),
+  applyFrame: (index) => applyFrame(index),
   simulateDirect: (params) => {
     const t0 = performance.now();
     const data = state.engine.simulate(params);

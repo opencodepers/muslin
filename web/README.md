@@ -209,12 +209,14 @@ Canvas 2D.
   selected point, trim or buttonhole at a time in the pattern plane only;
   the selected piece has a 3D move ring and rotation knob), and library
   management.
-- The wgpu studio renderer, fabric swatches on the
-  3D view, avatars beyond the parametric mannequin and imported avatars
-  (the mannequin and imported avatar mesh are drawn in the 3D view from the
-  core mesh), animation clips, rigs and body motion. Timeline playback is in
-  the browser: Play/Pause timeline, Previous/Next frame, Loop playback,
-  0.5x/1x/2x speed and a scrub slider over the core frames.
+- The wgpu studio renderer, fabric swatches on the 3D view, rig export/editing
+  and trim texture/shading. The mannequin and imported avatar mesh are drawn
+  in the 3D view from the core mesh; glTF/GLB animation clips play in the
+  timeline, built-in Walk/Turn body motion moves the jointed mannequin the
+  cloth collides with, and the core's 13-joint rig with walk/turn clips is
+  reported. Timeline playback is in the browser: Play/Pause timeline,
+  Previous/Next frame, Loop playback, 0.5x/1x/2x speed and a scrub slider over
+  the core frames, using the frame spacing from the core frame times.
 - Animated morph targets and validation reports, library save/load and the AI
   prompt/spec/sketch workflows. FBX export, textured OBJ/MTL/PNG, textured
   glTF/GLB with baked fabric and round-trip OBJ/FBX mesh import are now in the
@@ -237,11 +239,13 @@ Canvas 2D.
   link carries the pattern, solver settings and body/avatar settings; the
   receiving browser computes the mesh; an imported avatar mesh is carried only
   when the whole link fits under the cap; there are no server-side short links
-  or link history); no studio renderer (the cloth uses its core-baked fabric
-  texture on the 3D cloth; trim materials stay flat base colour); no animation
-  clips, rigs or body motion (avatar import, body collision, 3D avatar mesh
-  drawing, avatar mapping preview and timeline playback are in the browser); no validation
-  reports, AI workflows, library UI, MCP server or CLI; no wasm threads.
+  or link history);   no studio renderer (the cloth uses its core-baked fabric
+  texture on the 3D cloth; trim materials stay flat base colour); no rig export
+  or rig editing in the browser (glTF clip playback, built-in Walk/Turn body
+  motion with jointed mannequin collision, the core 13-joint rig with
+  walk/turn clips, avatar import, 3D avatar mesh drawing, avatar mapping
+  preview and timeline playback are in the browser); no validation reports,
+  AI workflows, library UI, MCP server or CLI; no wasm threads.
   Textured exports bake the cloth mesh's fabric paint only (512 px default; the
   OBJ set downloads three files: OBJ, MTL and PNG); mesh density applies to the
   cloth mesh only.

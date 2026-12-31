@@ -889,12 +889,43 @@ pub fn mannequin_mesh_custom(
     custom: Option<AvatarMeasurements>,
     blend: Option<PoseBlend>,
 ) -> AvatarMesh {
+    avatar_mesh_from_primitives(&mannequin_custom(size, pose, custom, blend))
+}
+
+/// Phase in radians of the built-in body motion at solver `step` (1-based). The solver and the
+/// browser timeline both call this so the visible body matches the collision body for a frame.
+pub fn body_motion_phase(cycles: u32, steps: usize, step: usize) -> f64 {
+    let progress = if steps > 1 {
+        ((step.saturating_sub(1)) as f64 / (steps as f64 - 1.0)).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    std::f64::consts::TAU * cycles.max(1) as f64 * progress
+}
+
+/// Triangle mesh for the mannequin with built-in body motion applied at `phase` radians. The
+/// solver animates its collision primitives with the same [`animate_body_primitives`] function.
+pub fn mannequin_mesh_animated(
+    size: BodySize,
+    pose: BodyPose,
+    custom: Option<AvatarMeasurements>,
+    blend: Option<PoseBlend>,
+    motion: BodyMotion,
+    phase: f64,
+) -> AvatarMesh {
+    let base = mannequin_custom(size, pose, custom, blend);
+    let parts = animate_body_primitives(&base, motion, phase);
+    avatar_mesh_from_primitives(&parts)
+}
+
+fn avatar_mesh_from_primitives(parts: &[BodyPrimitive]) -> AvatarMesh {
     let mut mesh = AvatarMesh {
         positions_m: Vec::new(),
         normals_m: Vec::new(),
         triangles: Vec::new(),
     };
-    for part in mannequin_custom(size, pose, custom, blend) {
+    for part in parts {
+        let part = *part;
         match part {
             BodyPrimitive::Ellipsoid { center, radii } => avatar_ellipsoid_mesh(
                 [center.x as f32, center.y as f32, center.z as f32],
@@ -916,6 +947,40 @@ pub fn mannequin_mesh_custom(
     mesh
 }
 
+/// Build an avatar mesh from explicit positions and triangles, with area-weighted vertex normals
+/// (positive radial fallback where a vertex has no incident area).
+pub fn avatar_mesh_from_positions(positions_m: &[Vec3], triangles: &[[u32; 3]]) -> AvatarMesh {
+    let mut normals = vec![Vec3::zero(); positions_m.len()];
+    for triangle in triangles {
+        let [a, b, c] = *triangle;
+        let (a, b, c) = (a as usize, b as usize, c as usize);
+        if a >= positions_m.len() || b >= positions_m.len() || c >= positions_m.len() {
+            continue;
+        }
+        let normal = (positions_m[b] - positions_m[a]).cross(positions_m[c] - positions_m[a]);
+        normals[a] += normal;
+        normals[b] += normal;
+        normals[c] += normal;
+    }
+    for (position, normal) in positions_m.iter().zip(normals.iter_mut()) {
+        if normal.length_sq() > 1e-18 {
+            *normal = normal.normalize_or_zero();
+        } else {
+            let radial = Vec3::new(position.x, 0.0, position.z);
+            *normal = if radial.length_sq() > 1e-18 {
+                radial.normalize_or_zero()
+            } else {
+                Vec3::up()
+            };
+        }
+    }
+    AvatarMesh {
+        positions_m: positions_m.to_vec(),
+        normals_m: normals,
+        triangles: triangles.to_vec(),
+    }
+}
+
 /// Triangle mesh for the mannequin size and pose presets (A-pose, no custom measurements).
 pub fn mannequin_mesh(size: BodySize, pose: BodyPose) -> AvatarMesh {
     mannequin_mesh_custom(size, pose, None, None)
@@ -927,30 +992,121 @@ pub fn imported_avatar_mesh(
     time_s: f64,
 ) -> Result<AvatarMesh> {
     let positions = imported.posed_vertices_at(time_s)?;
-    let mut normals = vec![Vec3::zero(); positions.len()];
-    for triangle in &imported.triangles {
-        let [a, b, c] = *triangle;
-        let (a, b, c) = (a as usize, b as usize, c as usize);
-        if a >= positions.len() || b >= positions.len() || c >= positions.len() {
-            continue;
+    Ok(avatar_mesh_from_positions(&positions, &imported.triangles))
+}
+
+/// Apply a procedural walk or turn pose to the inflated mannequin primitives. Limb parts are
+/// classified by their anchor position, so no per-pose index table is needed.
+pub fn animate_body_primitives(
+    base: &[crate::avatar::BodyPrimitive],
+    motion: BodyMotion,
+    phase: f64,
+) -> Vec<crate::avatar::BodyPrimitive> {
+    use crate::avatar::BodyPrimitive;
+    let anchor = |part: &BodyPrimitive| -> Vec3 {
+        match part {
+            BodyPrimitive::Ellipsoid { center, .. } => *center,
+            BodyPrimitive::Capsule { a, b, .. } => (*a + *b) * 0.5,
         }
-        let normal = (positions[b] - positions[a]).cross(positions[c] - positions[a]);
-        normals[a] += normal;
-        normals[b] += normal;
-        normals[c] += normal;
-    }
-    for normal in &mut normals {
-        if normal.length_sq() > 1e-18 {
-            *normal = normal.normalize_or_zero();
-        } else {
-            *normal = Vec3::up();
+    };
+    let rotate_x = |point: Vec3, pivot: Vec3, angle: f64| -> Vec3 {
+        let local = point - pivot;
+        let (s, c) = angle.sin_cos();
+        pivot
+            + Vec3::new(
+                local.x,
+                local.y * c - local.z * s,
+                local.y * s + local.z * c,
+            )
+    };
+    let rotate_y = |point: Vec3, angle: f64| -> Vec3 {
+        let (s, c) = angle.sin_cos();
+        Vec3::new(
+            point.x * c + point.z * s,
+            point.y,
+            -point.x * s + point.z * c,
+        )
+    };
+    match motion {
+        BodyMotion::None => base.to_vec(),
+        BodyMotion::Walk => {
+            let swing = 0.38 * phase.sin();
+            let bob = 0.004 * (1.0 - (2.0 * phase).cos());
+            base.iter()
+                .map(|part| {
+                    let a = anchor(part);
+                    let y_shift = Vec3::new(0.0, bob, 0.0);
+                    if a.y < 0.90 && a.x.abs() > 0.02 {
+                        // Leg: rotate about the hip joint on its side.
+                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
+                        let hip = Vec3::new(side * 0.085, 0.88 + bob, 0.0);
+                        let angle = side * swing;
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: rotate_x(*center, hip, angle),
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: rotate_x(*a, hip, angle),
+                                b: rotate_x(*b, hip, angle),
+                                radius: *radius,
+                            },
+                        }
+                    } else if a.y > 1.02 && a.x.abs() > 0.20 {
+                        // Arm: swing opposite the same-side leg from the shoulder.
+                        let side = if a.x >= 0.0 { 1.0 } else { -1.0 };
+                        let shoulder = Vec3::new(side * 0.205, 1.39 + bob, 0.0);
+                        let angle = -side * 0.55 * swing;
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: rotate_x(*center, shoulder, angle),
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: rotate_x(*a, shoulder, angle),
+                                b: rotate_x(*b, shoulder, angle),
+                                radius: *radius,
+                            },
+                        }
+                    } else {
+                        match part {
+                            BodyPrimitive::Ellipsoid { center, radii } => {
+                                BodyPrimitive::Ellipsoid {
+                                    center: *center + y_shift,
+                                    radii: *radii,
+                                }
+                            }
+                            BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                                a: *a + y_shift,
+                                b: *b + y_shift,
+                                radius: *radius,
+                            },
+                        }
+                    }
+                })
+                .collect()
+        }
+        BodyMotion::Turn => {
+            let yaw = 0.85 * phase.sin();
+            base.iter()
+                .map(|part| match part {
+                    BodyPrimitive::Ellipsoid { center, radii } => BodyPrimitive::Ellipsoid {
+                        center: rotate_y(*center, yaw),
+                        radii: *radii,
+                    },
+                    BodyPrimitive::Capsule { a, b, radius } => BodyPrimitive::Capsule {
+                        a: rotate_y(*a, yaw),
+                        b: rotate_y(*b, yaw),
+                        radius: *radius,
+                    },
+                })
+                .collect()
         }
     }
-    Ok(AvatarMesh {
-        positions_m: positions,
-        normals_m: normals,
-        triangles: imported.triangles.clone(),
-    })
 }
 
 #[cfg(test)]

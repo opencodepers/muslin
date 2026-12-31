@@ -126,6 +126,18 @@ export async function loadEngine(url) {
       call(ex.tm_avatar_clear());
       return true;
     },
+    /** Re-imports the held glTF/GLB avatar with another animation clip selected by name. */
+    avatarClip(clip) {
+      writeInput(JSON.stringify({ clip }));
+      call(ex.tm_avatar_clip());
+      return JSON.parse(outputText());
+    },
+    /** Animated body mesh for one captured simulation frame (glTF clip or built-in body motion). */
+    bodyFrame(frame) {
+      writeInput(JSON.stringify({ frame }));
+      call(ex.tm_body_frame());
+      return JSON.parse(outputText());
+    },
     /** Self-collision contact overlay for one simulation frame (default frame 0/final). */
     collisionOverlay(params = {}) {
       writeInput(JSON.stringify(params));
