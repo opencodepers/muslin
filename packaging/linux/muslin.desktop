@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Muslin
+Comment=Pattern studio and 3D cloth drape editor
+Exec=muslin-editor %F
+Icon=muslin
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+MimeType=application/x-muslin;
+StartupNotify=true

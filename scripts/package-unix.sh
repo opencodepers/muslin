@@ -5,13 +5,14 @@
 set -euo pipefail
 
 tag="${1:?usage: package-unix.sh <tag> <label>}"
+bin_dir="${CARGO_TARGET_DIR:-target}/release"
 label="${2:?usage: package-unix.sh <tag> <label>}"
 
 stage="dist/.stage"
 rm -rf "$stage"
 mkdir -p "$stage/examples"
-cp target/release/muslin "$stage/muslin"
-cp target/release/muslin-editor "$stage/muslin-editor"
+cp "$bin_dir/muslin" "$stage/muslin"
+cp "$bin_dir/muslin"-editor "$stage/muslin-editor"
 chmod +x "$stage/muslin" "$stage/muslin-editor"
 cp README.md LICENSE "$stage/"
 mkdir -p "$stage/examples/patterns"
