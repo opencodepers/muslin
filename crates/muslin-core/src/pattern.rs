@@ -60,6 +60,27 @@ pub struct Pattern {
     /// Manual UV seam and island edit state saved with the pattern document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uv_edit: Option<crate::uv_edit::UvEditDocument>,
+    /// Named text annotations imported from CAD drawings (DXF TEXT/MTEXT). They are
+    /// drawing notes and do not affect the cloth mesh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<PatternAnnotation>,
+}
+
+/// A named text annotation imported from a pattern drawing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternAnnotation {
+    /// Stable identifier, unique in the pattern.
+    pub id: String,
+    /// Name shown for the annotation (DXF layer or annotation tag).
+    pub name: String,
+    /// Annotation text exactly as read from the drawing.
+    pub text: String,
+    /// Anchor position in pattern millimetres.
+    pub position_mm: Vec2,
+    /// Source layer name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub layer: String,
 }
 
 /// Kind of notch mark on a pattern edge.

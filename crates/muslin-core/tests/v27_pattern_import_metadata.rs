@@ -50,6 +50,12 @@ fn svg_and_dxf_metadata_fixtures_import_outlines_notches_allowances_and_grainlin
         assert_eq!(report.notch_count, 1, "{name}");
         assert_eq!(report.seam_allowance_count, 3, "{name}");
         assert_eq!(pattern.notches.len(), 1, "{name}");
+        if name.ends_with(".dxf") {
+            assert_eq!(report.annotation_count, 1, "{name}");
+            assert_eq!(pattern.annotations[0].text, "ignored label", "{name}");
+        } else {
+            assert_eq!(report.annotation_count, 0, "{name}");
+        }
         let notch = &pattern.notches[0];
         assert_eq!(notch.id, "notch-1", "{name}");
         assert_eq!(notch.piece, "front", "{name}");
@@ -97,11 +103,7 @@ fn svg_and_dxf_metadata_fixtures_import_outlines_notches_allowances_and_grainlin
         } else {
             assert_eq!(
                 report.ignored_metadata,
-                vec![
-                    "DXF entity TEXT",
-                    "DXF group code 62",
-                    "DXF header $ACADVER",
-                ],
+                vec!["DXF group code 62", "DXF header $ACADVER"],
                 "{name}"
             );
         }

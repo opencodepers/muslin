@@ -6885,15 +6885,18 @@ impl MuslinApp {
                             report.ignored_metadata.join(", ")
                         };
                         let note = format!(
-                            "{} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} seam lines, {} seams ({:.2} ms); ignored metadata: {}",
+                            "{} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} annotations, {} seam lines, {} seams ({:.2} ms); approximations: {}; refusals: {}; ignored metadata: {}",
                             report.piece_count,
                             report.hole_count,
                             report.grainline_count,
                             report.notch_count,
                             report.seam_allowance_count,
+                            report.annotation_count,
                             report.seam_count,
                             report.sewing_relation_count,
                             report.elapsed_ms,
+                            if report.approximations.is_empty() { "none".to_owned() } else { report.approximations.join(" | ") },
+                            if report.refusals.is_empty() { "none".to_owned() } else { report.refusals.join(" | ") },
                             ignored
                         );
                         self.pattern_import_note = Some(note.clone());

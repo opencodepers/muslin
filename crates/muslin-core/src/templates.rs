@@ -176,6 +176,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 notches: Vec::new(),
                 seam_allowances: Vec::new(),
                 uv_edit: None,
+                annotations: Vec::new(),
             }
         }
         TemplateKind::Panel => {
@@ -202,6 +203,7 @@ pub fn create_pattern(template: TemplateKind, name: Option<&str>) -> Pattern {
                 notches: Vec::new(),
                 seam_allowances: Vec::new(),
                 uv_edit: None,
+                annotations: Vec::new(),
             }
         }
         TemplateKind::Tshirt => tshirt_pattern(name),
@@ -235,6 +237,7 @@ fn stack_pattern(name: Option<&str>) -> Pattern {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     }
 }
 
@@ -477,6 +480,7 @@ fn ensemble_pattern(name: Option<&str>) -> Pattern {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
     crate::blocks::sew_block(&mut pattern, "sleeve", Some("shirt"))
         .expect("ensemble sleeve sews into the shirt armholes");
@@ -820,6 +824,7 @@ fn tshirt_pattern(name: Option<&str>) -> Pattern {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     }
 }
 
@@ -1033,6 +1038,7 @@ fn layered_pattern(name: Option<&str>) -> Pattern {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     }
 }
 

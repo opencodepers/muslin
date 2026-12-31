@@ -968,6 +968,7 @@ mod tests {
             notches: Vec::new(),
             seam_allowances: Vec::new(),
             uv_edit: None,
+            annotations: Vec::new(),
         };
         let ids = insert_block(
             &mut pattern,

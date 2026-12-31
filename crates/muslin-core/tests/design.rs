@@ -265,6 +265,7 @@ fn sewing_proposal_matches_labels_lengths_and_reports_mismatches() {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
     let strict = propose_sewing_with_tolerance(&pattern, 2.0);
     assert_eq!(strict.pairs.len(), 0);

@@ -1932,7 +1932,7 @@ fn run() -> Result<()> {
                 };
                 writeln!(
                     stdout,
-                    "Imported {} pattern '{}': {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} seam lines, {} sewing relations ({:.3} ms, {:.3} mm/unit, source units {}); ignored metadata: {}",
+                    "Imported {} pattern '{}': {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} annotations, {} seam lines, {} sewing relations ({:.3} ms, {:.3} mm/unit, source units {}); approximations: {}; refusals: {}; ignored metadata: {}",
                     report.format,
                     args.input.display(),
                     report.piece_count,
@@ -1940,11 +1940,14 @@ fn run() -> Result<()> {
                     report.grainline_count,
                     report.notch_count,
                     report.seam_allowance_count,
+                    report.annotation_count,
                     report.seam_count,
                     report.sewing_relation_count,
                     report.elapsed_ms,
                     report.mm_per_unit,
                     report.source_units,
+                    if report.approximations.is_empty() { "none".to_owned() } else { report.approximations.join(" | ") },
+                    if report.refusals.is_empty() { "none".to_owned() } else { report.refusals.join(" | ") },
                     ignored
                 )?;
                 if let Some(output) = &args.output {
