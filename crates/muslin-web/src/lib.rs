@@ -363,6 +363,38 @@ pub extern "C" fn tm_new() -> u32 {
 
 /// Run the real cloth solver for one template; output is the summary plus
 /// final positions and triangle indices as JSON.
+/// Full rig JSON shared by `tm_simulate`, `tm_rig_apply` and `tm_load_shared_drape`.
+fn rig_json_full(rig: &muslin_core::RigData) -> Value {
+    json!({
+        "schemaVersion": rig.schema_version,
+        "vertexCount": rig.vertex_joints.len(),
+        "jointCount": rig.joints.len(),
+        "joints": rig.joints.iter().map(|j| json!({
+            "name": j.name,
+            "parent": j.parent,
+            "restPositionM": j.rest_position_m,
+            "localTranslationM": j.local_translation_m,
+        })).collect::<Vec<Value>>(),
+        "clips": rig.clips.iter().map(|c| json!({
+            "name": c.name,
+            "timesS": c.times_s,
+            "trackCount": c.tracks.len(),
+            "tracks": c.tracks.iter().map(|t| json!({
+                "joint": t.joint,
+                "rotations": t.rotations,
+                "translations": t.translations,
+            })).collect::<Vec<Value>>(),
+        })).collect::<Vec<Value>>(),
+        "ikHandles": rig.ik_handles.iter().map(|h| json!({
+            "id": h.id,
+            "joint": h.joint,
+            "chainRoot": h.chain_root,
+            "targetPositionM": h.target_position_m,
+            "iterations": h.iterations,
+        })).collect::<Vec<Value>>(),
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn tm_simulate() -> u32 {
     let r = with_state(|s| {
@@ -562,22 +594,7 @@ pub extern "C" fn tm_simulate() -> u32 {
             "bodyMotionCycles": config.body_motion_cycles,
             "bodyMotionPeakDisplacementM": result.summary.body_motion_peak_displacement_m,
             "rigAnimation": config.rig_animation,
-            "rig": result.rig.as_ref().map(|rig| {
-                json!({
-                    "jointCount": rig.joints.len(),
-                    "joints": rig.joints.iter().map(|j| json!({
-                        "name": j.name,
-                        "parent": j.parent,
-                        "restPositionM": j.rest_position_m,
-                        "localTranslationM": j.local_translation_m,
-                    })).collect::<Vec<Value>>(),
-                    "clips": rig.clips.iter().map(|c| json!({
-                        "name": c.name,
-                        "timesS": c.times_s,
-                        "trackCount": c.tracks.len(),
-                    })).collect::<Vec<Value>>(),
-                })
-            }),
+            "rig": result.rig.as_ref().map(rig_json_full),
             "triangleIndices": triangles,
             "trims": result.trims.iter().map(|trim| {
                 let verts = trim.evaluated_vertices(&result.positions_m, &result.triangles);
@@ -3390,6 +3407,268 @@ pub extern "C" fn tm_import_mesh() -> u32 {
     });
     match r {
         Some(()) => 0,
+        None => 1,
+    }
+}
+
+fn rig_vec3(v: &Value, key: &str) -> Result<[f64; 3], String> {
+    if let Some(arr) = v.get(key).and_then(Value::as_array) {
+        if arr.len() == 3 {
+            return Ok([
+                arr[0].as_f64().unwrap_or(f64::NAN),
+                arr[1].as_f64().unwrap_or(f64::NAN),
+                arr[2].as_f64().unwrap_or(f64::NAN),
+            ]);
+        }
+    }
+    Err(format!("rig action needs '{key}' as [x, y, z]"))
+}
+
+/// Edit the current result's rig through the same core functions as the desktop rig panel:
+/// joint add/remove/rename/move/parent, bind-pose position, clip create/rename/delete and
+/// authored joint keys, plus IK handles. Input is JSON with `action`:
+/// `get`, `update_joint`, `add_joint`, `remove_joint`, `set_bind_pose`, `create_clip`,
+/// `set_key`, `delete_clip`, `rename_clip`, `add_ik`, `apply_ik`. Output is
+/// `{ok, message, rig}` with the full rig (joints, clips, tracks, IK handles).
+#[no_mangle]
+pub extern "C" fn tm_rig_apply() -> u32 {
+    let r = with_state(|s| {
+        let input = parse_input(s)?;
+        let action = str_field(&input, "action", "rig action")?.to_owned();
+        let result = s
+            .result
+            .as_mut()
+            .ok_or_else(|| "no simulation result yet: run a simulation first".to_string())?;
+        if result.rig.is_none() {
+            if result.frames.len() < 2 {
+                return Err("result has no rig and fewer than two captured frames".to_string());
+            }
+            result.rig = Some(muslin_core::generate_rig(result));
+        }
+        let message = {
+            let rig = result.rig.as_mut().expect("rig ensured");
+            match action.as_str() {
+                "get" => "Loaded rig".to_string(),
+                "update_joint" => {
+                    let index = usize_of(&input, "index", 0).min(rig.joints.len() - 1);
+                    let old_name = rig.joints[index].name.clone();
+                    let new_name = input
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| old_name.clone());
+                    if new_name != old_name {
+                        muslin_core::rename_joint(rig, &old_name, &new_name)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    let position = [
+                        f64_of(&input, "x", rig.joints[index].rest_position_m[0]),
+                        f64_of(&input, "y", rig.joints[index].rest_position_m[1]),
+                        f64_of(&input, "z", rig.joints[index].rest_position_m[2]),
+                    ];
+                    muslin_core::set_bind_pose_joint(rig, &new_name, position)
+                        .map_err(|e| e.to_string())?;
+                    let parent = match input.get("parent") {
+                        None => rig.joints[index].parent,
+                        Some(Value::Null) => None,
+                        Some(v) => v.as_u64().map(|n| n as usize).or_else(|| {
+                            v.as_str()
+                                .and_then(|name| rig.joints.iter().position(|j| j.name == name))
+                        }),
+                    };
+                    if rig.joints[index].parent != parent {
+                        muslin_core::set_joint_parent(rig, &new_name, parent)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    format!("Updated joint [{index}] '{new_name}' bind pose and parent")
+                }
+                "add_joint" => {
+                    let base = input
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("joint_{}", rig.joints.len()));
+                    let mut name = base.clone();
+                    let mut suffix = 2usize;
+                    while rig.joints.iter().any(|j| j.name == name) {
+                        name = format!("{base}_{suffix}");
+                        suffix += 1;
+                    }
+                    let parent = match input.get("parent") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => v.as_u64().map(|n| n as usize),
+                    };
+                    let position = [
+                        f64_of(&input, "x", 0.0),
+                        f64_of(&input, "y", 0.5),
+                        f64_of(&input, "z", 0.0),
+                    ];
+                    let index = muslin_core::add_joint(rig, &name, parent, position)
+                        .map_err(|e| e.to_string())?;
+                    format!("Added joint [{index}] '{name}'")
+                }
+                "remove_joint" => {
+                    let index = usize_of(&input, "index", 0).min(rig.joints.len() - 1);
+                    let name = rig.joints[index].name.clone();
+                    muslin_core::remove_joint(rig, index).map_err(|e| e.to_string())?;
+                    format!("Removed joint [{index}] '{name}' and remapped skin and clips")
+                }
+                "set_bind_pose" => {
+                    let joint = str_field(&input, "joint", "set_bind_pose")?;
+                    let position = rig_vec3(&input, "position")?;
+                    muslin_core::set_bind_pose_joint(rig, joint, position)
+                        .map_err(|e| e.to_string())?;
+                    format!(
+                        "Set bind pose of '{joint}' to ({:.3}, {:.3}, {:.3}) m",
+                        position[0], position[1], position[2]
+                    )
+                }
+                "create_clip" => {
+                    let name = str_field(&input, "name", "create_clip")?;
+                    let times: Vec<f64> = input
+                        .get("times")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                        .filter(|v: &Vec<f64>| !v.is_empty())
+                        .unwrap_or_else(|| vec![0.0, 0.5]);
+                    let index =
+                        muslin_core::create_clip(rig, name, &times).map_err(|e| e.to_string())?;
+                    format!(
+                        "Created clip '{name}' [{index}] with {} key(s)",
+                        times.len()
+                    )
+                }
+                "set_key" => {
+                    let clip = str_field(&input, "clip", "set_key")?;
+                    let joint = str_field(&input, "joint", "set_key")?;
+                    let time = f64_of(&input, "time", 0.0);
+                    let rotation = match input.get("rotation").and_then(Value::as_array) {
+                        Some(arr) if arr.len() == 4 => [
+                            arr[0].as_f64().unwrap_or(f64::NAN),
+                            arr[1].as_f64().unwrap_or(f64::NAN),
+                            arr[2].as_f64().unwrap_or(f64::NAN),
+                            arr[3].as_f64().unwrap_or(f64::NAN),
+                        ],
+                        _ => [
+                            f64_of(&input, "qx", 0.0),
+                            f64_of(&input, "qy", 0.0),
+                            f64_of(&input, "qz", 0.0),
+                            f64_of(&input, "qw", 1.0),
+                        ],
+                    };
+                    let translation = input
+                        .get("translation")
+                        .and_then(Value::as_array)
+                        .filter(|a| a.len() == 3)
+                        .map(|a| {
+                            [
+                                a[0].as_f64().unwrap_or(f64::NAN),
+                                a[1].as_f64().unwrap_or(f64::NAN),
+                                a[2].as_f64().unwrap_or(f64::NAN),
+                            ]
+                        });
+                    muslin_core::set_clip_key(rig, clip, joint, time, rotation, translation)
+                        .map_err(|e| e.to_string())?;
+                    format!("Set key t={time:.3} s on clip '{clip}' joint '{joint}'")
+                }
+                "delete_clip" => {
+                    let name = str_field(&input, "name", "delete_clip")?;
+                    muslin_core::delete_clip(rig, name).map_err(|e| e.to_string())?;
+                    format!("Deleted clip '{name}'")
+                }
+                "rename_clip" => {
+                    let old = str_field(&input, "name", "rename_clip")?;
+                    let new = str_field(&input, "newName", "rename_clip")?;
+                    muslin_core::rename_clip(rig, old, new).map_err(|e| e.to_string())?;
+                    format!("Renamed clip '{old}' to '{new}'")
+                }
+                "add_ik" => {
+                    let id = str_field(&input, "id", "add_ik")?;
+                    let joint = str_field(&input, "joint", "add_ik")?;
+                    let target = rig_vec3(&input, "target")?;
+                    let handle = muslin_core::add_ik_handle(rig, id, joint, target, None)
+                        .map_err(|e| e.to_string())?;
+                    format!(
+                        "Added IK handle '{}' on {} chain root {}",
+                        handle.id, joint, handle.chain_root
+                    )
+                }
+                "apply_ik" => {
+                    let id = str_field(&input, "id", "apply_ik")?;
+                    let clip = input.get("clip").and_then(Value::as_str);
+                    let name =
+                        muslin_core::apply_ik_handle(rig, id, clip).map_err(|e| e.to_string())?;
+                    format!("Applied IK handle '{id}' into clip '{name}'")
+                }
+                other => return Err(format!("unknown rig action '{other}'")),
+            }
+        };
+        result.validate().map_err(|e| e.to_string())?;
+        let rig_json = result.rig.as_ref().map(rig_json_full);
+        Ok(json!({ "ok": true, "message": message, "rig": rig_json }))
+    });
+    finish_json(r)
+}
+
+/// Export the current rig and cloth through the core glTF/GLB exporter (with the rig skin,
+/// bind pose and every authored clip as glTF animations), or as rig JSON. Input is a format
+/// string: `glb`, `gltf` or `rig_json`. Output bytes are the file contents.
+#[no_mangle]
+pub extern "C" fn tm_rig_export() -> u32 {
+    let r =
+        with_state(|s| {
+            let raw = String::from_utf8_lossy(&s.input)
+                .trim()
+                .to_ascii_lowercase();
+            let format = if raw.is_empty() {
+                "glb".to_owned()
+            } else {
+                raw
+            };
+            let result = s
+                .result
+                .as_ref()
+                .ok_or_else(|| "no simulation result yet: run a simulation first".to_string())?;
+            let rig = result.rig.as_ref().ok_or_else(|| {
+                "no rig yet: run a simulation with Rig animation enabled".to_string()
+            })?;
+            if format == "rig_json" {
+                let text = serde_json::to_string_pretty(rig).map_err(|e| e.to_string())?;
+                return Ok(text.into_bytes());
+            }
+            let options = GltfOptions {
+                include_uvs: true,
+                include_animation: true,
+                include_colors: true,
+                include_materials: true,
+                uv_method: UvMethod::SeamAware,
+                process: Default::default(),
+                uv_edit: s.pattern.as_ref().and_then(|p| p.uv_edit.clone()),
+                mesh_state: MeshState::Draped,
+            };
+            match format.as_str() {
+                "glb" => export_glb_bytes(result, &options)
+                    .map_err(|e| format!("GLB export failed: {e}")),
+                "gltf" => export_gltf_string(result, &options)
+                    .map(|text| text.into_bytes())
+                    .map_err(|e| format!("glTF export failed: {e}")),
+                other => Err(format!(
+                    "unknown rig export format '{other}' (use glb, gltf or rig_json)"
+                )),
+            }
+        });
+    match r {
+        Some(bytes) => with_state(|s| {
+            s.output = bytes;
+            s.message = "Exported rig".to_owned();
+            Ok(())
+        })
+        .map(|()| 0)
+        .unwrap_or(1),
         None => 1,
     }
 }

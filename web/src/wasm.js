@@ -211,6 +211,18 @@ export async function loadEngine(url) {
       call(ex.tm_import_mesh());
       return JSON.parse(outputText());
     },
+    /** Rig edits through the shared core rig functions; returns {ok, message, rig}. */
+    rigApply(params) {
+      writeInput(JSON.stringify(params));
+      call(ex.tm_rig_apply());
+      return JSON.parse(outputText());
+    },
+    /** Rigged glTF/GLB (skin, bind pose and every authored clip) or rig JSON bytes. */
+    rigExport(format) {
+      writeInput(String(format || "glb"));
+      call(ex.tm_rig_export());
+      return outputBytes();
+    },
     lastMessage: message,
   };
 }
