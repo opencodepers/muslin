@@ -280,6 +280,25 @@ If `CARGO_TARGET_DIR` is set, `build-web.mjs` looks for
 `$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/muslin_web.wasm`; set
 `MUSLIN_WASM` to point at another file.
 
+### Preview builds (separate from stable Pages)
+
+The stable channel is `.github/workflows/pages.yml` on `main`. Approved changes
+use `.github/workflows/preview.yml`: add the `preview` label to a pull request
+or start the workflow by hand with a `ref` input. It builds the same wasm and
+`web/dist`, then runs:
+
+```sh
+PREVIEW_REF=<ref> PREVIEW_SHA=<sha> node web/scripts/build-preview.mjs
+```
+
+That writes `web/dist-preview/preview/` with its own small `index.html`
+("PREVIEW BUILD — this is not the stable Muslin Web release."), `build-info.json`
+and the app under `app/`, checks that `web/dist` hashes did not change, and the
+workflow uploads the folder as artifact `muslin-preview-<run id>`. GitHub Pages
+serves one deployment per repository and the stable channel owns it, so there is
+no second Pages deployment and the preview never deploys to Pages. Download the
+artifact and open `preview/index.html`; see [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
+
 The browser check needs Playwright's Chromium once:
 
 ```sh
