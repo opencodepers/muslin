@@ -68,6 +68,15 @@ run links), a WebGL 2 3D drape view (WebGL 1 fallback with `?gl=1`), a 2D
 pattern view, and OBJ, glTF, GLB, FBX, textured OBJ/glTF/GLB, SVG, simulation JSON, pattern JSON and PNG
 export. Build steps and the honest missing list: [web/README.md](web/README.md).
 
+**Preview channel:** approved changes can be built separately from the stable
+site through `.github/workflows/preview.yml` (add the `preview` label to a PR
+or run it by hand with a ref). GitHub Pages allows one deployment per
+repository and the stable build owns it, so the preview channel is a separate
+workflow artifact containing a `preview/` folder with its own small page
+(`preview/index.html`) and the built app under `preview/app/`; it never
+deploys to Pages and never changes the stable build. See
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ![Muslin Web in the dark theme: the pattern and run panel, the 3D drape of the two-panel pattern and the status line with solver version, steps, timing, renderer and limits](web/checks/desktop-dark-1440.png)
 
 ![Muslin Web on a phone in the light theme: the 2D pattern view](web/checks/phone-light-390.png)
