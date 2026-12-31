@@ -479,23 +479,98 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
     push_pair(&mut dxf, 70, "4");
     push_pair(&mut dxf, 0, "ENDSEC");
 
-    let layers = [
-        ("MUSLIN_PIECE", "7"),
-        ("MUSLIN_SEAM", "3"),
-        ("MUSLIN_INTERNAL", "8"),
-        ("MUSLIN_GRAINLINE", "5"),
-        ("MUSLIN_HOLE", "8"),
-        ("MUSLIN_DART", "2"),
-        ("MUSLIN_PLEAT", "30"),
-        ("MUSLIN_SEAM_ALLOWANCE", "6"),
-        ("MUSLIN_NOTCH", "1"),
+    let dxf_layer_token = |value: &str| -> String {
+        let mut out = String::new();
+        for ch in value.chars() {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '.' {
+                out.push(ch);
+            } else if ch == ' ' {
+                out.push('~');
+            } else {
+                out.push('-');
+            }
+        }
+        if out.is_empty() {
+            "-".to_owned()
+        } else {
+            out
+        }
+    };
+    let piece_layers: Vec<(String, String)> = pattern
+        .pieces
+        .iter()
+        .map(|piece| {
+            (
+                format!("PIECE_{}", dxf_layer_token(&piece.id)),
+                "7".to_owned(),
+            )
+        })
+        .collect();
+    let mut notch_layers: Vec<(String, String)> = Vec::new();
+    for piece in &pattern.pieces {
+        for notch in &pattern.notches {
+            if notch.piece != piece.id {
+                continue;
+            }
+            let label = notch
+                .label
+                .as_deref()
+                .map(dxf_layer_token)
+                .unwrap_or_else(|| "-".to_owned());
+            let layer = format!(
+                "MUSLIN_NOTCH_I{}_P{}_S{}_K{}_T{}_D{}_L{}",
+                dxf_layer_token(&notch.id),
+                dxf_layer_token(&notch.piece),
+                dxf_layer_token(&notch.segment),
+                dxf_layer_token(notch.kind.as_str()),
+                fmt_num(notch.t),
+                fmt_num(notch.depth_mm),
+                label
+            );
+            notch_layers.push((layer, "1".to_owned()));
+        }
+    }
+    let annotation_layers: Vec<(String, String)> = pattern
+        .annotations
+        .iter()
+        .map(|annotation| {
+            let name = if annotation.name.trim().is_empty() {
+                annotation.id.as_str()
+            } else {
+                annotation.name.as_str()
+            };
+            (
+                format!("MUSLIN_ANNOTATION_{}", dxf_layer_token(name)),
+                "2".to_owned(),
+            )
+        })
+        .collect();
+    let mut layers: Vec<(String, String)> = vec![
+        ("MUSLIN_PIECE".to_owned(), "7".to_owned()),
+        ("MUSLIN_SEAM".to_owned(), "3".to_owned()),
+        ("MUSLIN_INTERNAL".to_owned(), "8".to_owned()),
+        ("MUSLIN_GRAINLINE".to_owned(), "5".to_owned()),
+        ("MUSLIN_HOLE".to_owned(), "8".to_owned()),
+        ("MUSLIN_DART".to_owned(), "2".to_owned()),
+        ("MUSLIN_PLEAT".to_owned(), "30".to_owned()),
+        ("MUSLIN_SEAM_ALLOWANCE".to_owned(), "6".to_owned()),
+        ("MUSLIN_NOTCH".to_owned(), "1".to_owned()),
     ];
+    for (name, color) in piece_layers
+        .iter()
+        .chain(notch_layers.iter())
+        .chain(annotation_layers.iter())
+    {
+        if !layers.iter().any(|(existing, _)| existing == name) {
+            layers.push((name.clone(), color.clone()));
+        }
+    }
     push_pair(&mut dxf, 0, "SECTION");
     push_pair(&mut dxf, 2, "TABLES");
     push_pair(&mut dxf, 0, "TABLE");
     push_pair(&mut dxf, 2, "LAYER");
     push_pair(&mut dxf, 70, &layers.len().to_string());
-    for (name, color) in layers {
+    for (name, color) in &layers {
         push_pair(&mut dxf, 0, "LAYER");
         push_pair(&mut dxf, 2, name);
         push_pair(&mut dxf, 70, "0");
@@ -525,7 +600,8 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
         {
             outline.pop();
         }
-        push_lwpoly(&mut dxf, "MUSLIN_PIECE", &outline, true);
+        let piece_layer = format!("PIECE_{}", dxf_layer_token(&piece.id));
+        push_lwpoly(&mut dxf, &piece_layer, &outline, true);
         push_pair(&mut dxf, 1000, &format!("MUSLIN_PIECE id={}", piece.id));
         for seam in &piece.seam_lines {
             let mut points: Vec<Vec2> = Vec::new();
@@ -637,14 +713,43 @@ pub fn export_pattern_dxf(pattern: &Pattern) -> String {
                 fmt_num(notch.depth_mm),
                 notch.label.as_deref().unwrap_or("")
             );
+            let label = notch
+                .label
+                .as_deref()
+                .map(dxf_layer_token)
+                .unwrap_or_else(|| "-".to_owned());
+            let notch_layer = format!(
+                "MUSLIN_NOTCH_I{}_P{}_S{}_K{}_T{}_D{}_L{}",
+                dxf_layer_token(&notch.id),
+                dxf_layer_token(&notch.piece),
+                dxf_layer_token(&notch.segment),
+                dxf_layer_token(notch.kind.as_str()),
+                fmt_num(notch.t),
+                fmt_num(notch.depth_mm),
+                label
+            );
             for (a, b) in geometry.lines {
-                push_line(&mut dxf, "MUSLIN_NOTCH", a, b);
+                push_line(&mut dxf, &notch_layer, a, b);
                 push_pair(&mut dxf, 1000, &meta);
             }
         }
     }
     for pleat in &pattern.pleats {
         push_line(&mut dxf, "MUSLIN_PLEAT", pleat.start, pleat.end);
+    }
+    for annotation in &pattern.annotations {
+        let name = if annotation.name.trim().is_empty() {
+            annotation.id.as_str()
+        } else {
+            annotation.name.as_str()
+        };
+        let layer = format!("MUSLIN_ANNOTATION_{}", dxf_layer_token(name));
+        push_pair(&mut dxf, 0, "TEXT");
+        push_pair(&mut dxf, 8, &layer);
+        push_pair(&mut dxf, 10, &fmt_num(annotation.position_mm.x));
+        push_pair(&mut dxf, 20, &fmt_num(annotation.position_mm.y));
+        push_pair(&mut dxf, 40, "3.5");
+        push_pair(&mut dxf, 1, &annotation.text);
     }
     push_pair(&mut dxf, 0, "ENDSEC");
     push_pair(&mut dxf, 0, "EOF");

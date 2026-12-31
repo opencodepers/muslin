@@ -1874,6 +1874,7 @@ pub fn build_from_spec(spec: &GarmentSpec) -> Result<BuiltDesign> {
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
     // Repair and validate before sewing; invalid pieces are removed and reported.
     repairs.extend(repair_and_validate(&mut pattern)?);

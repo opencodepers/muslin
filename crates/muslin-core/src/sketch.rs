@@ -316,6 +316,7 @@ fn build_sketch_draft(
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
     let repairs = repair_and_validate(&mut pattern)?;
     let sewing_plan = propose_sewing(&pattern);

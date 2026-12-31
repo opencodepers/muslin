@@ -40,6 +40,7 @@ fn piece_alone_is_valid(pattern: &Pattern, piece_index: usize) -> std::result::R
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
     probe.schema_version = pattern.schema_version;
     probe.units = pattern.units.clone();

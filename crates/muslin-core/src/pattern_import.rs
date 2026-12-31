@@ -8,8 +8,9 @@
 use crate::error::{MuslinError, Result};
 use crate::math::Vec2;
 use crate::pattern::{
-    BezierPath, InternalLine, InternalLineKind, NotchKind, PathSegment, Pattern, PatternPiece,
-    Pleat, SeamAllowanceRule, SeamLine, SeamRef, SegmentGeometry, SewingRelation, UNITS_MM,
+    BezierPath, InternalLine, InternalLineKind, NotchKind, PathSegment, Pattern, PatternAnnotation,
+    PatternPiece, Pleat, SeamAllowanceRule, SeamLine, SeamRef, SegmentGeometry, SewingRelation,
+    UNITS_MM,
 };
 use crate::pattern_export::{scale_pattern_geometry, xml_unescape};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,19 @@ pub struct PatternImportReport {
     /// (for example `SVG element text` or `DXF layer MUSLIN_SEAM`), sorted.
     #[serde(default)]
     pub ignored_metadata: Vec<String>,
+    /// Every geometry approximation made during import (for example DXF bulge arcs
+    /// and SPLINE curves), with the point count and stated tolerance.
+    #[serde(default)]
+    pub approximations: Vec<String>,
+    /// Every refused DXF construct (missing blocks, unsupported entities, multiple
+    /// insert arrays), with the reason. A refusal never drops input silently.
+    #[serde(default)]
+    pub refusals: Vec<String>,
+    /// Named text annotations imported from the file (DXF TEXT/MTEXT).
+    #[serde(default)]
+    pub annotation_count: usize,
+    #[serde(default)]
+    pub annotations: Vec<PatternAnnotation>,
     /// Wall-clock import time measured inside the importer, in milliseconds.
     pub elapsed_ms: f64,
 }
@@ -157,6 +171,9 @@ struct RawFile {
     source_units: String,
     mm_per_unit: f64,
     shapes: Vec<RawShape>,
+    approximations: Vec<String>,
+    refusals: Vec<String>,
+    annotations: Vec<PatternAnnotation>,
 }
 
 /// Import an SVG or DXF file from disk.
@@ -215,7 +232,16 @@ pub fn import_pattern_str(
         let elapsed = elapsed_ms();
         return Ok((
             pattern.clone(),
-            import_report(&pattern, format, "mm", options.scale, elapsed, ignored),
+            import_report(
+                &pattern,
+                format,
+                "mm",
+                options.scale,
+                elapsed,
+                ignored,
+                Vec::new(),
+                Vec::new(),
+            ),
         ));
     }
     if format == PatternFormat::Svg && source.contains("muslin-piece") {
@@ -225,7 +251,16 @@ pub fn import_pattern_str(
         let elapsed = elapsed_ms();
         return Ok((
             pattern.clone(),
-            import_report(&pattern, format, "mm", options.scale, elapsed, ignored),
+            import_report(
+                &pattern,
+                format,
+                "mm",
+                options.scale,
+                elapsed,
+                ignored,
+                Vec::new(),
+                Vec::new(),
+            ),
         ));
     }
     let raw = match format {
@@ -239,7 +274,16 @@ pub fn import_pattern_str(
     let elapsed = elapsed_ms();
     Ok((
         pattern.clone(),
-        import_report(&pattern, format, &raw.source_units, scale, elapsed, ignored),
+        import_report(
+            &pattern,
+            format,
+            &raw.source_units,
+            scale,
+            elapsed,
+            ignored,
+            raw.approximations.clone(),
+            raw.refusals.clone(),
+        ),
     ))
 }
 
@@ -250,6 +294,8 @@ fn import_report(
     mm_per_unit: f64,
     elapsed_ms: f64,
     ignored_metadata: Vec<String>,
+    approximations: Vec<String>,
+    refusals: Vec<String>,
 ) -> PatternImportReport {
     let hole_count = pattern
         .pieces
@@ -280,6 +326,10 @@ fn import_report(
         seam_count,
         sewing_relation_count: pattern.sewing.len(),
         ignored_metadata,
+        approximations,
+        refusals,
+        annotation_count: pattern.annotations.len(),
+        annotations: pattern.annotations.clone(),
         elapsed_ms,
     }
 }
@@ -560,6 +610,7 @@ fn parse_muslin_svg_pattern(
         notches,
         seam_allowances: allowances,
         uv_edit: None,
+        annotations: Vec::new(),
     })
 }
 
@@ -778,7 +829,18 @@ fn build_pattern(
         notches: Vec::new(),
         seam_allowances: Vec::new(),
         uv_edit: None,
+        annotations: Vec::new(),
     };
+    for (index, annotation) in raw.annotations.iter().enumerate() {
+        pattern.annotations.push(PatternAnnotation {
+            id: annotation.id.clone(),
+            name: annotation.name.clone(),
+            text: annotation.text.clone(),
+            position_mm: annotation.position_mm * scale,
+            layer: annotation.layer.clone(),
+        });
+        let _ = index;
+    }
     for (reference, segment, mm, edges, points) in pending_allowances {
         let index = assign_piece(&pattern.pieces, reference.as_deref(), &points);
         let piece_id = pattern.pieces[index].id.clone();
@@ -1300,6 +1362,9 @@ fn parse_svg(source: &str) -> Result<RawFile> {
         source_units,
         mm_per_unit: view_scale,
         shapes,
+        approximations: Vec::new(),
+        refusals: Vec::new(),
+        annotations: Vec::new(),
     })
 }
 
@@ -1572,279 +1637,114 @@ fn parse_svg_path(d: &str) -> Result<Vec<Vec2>> {
 }
 
 fn parse_dxf(source: &str) -> Result<RawFile> {
+    const SPLINE_TOLERANCE_MM: f64 = 0.25;
+    const ARC_TOLERANCE_MM: f64 = 0.1;
     let lines: Vec<&str> = source.lines().collect();
     let mut pairs: Vec<(i32, String)> = Vec::new();
-    let mut i = 0usize;
-    while i + 1 < lines.len() {
-        if let Ok(code) = lines[i].trim().parse::<i32>() {
-            pairs.push((code, lines[i + 1].trim().to_owned()));
-            i += 2;
+    let mut li = 0usize;
+    while li + 1 < lines.len() {
+        if let Ok(code) = lines[li].trim().parse::<i32>() {
+            pairs.push((code, lines[li + 1].trim().to_owned()));
+            li += 2;
         } else {
-            i += 1;
+            li += 1;
         }
     }
     let mut source_units = "mm".to_owned();
     let mut mm_per_unit = 1.0_f64;
-    let mut shapes = Vec::new();
-    let mut in_entities = false;
-    let mut pending_lwpoly: Option<(String, bool, Vec<Vec2>)> = None;
-    let mut in_poly = false;
-    let mut poly_layer = String::new();
-    let mut poly_closed = false;
-    let mut poly_points: Vec<Vec2> = Vec::new();
-    let mut vertex_x: Option<f64> = None;
-    let mut vertex_y: Option<f64> = None;
-    let mut current_layer = String::new();
-    let mut current_entity = String::new();
-    let mut entity_meta: Option<String> = None;
-    let mut line_start: Option<Vec2> = None;
-    let mut line_end: Option<Vec2> = None;
-    let mut circle_center: Option<Vec2> = None;
-    let mut circle_radius: Option<f64> = None;
-    let mut lw_x: Option<f64> = None;
-    let mut lw_y: Option<f64> = None;
+    let mut entities: Vec<DxfEntity> = Vec::new();
+    let mut blocks: Vec<DxfBlock> = Vec::new();
+    let mut section = String::new();
     let mut index = 0usize;
     while index < pairs.len() {
         let (code, value) = &pairs[index];
-        match *code {
-            0 => {
-                // Flush previous entity.
-                if in_entities {
-                    if current_entity == "LWPOLYLINE" {
-                        if let Some(x) = lw_x.take() {
-                            let y = lw_y.take().unwrap_or(0.0);
-                            if let Some(entry) = pending_lwpoly.as_mut() {
-                                entry.2.push(Vec2::new(x, y));
-                            }
+        if *code == 0 && value.eq_ignore_ascii_case("SECTION") {
+            if let Some((2, name)) = pairs.get(index + 1) {
+                section = name.to_ascii_uppercase();
+                index += 2;
+                if section == "ENTITIES" || section == "BLOCKS" {
+                    let start = index;
+                    while index < pairs.len() {
+                        if pairs[index].0 == 0 && pairs[index].1.eq_ignore_ascii_case("ENDSEC") {
+                            break;
                         }
-                        if let Some((layer, closed, mut points)) = pending_lwpoly.take() {
-                            if points.len() >= 2 {
-                                let first = points[0];
-                                if first.distance(*points.last().unwrap()) > 1e-6 {
-                                    if closed {
-                                        points.push(first);
-                                    }
-                                } else {
-                                    points.pop();
-                                }
-                                push_dxf_shape(
-                                    &mut shapes,
-                                    &layer,
-                                    points,
-                                    closed,
-                                    entity_meta.take().as_deref(),
+                        index += 1;
+                    }
+                    let slice = &pairs[start..index];
+                    let list = dxf_split_entities(slice);
+                    if section == "ENTITIES" {
+                        entities.extend(list);
+                    } else {
+                        let mut j = 0usize;
+                        while j < list.len() {
+                            if list[j].kind == "BLOCK" {
+                                let name = list[j].first(2).unwrap_or("").to_ascii_uppercase();
+                                let base = Vec2::new(
+                                    list[j].f64(10).unwrap_or(0.0),
+                                    list[j].f64(20).unwrap_or(0.0),
                                 );
-                            }
-                        }
-                    } else if current_entity == "VERTEX" {
-                        if let (Some(x), Some(y)) = (vertex_x.take(), vertex_y.take()) {
-                            if in_poly {
-                                poly_points.push(Vec2::new(x, y));
-                            }
-                        }
-                    } else if current_entity == "LINE" {
-                        if let (Some(a), Some(b)) = (line_start.take(), line_end.take()) {
-                            let layer = current_layer.clone();
-                            push_dxf_shape(
-                                &mut shapes,
-                                &layer,
-                                vec![a, b],
-                                false,
-                                entity_meta.take().as_deref(),
-                            );
-                        }
-                    } else if current_entity == "CIRCLE" {
-                        if let (Some(center), Some(radius)) =
-                            (circle_center.take(), circle_radius.take())
-                        {
-                            let points: Vec<Vec2> = (0..24)
-                                .map(|step| {
-                                    let a = std::f64::consts::TAU * step as f64 / 24.0;
-                                    center + Vec2::new(radius * a.cos(), radius * a.sin())
-                                })
-                                .collect();
-                            push_dxf_shape(&mut shapes, &current_layer, points, true, None);
-                        }
-                    }
-                }
-                let upper = value.to_ascii_uppercase();
-                entity_meta = None;
-                if upper == "ENDSEC" {
-                    if in_poly {
-                        if poly_points.len() >= 3 {
-                            push_dxf_shape(
-                                &mut shapes,
-                                &poly_layer,
-                                poly_points.clone(),
-                                poly_closed,
-                                None,
-                            );
-                        }
-                        in_poly = false;
-                        poly_points.clear();
-                    }
-                    in_entities = false;
-                } else if upper == "SECTION" {
-                    // next code 2 names the section
-                } else {
-                    current_entity = upper.clone();
-                    if upper == "LWPOLYLINE" {
-                        pending_lwpoly = Some((String::new(), false, Vec::new()));
-                        lw_x = None;
-                        lw_y = None;
-                    } else if upper == "POLYLINE" {
-                        in_poly = true;
-                        poly_layer.clear();
-                        poly_closed = false;
-                        poly_points.clear();
-                    } else if upper == "SEQEND" {
-                        if in_poly {
-                            if poly_points.len() >= 3 {
-                                push_dxf_shape(
-                                    &mut shapes,
-                                    &poly_layer,
-                                    poly_points.clone(),
-                                    poly_closed,
-                                    None,
-                                );
-                            }
-                            in_poly = false;
-                            poly_points.clear();
-                        }
-                    } else if upper == "LINE" {
-                        current_layer.clear();
-                        line_start = None;
-                        line_end = None;
-                    } else if upper == "CIRCLE" {
-                        current_layer.clear();
-                        circle_center = None;
-                        circle_radius = None;
-                    }
-                }
-            }
-            2 => {
-                if value.eq_ignore_ascii_case("ENTITIES") {
-                    in_entities = true;
-                }
-            }
-            1 if in_entities && current_entity == "LINE" => {}
-            1000 if in_entities => {
-                entity_meta = Some(value.clone());
-            }
-            8 => {
-                current_layer = value.clone();
-                if pending_lwpoly.is_some() {
-                    if let Some(entry) = pending_lwpoly.as_mut() {
-                        entry.0 = value.clone();
-                    }
-                }
-                if in_poly {
-                    poly_layer = value.clone();
-                }
-            }
-            70 => {
-                if let Some(entry) = pending_lwpoly.as_mut() {
-                    if let Ok(flags) = value.parse::<i32>() {
-                        entry.1 = flags & 1 != 0;
-                    }
-                }
-                if in_poly {
-                    if let Ok(flags) = value.parse::<i32>() {
-                        poly_closed = flags & 1 != 0;
-                    }
-                } else if current_entity == "LWPOLYLINE" {
-                    if let Some(entry) = pending_lwpoly.as_mut() {
-                        if let Ok(flags) = value.parse::<i32>() {
-                            entry.1 = flags & 1 != 0;
-                        }
-                    }
-                }
-            }
-            9 if value == "$INSUNITS" => {
-                if let Some((next_code, next_value)) = pairs.get(index + 1) {
-                    if *next_code == 70 {
-                        if let Ok(units) = next_value.parse::<i32>() {
-                            match units {
-                                1 => {
-                                    source_units = "in".to_owned();
-                                    mm_per_unit = 25.4;
+                                j += 1;
+                                let body_start = j;
+                                while j < list.len() && list[j].kind != "ENDBLK" {
+                                    j += 1;
                                 }
-                                4 => {
-                                    source_units = "mm".to_owned();
-                                    mm_per_unit = 1.0;
-                                }
-                                5 => {
-                                    source_units = "cm".to_owned();
-                                    mm_per_unit = 10.0;
-                                }
-                                6 => {
-                                    source_units = "m".to_owned();
-                                    mm_per_unit = 1000.0;
-                                }
-                                _ => {}
+                                blocks.push(DxfBlock {
+                                    name,
+                                    base,
+                                    entities: list[body_start..j].to_vec(),
+                                });
                             }
+                            j += 1;
                         }
                     }
+                    continue;
                 }
+                continue;
             }
-            10 => {
-                if let Ok(x) = value.parse::<f64>() {
-                    if current_entity == "LWPOLYLINE" {
-                        lw_x = Some(x);
-                    } else if current_entity == "VERTEX" {
-                        vertex_x = Some(x);
-                    } else if current_entity == "LINE" {
-                        line_start = Some(Vec2::new(x, 0.0));
-                    } else if current_entity == "CIRCLE" {
-                        circle_center = Some(Vec2::new(x, 0.0));
-                    }
-                }
-            }
-            20 => {
-                if let Ok(y) = value.parse::<f64>() {
-                    if current_entity == "LWPOLYLINE" {
-                        lw_y = Some(y);
-                        if let (Some(x), Some(entry)) = (lw_x.take(), pending_lwpoly.as_mut()) {
-                            entry.2.push(Vec2::new(x, y));
-                            lw_x = None;
-                            lw_y = None;
+        }
+        if *code == 9 && value == "$INSUNITS" {
+            if let Some((70, value)) = pairs.get(index + 1) {
+                if let Ok(units) = value.parse::<i32>() {
+                    match units {
+                        1 => {
+                            source_units = "in".to_owned();
+                            mm_per_unit = 25.4;
                         }
-                    } else if current_entity == "VERTEX" {
-                        vertex_y = Some(y);
-                    } else if current_entity == "LINE" {
-                        if let Some(start) = line_start.as_mut() {
-                            start.y = y;
+                        4 => {
+                            source_units = "mm".to_owned();
+                            mm_per_unit = 1.0;
                         }
-                    } else if current_entity == "CIRCLE" {
-                        if let Some(center) = circle_center.as_mut() {
-                            center.y = y;
+                        5 => {
+                            source_units = "cm".to_owned();
+                            mm_per_unit = 10.0;
                         }
+                        6 => {
+                            source_units = "m".to_owned();
+                            mm_per_unit = 1000.0;
+                        }
+                        _ => {}
                     }
                 }
             }
-            11 => {
-                if current_entity == "LINE" {
-                    if let Ok(x) = value.parse::<f64>() {
-                        line_end = Some(Vec2::new(x, 0.0));
-                    }
-                }
-            }
-            21 => {
-                if current_entity == "LINE" {
-                    if let (Ok(y), Some(end)) = (value.parse::<f64>(), line_end.as_mut()) {
-                        end.y = y;
-                    }
-                }
-            }
-            40 if current_entity == "CIRCLE" => {
-                if let Ok(radius) = value.parse::<f64>() {
-                    circle_radius = Some(radius);
-                }
-            }
-            _ => {}
+        }
+        if *code == 0 && value.eq_ignore_ascii_case("ENDSEC") {
+            section.clear();
         }
         index += 1;
     }
+    let mut shapes: Vec<RawShape> = Vec::new();
+    let mut approximations: Vec<String> = Vec::new();
+    let mut refusals: Vec<String> = Vec::new();
+    let mut annotations: Vec<PatternAnnotation> = Vec::new();
+    let mut context = DxfContext {
+        blocks: &blocks,
+        approximations: &mut approximations,
+        refusals: &mut refusals,
+        annotations: &mut annotations,
+        arc_tolerance_mm: ARC_TOLERANCE_MM,
+        spline_tolerance_mm: SPLINE_TOLERANCE_MM,
+    };
+    context.expand(&entities, DxfXform::identity(), None, 0, &mut shapes);
     if shapes.is_empty() {
         return Err(import_error("DXF contains no pattern outlines"));
     }
@@ -1852,7 +1752,540 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
         source_units,
         mm_per_unit,
         shapes,
+        approximations,
+        refusals,
+        annotations,
     })
+}
+
+#[derive(Clone, Debug)]
+struct DxfEntity {
+    kind: String,
+    tags: Vec<(i32, String)>,
+}
+
+impl DxfEntity {
+    fn first(&self, code: i32) -> Option<&str> {
+        self.tags
+            .iter()
+            .find(|(c, _)| *c == code)
+            .map(|(_, v)| v.as_str())
+    }
+    fn f64(&self, code: i32) -> Option<f64> {
+        self.first(code).and_then(|v| v.trim().parse::<f64>().ok())
+    }
+    fn int(&self, code: i32, default: i32) -> i32 {
+        self.first(code)
+            .and_then(|v| v.trim().parse::<i32>().ok())
+            .unwrap_or(default)
+    }
+    fn layer(&self) -> String {
+        self.first(8).unwrap_or("").to_owned()
+    }
+    fn meta(&self) -> Option<String> {
+        self.first(1000).map(str::to_owned)
+    }
+}
+
+fn dxf_split_entities(pairs: &[(i32, String)]) -> Vec<DxfEntity> {
+    let mut out = Vec::new();
+    let mut current: Option<DxfEntity> = None;
+    for (code, value) in pairs {
+        if *code == 0 {
+            if let Some(entity) = current.take() {
+                out.push(entity);
+            }
+            current = Some(DxfEntity {
+                kind: value.to_ascii_uppercase(),
+                tags: Vec::new(),
+            });
+        } else if let Some(entity) = current.as_mut() {
+            entity.tags.push((*code, value.clone()));
+        }
+    }
+    if let Some(entity) = current {
+        out.push(entity);
+    }
+    out
+}
+
+#[derive(Clone, Debug)]
+struct DxfBlock {
+    name: String,
+    base: Vec2,
+    entities: Vec<DxfEntity>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DxfXform {
+    m11: f64,
+    m12: f64,
+    m21: f64,
+    m22: f64,
+    tx: f64,
+    ty: f64,
+}
+
+impl DxfXform {
+    fn identity() -> Self {
+        Self {
+            m11: 1.0,
+            m12: 0.0,
+            m21: 0.0,
+            m22: 1.0,
+            tx: 0.0,
+            ty: 0.0,
+        }
+    }
+    fn apply(&self, p: Vec2) -> Vec2 {
+        Vec2::new(
+            self.m11 * p.x + self.m12 * p.y + self.tx,
+            self.m21 * p.x + self.m22 * p.y + self.ty,
+        )
+    }
+    fn compose(parent: &Self, child: &Self) -> Self {
+        let t = parent.apply(Vec2::new(child.tx, child.ty));
+        Self {
+            m11: parent.m11 * child.m11 + parent.m12 * child.m21,
+            m12: parent.m11 * child.m12 + parent.m12 * child.m22,
+            m21: parent.m21 * child.m11 + parent.m22 * child.m21,
+            m22: parent.m21 * child.m12 + parent.m22 * child.m22,
+            tx: t.x,
+            ty: t.y,
+        }
+    }
+    fn insert(base: Vec2, position: Vec2, sx: f64, sy: f64, rotation_rad: f64) -> Self {
+        let c = rotation_rad.cos();
+        let s = rotation_rad.sin();
+        let m11 = c * sx;
+        let m12 = -s * sy;
+        let m21 = s * sx;
+        let m22 = c * sy;
+        let bx = -(m11 * base.x + m12 * base.y) + position.x;
+        let by = -(m21 * base.x + m22 * base.y) + position.y;
+        Self {
+            m11,
+            m12,
+            m21,
+            m22,
+            tx: bx,
+            ty: by,
+        }
+    }
+}
+
+struct DxfContext<'a> {
+    blocks: &'a [DxfBlock],
+    approximations: &'a mut Vec<String>,
+    refusals: &'a mut Vec<String>,
+    annotations: &'a mut Vec<PatternAnnotation>,
+    arc_tolerance_mm: f64,
+    spline_tolerance_mm: f64,
+}
+
+impl DxfContext<'_> {
+    fn expand(
+        &mut self,
+        entities: &[DxfEntity],
+        xform: DxfXform,
+        layer_override: Option<&str>,
+        depth: usize,
+        shapes: &mut Vec<RawShape>,
+    ) {
+        let mut i = 0usize;
+        while i < entities.len() {
+            let entity = &entities[i];
+            let layer = {
+                let own = entity.layer();
+                if own.is_empty() || own == "0" {
+                    layer_override.unwrap_or(&own).to_owned()
+                } else {
+                    own
+                }
+            };
+            match entity.kind.as_str() {
+                "POLYLINE" => {
+                    let closed = entity.int(70, 0) & 1 != 0;
+                    let meta = entity.meta();
+                    let mut vertices: Vec<(Vec2, f64)> = Vec::new();
+                    i += 1;
+                    while i < entities.len() && entities[i].kind == "VERTEX" {
+                        let x = entities[i].f64(10).unwrap_or(0.0);
+                        let y = entities[i].f64(20).unwrap_or(0.0);
+                        let bulge = entities[i].f64(42).unwrap_or(0.0);
+                        vertices.push((Vec2::new(x, y), bulge));
+                        i += 1;
+                    }
+                    while i < entities.len() && entities[i].kind != "SEQEND" {
+                        i += 1;
+                    }
+                    self.add_polyline(&layer, &vertices, closed, meta.as_deref(), &xform, shapes);
+                }
+                "LWPOLYLINE" => {
+                    let closed = entity.int(70, 0) & 1 != 0;
+                    let mut vertices: Vec<(Vec2, f64)> = Vec::new();
+                    let mut x: Option<f64> = None;
+                    let mut y: Option<f64> = None;
+                    let mut bulge = 0.0;
+                    for (code, value) in &entity.tags {
+                        match *code {
+                            10 => {
+                                if let (Some(px), Some(py)) = (x, y) {
+                                    vertices.push((Vec2::new(px, py), bulge));
+                                }
+                                x = value.parse::<f64>().ok();
+                                y = None;
+                                bulge = 0.0;
+                            }
+                            20 => y = value.parse::<f64>().ok(),
+                            42 => bulge = value.parse::<f64>().unwrap_or(0.0),
+                            _ => {}
+                        }
+                    }
+                    if let (Some(px), Some(py)) = (x, y) {
+                        vertices.push((Vec2::new(px, py), bulge));
+                    }
+                    self.add_polyline(
+                        &layer,
+                        &vertices,
+                        closed,
+                        entity.meta().as_deref(),
+                        &xform,
+                        shapes,
+                    );
+                }
+                "LINE" => {
+                    let a = Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0));
+                    let b = Vec2::new(entity.f64(11).unwrap_or(0.0), entity.f64(21).unwrap_or(0.0));
+                    push_dxf_shape(
+                        shapes,
+                        &layer,
+                        vec![xform.apply(a), xform.apply(b)],
+                        false,
+                        entity.meta().as_deref(),
+                    );
+                }
+                "CIRCLE" => {
+                    let center =
+                        Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0));
+                    let radius = entity.f64(40).unwrap_or(0.0).abs();
+                    if radius > 0.0 {
+                        let points: Vec<Vec2> = (0..24)
+                            .map(|step| {
+                                let a = std::f64::consts::TAU * step as f64 / 24.0;
+                                xform.apply(center + Vec2::new(radius * a.cos(), radius * a.sin()))
+                            })
+                            .collect();
+                        push_dxf_shape(shapes, &layer, points, true, entity.meta().as_deref());
+                        self.approximations.push(format!(
+                            "DXF CIRCLE on layer {layer} approximated by 24 segments"
+                        ));
+                    }
+                }
+                "SPLINE" => {
+                    if let Some(points) = self.spline_points(entity, &xform, &layer) {
+                        push_dxf_shape(shapes, &layer, points, false, entity.meta().as_deref());
+                    }
+                }
+                "INSERT" => {
+                    let block_name = entity.first(2).unwrap_or("").to_ascii_uppercase();
+                    let cols = entity.int(70, 1).max(1);
+                    let rows = entity.int(71, 1).max(1);
+                    if cols > 1 || rows > 1 {
+                        self.refusals.push(format!(
+                            "DXF INSERT block '{block_name}' on layer {layer} refused: array insert ({cols}x{rows}) is not converted"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let position =
+                        Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0));
+                    let sx = entity.f64(41).unwrap_or(1.0);
+                    let sy = entity.f64(42).unwrap_or(1.0);
+                    let rotation_rad = entity.f64(50).unwrap_or(0.0).to_radians();
+                    let Some(block) = self.blocks.iter().find(|b| b.name == block_name) else {
+                        self.refusals.push(format!(
+                            "DXF INSERT on layer {layer} refused: block '{block_name}' is not defined"
+                        ));
+                        i += 1;
+                        continue;
+                    };
+                    if depth >= 8 {
+                        self.refusals.push(format!(
+                            "DXF INSERT block '{block_name}' on layer {layer} refused: nesting deeper than 8"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let local = DxfXform::insert(block.base, position, sx, sy, rotation_rad);
+                    let child = DxfXform::compose(&xform, &local);
+                    self.expand(&block.entities, child, Some(&layer), depth + 1, shapes);
+                }
+                "TEXT" | "MTEXT" => {
+                    let text = entity
+                        .tags
+                        .iter()
+                        .filter(|(code, _)| *code == 1 || *code == 3)
+                        .map(|(_, v)| v.as_str())
+                        .collect::<String>();
+                    let position =
+                        Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0));
+                    let position = xform.apply(position);
+                    let layer_name = layer.clone();
+                    let name = layer_name
+                        .strip_prefix("MUSLIN_ANNOTATION_")
+                        .or_else(|| layer_name.strip_prefix("muslin_annotation_"))
+                        .unwrap_or(&layer_name)
+                        .to_owned();
+                    let index = self.annotations.len() + 1;
+                    if text.trim().is_empty() {
+                        self.refusals.push(format!(
+                            "DXF {} on layer {layer} refused: empty text",
+                            entity.kind
+                        ));
+                    } else {
+                        self.annotations.push(PatternAnnotation {
+                            id: format!("annotation-{index}"),
+                            name: if name.is_empty() {
+                                format!("Text {index}")
+                            } else {
+                                name
+                            },
+                            text,
+                            position_mm: position,
+                            layer: layer_name,
+                        });
+                    }
+                }
+                "HATCH" => {
+                    let pattern = entity.first(2).unwrap_or("").to_owned();
+                    self.refusals.push(format!(
+                        "DXF HATCH on layer {layer} ignored: hatch pattern '{}' is not converted",
+                        if pattern.is_empty() {
+                            "SOLID"
+                        } else {
+                            &pattern
+                        }
+                    ));
+                }
+                "BLOCK" | "ENDBLK" | "SEQEND" | "VERTEX" | "ATTDEF" | "ATTRIB" => {}
+                other => {
+                    self.refusals.push(format!(
+                        "DXF entity {other} on layer {layer} refused: entity is not supported"
+                    ));
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn add_polyline(
+        &mut self,
+        layer: &str,
+        vertices: &[(Vec2, f64)],
+        closed: bool,
+        meta: Option<&str>,
+        xform: &DxfXform,
+        shapes: &mut Vec<RawShape>,
+    ) {
+        if vertices.is_empty() {
+            return;
+        }
+        let mut points: Vec<Vec2> = Vec::new();
+        let count = vertices.len();
+        let segments = if closed {
+            count
+        } else {
+            count.saturating_sub(1)
+        };
+        let mut arc_segments = 0usize;
+        for index in 0..count {
+            let (a, bulge) = vertices[index];
+            points.push(xform.apply(a));
+            if index >= segments {
+                continue;
+            }
+            let (b, _) = vertices[(index + 1) % count];
+            let tolerance = self.arc_tolerance_mm;
+            if bulge.abs() > 1e-12 {
+                arc_segments += 1;
+                let arc = bulge_arc_points(a, b, bulge, tolerance);
+                for p in arc {
+                    points.push(xform.apply(p));
+                }
+            } else if index + 1 < count {
+                points.push(xform.apply(b));
+            }
+        }
+        if closed && points.len() >= 2 && points[0].distance(*points.last().unwrap()) <= 1e-6 {
+            points.pop();
+        }
+        if arc_segments > 0 {
+            self.approximations.push(format!(
+                "DXF LWPOLYLINE/POLYLINE bulge arcs on layer {layer}: {arc_segments} arc(s) approximated by points, sagitta <= {:.2} mm",
+                self.arc_tolerance_mm
+            ));
+        }
+        push_dxf_shape(shapes, layer, points, closed, meta);
+    }
+
+    fn spline_points(
+        &mut self,
+        entity: &DxfEntity,
+        xform: &DxfXform,
+        layer: &str,
+    ) -> Option<Vec<Vec2>> {
+        let degree = entity.int(71, 3).clamp(1, 10) as usize;
+        let mut control: Vec<Vec2> = Vec::new();
+        let mut x: Option<f64> = None;
+        let mut knots: Vec<f64> = Vec::new();
+        for (code, value) in &entity.tags {
+            match *code {
+                10 => x = value.parse::<f64>().ok(),
+                20 => {
+                    if let (Some(px), Ok(py)) = (x.take(), value.parse::<f64>()) {
+                        control.push(Vec2::new(px, py));
+                    }
+                }
+                40 => {
+                    if let Ok(k) = value.parse::<f64>() {
+                        knots.push(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if control.len() <= degree || control.len() < 2 {
+            self.refusals.push(format!(
+                "DXF SPLINE on layer {layer} refused: not enough control points for degree {degree}"
+            ));
+            return None;
+        }
+        let n = control.len();
+        if knots.len() != n + degree + 1 {
+            knots = (0..=degree)
+                .map(|_| 0.0)
+                .chain((1..n - degree).map(|i| i as f64))
+                .chain((0..=degree).map(|_| (n - degree) as f64))
+                .collect();
+        }
+        let mut local: Vec<Vec2> = Vec::new();
+        let eps = 1e-9;
+        for span in degree..n {
+            let u0 = knots[span];
+            let u1 = knots[span + 1];
+            if u1 - u0 <= eps {
+                continue;
+            }
+            let start = (u0 + eps).min(u1);
+            let end = (u1 - eps).max(start);
+            let p0 = bspline_eval(&control, &knots, degree, start);
+            let p1 = bspline_eval(&control, &knots, degree, end);
+            if local.is_empty() {
+                local.push(p0);
+            }
+            let mut stack = vec![(start, p0, end, p1, 0usize)];
+            while let Some((a, pa, b, pb, level)) = stack.pop() {
+                let mid = (a + b) * 0.5;
+                let pm = bspline_eval(&control, &knots, degree, mid);
+                let q1 = bspline_eval(&control, &knots, degree, a + (b - a) * 0.25);
+                let q3 = bspline_eval(&control, &knots, degree, a + (b - a) * 0.75);
+                let deviation = pm
+                    .distance((pa + pb) * 0.5)
+                    .max(q1.distance(pa * 0.75 + pb * 0.25))
+                    .max(q3.distance(pa * 0.25 + pb * 0.75));
+                if level >= 8 || deviation <= self.spline_tolerance_mm || b - a <= eps {
+                    for p in [q1, pm, q3, pb] {
+                        if local
+                            .last()
+                            .map(|last| last.distance(p) > 1e-9)
+                            .unwrap_or(true)
+                        {
+                            local.push(p);
+                        }
+                    }
+                } else {
+                    stack.push((mid, pm, b, pb, level + 1));
+                    stack.push((a, pa, mid, pm, level + 1));
+                }
+            }
+        }
+        local.dedup_by(|a, b| a.distance(*b) <= 1e-9);
+        if local.len() < 2 {
+            self.refusals.push(format!(
+                "DXF SPLINE on layer {layer} refused: approximation produced fewer than 2 points"
+            ));
+            return None;
+        }
+        let point_count = local.len();
+        self.approximations.push(format!(
+            "DXF SPLINE on layer {layer}: degree {degree}, {n} control points approximated with {point_count} points, max deviation <= {:.2} mm",
+            self.spline_tolerance_mm
+        ));
+        Some(local.into_iter().map(|p| xform.apply(p)).collect())
+    }
+}
+
+fn bspline_eval(control: &[Vec2], knots: &[f64], degree: usize, u: f64) -> Vec2 {
+    let n = control.len();
+    let mut span = degree;
+    for candidate in degree..n {
+        if knots[candidate] <= u && u <= knots[candidate + 1] {
+            span = candidate;
+            if u < knots[candidate + 1] || candidate + 2 >= knots.len() {
+                break;
+            }
+        }
+    }
+    let mut d: Vec<Vec2> = (0..=degree)
+        .map(|j| control[(span + j).saturating_sub(degree).min(n - 1)])
+        .collect();
+    for r in 1..=degree {
+        for j in (r..=degree).rev() {
+            let left = span + j - degree;
+            let right = span + 1 + j - r;
+            let denom = knots[right] - knots[left];
+            let alpha = if denom.abs() <= 1e-12 {
+                0.0
+            } else {
+                (u - knots[left]) / denom
+            };
+            d[j] = d[j - 1] * (1.0 - alpha) + d[j] * alpha;
+        }
+    }
+    d[degree]
+}
+
+fn bulge_arc_points(a: Vec2, b: Vec2, bulge: f64, tolerance: f64) -> Vec<Vec2> {
+    let chord = b - a;
+    let len = chord.length();
+    if len <= 1e-12 {
+        return vec![b];
+    }
+    let theta = 4.0 * bulge.atan();
+    let half = theta * 0.5;
+    let sin_half = half.sin();
+    if sin_half.abs() <= 1e-12 {
+        return vec![b];
+    }
+    let radius = (len / (2.0 * sin_half)).abs();
+    let perp = Vec2::new(-chord.y / len, chord.x / len);
+    let mid = (a + b) * 0.5;
+    let center = mid + perp * (len * (1.0 - bulge * bulge) / (4.0 * bulge));
+    let start_angle = (a.y - center.y).atan2(a.x - center.x);
+    let tol = tolerance.max(1e-4).min(radius * 0.5);
+    let step_angle = 2.0 * (1.0 - (tol / radius).min(1.0)).acos().max(1e-6);
+    let segments = ((theta.abs() / step_angle).ceil() as usize).clamp(2, 512);
+    let mut points = Vec::with_capacity(segments);
+    for step in 1..=segments {
+        let t = step as f64 / segments as f64;
+        let angle = start_angle + theta * t;
+        points.push(center + Vec2::new(radius * angle.cos(), radius * angle.sin()));
+    }
+    if let Some(last) = points.last_mut() {
+        *last = b;
+    }
+    points
 }
 
 fn parse_meta_fields(meta: &str) -> (String, std::collections::HashMap<String, String>) {
@@ -1879,43 +2312,72 @@ fn push_dxf_shape(
 ) {
     let lower = layer.to_ascii_lowercase();
     let clean_name = layer
-        .trim_start_matches("PIECE_")
-        .trim_start_matches("piece_")
+        .strip_prefix("PIECE_")
+        .or_else(|| layer.strip_prefix("piece_"))
+        .or_else(|| layer.strip_prefix("MUSLIN_PIECE_"))
+        .unwrap_or(layer)
         .trim()
         .to_owned();
     let meta_fields = meta.map(parse_meta_fields);
     if lower.contains("notch") {
-        if let Some((tag, fields)) = &meta_fields {
+        let mut fields: Option<std::collections::HashMap<String, String>> = None;
+        if let Some((tag, parsed)) = &meta_fields {
             if tag == "MUSLIN_NOTCH" {
-                let kind = fields
-                    .get("kind")
-                    .and_then(|value| value.parse::<NotchKind>().ok())
-                    .unwrap_or_default();
-                let t = fields
-                    .get("t")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .unwrap_or(0.5);
-                let depth_mm = fields
-                    .get("depth_mm")
-                    .and_then(|value| value.parse::<f64>().ok())
-                    .unwrap_or(8.0);
-                shapes.push(RawShape {
-                    name: "Notch".to_owned(),
-                    role: RawRole::Notch {
-                        id: fields.get("id").cloned(),
-                        piece_ref: fields
-                            .get("piece")
-                            .cloned()
-                            .or_else(|| extract_piece_ref(&lower)),
-                        segment: fields.get("segment").cloned(),
-                        t,
-                        kind,
-                        depth_mm,
-                        label: fields.get("label").cloned().filter(|v| !v.is_empty()),
-                    },
-                    points,
-                });
+                fields = Some(parsed.clone());
             }
+        }
+        if fields.is_none() && lower.starts_with("muslin_notch") {
+            let mut parsed = std::collections::HashMap::new();
+            for token in layer.split('_').skip(2) {
+                let mut chars = token.chars();
+                let key = match chars.next() {
+                    Some('I') => "id",
+                    Some('P') => "piece",
+                    Some('S') => "segment",
+                    Some('K') => "kind",
+                    Some('T') => "t",
+                    Some('D') => "depth_mm",
+                    Some('L') => "label",
+                    _ => continue,
+                };
+                let value: String = chars.collect();
+                if !value.is_empty() && value != "-" {
+                    parsed.insert(key.to_owned(), value.replace('~', " "));
+                }
+            }
+            if parsed.contains_key("t") || parsed.contains_key("kind") {
+                fields = Some(parsed);
+            }
+        }
+        if let Some(fields) = fields {
+            let kind = fields
+                .get("kind")
+                .and_then(|value| value.parse::<NotchKind>().ok())
+                .unwrap_or_default();
+            let t = fields
+                .get("t")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.5);
+            let depth_mm = fields
+                .get("depth_mm")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(8.0);
+            shapes.push(RawShape {
+                name: "Notch".to_owned(),
+                role: RawRole::Notch {
+                    id: fields.get("id").cloned(),
+                    piece_ref: fields
+                        .get("piece")
+                        .cloned()
+                        .or_else(|| extract_piece_ref(&lower)),
+                    segment: fields.get("segment").cloned(),
+                    t,
+                    kind,
+                    depth_mm,
+                    label: fields.get("label").cloned().filter(|v| !v.is_empty()),
+                },
+                points,
+            });
         }
         return;
     }
@@ -2145,7 +2607,18 @@ fn ignored_dxf_metadata(source: &str) -> Vec<String> {
                 } else if section == "ENTITIES"
                     && !matches!(
                         upper.as_str(),
-                        "LWPOLYLINE" | "POLYLINE" | "VERTEX" | "SEQEND" | "LINE" | "CIRCLE"
+                        "LWPOLYLINE"
+                            | "POLYLINE"
+                            | "VERTEX"
+                            | "SEQEND"
+                            | "LINE"
+                            | "CIRCLE"
+                            | "SPLINE"
+                            | "INSERT"
+                            | "BLOCK"
+                            | "ENDBLK"
+                            | "TEXT"
+                            | "MTEXT"
                     )
                 {
                     ignored.insert(format!("DXF entity {upper}"));
@@ -2164,11 +2637,12 @@ fn ignored_dxf_metadata(source: &str) -> Vec<String> {
                     && !lower.contains("grain")
                     && !lower.contains("notch")
                     && !lower.contains("allowance")
+                    && !lower.contains("annotation")
                 {
                     ignored.insert(format!("DXF layer {value}"));
                 }
             }
-            62 | 6 | 38 | 39 | 42 | 43 | 210 | 370
+            62 | 6 | 38 | 39 | 43 | 210 | 370
                 if section == "ENTITIES" && !current_entity.is_empty() =>
             {
                 ignored.insert(format!("DXF group code {code}"));

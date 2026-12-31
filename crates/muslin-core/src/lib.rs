@@ -150,9 +150,9 @@ pub use motion::{
 pub use patch::{repair_and_validate, ValidationReport};
 pub use pattern::{
     BezierPath, Buttonhole, DartSpec, InternalLine, InternalLineKind, Notch, NotchKind,
-    PathSegment, Pattern, PatternPiece, PatternSummary, PinGroup, PinTarget, Pleat, PleatKind,
-    SeamAllowanceRule, SeamEase, SeamLine, SeamRef, SegmentGeometry, SewingRelation, Tack,
-    TackTarget, Trim, TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
+    PathSegment, Pattern, PatternAnnotation, PatternPiece, PatternSummary, PinGroup, PinTarget,
+    Pleat, PleatKind, SeamAllowanceRule, SeamEase, SeamLine, SeamRef, SegmentGeometry,
+    SewingRelation, Tack, TackTarget, Trim, TrimAttachment, TrimKind, SCHEMA_VERSION, UNITS_MM,
 };
 pub use pattern_export::{export_pattern_dxf, export_pattern_svg, write_pattern_file};
 pub use pattern_import::{

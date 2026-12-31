@@ -2699,13 +2699,16 @@ pub extern "C" fn tm_import_pattern() -> u32 {
         s.uv_doc = None;
         s.uv_layout = None;
         s.message = format!(
-            "Imported {} pattern: {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules; ignored metadata: {}",
+            "Imported {} pattern: {} pieces, {} holes, {} grain lines, {} notches, {} seam allowance rules, {} annotations; approximations: {}; refusals: {}; ignored metadata: {}",
             label,
             report.piece_count,
             report.hole_count,
             report.grainline_count,
             report.notch_count,
             report.seam_allowance_count,
+            report.annotation_count,
+            if report.approximations.is_empty() { "none".to_owned() } else { report.approximations.join(" | ") },
+            if report.refusals.is_empty() { "none".to_owned() } else { report.refusals.join(" | ") },
             ignored
         );
         s.output = out.into_bytes();
