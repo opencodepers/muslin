@@ -925,3 +925,214 @@ pub fn retarget_clip(
     }
     Ok(retargeted)
 }
+
+/// Set the bind pose (rest world position) of a joint. Child local translations are
+/// recomputed. This is the same edit as [`move_joint`], named for bind-pose authoring.
+pub fn set_bind_pose_joint(rig: &mut RigData, joint: &str, position_m: [f64; 3]) -> Result<()> {
+    move_joint(rig, joint, position_m)
+}
+
+/// Create a new authored clip with the given key times, or replace an existing clip with the
+/// same name. Times must be finite, non-negative and not empty; each track starts with identity
+/// rotations and no translations.
+pub fn create_clip(rig: &mut RigData, name: &str, times_s: &[f64]) -> Result<usize> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig clip name must not be empty".to_owned(),
+        ));
+    }
+    if times_s.is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig clip needs at least one key time".to_owned(),
+        ));
+    }
+    if times_s
+        .iter()
+        .any(|t| !t.is_finite() || *t < 0.0 || *t > 600.0)
+    {
+        return Err(MuslinError::Simulation(
+            "rig clip key times must be finite and in 0..=600 seconds".to_owned(),
+        ));
+    }
+    let clip = RigClip {
+        name: name.to_owned(),
+        times_s: times_s.to_vec(),
+        tracks: Vec::new(),
+    };
+    if let Some(existing) = rig.clips.iter_mut().find(|clip| clip.name == name) {
+        *existing = clip;
+    } else {
+        rig.clips.push(clip);
+    }
+    Ok(rig.clips.iter().position(|clip| clip.name == name).unwrap())
+}
+
+/// Author one joint key in a clip. Missing clips and tracks are created. The rotation is a
+/// `[x, y, z, w]` quaternion and must be finite with a non-zero length; it is normalized.
+/// An optional local translation places the joint at that key (for root motion or limb keys).
+/// Key times are kept sorted, and every track keeps one rotation (and optional translation)
+/// per clip time.
+pub fn set_clip_key(
+    rig: &mut RigData,
+    clip_name: &str,
+    joint: &str,
+    time_s: f64,
+    rotation: [f64; 4],
+    translation: Option<[f64; 3]>,
+) -> Result<String> {
+    let clip_name = clip_name.trim();
+    if clip_name.is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig clip name must not be empty".to_owned(),
+        ));
+    }
+    if !time_s.is_finite() || time_s < 0.0 || time_s > 600.0 {
+        return Err(MuslinError::Simulation(
+            "rig clip key time must be finite and in 0..=600 seconds".to_owned(),
+        ));
+    }
+    if rotation.iter().any(|v| !v.is_finite()) {
+        return Err(MuslinError::Simulation(
+            "rig key rotation must be finite".to_owned(),
+        ));
+    }
+    let norm = rotation.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if norm <= 1e-12 {
+        return Err(MuslinError::Simulation(
+            "rig key rotation quaternion must not be zero".to_owned(),
+        ));
+    }
+    let rotation = [
+        rotation[0] / norm,
+        rotation[1] / norm,
+        rotation[2] / norm,
+        rotation[3] / norm,
+    ];
+    if let Some(t) = translation {
+        if t.iter().any(|v| !v.is_finite()) {
+            return Err(MuslinError::Simulation(
+                "rig key translation must be finite".to_owned(),
+            ));
+        }
+    }
+    let joint_index = joint_index(rig, joint)?;
+    if !rig.clips.iter().any(|clip| clip.name == clip_name) {
+        create_clip(rig, clip_name, &[time_s])?;
+    }
+    let clip = rig
+        .clips
+        .iter_mut()
+        .find(|clip| clip.name == clip_name)
+        .expect("clip just created");
+    let time_index = if let Some(index) = clip
+        .times_s
+        .iter()
+        .position(|existing| (*existing - time_s).abs() <= 1e-9)
+    {
+        index
+    } else {
+        clip.times_s.push(time_s);
+        let mut order: Vec<usize> = (0..clip.times_s.len()).collect();
+        order.sort_by(|&a, &b| clip.times_s[a].partial_cmp(&clip.times_s[b]).unwrap());
+        let old_times = clip.times_s.clone();
+        for (new_index, &old_index) in order.iter().enumerate() {
+            clip.times_s[new_index] = old_times[old_index];
+        }
+        let mut new_tracks = Vec::with_capacity(clip.tracks.len());
+        for mut track in clip.tracks.drain(..) {
+            let old_rotations = std::mem::take(&mut track.rotations);
+            let old_translations = std::mem::take(&mut track.translations);
+            let mut rotations = vec![IDENTITY; order.len()];
+            let mut translations = if old_translations.is_empty() {
+                Vec::new()
+            } else {
+                vec![rig.joints[track.joint].local_translation_m; order.len()]
+            };
+            for (new_index, &old_index) in order.iter().enumerate() {
+                if old_index < old_rotations.len() {
+                    rotations[new_index] = old_rotations[old_index];
+                }
+                if !translations.is_empty() && old_index < old_translations.len() {
+                    translations[new_index] = old_translations[old_index];
+                }
+            }
+            track.rotations = rotations;
+            track.translations = translations;
+            new_tracks.push(track);
+        }
+        clip.tracks = new_tracks;
+        order
+            .iter()
+            .position(|&old_index| old_index == old_times.len() - 1)
+            .unwrap_or(0)
+    };
+    let key_count = clip.times_s.len();
+    let local = rig.joints[joint_index].local_translation_m;
+    let track_index = if let Some(index) = clip
+        .tracks
+        .iter()
+        .position(|track| track.joint == joint_index)
+    {
+        index
+    } else {
+        clip.tracks.push(RigTrack {
+            joint: joint_index,
+            rotations: vec![IDENTITY; key_count],
+            translations: Vec::new(),
+        });
+        clip.tracks.len() - 1
+    };
+    let track = &mut clip.tracks[track_index];
+    if track.rotations.len() != key_count {
+        track.rotations.resize(key_count, IDENTITY);
+    }
+    track.rotations[time_index] = rotation;
+    if let Some(t) = translation {
+        if track.translations.len() != key_count {
+            track.translations.resize(key_count, local);
+        }
+        track.translations[time_index] = t;
+    } else if !track.translations.is_empty() && track.translations.len() != key_count {
+        track.translations.resize(key_count, local);
+    }
+    Ok(clip_name.to_owned())
+}
+
+/// Delete a clip by name. The last clip can be deleted; a rig may have no clips.
+pub fn delete_clip(rig: &mut RigData, name: &str) -> Result<()> {
+    let before = rig.clips.len();
+    rig.clips.retain(|clip| clip.name != name);
+    if rig.clips.len() == before {
+        return Err(MuslinError::Simulation(format!(
+            "rig clip '{name}' not found"
+        )));
+    }
+    Ok(())
+}
+
+/// Rename a clip. Names must be non-empty and unique in the rig.
+pub fn rename_clip(rig: &mut RigData, old_name: &str, new_name: &str) -> Result<()> {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return Err(MuslinError::Simulation(
+            "rig clip name must not be empty".to_owned(),
+        ));
+    }
+    if rig
+        .clips
+        .iter()
+        .any(|clip| clip.name == new_name && clip.name != old_name)
+    {
+        return Err(MuslinError::Simulation(format!(
+            "rig clip '{new_name}' already exists"
+        )));
+    }
+    let clip = rig
+        .clips
+        .iter_mut()
+        .find(|clip| clip.name == old_name)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig clip '{old_name}' not found")))?;
+    clip.name = new_name.to_owned();
+    Ok(())
+}

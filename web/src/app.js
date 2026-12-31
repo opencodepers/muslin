@@ -37,6 +37,10 @@ const state = {
   bodyMotionCycles: 1,
   rigAnimation: false,
   rig: null,
+  rigJoint: 0,
+  rigClip: "",
+  rigEditMessage: "",
+  rigExport: null,
   bodyMotionPeakDisplacementM: 0,
   frameIntervalS: null,
   bodyFrameInfo: null,
@@ -4708,6 +4712,63 @@ function syncSwatchActive() {
   }
 }
 
+function rigEditorHtml() {
+  const rig = state.rig;
+  if (!rig || !rig.joints || !rig.joints.length) {
+    return `<p class="tm-section-note" id="rig-editor-status">No rig yet. Enable Rig animation, run a simulation, then edit joints, the bind pose and clips here; the editor calls the same core rig functions as the desktop Rig panel.</p>`;
+  }
+  const joints = rig.joints || [];
+  const clips = rig.clips || [];
+  const ji = Math.max(0, Math.min(Number(state.rigJoint) || 0, joints.length - 1));
+  const j = joints[ji];
+  const clipNames = clips.map((c) => c.name);
+  const clipName = clipNames.includes(state.rigClip) ? state.rigClip : (clipNames[0] || "");
+  const parentOpts = `<option value=""${j.parent === null || j.parent === undefined ? " selected" : ""}>Root</option>` +
+    joints.map((c, i) => `<option value="${i}"${j.parent === i ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
+  const jointOpts = joints.map((c, i) => `<option value="${i}"${i === ji ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
+  const clipOpts = clips.map((c) => `<option value="${esc(c.name)}"${c.name === clipName ? " selected" : ""}>${esc(c.name)} (${(c.timesS || []).length} keys, ${(c.tracks || []).length} tracks)</option>`).join("");
+  const keyJointOpts = joints.map((c, i) => `<option value="${esc(c.name)}"${i === ji ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
+  return `<div class="tm-subhead" id="rig-editor">Rig editor (shared core rig functions)</div>
+    <p class="tm-section-note" id="rig-editor-status">${rig.joints.length} joints · ${rig.clips.length} clips · ${(rig.ikHandles || []).length} IK handles${state.rigEditMessage ? ` · ${esc(state.rigEditMessage)}` : ""}. Bind pose = rest joint positions; edits call <code>muslin_core::rig</code> and the glTF/GLB export writes the binding skin and every clip.</p>
+    <label class="tm-edit-field"><span>Joint</span><select class="spectrum-Picker-input" id="rig-joint">${jointOpts}</select></label>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Name</span><input class="spectrum-TextField-input" id="rig-joint-name" type="text" value="${esc(j.name)}"></label>
+      <label class="tm-edit-field"><span>Parent</span><select class="spectrum-Picker-input" id="rig-joint-parent">${parentOpts}</select></label>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Bind X (m)</span><input class="spectrum-NumberField-input" id="rig-joint-x" type="number" step="0.005" value="${Number(j.restPositionM[0]).toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Bind Y (m)</span><input class="spectrum-NumberField-input" id="rig-joint-y" type="number" step="0.005" value="${Number(j.restPositionM[1]).toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Bind Z (m)</span><input class="spectrum-NumberField-input" id="rig-joint-z" type="number" step="0.005" value="${Number(j.restPositionM[2]).toFixed(4)}"></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-update" type="button">Update joint</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-add" type="button">Add joint</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-remove" type="button">Remove joint</button>
+    </div>
+    <div class="tm-subhead">Clip authoring</div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Clip</span><select class="spectrum-Picker-input" id="rig-clip">${clipOpts}</select></label>
+      <label class="tm-edit-field"><span>New clip name</span><input class="spectrum-TextField-input" id="rig-new-clip" type="text" placeholder="authored"></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-create-clip" type="button">Create clip</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-delete-clip" type="button">Delete clip</button>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Key time (s)</span><input class="spectrum-NumberField-input" id="rig-key-time" type="number" min="0" max="600" step="0.05" value="0"></label>
+      <label class="tm-edit-field"><span>Key joint</span><select class="spectrum-Picker-input" id="rig-key-joint">${keyJointOpts}</select></label>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Quat X</span><input class="spectrum-NumberField-input" id="rig-key-qx" type="number" step="0.05" value="0"></label>
+      <label class="tm-edit-field"><span>Quat Y</span><input class="spectrum-NumberField-input" id="rig-key-qy" type="number" step="0.05" value="0"></label>
+      <label class="tm-edit-field"><span>Quat Z</span><input class="spectrum-NumberField-input" id="rig-key-qz" type="number" step="0.05" value="0"></label>
+      <label class="tm-edit-field"><span>Quat W</span><input class="spectrum-NumberField-input" id="rig-key-qw" type="number" step="0.05" value="1"></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-set-key" type="button">Set key</button>
+    </div>`;
+}
+
 function renderPanelBody() {
   const panel = state.panel;
   const meta = PANEL_META[panel];
@@ -4765,6 +4826,7 @@ function renderPanelBody() {
           <p class="tm-section-note" id="avatar-import-status">${state.importedAvatarSummary ? `Imported ${esc(state.importedAvatarSummary.name)} (${esc(state.importedAvatarSummary.sourceFormat)}): ${state.importedAvatarSummary.vertices.toLocaleString("en-US")} vertices, ${state.importedAvatarSummary.triangles.toLocaleString("en-US")} triangles. Used for body collision in the next run.${state.importedAvatarSummary.animated ? ` Animated glTF clip "${esc(state.importedAvatarSummary.clip || "")}" (${Number(state.importedAvatarSummary.durationS || 0).toFixed(2)} s) is played in the timeline.` : ""}` : "No avatar file imported. Import uses the core OBJ/glTF/GLB reader; the imported mesh is used for body collision in the drape. The browser draws the imported mesh in the 3D view and plays glTF animation clips in the timeline."}</p>
           ${state.importedAvatarSummary && state.importedAvatarSummary.clips && state.importedAvatarSummary.clips.length > 0 ? rowSelect("avatar-clip", "Animation clip", state.importedAvatarSummary.clip || state.importedAvatarSummary.clips[0], state.importedAvatarSummary.clips.map((c) => [c, c]), "glTF clips in the file") : ""}
           <p class="tm-section-note" id="motion-status">${state.bodyMotion !== "none" ? `Body motion ${esc(state.bodyMotion)} × ${state.bodyMotionCycles} cycles; peak cloth centroid displacement ${(Number(state.bodyMotionPeakDisplacementM || 0) * 1000).toFixed(1)} mm.` : "Body motion off."}${state.rig ? ` Rig: ${state.rig.jointCount} joints, clips ${state.rig.clips.map((c) => c.name).join("/")} (${state.rig.clips.length ? state.rig.clips[0].timesS.length : 0} keys).` : ""}${state.frameIntervalS ? ` Timeline frame interval ${state.frameIntervalS.toFixed(5)} s (${(1 / state.frameIntervalS).toFixed(2)} fps at 1x).` : ""}</p>
+          ${rigEditorHtml()}
           <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-avatar-clear" type="button"${state.importedAvatar ? "" : " disabled"}>Remove imported avatar</button></div>
         </div>
       </div>
@@ -5208,6 +5270,7 @@ function renderPanelBody() {
       ev.target.value = String(state.bodyMotionCycles);
     });
     $("sim-rig").addEventListener("change", (ev) => { state.rigAnimation = ev.target.checked; });
+    bindRigEditor();
     const clipSel = $("avatar-clip");
     if (clipSel) {
       clipSel.addEventListener("change", (ev) => {
@@ -5592,6 +5655,13 @@ function renderPanelBody() {
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-gltf-textured" type="button"><span data-icon="download"></span> Download textured glTF</button>
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-glb-textured" type="button"><span data-icon="download"></span> Download textured GLB</button>
         </div>
+        <div class="tm-subhead">Rig and authored animation exports</div>
+        <p class="tm-section-note" id="rig-export-note">Writes the last drape with the rig binding skin, bind pose and every clip (walk, turn and clips authored in the browser) through the core glTF/GLB exporter. Rig JSON downloads the core <code>RigData</code>.</p>
+        <div class="tm-btn-row">
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-rig-gltf" type="button"><span data-icon="download"></span> Download rigged glTF</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-rig-glb" type="button"><span data-icon="download"></span> Download rigged GLB</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-rig-json" type="button"><span data-icon="download"></span> Download rig JSON</button>
+        </div>
         <p class="tm-section-note" id="export-report">${state.exportReport ? exportReportText(state.exportReport) : "No export written yet. The export report (mesh-process method, before/after counts, UV stretch and area error) appears here after an export."}</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-svg" type="button"><span data-icon="image"></span> Download SVG preview</button>
@@ -5616,6 +5686,9 @@ function renderPanelBody() {
     $("btn-export-obj").addEventListener("click", () => exportFormat("obj"));
     $("btn-export-gltf").addEventListener("click", () => exportFormat("gltf"));
     $("btn-export-glb").addEventListener("click", () => exportFormat("glb"));
+    $("btn-export-rig-gltf").addEventListener("click", () => exportRig("gltf"));
+    $("btn-export-rig-glb").addEventListener("click", () => exportRig("glb"));
+    $("btn-export-rig-json").addEventListener("click", () => exportRig("rig_json"));
     $("btn-export-fbx").addEventListener("click", () => exportFormat("fbx"));
     $("btn-export-obj-textured").addEventListener("click", () => exportFormat("obj-textured"));
     $("btn-export-gltf-textured").addEventListener("click", () => exportFormat("gltf-textured"));
@@ -5822,6 +5895,88 @@ function exportReportText(r) {
   const after = r.after || {};
   const f = (v, d = 4) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "—");
   return `${r.label} (${r.format}${r.manualUv ? ", manual UV edit" : ""}) · mesh process ${r.method}: triangles ${r.source_triangles} → ${r.output_triangles}, vertices ${r.source_vertices} → ${r.output_vertices} · UV stretch mean ${f(after.uv_stretch_error_mean)} / UV area error mean ${f(after.uv_area_error_mean)} · seam edges kept ${r.seam_preserved}, boundary kept ${r.boundary_preserved} · area ratio ${f(r.area_ratio, 3)} · files: ${(r.files || []).map((x) => `${x.name} ${x.bytes} B`).join(", ")}`;
+}
+
+function rigDo(params) {
+  try {
+    const res = state.engine.rigApply(params);
+    state.rig = res.rig;
+    state.rigEditMessage = res.message || "";
+    setMessage(res.message || "Rig updated");
+    return res;
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    return null;
+  }
+}
+
+function bindRigEditor() {
+  const num = (id, d = 0) => { const el = $(id); const v = el ? Number(el.value) : d; return Number.isFinite(v) ? v : d; };
+  const jointSel = $("rig-joint");
+  if (jointSel) jointSel.addEventListener("change", (ev) => { state.rigJoint = Math.max(0, Number(ev.target.value) || 0); renderPanel(); });
+  const clipSel = $("rig-clip");
+  if (clipSel) clipSel.addEventListener("change", (ev) => { state.rigClip = ev.target.value; renderPanel(); });
+  if ($("btn-rig-update")) $("btn-rig-update").addEventListener("click", () => {
+    const parentVal = $("rig-joint-parent").value;
+    if (!rigDo({ action: "update_joint", index: state.rigJoint, name: $("rig-joint-name").value, parent: parentVal === "" ? null : Number(parentVal), x: num("rig-joint-x"), y: num("rig-joint-y"), z: num("rig-joint-z") })) return;
+    renderPanel(); draw(); updateStatus();
+  });
+  if ($("btn-rig-add")) $("btn-rig-add").addEventListener("click", () => {
+    const parentVal = $("rig-joint-parent").value;
+    const res = rigDo({ action: "add_joint", name: $("rig-joint-name").value || `joint_${(state.rig.joints || []).length}`, parent: parentVal === "" ? null : Number(parentVal), x: num("rig-joint-x"), y: num("rig-joint-y"), z: num("rig-joint-z") });
+    if (!res) return;
+    state.rigJoint = Math.max(0, (res.rig.joints || []).length - 1);
+    renderPanel(); draw(); updateStatus();
+  });
+  if ($("btn-rig-remove")) $("btn-rig-remove").addEventListener("click", () => {
+    const res = rigDo({ action: "remove_joint", index: state.rigJoint });
+    if (!res) return;
+    state.rigJoint = Math.max(0, Math.min(state.rigJoint, (res.rig.joints || []).length - 1));
+    renderPanel(); draw(); updateStatus();
+  });
+  if ($("btn-rig-create-clip")) $("btn-rig-create-clip").addEventListener("click", () => {
+    const name = ($("rig-new-clip").value || "").trim() || "authored";
+    const res = rigDo({ action: "create_clip", name, times: [0, 0.5] });
+    if (!res) return;
+    state.rigClip = name;
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-delete-clip")) $("btn-rig-delete-clip").addEventListener("click", () => {
+    const clip = $("rig-clip").value;
+    if (!clip) return;
+    const res = rigDo({ action: "delete_clip", name: clip });
+    if (!res) return;
+    state.rigClip = "";
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-set-key")) $("btn-rig-set-key").addEventListener("click", () => {
+    const clip = $("rig-clip").value;
+    if (!clip) { setMessage("Create a clip first.", true); return; }
+    const res = rigDo({ action: "set_key", clip, joint: $("rig-key-joint").value, time: num("rig-key-time"), rotation: [num("rig-key-qx"), num("rig-key-qy"), num("rig-key-qz", 1), num("rig-key-qw", 1)] });
+    if (!res) return;
+    state.rigClip = clip;
+    renderPanel(); updateStatus();
+  });
+}
+
+async function exportRig(kind) {
+  if (!state.result) { setMessage("Run a simulation first: the rig export needs the last result.", true); return; }
+  if (!state.rig) { setMessage("No rig yet: enable Rig animation and run a simulation first.", true); return; }
+  try {
+    const t0 = performance.now();
+    const bytes = state.engine.rigExport(kind);
+    const ext = kind === "rig_json" ? "rig.json" : kind;
+    const mime = kind === "rig_json" ? "application/json" : kind === "gltf" ? "model/gltf+json" : "model/gltf-binary";
+    const name = `muslin-${state.template}-rig.${ext}`;
+    download(name, new Blob([bytes], { type: mime }));
+    state.rigExport = { kind, name, bytes: bytes.length, clips: (state.rig.clips || []).map((c) => c.name), joints: (state.rig.joints || []).length };
+    const ms = performance.now() - t0;
+    const el = $("export-report");
+    if (el) el.textContent = `Rig export (${kind}): ${name} ${bytes.length} bytes, ${state.rigExport.joints} joints, clips ${state.rigExport.clips.join("/") || "none"} in ${ms.toFixed(0)} ms.`;
+    setMessage(`Rig export written: ${name} (${bytes.length.toLocaleString("en-US")} bytes, clips ${state.rigExport.clips.join("/") || "none"})`);
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+  }
 }
 
 async function exportFormat(kind) {
@@ -6146,7 +6301,9 @@ window.__muslin = {
     bodyMotionCycles: state.bodyMotionCycles,
     bodyMotionPeakDisplacementM: state.bodyMotionPeakDisplacementM,
     rigAnimation: state.rigAnimation,
-    rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips } : null,
+    rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips, ikHandles: state.rig.ikHandles || [] } : null,
+    rigEditMessage: state.rigEditMessage || "",
+    rigExport: state.rigExport ? { ...state.rigExport } : null,
     frameIntervalS: state.frameIntervalS,
     playbackIntervalS: frameIntervalSeconds() / Math.max(0.25, state.playback_speed),
     frameTimesS: state.frames.map((f) => f.simulatedTimeS),

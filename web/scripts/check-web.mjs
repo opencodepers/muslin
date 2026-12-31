@@ -3876,6 +3876,109 @@ try {
     await aCtx.close();
   }
 
+  // -------------------------------------------- browser rig editing and rigged export
+  section("Browser rig editing, bind pose, clip authoring and rigged glTF export");
+  {
+    const rgErrors = [];
+    const { context: rgCtx, page: rgp } = await openFreshPage(browser, base, rgErrors);
+    await rgp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await rgp.waitForTimeout(150);
+    await rgp.selectOption("#sim-template", "tshirt");
+    await waitStatus(rgp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await rgp.locator("#sim-avatar").isChecked())) await rgp.locator("#sim-avatar").check();
+    if (!(await rgp.locator("#sim-rig").isChecked())) await rgp.locator("#sim-rig").check();
+    await setNumber(rgp, "sim-steps", 20);
+    await rgp.click("#btn-run-panel");
+    const rgBase = await waitStatus(rgp, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.clips && s.rig.clips.length >= 2 && s.rig.joints && s.rig.joints.length === 13; }, 180000);
+    const rigControls = await rgp.evaluate(() => Boolean(document.getElementById("rig-editor") && document.getElementById("rig-joint") && document.getElementById("btn-rig-update") && document.getElementById("btn-rig-add") && document.getElementById("btn-rig-remove") && document.getElementById("rig-clip") && document.getElementById("btn-rig-create-clip") && document.getElementById("btn-rig-set-key") && document.getElementById("btn-rig-delete-clip")));
+    const baseSpine = rgBase.rig.joints[1];
+    // 1. Joint edit + bind pose edit through the panel.
+    await rgp.selectOption("#rig-joint", "1");
+    await rgp.waitForTimeout(100);
+    await rgp.fill("#rig-joint-name", "spine_authored");
+    await rgp.fill("#rig-joint-x", (Number(baseSpine.restPositionM[0]) + 0.025).toFixed(4));
+    await rgp.click("#btn-rig-update");
+    const rgJ = await waitStatus(rgp, () => { const s = window.__muslin.status(); return s.rig && s.rig.joints[1].name === "spine_authored"; });
+    const bindDelta = Math.abs(Number(rgJ.rig.joints[1].restPositionM[0]) - Number(baseSpine.restPositionM[0]));
+    const parentKept = rgJ.rig.joints[1].parent === baseSpine.parent;
+    // 2. Add a joint.
+    await rgp.fill("#rig-joint-name", "prop_joint");
+    await rgp.selectOption("#rig-joint-parent", "");
+    await rgp.fill("#rig-joint-x", "0.10");
+    await rgp.fill("#rig-joint-y", "0.60");
+    await rgp.fill("#rig-joint-z", "0.12");
+    await rgp.click("#btn-rig-add");
+    const rgA = await waitStatus(rgp, () => { const s = window.__muslin.status(); return s.rig && s.rig.joints.length === 14 && s.rig.joints[13].name === "prop_joint"; });
+    // 3. Create a clip and author keys at 0.25 s and 0.0 s (out-of-order key inserts sorted).
+    await rgp.selectOption("#rig-joint", "1");
+    await rgp.waitForTimeout(100);
+    await rgp.fill("#rig-new-clip", "authored");
+    await rgp.click("#btn-rig-create-clip");
+    await waitStatus(rgp, () => { const s = window.__muslin.status(); return s.rig && s.rig.clips.some((c) => c.name === "authored"); });
+    await rgp.selectOption("#rig-key-joint", "spine_authored");
+    await rgp.fill("#rig-key-time", "0.25");
+    await rgp.fill("#rig-key-qx", "0");
+    await rgp.fill("#rig-key-qy", "0");
+    await rgp.fill("#rig-key-qz", "0.382683");
+    await rgp.fill("#rig-key-qw", "0.92388");
+    await rgp.click("#btn-rig-set-key");
+    await waitStatus(rgp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "authored"); return c && (c.tracks || []).some((t) => t.rotations && t.rotations.length === 3); });
+    await rgp.fill("#rig-key-time", "0.05");
+    await rgp.fill("#rig-key-qz", "0");
+    await rgp.fill("#rig-key-qw", "1");
+    await rgp.click("#btn-rig-set-key");
+    const rgK = await waitStatus(rgp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "authored"); return c && (c.tracks || []).some((t) => t.rotations && t.rotations.length === 4); });
+    const authClip = rgK.rig.clips.find((c) => c.name === "authored");
+    const spineIdx = rgK.rig.joints.findIndex((j) => j.name === "spine_authored");
+    const authTrack = authClip.tracks.find((t) => t.joint === spineIdx);
+    const authMessage = rgK.rigEditMessage || "";
+    const timesSorted = authClip.timesS.every((t, i, a) => i === 0 || t > a[i - 1]);
+    const keyAtQuarter = authTrack && authClip.timesS.map((t, i) => [t, authTrack.rotations[i]]).find(([t]) => Math.abs(t - 0.25) < 1e-9);
+    ok("browser rig editor changes a joint name and bind pose, adds a joint, and authors a sorted clip key through the core rig functions",
+      rigControls && rgBase.rig.jointCount === 13 && bindDelta > 0.0249 && bindDelta < 0.0251 && parentKept && rgA.rig.jointCount === 14 && rgA.rig.joints[13].parent === null && authClip && authClip.timesS.length === 4 && timesSorted && authTrack && authTrack.rotations.length === 4 && keyAtQuarter && Math.abs(keyAtQuarter[1][2] - 0.382683432365) < 1e-4 && /Set key/.test(authMessage),
+      `base ${rgBase.rig.jointCount} joints, bind delta ${bindDelta.toFixed(4)} m, parent kept ${parentKept}; after add ${rgA.rig.jointCount} joints; authored clip keys [${authClip ? authClip.timesS.join(", ") : "?"}], spine track ${authTrack ? authTrack.rotations.length : 0} rotations, quarter key qz ${keyAtQuarter ? keyAtQuarter[1][2].toFixed(6) : "?"}, message "${authMessage.slice(0, 90)}"`);
+    // 4. Export rigged glTF, GLB and rig JSON through the Export panel buttons.
+    await rgp.locator('.tm-rail-btn[data-panel="export"]').click();
+    await rgp.waitForTimeout(150);
+    const dlRigGltf = await grabDownload(rgp, () => rgp.click("#btn-export-rig-gltf"));
+    let rigGltf = null;
+    try { rigGltf = JSON.parse(dlRigGltf.buf.toString("utf8")); } catch (e) {}
+    const dlRigGlb = await grabDownload(rgp, () => rgp.click("#btn-export-rig-glb"));
+    let rigGlb = null;
+    if (dlRigGlb.buf.length > 20 && dlRigGlb.buf.subarray(0, 4).toString("latin1") === "glTF") {
+      const jsonLen = dlRigGlb.buf.readUInt32LE(12);
+      try { rigGlb = JSON.parse(dlRigGlb.buf.subarray(20, 20 + jsonLen).toString("utf8")); } catch (e) {}
+    }
+    const dlRigJson = await grabDownload(rgp, () => rgp.click("#btn-export-rig-json"));
+    let rigJson = null;
+    try { rigJson = JSON.parse(dlRigJson.buf.toString("utf8")); } catch (e) {}
+    const rgEnd = await rgp.evaluate(() => window.__muslin.status());
+    const rigGltfNames = rigGltf && Array.isArray(rigGltf.animations) ? rigGltf.animations.map((a) => a.name) : [];
+    const rigGlbNames = rigGlb && Array.isArray(rigGlb.animations) ? rigGlb.animations.map((a) => a.name) : [];
+    const authAnim = rigGltf && Array.isArray(rigGltf.animations) ? rigGltf.animations.find((a) => a.name === "authored") : null;
+    const skinJoints = rigGltf && rigGltf.skins && rigGltf.skins[0] && Array.isArray(rigGltf.skins[0].joints) ? rigGltf.skins[0].joints.length : 0;
+    const animChannels = authAnim && Array.isArray(authAnim.channels) ? authAnim.channels.length : 0;
+    const jsonClip = rigJson && Array.isArray(rigJson.clips) ? rigJson.clips.find((c) => c.name === "authored") : null;
+    ok("browser rig export writes glTF and GLB with the binding skin, bind pose and every authored clip, plus Rig JSON with the authored keys",
+      rigGltf && rigGltf.asset && rigGltf.asset.version === "2.0" && Array.isArray(rigGltf.skins) && rigGltf.skins.length === 1 && skinJoints === 14 && rigGltfNames.includes("walk") && rigGltfNames.includes("turn") && rigGltfNames.includes("authored") && animChannels >= 1 && rigGlb && Array.isArray(rigGlb.skins) && rigGlbNames.includes("authored") && rigJson && jsonClip && jsonClip.tracks.some((t) => t.joint === spineIdx && t.rotations.length === 4) && dlRigGltf.name === "muslin-tshirt-rig.gltf" && dlRigGlb.name === "muslin-tshirt-rig.glb" && dlRigJson.name === "muslin-tshirt-rig.rig.json" && rgEnd.rigExport && rgEnd.rigExport.kind === "rig_json" && rgEnd.rigExport.clips.includes("authored"),
+      `glTF ${dlRigGltf.buf.length} bytes animations [${rigGltfNames.join(", ")}] skin joints ${skinJoints} authored channels ${animChannels}; GLB ${dlRigGlb.buf.length} bytes animations [${rigGlbNames.join(", ")}]; rig JSON ${dlRigJson.buf.length} bytes clips [${rigJson ? rigJson.clips.map((c) => c.name).join(", ") : "?"}]; files ${dlRigGltf.name}, ${dlRigGlb.name}, ${dlRigJson.name}`);
+    await rgp.screenshot({ path: path.join(CHECKS, "desktop-rig-editor-1440.png") });
+    numbers.rigEditor = {
+      baseJoints: rgBase.rig.jointCount,
+      editedJoints: rgK.rig.jointCount,
+      bindDeltaM: bindDelta,
+      clips: rgK.rig.clips.map((c) => ({ name: c.name, keys: c.timesS.length, tracks: c.trackCount })),
+      authoredTimesS: authClip ? authClip.timesS : [],
+      authoredTrackKeys: authTrack ? authTrack.rotations.length : 0,
+      gltf: { name: dlRigGltf.name, bytes: dlRigGltf.buf.length, animations: rigGltfNames, skinJoints, channels: animChannels },
+      glb: { name: dlRigGlb.name, bytes: dlRigGlb.buf.length, animations: rigGlbNames },
+      rigJson: { name: dlRigJson.name, bytes: dlRigJson.buf.length },
+      pageErrors: rgErrors,
+    };
+    ok("rig editor check: page has no console errors", rgErrors.length === 0, rgErrors.join(" | "));
+    await rgCtx.close();
+  }
+
   numbers.wasmBytes = st0.wasmBytes;
   // ------------------------------------------------------------------ share link v5
   section("Share link v5 (timeline frames, rig clips and view/camera/theme/panel state)");
