@@ -143,20 +143,32 @@ Canvas 2D.
   over; if none can, they state the measured maximum any one setting adds and
   the headroom. Malformed,
   over-cap, unknown-template, invalid-run-settings and unsupported-version
-  (`v2...` pattern / `v4...` run) links show a clear error and keep the
-  current pattern. **What a run link carries:** the template id, the edits
-  and the solver settings (steps, fabric preset, mesh spacing, substeps,
-  constraint iterations, wind speed, avatar placement, self-collision, body
-  size, body pose, custom measurements, pose blend, imported avatar mesh).
-  **Not in a link:** the simulated mesh/drape state (the mesh is computed
-  here, not carried), manual UV edits (UV layout needs the simulated mesh),
-  redo history, view, camera, theme and panel state, and a pattern opened from
-  a `.muslin` file (it has no share link; use the file). Press **Copy link** or
-  **Copy run link** and the panel and copy message name the parts of the
-  current document the link leaves out (with counts for the simulated mesh and
-  manual UV edits), omitting the ones not present. The mesh of a run link is
-  computed locally, so the result is whatever this browser computes for the
-  carried settings.
+  (`v2...` pattern / `v5...` run) links show a clear error and keep the
+  current pattern. **What a legacy `#pattern=v1` / `#run=v2` link carries:**
+  the template id, the edits and the solver settings (steps, fabric preset,
+  mesh spacing, substeps, constraint iterations, wind speed, avatar placement,
+  self-collision, body size, body pose, custom measurements, pose blend,
+  imported avatar mesh). It still does not carry the simulated mesh/drape,
+  manual UV edits or an opened `.muslin` pattern; press **Copy link** or
+  **Copy run link** and the panel names those parts by name with counts.
+- **Full link v4 (full pattern, manual UV edits and final drape):** the
+  **Full link** and **Full run link** fields, and the Link / Run link fields
+  when the pattern was opened from a `.muslin` file, build `#pattern=v4…` and
+  `#run=v4…` links. `v4` carries the full pattern object (so the opened
+  `.muslin` pattern and any manual UV edit saved in `Pattern::uv_edit` travel),
+  the run settings for run links, and the final drape positions quantized to
+  0.1 mm (little-endian int16 xyz in base64url, with the core summary). T-shirt
+  checked run: 482 particles / 785 triangles, 4 UV islands with 1 manual seam;
+  pattern link 6,195 / 8,000 chars, run link 6,330 / 8,000 chars. Opening a v4
+  link restores the full pattern, the UV edit/layout and the same drape without
+  running the solver; the wasm `tm_load_shared_drape` rebuilds the core mesh
+  topology from the pattern and spacing, checks particle/triangle counts against
+  the carried summary and validates a real `SimulationResult`. Over the 8,000
+  character cap (e.g. a 12,000-character pattern name gives a 13,647-character
+  link) it is refused with length, cap, measured contributors and a blocked
+  copy, never truncated. **Still cannot travel in v4:** animation timeline
+  frames, rig clips, resolved trim/buttonhole/tack overlays, undo/redo
+  history, view, camera, theme and panel state.
 - **UV editor:** after a simulation, **Build UV layout** runs
   `muslin_core::uv_edit::UvEditDocument` on the simulated mesh and draws the
   atlas. Click near a triangle edge to mark or unmark a manual UV seam; choose
@@ -233,13 +245,13 @@ Canvas 2D.
   (spacing, size, angle and length stay numeric; 3D item handles move a
   selected point, trim or buttonhole in the pattern plane only; on curved
   edges the released handle can sit slightly away from the rigid preview); no
-  share link
-  for a pattern opened from a `.muslin` file, and no share link carrying the
-  simulated mesh/drape, manual UV edits or the last simulation result (a run
-  link carries the pattern, solver settings and body/avatar settings; the
-  receiving browser computes the mesh; an imported avatar mesh is carried only
-  when the whole link fits under the cap; there are no server-side short links
-  or link history);   no studio renderer (the cloth uses its core-baked fabric
+  no server-side short links
+  or link history, and v4 full links still omit animation timeline frames, rig
+  clips, resolved trim/buttonhole/tack overlays and undo/redo history (legacy
+  `#pattern=v1` / `#run=v2` links still omit the full pattern, manual UV edits
+  and the final drape; the receiving browser computes the mesh for legacy run
+  links; an imported avatar mesh is carried only when the whole link fits
+  under the cap);   no studio renderer (the cloth uses its core-baked fabric
   texture on the 3D cloth; trim materials stay flat base colour); no rig export
   or rig editing in the browser (glTF clip playback, built-in Walk/Turn body
   motion with jointed mannequin collision, the core 13-joint rig with
