@@ -171,7 +171,13 @@ export async function loadEngine(url) {
       call(ex.tm_import_pattern());
       return JSON.parse(outputText());
     },
-    /** Rebuilds the current result from a v4 full share link's pattern, settings and carried drape. */
+    /** Full RigData JSON (joints and clips with rotations/translations) of the current result, or null. */
+    rigJson() {
+      writeInput("");
+      call(ex.tm_rig_json());
+      return JSON.parse(outputText());
+    },
+    /** Rebuilds the current result from a v4/v5 full share link's pattern, settings and carried drape. */
     loadSharedDrape(params) {
       writeInput(JSON.stringify(params));
       call(ex.tm_load_shared_drape());
