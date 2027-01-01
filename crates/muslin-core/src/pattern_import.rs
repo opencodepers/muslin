@@ -405,6 +405,7 @@ fn parse_muslin_svg_pattern(
     let mut pleats: Vec<Pleat> = Vec::new();
     let mut notches: Vec<crate::pattern::Notch> = Vec::new();
     let mut allowances: Vec<SeamAllowanceRule> = Vec::new();
+    let mut annotations: Vec<PatternAnnotation> = Vec::new();
     let mut index = 0usize;
     let mut seg_counter = 0usize;
     while let Some(rel) = source[index..].find("<path") {
@@ -585,6 +586,70 @@ fn parse_muslin_svg_pattern(
             name
         )));
     }
+    // Muslin SVG `<text class="muslin-annotation">` elements restore pattern annotations.
+    let mut cursor = 0usize;
+    while let Some(rel) = source[cursor..].find("<text") {
+        let start = cursor + rel;
+        let Some(end_rel) = source[start..].find('>') else {
+            break;
+        };
+        let end = start + end_rel;
+        let raw_tag = source[start..end].trim();
+        let self_closing = raw_tag.ends_with('/');
+        let tag = raw_tag.trim_start_matches('<').trim_end_matches('/').trim();
+        let body_start = end + 1;
+        cursor = body_start;
+        let name_end = tag.find(char::is_whitespace).unwrap_or(tag.len());
+        let attrs = parse_attrs(&tag[name_end..]);
+        let is_annotation = attrs
+            .get("class")
+            .map(|class| {
+                class
+                    .split_whitespace()
+                    .any(|part| part.eq_ignore_ascii_case("muslin-annotation"))
+            })
+            .unwrap_or(false);
+        if !is_annotation || self_closing {
+            continue;
+        }
+        let body_end = source[body_start..]
+            .find("</text>")
+            .map(|rel| body_start + rel)
+            .unwrap_or(body_start);
+        let text = xml_unescape(source[body_start..body_end].trim());
+        cursor = source[body_end..]
+            .find('>')
+            .map(|rel| body_end + rel + 1)
+            .unwrap_or(body_end);
+        let x = attrs
+            .get("x")
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let y = attrs
+            .get("y")
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let id = attrs
+            .get("data-annotation-id")
+            .map(|value| xml_unescape(value))
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| format!("annotation-{}", annotations.len() + 1));
+        let annotation_name = attrs
+            .get("data-annotation-name")
+            .map(|value| xml_unescape(value))
+            .unwrap_or_default();
+        let layer = attrs
+            .get("data-layer")
+            .map(|value| xml_unescape(value))
+            .unwrap_or_default();
+        annotations.push(PatternAnnotation {
+            id,
+            name: annotation_name,
+            text,
+            position_mm: Vec2::new(x, y),
+            layer,
+        });
+    }
     for (piece_id, line) in darts {
         if let Some(piece) = pieces.iter_mut().find(|piece| piece.id == piece_id) {
             if piece
@@ -611,7 +676,7 @@ fn parse_muslin_svg_pattern(
         notches,
         seam_allowances: allowances,
         uv_edit: None,
-        annotations: Vec::new(),
+        annotations,
     })
 }
 
@@ -1988,13 +2053,48 @@ impl DxfContext<'_> {
                         push_dxf_shape(shapes, &layer, points, false, entity.meta().as_deref());
                     }
                 }
-                "INSERT" => {
+                "INSERT" | "MINSERT" => {
+                    let kind = entity.kind.clone();
+                    let mut next = i + 1;
+                    let attr_start = next;
+                    while next < entities.len() && entities[next].kind == "ATTRIB" {
+                        next += 1;
+                    }
+                    let attrs = &entities[attr_start..next];
+                    let has_seqend = next < entities.len() && entities[next].kind == "SEQEND";
+                    if has_seqend {
+                        i = next;
+                    } else {
+                        i = next.saturating_sub(1);
+                    }
                     let block_name = entity.first(2).unwrap_or("").to_ascii_uppercase();
                     let cols = entity.int(70, 1).max(1);
                     let rows = entity.int(71, 1).max(1);
-                    if cols > 1 || rows > 1 {
+                    let total = (cols as usize).saturating_mul(rows as usize);
+                    let is_array = cols > 1 || rows > 1;
+                    if total > 64 {
                         self.refusals.push(format!(
-                            "DXF INSERT block '{block_name}' on layer {layer} refused: array insert ({cols}x{rows}) is not converted"
+                            "DXF {kind} array on layer {layer} refused: array {cols}x{rows} = {total} instances exceeds the limit of 64"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let Some(block) = self.blocks.iter().find(|b| b.name == block_name) else {
+                        if is_array {
+                            self.refusals.push(format!(
+                                "DXF {kind} block '{block_name}' on layer {layer} refused: block '{block_name}' is not defined; array insert {cols}x{rows} is not expanded"
+                            ));
+                        } else {
+                            self.refusals.push(format!(
+                                "DXF {kind} on layer {layer} refused: block '{block_name}' is not defined"
+                            ));
+                        }
+                        i += 1;
+                        continue;
+                    };
+                    if depth >= 8 {
+                        self.refusals.push(format!(
+                            "DXF {kind} block '{block_name}' on layer {layer} refused: nesting deeper than 8"
                         ));
                         i += 1;
                         continue;
@@ -2004,23 +2104,81 @@ impl DxfContext<'_> {
                     let sx = entity.f64(41).unwrap_or(1.0);
                     let sy = entity.f64(42).unwrap_or(1.0);
                     let rotation_rad = entity.f64(50).unwrap_or(0.0).to_radians();
-                    let Some(block) = self.blocks.iter().find(|b| b.name == block_name) else {
-                        self.refusals.push(format!(
-                            "DXF INSERT on layer {layer} refused: block '{block_name}' is not defined"
+                    let col_spacing = entity.f64(44).unwrap_or(0.0);
+                    let row_spacing = entity.f64(45).unwrap_or(0.0);
+                    if is_array {
+                        self.approximations.push(format!(
+                            "DXF {kind} array on layer {layer}: array {cols}x{rows} = {total} instances expanded (column spacing {:.2} mm, row spacing {:.2} mm)",
+                            col_spacing, row_spacing
                         ));
-                        i += 1;
-                        continue;
-                    };
-                    if depth >= 8 {
-                        self.refusals.push(format!(
-                            "DXF INSERT block '{block_name}' on layer {layer} refused: nesting deeper than 8"
-                        ));
-                        i += 1;
-                        continue;
                     }
-                    let local = DxfXform::insert(block.base, position, sx, sy, rotation_rad);
-                    let child = DxfXform::compose(&xform, &local);
-                    self.expand(&block.entities, child, Some(&layer), depth + 1, shapes);
+                    let axis_x = Vec2::new(rotation_rad.cos(), rotation_rad.sin());
+                    let axis_y = Vec2::new(-rotation_rad.sin(), rotation_rad.cos());
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            let offset = axis_x * (col as f64 * col_spacing)
+                                + axis_y * (row as f64 * row_spacing);
+                            let instance_pos = position + offset;
+                            let local =
+                                DxfXform::insert(block.base, instance_pos, sx, sy, rotation_rad);
+                            let child = DxfXform::compose(&xform, &local);
+                            self.expand(&block.entities, child, Some(&layer), depth + 1, shapes);
+                        }
+                    }
+                    for attrib in attrs {
+                        let attrib_layer = {
+                            let own = attrib.layer();
+                            if own.is_empty() || own == "0" {
+                                layer.clone()
+                            } else {
+                                own
+                            }
+                        };
+                        let tag = attrib.first(2).unwrap_or("").trim().to_owned();
+                        let text = attrib.first(1).unwrap_or("").trim().to_owned();
+                        let flags = attrib.int(70, 0);
+                        if flags & 1 != 0 {
+                            self.refusals.push(format!(
+                                "DXF ATTRIB tag '{tag}' on layer {attrib_layer} refused: invisible attribute (flag 1)"
+                            ));
+                            continue;
+                        }
+                        if tag.is_empty() {
+                            self.refusals.push(format!(
+                                "DXF ATTRIB on layer {attrib_layer} refused: no tag (group 2)"
+                            ));
+                            continue;
+                        }
+                        if text.is_empty() {
+                            self.refusals.push(format!(
+                                "DXF ATTRIB tag '{tag}' on layer {attrib_layer} refused: empty attribute text"
+                            ));
+                            continue;
+                        }
+                        let pos = xform.apply(Vec2::new(
+                            attrib.f64(10).unwrap_or(0.0),
+                            attrib.f64(20).unwrap_or(0.0),
+                        ));
+                        let index = self.annotations.len() + 1;
+                        self.annotations.push(PatternAnnotation {
+                            id: format!("annotation-{index}"),
+                            name: tag,
+                            text,
+                            position_mm: pos,
+                            layer: attrib_layer,
+                        });
+                    }
+                }
+                "ARRAY" => {
+                    self.refusals.push(format!(
+                        "DXF ARRAY on layer {layer} refused: associative ARRAY is not converted; use INSERT/MINSERT arrays (group codes 70/71/44/45) or explode the array"
+                    ));
+                }
+                "ATTRIB" => {
+                    let tag = entity.first(2).unwrap_or("").trim().to_owned();
+                    self.refusals.push(format!(
+                        "DXF ATTRIB tag '{tag}' on layer {layer} refused: not attached to an INSERT"
+                    ));
                 }
                 "TEXT" | "MTEXT" => {
                     let text = entity
@@ -2069,7 +2227,7 @@ impl DxfContext<'_> {
                         }
                     ));
                 }
-                "BLOCK" | "ENDBLK" | "SEQEND" | "VERTEX" | "ATTDEF" | "ATTRIB" => {}
+                "BLOCK" | "ENDBLK" | "SEQEND" | "VERTEX" | "ATTDEF" => {}
                 other => {
                     self.refusals.push(format!(
                         "DXF entity {other} on layer {layer} refused: entity is not supported"
@@ -2513,6 +2671,8 @@ fn ignored_svg_metadata(source: &str) -> Vec<String> {
         "data-seam-name",
         "data-segment-indices",
         "data-schema",
+        "data-annotation-id",
+        "data-annotation-name",
     ];
     let presentation = [
         "fill",
@@ -2552,6 +2712,18 @@ fn ignored_svg_metadata(source: &str) -> Vec<String> {
         let name_end = tag.find(|c: char| c.is_whitespace()).unwrap_or(tag.len());
         let tag_name = tag[..name_end].to_ascii_lowercase();
         let attrs = parse_attrs(&tag[name_end..]);
+        if tag_name == "text"
+            && attrs
+                .get("class")
+                .map(|class| {
+                    class
+                        .split_whitespace()
+                        .any(|part| part.eq_ignore_ascii_case("muslin-annotation"))
+                })
+                .unwrap_or(false)
+        {
+            continue;
+        }
         if ignored_elements.contains(&tag_name.as_str()) || tag_name == "title" {
             ignored.insert(format!("SVG element {tag_name}"));
         }
@@ -2616,6 +2788,8 @@ fn ignored_dxf_metadata(source: &str) -> Vec<String> {
                             | "CIRCLE"
                             | "SPLINE"
                             | "INSERT"
+                            | "MINSERT"
+                            | "ATTRIB"
                             | "BLOCK"
                             | "ENDBLK"
                             | "TEXT"

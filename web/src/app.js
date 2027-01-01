@@ -5191,7 +5191,7 @@ function renderPanelBody() {
         <p class="tm-section-note">Open a <code>.muslin</code> pattern file through the core reader (<code>Pattern::from_json</code>, validated) and save the current edited pattern as a <code>.muslin</code> file. The file holds the pattern document; open it again after a reload to continue editing.</p>
         <label class="tm-edit-field"><span>Open .muslin file</span><input class="spectrum-TextField-input" type="file" id="file-muslin" accept=".muslin,.json"></label>
         <label class="tm-edit-field"><span>Import SVG or DXF pattern</span><input class="spectrum-TextField-input" type="file" id="file-pattern" accept=".svg,.dxf"></label>
-        <p class="tm-section-note" id="pattern-import-note">${state.patternImport ? `Imported ${esc(state.patternImport.format)}: ${state.patternImport.piece_count} pieces, ${state.patternImport.grainline_count} grain lines, ${state.patternImport.notch_count} notches, ${state.patternImport.seam_allowance_count} seam allowance rules, ${state.patternImport.annotation_count || 0} annotations. Approximations: ${state.patternImport.approximations && state.patternImport.approximations.length ? state.patternImport.approximations.map(esc).join(" | ") : "none"}. Refusals: ${state.patternImport.refusals && state.patternImport.refusals.length ? state.patternImport.refusals.map(esc).join(" | ") : "none"}. Ignored metadata: ${state.patternImport.ignored_metadata && state.patternImport.ignored_metadata.length ? state.patternImport.ignored_metadata.map(esc).join(", ") : "none"}.` : "Reads SVG or DXF outlines, holes, grain lines, notches, piece and per-edge seam allowances, matching-edge seams, DXF bulge arcs, SPLINE approximations, nested INSERT blocks and TEXT annotations through muslin_core::import_pattern_str; the report lists every approximation, refusal and ignored metadata item."}</p>
+        <p class="tm-section-note" id="pattern-import-note">${state.patternImport ? `Imported ${esc(state.patternImport.format)}: ${state.patternImport.piece_count} pieces, ${state.patternImport.grainline_count} grain lines, ${state.patternImport.notch_count} notches, ${state.patternImport.seam_allowance_count} seam allowance rules, ${state.patternImport.annotation_count || 0} annotations. Approximations: ${state.patternImport.approximations && state.patternImport.approximations.length ? state.patternImport.approximations.map(esc).join(" | ") : "none"}. Refusals: ${state.patternImport.refusals && state.patternImport.refusals.length ? state.patternImport.refusals.map(esc).join(" | ") : "none"}. Ignored metadata: ${state.patternImport.ignored_metadata && state.patternImport.ignored_metadata.length ? state.patternImport.ignored_metadata.map(esc).join(", ") : "none"}.` : "Reads SVG or DXF outlines, holes, grain lines, notches, piece and per-edge seam allowances, matching-edge seams, DXF bulge arcs, SPLINE approximations, nested INSERT blocks, INSERT/MINSERT arrays (up to 64 instances), TEXT annotations and ATTRIB attributes attached to INSERT entities through muslin_core::import_pattern_str; the report lists every approximation, refusal and ignored metadata item. Associative ARRAY entities, orphan or invisible ATTRIB, and over-limit arrays are refused by name."}</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-save-muslin" type="button">Save .muslin</button>
           <span class="tm-section-note" id="muslin-doc-note">${state.undoDepth ? `Edited, ${state.undoDepth} undo step${state.undoDepth === 1 ? "" : "s"}` : "No edits in history"}</span>
@@ -5995,7 +5995,9 @@ function renderPanelBody() {
         </div>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-pattern" type="button"><span data-icon="file-binary"></span> Download pattern JSON</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-pattern-svg" type="button"><span data-icon="image"></span> Download pattern SVG</button>
         </div>
+        <p class="tm-section-note">The pattern SVG is written by <code>muslin_core::export_pattern_svg</code>: outlines, seam lines, dart and pleat geometry, notches, seam allowances, real <code>&lt;text&gt;</code> annotations (XML-escaped, class <code>muslin-annotation</code>) and the embedded pattern JSON.</p>
         <p class="tm-section-note">The simulation JSON is the core's <code>SimulationResult</code> schema; the pattern JSON is the core's <code>Pattern</code> schema, the same document the desktop CLI and MCP tools read. To send an edited pattern without a file, use the <strong>Share</strong> button: it builds a URL-fragment link with the template id and edits, up to ${SHARE_LINK_MAX.toLocaleString("en-US")} characters; it does not carry the simulated mesh or manual UV edits.</p>
       </div>
       <div class="tm-section">
@@ -6016,6 +6018,7 @@ function renderPanelBody() {
     $("btn-export-svg").addEventListener("click", () => exportFormat("svg"));
     $("btn-export-result").addEventListener("click", () => exportFormat("resultJson"));
     $("btn-export-pattern").addEventListener("click", () => exportFormat("patternJson"));
+    $("btn-export-pattern-svg").addEventListener("click", () => exportFormat("patternSvg"));
     $("btn-export-view").addEventListener("click", () => exportPngView());
     return;
   }
@@ -6476,7 +6479,7 @@ async function exportRig(kind) {
 }
 
 async function exportFormat(kind) {
-  if (kind !== "patternJson" && !state.result) {
+  if (kind !== "patternJson" && kind !== "patternSvg" && !state.result) {
     setMessage("Run a simulation first: the export needs the last result.", true);
     return;
   }
@@ -6489,6 +6492,11 @@ async function exportFormat(kind) {
       const bytes = state.engine.patternJson();
       const name = `${state.template}.muslin`;
       download(name, new Blob([bytes], { type: "application/json" }));
+      written.push({ name, bytes: bytes.length });
+    } else if (kind === "patternSvg") {
+      const bytes = state.engine.patternSvg();
+      const name = `${state.template}-pattern.svg`;
+      download(name, new Blob([bytes], { type: "image/svg+xml" }));
       written.push({ name, bytes: bytes.length });
     } else if (kind === "resultJson") {
       const bytes = state.engine.resultJson();

@@ -184,6 +184,14 @@ fn pattern_bounds(pattern: &Pattern) -> (f64, f64, f64, f64) {
             }
         }
     }
+    for annotation in &pattern.annotations {
+        let pos = annotation.position_mm;
+        include(pos);
+        // Estimated 3.5 mm text box: 0.6 em average advance, 0.8 em ascender, 0.4 em descender.
+        let width = annotation.text.chars().count() as f64 * 3.5 * 0.6;
+        include(Vec2::new(pos.x + width, pos.y + 3.5 * 0.4));
+        include(Vec2::new(pos.x, pos.y - 3.5 * 0.8));
+    }
     for pleat in &pattern.pleats {
         include(pleat.start);
         include(pleat.end);
@@ -451,6 +459,27 @@ pub fn export_pattern_svg(pattern: &Pattern) -> String {
                 crate::markings::notch_path_d(&geometry.lines)
             );
         }
+    }
+    let _ = writeln!(svg, "    </g>");
+    let _ = writeln!(svg, "    <g id=\"annotations\">");
+    for annotation in &pattern.annotations {
+        let name = if annotation.name.trim().is_empty() {
+            annotation.id.as_str()
+        } else {
+            annotation.name.as_str()
+        };
+        let _ = writeln!(
+            svg,
+            "      <text class=\"muslin-annotation\" id=\"{}\" data-annotation-id=\"{}\" data-annotation-name=\"{}\" data-layer=\"{}\" data-name=\"{}\" x=\"{}\" y=\"{}\" font-size=\"3.5\" fill=\"#57606a\">{}</text>",
+            xml_escape(&annotation.id),
+            xml_escape(&annotation.id),
+            xml_escape(name),
+            xml_escape(&annotation.layer),
+            xml_escape(name),
+            fmt_num(annotation.position_mm.x),
+            fmt_num(annotation.position_mm.y),
+            xml_escape(&annotation.text)
+        );
     }
     let _ = writeln!(svg, "    </g>");
     let json = serde_json::to_string(pattern).unwrap_or_else(|_| "{}".to_owned());
