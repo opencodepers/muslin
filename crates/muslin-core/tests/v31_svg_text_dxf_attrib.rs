@@ -346,11 +346,12 @@ fn dxf_array_minsert_variants_and_refusal_list_are_explicit() {
         "refusals: {:?}",
         report.refusals
     );
+    // Since v3.0.0 the ARRAY entity is handled: a bare ARRAY with no column/row counts is
+    // refused by name instead of the old blanket associative-ARRAY refusal.
     assert!(
-        report
-            .refusals
-            .iter()
-            .any(|line| line.contains("ARRAY") && line.contains("associative ARRAY")),
+        report.refusals.iter().any(|line| line.contains("ARRAY")
+            && !line.contains("associative ARRAY")
+            && line.contains("no column/row counts")),
         "refusals: {:?}",
         report.refusals
     );
@@ -371,11 +372,11 @@ fn dxf_array_minsert_variants_and_refusal_list_are_explicit() {
         report.ignored_metadata
     );
     assert!(
-        report
+        !report
             .ignored_metadata
             .iter()
             .any(|line| line == "DXF entity ARRAY"),
-        "ARRAY refusal is still listed as an unknown entity: {:?}",
+        "ARRAY is a handled entity now, not unknown metadata: {:?}",
         report.ignored_metadata
     );
 }
