@@ -6162,6 +6162,7 @@ function renderPanelBody() {
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-rig-glb" type="button"><span data-icon="download"></span> Download rigged GLB</button>
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-rig-json" type="button"><span data-icon="download"></span> Download rig JSON</button>
         </div>
+        <label class="tm-edit-field"><span>Open rig JSON (from desktop or browser)</span><input class="spectrum-TextField-input" type="file" id="rig-json-file" accept=".json,application/json"></label>
         <p class="tm-section-note" id="export-report">${state.exportReport ? exportReportText(state.exportReport) : "No export written yet. The export report (mesh-process method, before/after counts, UV stretch and area error) appears here after an export."}</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-svg" type="button"><span data-icon="image"></span> Download SVG preview</button>
@@ -6191,6 +6192,15 @@ function renderPanelBody() {
     $("btn-export-rig-gltf").addEventListener("click", () => exportRig("gltf"));
     $("btn-export-rig-glb").addEventListener("click", () => exportRig("glb"));
     $("btn-export-rig-json").addEventListener("click", () => exportRig("rig_json"));
+    if ($("rig-json-file")) $("rig-json-file").addEventListener("change", async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      try {
+        importRigJsonText(await file.text(), file.name);
+      } catch (err) {
+        setMessage(String(err.message || err), true);
+      }
+    });
     $("btn-export-fbx").addEventListener("click", () => exportFormat("fbx"));
     $("btn-export-obj-textured").addEventListener("click", () => exportFormat("obj-textured"));
     $("btn-export-gltf-textured").addEventListener("click", () => exportFormat("gltf-textured"));
@@ -6399,6 +6409,21 @@ function exportReportText(r) {
   const after = r.after || {};
   const f = (v, d = 4) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(d) : "—");
   return `${r.label} (${r.format}${r.manualUv ? ", manual UV edit" : ""}) · mesh process ${r.method}: triangles ${r.source_triangles} → ${r.output_triangles}, vertices ${r.source_vertices} → ${r.output_vertices} · UV stretch mean ${f(after.uv_stretch_error_mean)} / UV area error mean ${f(after.uv_area_error_mean)} · seam edges kept ${r.seam_preserved}, boundary kept ${r.boundary_preserved} · area ratio ${f(r.area_ratio, 3)} · files: ${(r.files || []).map((x) => `${x.name} ${x.bytes} B`).join(", ")}`;
+}
+
+// Open a RigData JSON written by the browser or the desktop Rig panel: same core RigData
+// format and core validate path on both sides.
+function importRigJsonText(text, label) {
+  if (!state.result) throw new Error("run a simulation first");
+  state.engine.rigImport(text);
+  const res = state.engine.rigApply({ action: "get" });
+  state.rig = res.rig || null;
+  state.rigEditMessage = "Imported rig JSON";
+  renderPanel();
+  const joints = (state.rig && state.rig.joints) || [];
+  const clips = (state.rig && state.rig.clips) || [];
+  setMessage(`Imported rig JSON${label ? ` ${label}` : ""}: ${joints.length} joints, ${clips.length} clips.`);
+  return state.rig;
 }
 
 function rigDo(params) {
@@ -7334,16 +7359,7 @@ window.__muslin = {
   uvDetail: () => state.uv,
   shareLink: () => (state.patternOrigin === "template" ? buildShareLink(location.href.split("#")[0], state.template, state.editLog) : Promise.resolve(null)),
   patternJsonText: () => new TextDecoder().decode(state.engine.patternJson()),
-  rigImportJson: (text) => {
-    if (!state.result) throw new Error("run a simulation first");
-    state.engine.rigImport(text);
-    const res = state.engine.rigApply({ action: "get" });
-    state.rig = res.rig || null;
-    state.rigEditMessage = "Imported rig JSON";
-    renderPanel();
-    setMessage("Imported rig JSON");
-    return res.rig;
-  },
+  rigImportJson: (text) => importRigJsonText(text),
   // Measurement probe: time `runs` calls of one rig action through the same wasm entry
   // point (tm_rig_apply) the IK panel calls. `build` is called before every run so each run
   // sends a fresh action object. Returns the sorted wall times in ms and the last report.

@@ -32,28 +32,29 @@ use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
-    collision_overlay_vec3, default_library_dir, drag_ik_target_step, duplicate_piece,
-    fasten_button, generate_rig, get_block, grade_nest, grade_pattern, grade_set,
-    import_motion_file, import_pattern_file, insert_block, list_library, load_from_library,
-    measurement_table, mirror_piece, move_dart, move_joint, move_pleat, pose_rig_clip,
-    preview_seam_mapping, remove_buttonhole, remove_dart, remove_from_library,
-    remove_internal_line, remove_joint, remove_piece, remove_pleat, remove_point, remove_seam,
-    remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece, resize_dart, resize_pleat,
-    retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library, seam_length_report,
-    second_rig, set_joint_parent, set_outline_point, set_piece_layer, set_pleat, set_pleat_fold,
+    collision_overlay_vec3, create_clip, default_library_dir, delete_clip, delete_clip_key,
+    drag_ik_target_step, duplicate_piece, fasten_button, generate_rig, get_block, grade_nest,
+    grade_pattern, grade_set, import_motion_file, import_pattern_file, insert_block, list_library,
+    load_from_library, measurement_table, mirror_piece, move_dart, move_joint, move_pleat,
+    paint_skin_weights, pose_rig_clip, preview_seam_mapping, remove_buttonhole, remove_dart,
+    remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
+    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
+    reset_skin_weights, resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig,
+    rotate_dart, save_to_library, seam_length_report, second_rig, set_clip_easing, set_clip_key,
+    set_joint_parent, set_outline_point, set_piece_layer, set_pleat, set_pleat_fold,
     set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim,
     set_zipper_open, sew_block, sew_seams, simulate_with_frames, sketch_to_draft,
     solve_ik_handle_report, unsew_block, unsew_seams, update_dart, validation_issues,
     write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath,
-    BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind,
-    GradeSize, IkSolveReport, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
-    MotionRetime, ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat,
-    PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigClipPose, RigData,
-    SeamEase, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
-    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim,
-    TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3, DEFAULT_TOLERANCE_PERCENT,
-    IK_DEFAULT_ITERATIONS, IK_TARGET_X_MAX_M, IK_TARGET_X_MIN_M, IK_TARGET_Y_MAX_M,
-    IK_TARGET_Y_MIN_M,
+    BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, ClipEasing, DesignDraft,
+    FabricKind, GradeSize, IkSolveReport, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
+    MotionRetime, ObjOptions, PaintReport, PathSegment, Pattern, PatternImportOptions, PinTarget,
+    Pleat, PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigClipPose,
+    RigData, SeamEase, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig,
+    SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind,
+    Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
+    DEFAULT_TOLERANCE_PERCENT, IK_DEFAULT_ITERATIONS, IK_TARGET_X_MAX_M, IK_TARGET_X_MIN_M,
+    IK_TARGET_Y_MAX_M, IK_TARGET_Y_MIN_M,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -354,6 +355,73 @@ struct IkDrag {
     handle_id: String,
     start_screen: Pos2,
     start_target: [f64; 3],
+}
+
+/// Screen radius in pixels for picking the nearest cloth vertex under the skin paint brush
+/// (same 60 px radius as the browser rig editor).
+pub const PAINT_PICK_RADIUS_PX: f32 = 60.0;
+/// Minimum pointer travel in pixels between two brush dabs of one paint stroke (same as the web).
+pub const PAINT_STROKE_STEP_PX: f32 = 8.0;
+
+/// UI label for a clip easing value (same wording as the browser clip editor).
+fn easing_label(easing: ClipEasing) -> &'static str {
+    match easing {
+        ClipEasing::Linear => "Linear",
+        ClipEasing::Step => "Step",
+        ClipEasing::EaseIn => "Ease in",
+        ClipEasing::EaseOut => "Ease out",
+        ClipEasing::EaseInOut => "Ease in-out",
+    }
+}
+
+/// UI label for a skin paint falloff name.
+fn falloff_label(name: &str) -> &'static str {
+    match name {
+        "linear" => "Linear",
+        "constant" => "Constant",
+        _ => "Smooth",
+    }
+}
+
+/// Status line for one skin weight paint, reset or undo, from the core `PaintReport`.
+fn format_paint_report(report: &PaintReport) -> String {
+    if report.falloff == "reset" {
+        format!(
+            "Reset to generated weights: {} vertex(es) changed, max delta {:.4}, weight sum {:.4}..{:.4}.",
+            report.affected_vertices,
+            report.max_weight_delta,
+            report.weight_sum_min,
+            report.weight_sum_max
+        )
+    } else {
+        format!(
+            "Painted joint '{}' on {} vertex(es) ({} falloff, radius {:.3} m, strength {:.2}): max weight delta {:.4}, mean {:.4}, weight sum {:.4}..{:.4}.",
+            report.joint_name,
+            report.affected_vertices,
+            report.falloff,
+            report.radius_m,
+            report.strength,
+            report.max_weight_delta,
+            report.mean_weight_delta,
+            report.weight_sum_min,
+            report.weight_sum_max
+        )
+    }
+}
+
+/// Clip name used by the desktop clip authoring controls: the picked clip, else the preview
+/// clip, else the first clip, else a new `authored` clip the core creates on the first key.
+fn clip_for_authoring(rig: &RigData, form: &RigForm) -> String {
+    if rig.clips.iter().any(|clip| clip.name == form.clip_name) {
+        return form.clip_name.clone();
+    }
+    if rig.clips.iter().any(|clip| clip.name == form.preview_clip) {
+        return form.preview_clip.clone();
+    }
+    rig.clips
+        .first()
+        .map(|clip| clip.name.clone())
+        .unwrap_or_else(|| "authored".to_owned())
 }
 
 /// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
@@ -698,6 +766,24 @@ struct RigForm {
     preview_playing: bool,
     preview_speed: f32,
     preview_show_skeleton: bool,
+    paint_joint: String,
+    paint_radius: f64,
+    paint_strength: f64,
+    paint_falloff: String,
+    paint_mode: bool,
+    paint_status: String,
+    clip_name: String,
+    new_clip_name: String,
+    key_joint: usize,
+    key_time: f64,
+    key_qx: f64,
+    key_qy: f64,
+    key_qz: f64,
+    key_qw: f64,
+    key_easing: String,
+    delete_key_time: f64,
+    easing_time: f64,
+    rig_json_path: String,
 }
 
 #[derive(Clone, Copy)]
@@ -710,6 +796,14 @@ enum RigAction {
     Retarget,
     ExportGlb,
     ExportRigJson,
+    OpenRigJson,
+    CreateClip,
+    DeleteClip,
+    SetKey,
+    DeleteKey,
+    SetEasing,
+    ResetWeights,
+    UndoWeights,
 }
 
 impl Default for RigForm {
@@ -734,6 +828,24 @@ impl Default for RigForm {
             preview_playing: false,
             preview_speed: 1.0,
             preview_show_skeleton: true,
+            paint_joint: String::new(),
+            paint_radius: 0.12,
+            paint_strength: 0.6,
+            paint_falloff: "smooth".to_owned(),
+            paint_mode: false,
+            paint_status: String::new(),
+            clip_name: String::new(),
+            new_clip_name: "authored".to_owned(),
+            key_joint: 0,
+            key_time: 0.0,
+            key_qx: 0.0,
+            key_qy: 0.0,
+            key_qz: 0.0,
+            key_qw: 1.0,
+            key_easing: "linear".to_owned(),
+            delete_key_time: 0.0,
+            easing_time: 0.0,
+            rig_json_path: "examples/rig/v30_fixture.rig.json".to_owned(),
         }
     }
 }
@@ -777,6 +889,8 @@ pub struct MuslinApp {
     ik_drag: Option<IkDrag>,
     /// Last measured IK solve report (drag frame, Solve IK button or the rig-ik demo).
     ik_report: Option<IkSolveReport>,
+    rig_paint_before: Option<RigData>,
+    rig_paint_stroke: Option<Pos2>,
     block_kind: BlockKind,
     block_size: BlockSize,
     frames: Vec<SimulationFrame>,
@@ -1001,6 +1115,8 @@ impl MuslinApp {
             rig_preview_elapsed_ms: 0.0,
             ik_drag: None,
             ik_report: None,
+            rig_paint_before: None,
+            rig_paint_stroke: None,
             block_kind: BlockKind::Bodice,
             block_size: BlockSize::M,
             frames: Vec::new(),
@@ -1166,6 +1282,8 @@ impl MuslinApp {
                 | "rig"
                 | "rig-ik"
                 | "rig-ik-drag"
+                | "rig-clips"
+                | "rig-paint"
                 | "pattern"
                 | "layer-stack"
                 | "motion"
@@ -1269,7 +1387,10 @@ impl MuslinApp {
             self.history = vec![self.pattern.clone()];
             self.history_index = 0;
         }
-        if demo == "rig" || demo == "rig-ik" || demo == "rig-ik-drag" {
+        if matches!(
+            demo,
+            "rig" | "rig-ik" | "rig-ik-drag" | "rig-clips" | "rig-paint"
+        ) {
             self.settings.rig_animation = true;
         }
         if demo == "pattern" {
@@ -2970,6 +3091,8 @@ impl MuslinApp {
                 | Some("rig")
                 | Some("rig-ik")
                 | Some("rig-ik-drag")
+                | Some("rig-clips")
+                | Some("rig-paint")
                 | Some("dart-pleat")
         ) {
             self.pattern = create_pattern(TemplateKind::Ensemble, None);
@@ -3024,7 +3147,10 @@ impl MuslinApp {
                 );
             }
         }
-        if headless.ui_demo.as_deref() == Some("rig") {
+        if matches!(
+            headless.ui_demo.as_deref(),
+            Some("rig") | Some("rig-clips") | Some("rig-paint")
+        ) {
             self.block_kind = BlockKind::Bodice;
             self.block_size = BlockSize::M;
         }
@@ -3140,7 +3266,12 @@ impl MuslinApp {
         }
         if matches!(
             headless.ui_demo.as_deref(),
-            Some("rig") | Some("rig-ik") | Some("rig-ik-drag") | Some("motion-import")
+            Some("rig")
+                | Some("rig-ik")
+                | Some("rig-ik-drag")
+                | Some("rig-clips")
+                | Some("rig-paint")
+                | Some("motion-import")
         ) {
             config.rig_animation = true;
             if headless.steps.is_none() {
@@ -3305,7 +3436,7 @@ impl MuslinApp {
                     }
                     self.headless_scroll_offset = 0.0;
                 }
-                "rig" | "rig-ik" | "rig-ik-drag" => {
+                "rig" | "rig-ik" | "rig-ik-drag" | "rig-clips" | "rig-paint" => {
                     self.selected_piece = self
                         .pattern
                         .pieces
@@ -3337,6 +3468,75 @@ impl MuslinApp {
                                 .first()
                                 .map(|handle| handle.id.clone())
                                 .unwrap_or_default();
+                            if demo == "rig-clips" {
+                                // Author a clip through the same core calls as the Rig panel.
+                                let _ = create_clip(rig, "authored", &[0.0, 0.5]);
+                                let _ = set_clip_key(
+                                    rig,
+                                    "authored",
+                                    "left_forearm",
+                                    0.0,
+                                    [0.0, 0.0, 0.0, 1.0],
+                                    None,
+                                );
+                                let _ = set_clip_key(
+                                    rig,
+                                    "authored",
+                                    "left_forearm",
+                                    0.5,
+                                    [0.0, 0.0, 0.3827, 0.9239],
+                                    None,
+                                );
+                                let _ =
+                                    set_clip_easing(rig, "authored", 0.0, ClipEasing::EaseInOut);
+                                self.rig_form.clip_name = "authored".to_owned();
+                                self.rig_form.key_joint = rig
+                                    .joints
+                                    .iter()
+                                    .position(|joint| joint.name == "left_forearm")
+                                    .unwrap_or(0);
+                                self.rig_form.key_time = 0.5;
+                                self.rig_form.easing_time = 0.0;
+                                self.rig_form.delete_key_time = 0.25;
+                            }
+                            if demo == "rig-paint" {
+                                // One real brush stroke through paint_skin_weights on
+                                // the cloth vertex nearest the left_forearm joint.
+                                let positions = result.positions_m.clone();
+                                let joint_index = rig
+                                    .joints
+                                    .iter()
+                                    .position(|joint| joint.name == "left_forearm")
+                                    .unwrap_or(0);
+                                let rest = rig.joints[joint_index].rest_position_m;
+                                let target = Vec3::new(rest[0], rest[1], rest[2]);
+                                if let Some(nearest) = positions
+                                    .iter()
+                                    .min_by(|a, b| {
+                                        a.distance(target).total_cmp(&b.distance(target))
+                                    })
+                                    .copied()
+                                {
+                                    let centre = [nearest.x, nearest.y, nearest.z];
+                                    if let Ok(report) = paint_skin_weights(
+                                        rig,
+                                        &positions,
+                                        "left_forearm",
+                                        centre,
+                                        0.12,
+                                        0.6,
+                                        "smooth",
+                                    ) {
+                                        self.rig_form.paint_status = format_paint_report(&report);
+                                    }
+                                }
+                                self.rig_form.paint_joint = "left_forearm".to_owned();
+                                self.rig_form.paint_radius = 0.12;
+                                self.rig_form.paint_strength = 0.6;
+                                self.rig_form.paint_falloff = "smooth".to_owned();
+                                self.rig_form.paint_mode = true;
+                                self.rig_paint_before = Some(rig.clone());
+                            }
                         }
                         let _ = result.validate();
                     }
@@ -8612,6 +8812,8 @@ impl MuslinApp {
             }
         }
         let mut action: Option<RigAction> = None;
+        let mut clip_section_top: Option<f32> = None;
+        let mut skin_section_top: Option<f32> = None;
         let rig_frame = egui::Frame::new()
             .fill(surface_2())
             .stroke(Stroke::new(1.0_f32, line()))
@@ -8636,6 +8838,20 @@ impl MuslinApp {
                             .size(TEXT_CAPTION)
                             .color(muted()),
                     );
+                });
+                ui.label(
+                    RichText::new("Open rig JSON (desktop or browser)")
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                );
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.rig_form.rig_json_path)
+                            .desired_width(142.0),
+                    );
+                    if action_button(ui, "check", "Open", false, true).clicked() {
+                        action = Some(RigAction::OpenRigJson);
+                    }
                 });
                 let Some(rig) = &rig_snapshot else {
                     ui.label(
@@ -8898,6 +9114,259 @@ impl MuslinApp {
                 {
                     action = Some(RigAction::Retarget);
                 }
+                ui.separator();
+                clip_section_top = Some(
+                    ui.label(
+                        RichText::new("Clip authoring")
+                            .size(TEXT_MICRO)
+                            .color(faint()),
+                    )
+                    .rect
+                    .top(),
+                );
+                let clip_names: Vec<String> =
+                    rig.clips.iter().map(|clip| clip.name.clone()).collect();
+                if !clip_names.iter().any(|name| name == &self.rig_form.clip_name) {
+                    self.rig_form.clip_name = clip_names.first().cloned().unwrap_or_default();
+                }
+                if self.rig_form.key_joint >= rig.joints.len() {
+                    self.rig_form.key_joint = 0;
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Clip").size(TEXT_MICRO).color(faint()));
+                        egui::ComboBox::from_id_salt("rig-clip-author")
+                            .selected_text(if self.rig_form.clip_name.is_empty() {
+                                "No clips".to_owned()
+                            } else {
+                                self.rig_form.clip_name.clone()
+                            })
+                            .width(116.0)
+                            .show_ui(ui, |ui| {
+                                for clip in &clip_names {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.clip_name,
+                                        clip.clone(),
+                                        clip,
+                                    );
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("New clip name").size(TEXT_MICRO).color(faint()));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.rig_form.new_clip_name)
+                                .desired_width(110.0),
+                        );
+                    });
+                });
+                ui.horizontal(|ui| {
+                    if action_button(ui, "plus", "Create clip", false, true).clicked() {
+                        action = Some(RigAction::CreateClip);
+                    }
+                    if action_button(
+                        ui,
+                        "trash-2",
+                        "Delete clip",
+                        false,
+                        !self.rig_form.clip_name.is_empty(),
+                    )
+                    .clicked()
+                    {
+                        action = Some(RigAction::DeleteClip);
+                    }
+                });
+                let clip_times: Vec<f64> = rig
+                    .clips
+                    .iter()
+                    .find(|clip| clip.name == self.rig_form.clip_name)
+                    .map(|clip| clip.times_s.clone())
+                    .unwrap_or_default();
+                if !clip_times
+                    .iter()
+                    .any(|time| (time - self.rig_form.delete_key_time).abs() <= 1e-9)
+                {
+                    self.rig_form.delete_key_time = clip_times.first().copied().unwrap_or(0.0);
+                }
+                if !clip_times
+                    .iter()
+                    .any(|time| (time - self.rig_form.easing_time).abs() <= 1e-9)
+                {
+                    self.rig_form.easing_time = clip_times.first().copied().unwrap_or(0.0);
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Key time (s)").size(TEXT_MICRO).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.key_time)
+                                .range(0.0..=600.0)
+                                .speed(0.05)
+                                .max_decimals(3),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Key joint").size(TEXT_MICRO).color(faint()));
+                        let key_label = rig
+                            .joints
+                            .get(self.rig_form.key_joint)
+                            .map(|joint| format!("{}: {}", self.rig_form.key_joint, joint.name))
+                            .unwrap_or_default();
+                        egui::ComboBox::from_id_salt("rig-key-joint")
+                            .selected_text(key_label)
+                            .width(118.0)
+                            .show_ui(ui, |ui| {
+                                for (index, joint) in rig.joints.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.key_joint,
+                                        index,
+                                        format!("{index}: {}", joint.name),
+                                    );
+                                }
+                            });
+                    });
+                });
+                ui.horizontal(|ui| {
+                    for (label, value) in [
+                        ("Quat X", &mut self.rig_form.key_qx),
+                        ("Quat Y", &mut self.rig_form.key_qy),
+                        ("Quat Z", &mut self.rig_form.key_qz),
+                        ("Quat W", &mut self.rig_form.key_qw),
+                    ] {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(label).size(TEXT_MICRO).color(faint()));
+                            ui.add(
+                                egui::DragValue::new(value)
+                                    .range(-1.0..=1.0)
+                                    .speed(0.05)
+                                    .max_decimals(4),
+                            );
+                        });
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if action_button(ui, "check", "Set key", false, true).clicked() {
+                        action = Some(RigAction::SetKey);
+                    }
+                    if action_button(
+                        ui,
+                        "trash-2",
+                        "Delete key",
+                        false,
+                        clip_times.len() >= 2,
+                    )
+                    .clicked()
+                    {
+                        action = Some(RigAction::DeleteKey);
+                    }
+                });
+                let clip_summary = match rig
+                    .clips
+                    .iter()
+                    .find(|clip| clip.name == self.rig_form.clip_name)
+                {
+                    Some(clip) if !clip.times_s.is_empty() => format!(
+                        "Keys [{}] s · easings [{}]",
+                        clip.times_s
+                            .iter()
+                            .map(|time| format!("{time:.3}"))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        (0..clip.times_s.len().saturating_sub(1))
+                            .map(|index| clip
+                                .easings
+                                .get(index)
+                                .map(|easing| easing.as_str())
+                                .unwrap_or("linear"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    Some(_) => "No keys in this clip yet.".to_owned(),
+                    None => "No clip selected: create one first.".to_owned(),
+                };
+                ui.label(RichText::new(clip_summary).size(TEXT_MICRO).color(faint()));
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Delete key at (s)")
+                                .size(TEXT_MICRO)
+                                .color(faint()),
+                        );
+                        egui::ComboBox::from_id_salt("rig-delete-key-time")
+                            .selected_text(format!("{:.3}", self.rig_form.delete_key_time))
+                            .width(84.0)
+                            .show_ui(ui, |ui| {
+                                for time in &clip_times {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.delete_key_time,
+                                        *time,
+                                        format!("{time:.3}"),
+                                    );
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Easing key at (s)")
+                                .size(TEXT_MICRO)
+                                .color(faint()),
+                        );
+                        egui::ComboBox::from_id_salt("rig-easing-time")
+                            .selected_text(format!("{:.3}", self.rig_form.easing_time))
+                            .width(84.0)
+                            .show_ui(ui, |ui| {
+                                for time in &clip_times {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.easing_time,
+                                        *time,
+                                        format!("{time:.3}"),
+                                    );
+                                }
+                            });
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Easing to next key")
+                                .size(TEXT_MICRO)
+                                .color(faint()),
+                        );
+                        let current = ClipEasing::from_name(&self.rig_form.key_easing)
+                            .unwrap_or(ClipEasing::Linear);
+                        egui::ComboBox::from_id_salt("rig-key-easing")
+                            .selected_text(easing_label(current))
+                            .width(104.0)
+                            .show_ui(ui, |ui| {
+                                for easing in [
+                                    ClipEasing::Linear,
+                                    ClipEasing::Step,
+                                    ClipEasing::EaseIn,
+                                    ClipEasing::EaseOut,
+                                    ClipEasing::EaseInOut,
+                                ] {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.key_easing,
+                                        easing.as_str().to_owned(),
+                                        easing_label(easing),
+                                    );
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(" ");
+                        if action_button(
+                            ui,
+                            "check",
+                            "Set easing",
+                            false,
+                            !clip_times.is_empty(),
+                        )
+                        .clicked()
+                        {
+                            action = Some(RigAction::SetEasing);
+                        }
+                    });
+                });
                 ui.horizontal(|ui| {
                     if action_button(ui, "download", "Export GLB", false, true).clicked() {
                         action = Some(RigAction::ExportGlb);
@@ -9041,6 +9510,107 @@ impl MuslinApp {
                     };
                     ui.label(RichText::new(status).size(TEXT_MICRO).color(faint()));
                 }
+                ui.separator();
+                skin_section_top = Some(
+                    ui.label(
+                        RichText::new("Skin weights")
+                            .size(TEXT_MICRO)
+                            .color(faint()),
+                    )
+                    .rect
+                    .top(),
+                );
+                if !rig
+                    .joints
+                    .iter()
+                    .any(|joint| joint.name == self.rig_form.paint_joint)
+                {
+                    self.rig_form.paint_joint = rig
+                        .joints
+                        .get(self.rig_form.selected_joint)
+                        .map(|joint| joint.name.clone())
+                        .unwrap_or_default();
+                }
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Paint joint").size(TEXT_MICRO).color(faint()));
+                        egui::ComboBox::from_id_salt("rig-paint-joint")
+                            .selected_text(self.rig_form.paint_joint.clone())
+                            .width(122.0)
+                            .show_ui(ui, |ui| {
+                                for joint in &rig.joints {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.paint_joint,
+                                        joint.name.clone(),
+                                        &joint.name,
+                                    );
+                                }
+                            });
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Falloff").size(TEXT_MICRO).color(faint()));
+                        egui::ComboBox::from_id_salt("rig-paint-falloff")
+                            .selected_text(falloff_label(&self.rig_form.paint_falloff))
+                            .width(92.0)
+                            .show_ui(ui, |ui| {
+                                for name in ["smooth", "linear", "constant"] {
+                                    ui.selectable_value(
+                                        &mut self.rig_form.paint_falloff,
+                                        name.to_owned(),
+                                        falloff_label(name),
+                                    );
+                                }
+                            });
+                    });
+                });
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Radius (m)").size(TEXT_MICRO).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.paint_radius)
+                                .range(0.01..=2.0)
+                                .speed(0.005)
+                                .max_decimals(3),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("Strength").size(TEXT_MICRO).color(faint()));
+                        ui.add(
+                            egui::DragValue::new(&mut self.rig_form.paint_strength)
+                                .range(0.0..=1.0)
+                                .speed(0.01)
+                                .max_decimals(2),
+                        );
+                    });
+                });
+                ui.checkbox(
+                    &mut self.rig_form.paint_mode,
+                    RichText::new("Paint mode (drag on the 3D cloth)")
+                        .size(TEXT_MICRO)
+                        .color(muted()),
+                );
+                ui.horizontal(|ui| {
+                    if action_button(
+                        ui,
+                        "rotate-ccw",
+                        "Undo stroke",
+                        false,
+                        self.rig_paint_before.is_some(),
+                    )
+                    .clicked()
+                    {
+                        action = Some(RigAction::UndoWeights);
+                    }
+                    if action_button(ui, "x", "Reset weights", false, true).clicked() {
+                        action = Some(RigAction::ResetWeights);
+                    }
+                });
+                let paint_status = if self.rig_form.paint_status.is_empty() {
+                    "Skin weight painting: pick a joint, set radius, strength and falloff, turn on Paint mode, then drag on the 3D cloth view.".to_owned()
+                } else {
+                    self.rig_form.paint_status.clone()
+                };
+                ui.label(RichText::new(paint_status).size(TEXT_MICRO).color(faint()));
             });
         if self.rig_preview_enabled {
             let dt = ui.ctx().input(|i| i.stable_dt).min(0.1) as f64;
@@ -9082,13 +9652,24 @@ impl MuslinApp {
                 }
             }
         }
-        if matches!(
-            self.headless_ui.as_deref(),
+        match self.headless_ui.as_deref() {
             Some("rig") | Some("rig-ik") | Some("rig-ik-drag")
-        ) && self.headless_scroll_offset == 0.0
-        {
-            self.headless_scroll_offset =
-                (rig_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
+                if self.headless_scroll_offset == 0.0 =>
+            {
+                self.headless_scroll_offset =
+                    (rig_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
+            }
+            Some("rig-clips") if self.headless_scroll_offset == 0.0 => {
+                if let Some(top) = clip_section_top {
+                    self.headless_scroll_offset = (top - top_bar_height() - 168.0).max(0.0);
+                }
+            }
+            Some("rig-paint") if self.headless_scroll_offset == 0.0 => {
+                if let Some(top) = skin_section_top {
+                    self.headless_scroll_offset = (top - top_bar_height() - 168.0).max(0.0);
+                }
+            }
+            _ => {}
         }
         let Some(action) = action else {
             return;
@@ -9124,6 +9705,9 @@ impl MuslinApp {
                     }
                 }
             }
+            RigAction::OpenRigJson => self.open_rig_json_from_form(),
+            RigAction::UndoWeights => self.undo_rig_paint_stroke(),
+            RigAction::ResetWeights => self.reset_rig_weights(),
             other => {
                 let form = self.rig_form.clone();
                 if let Some(result) = self.result.as_mut() {
@@ -13043,6 +13627,215 @@ impl MuslinApp {
         out
     }
 
+    // ------------------------------------------------------------------ skin weight paint brush
+    /// Screen-space cloth vertex nearest to the pointer on the 3D view within
+    /// `PAINT_PICK_RADIUS_PX`, with its rest drape position in metres. The same 60 px pick
+    /// radius and rest positions as the browser rig editor (`nearestClothVertexCss`).
+    fn nearest_cloth_vertex(&self, rect: Rect, pos: Pos2) -> Option<(usize, [f64; 3])> {
+        let result = self.result.as_ref()?;
+        let positions = &result.positions_m;
+        let mut best: Option<(usize, f32)> = None;
+        for (index, point) in positions.iter().enumerate() {
+            let Some(local) =
+                self.project_local(rect, [point.x as f32, point.y as f32, point.z as f32])
+            else {
+                continue;
+            };
+            let screen = Pos2::new(rect.left() + local[0], rect.top() + local[1]);
+            let distance = screen.distance(pos);
+            if distance <= PAINT_PICK_RADIUS_PX
+                && best.is_none_or(|(_, best_distance)| distance < best_distance)
+            {
+                best = Some((index, distance));
+            }
+        }
+        best.map(|(index, _)| {
+            let point = positions[index];
+            (index, [point.x, point.y, point.z])
+        })
+    }
+
+    /// One skin weight brush dab at the pointer through `muslin_core::paint_skin_weights`.
+    /// Returns true when a cloth vertex was under the brush and the core call ran.
+    fn paint_rig_dab(&mut self, rect: Rect, pos: Pos2) -> bool {
+        let Some((vertex, center)) = self.nearest_cloth_vertex(rect, pos) else {
+            return false;
+        };
+        let joint = self.rig_form.paint_joint.clone();
+        let radius = self.rig_form.paint_radius;
+        let strength = self.rig_form.paint_strength;
+        let falloff = self.rig_form.paint_falloff.clone();
+        let outcome = match self.result.as_mut() {
+            Some(result) => match result.rig.as_mut() {
+                Some(rig) => paint_skin_weights(
+                    rig,
+                    &result.positions_m,
+                    &joint,
+                    center,
+                    radius,
+                    strength,
+                    &falloff,
+                )
+                .map_err(|err| err.to_string()),
+                None => Err("Run a simulation with Rig animation enabled first.".to_owned()),
+            },
+            None => Err("Run a simulation first.".to_owned()),
+        };
+        match outcome {
+            Ok(report) => {
+                self.rig_form.paint_status = format!(
+                    "{} Brush centre vertex {vertex}.",
+                    format_paint_report(&report)
+                );
+                self.status_message = format!(
+                    "Painted joint '{}' on {} vertex(es) at vertex {vertex}",
+                    report.joint_name, report.affected_vertices
+                );
+                self.viewport_dirty = true;
+                self.refresh_rig_preview_after_edit();
+            }
+            Err(err) => {
+                self.rig_form.paint_status = format!("Paint failed: {err}");
+                self.status_message = self.rig_form.paint_status.clone();
+            }
+        }
+        true
+    }
+
+    /// Recompute the live clip preview pose after a skin weight or clip edit while the
+    /// preview is on, so the 3D view shows the posed cloth with the new weights.
+    fn refresh_rig_preview_after_edit(&mut self) {
+        if !self.rig_preview_enabled {
+            return;
+        }
+        let clip = self.rig_form.preview_clip.clone();
+        let time = self.rig_form.preview_time;
+        let started = std::time::Instant::now();
+        let outcome = match self.result.as_ref() {
+            Some(result) => match result.rig.as_ref() {
+                Some(rig) => pose_rig_clip(rig, &result.positions_m, &clip, time)
+                    .map_err(|err| err.to_string()),
+                None => return,
+            },
+            None => return,
+        };
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        match outcome {
+            Ok(pose) => {
+                self.rig_preview_elapsed_ms = elapsed_ms;
+                self.rig_preview_pose = Some(pose);
+                self.viewport_dirty = true;
+            }
+            Err(err) => {
+                self.rig_preview_enabled = false;
+                self.rig_preview_pose = None;
+                self.rig_form.preview_playing = false;
+                self.status_message = format!("Live clip preview stopped: {err}");
+                self.viewport_dirty = true;
+            }
+        }
+    }
+
+    /// Open a rig JSON file from the Rig panel path field. The file is core `RigData` JSON,
+    /// the same format the browser rig editor downloads and imports. It is validated against
+    /// the current drape vertex count before it replaces the rig.
+    fn open_rig_json_from_form(&mut self) {
+        let raw = self.rig_form.rig_json_path.trim().to_owned();
+        let message = if raw.is_empty() {
+            "Enter a rig JSON path first.".to_owned()
+        } else {
+            let path = PathBuf::from(&raw);
+            match std::fs::read_to_string(&path)
+                .map_err(|err| format!("{}: {err}", path.display()))
+                .and_then(|text| {
+                    serde_json::from_str::<RigData>(&text)
+                        .map_err(|err| format!("not a RigData JSON: {err}"))
+                }) {
+                Ok(rig) => {
+                    let vertex_count = self
+                        .result
+                        .as_ref()
+                        .map(|result| result.positions_m.len())
+                        .unwrap_or(0);
+                    match rig.validate(vertex_count) {
+                        Ok(()) => {
+                            let summary = format!(
+                                "Opened rig JSON {raw}: {} joints, {} clips, {} IK handle(s), {} skinned vertices",
+                                rig.joints.len(),
+                                rig.clips.len(),
+                                rig.ik_handles.len(),
+                                rig.vertex_weights.len()
+                            );
+                            if let Some(result) = self.result.as_mut() {
+                                result.rig = Some(rig);
+                            }
+                            self.rig_form.sync_joint = None;
+                            self.rig_form.selected_handle.clear();
+                            self.rig_form.clip_name.clear();
+                            self.rig_paint_before = None;
+                            self.rig_paint_stroke = None;
+                            self.rig_preview_enabled = false;
+                            self.rig_preview_pose = None;
+                            self.rig_form.preview_playing = false;
+                            self.viewport_dirty = true;
+                            summary
+                        }
+                        Err(err) => format!("Rig JSON {raw} rejected: {err}"),
+                    }
+                }
+                Err(err) => format!("Could not open rig JSON: {err}"),
+            }
+        };
+        self.status_message = message;
+    }
+
+    /// Undo the last skin paint stroke: restore the rig snapshot taken when the stroke started.
+    fn undo_rig_paint_stroke(&mut self) {
+        let message = match self.rig_paint_before.take() {
+            Some(before) => {
+                let count = before.vertex_weights.len();
+                if let Some(result) = self.result.as_mut() {
+                    result.rig = Some(before);
+                    let _ = result.validate();
+                }
+                let message = format!("Undo restored the skin weights of {count} vertices.");
+                self.rig_form.paint_status = message.clone();
+                self.viewport_dirty = true;
+                message
+            }
+            None => "No paint stroke to undo.".to_owned(),
+        };
+        self.status_message = message;
+        self.rig_paint_stroke = None;
+        self.refresh_rig_preview_after_edit();
+    }
+
+    /// Reset the skin weights to the generated skin through `muslin_core::reset_skin_weights`.
+    fn reset_rig_weights(&mut self) {
+        let outcome = match self.result.as_mut() {
+            Some(result) => {
+                let positions = &result.positions_m;
+                match result.rig.as_mut() {
+                    Some(rig) => reset_skin_weights(rig, positions).map_err(|err| err.to_string()),
+                    None => Err("Run a simulation with Rig animation enabled first.".to_owned()),
+                }
+            }
+            None => Err("Run a simulation first.".to_owned()),
+        };
+        match outcome {
+            Ok(report) => {
+                let message = format_paint_report(&report);
+                self.rig_form.paint_status = message.clone();
+                self.status_message = message;
+                self.viewport_dirty = true;
+            }
+            Err(err) => {
+                self.rig_form.paint_status = format!("Reset weights failed: {err}");
+                self.status_message = self.rig_form.paint_status.clone();
+            }
+        }
+    }
+
     /// Start a 3D handle drag when the pointer is within 16 px of a selected point, trim or
     /// buttonhole handle, or within 14 px of the move ring or its rotation knob (30 px above
     /// the ring).
@@ -13814,12 +14607,33 @@ impl MuslinApp {
                 }
             }
         }
-        // IK target rings, then the 3D cloth drag handles, then orbit and zoom.
+        // IK target rings, then the skin paint brush (Paint mode), then the 3D cloth drag
+        // handles, then orbit and zoom.
         if response.drag_started() {
             if let Some(pos) = response.interact_pointer_pos() {
-                if !self.begin_ik_drag(rect, pos) {
+                let ik = self.begin_ik_drag(rect, pos);
+                let painted = if !ik && self.rig_form.paint_mode {
+                    self.rig_paint_before =
+                        self.result.as_ref().and_then(|result| result.rig.clone());
+                    if self.paint_rig_dab(rect, pos) {
+                        self.rig_paint_stroke = Some(pos);
+                        true
+                    } else {
+                        self.rig_paint_before = None;
+                        false
+                    }
+                } else {
+                    false
+                };
+                if !ik && !painted {
                     self.begin_drag3d(rect, pos);
                 }
+            }
+        }
+        if response.clicked() && self.rig_form.paint_mode && self.rig_paint_stroke.is_none() {
+            if let Some(pos) = response.interact_pointer_pos() {
+                self.rig_paint_before = self.result.as_ref().and_then(|result| result.rig.clone());
+                self.paint_rig_dab(rect, pos);
             }
         }
         if self.ik_drag.is_some() {
@@ -13830,6 +14644,22 @@ impl MuslinApp {
             }
             if response.drag_stopped() {
                 self.finish_ik_drag();
+            }
+        } else if self.rig_paint_stroke.is_some() {
+            if response.dragged() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let step_moved = self
+                        .rig_paint_stroke
+                        .map(|last| last.distance(pos) >= PAINT_STROKE_STEP_PX)
+                        .unwrap_or(false);
+                    if step_moved {
+                        self.rig_paint_stroke = Some(pos);
+                        self.paint_rig_dab(rect, pos);
+                    }
+                }
+            }
+            if response.drag_stopped() {
+                self.rig_paint_stroke = None;
             }
         } else if self.drag3d.is_some() {
             if response.dragged() {
@@ -13857,6 +14687,15 @@ impl MuslinApp {
         if response.double_clicked() {
             self.camera = Camera::default();
             self.viewport_dirty = true;
+        }
+        if self.rig_form.paint_mode {
+            if let Some(hover) = response.hover_pos() {
+                if rect.contains(hover) {
+                    let ring = alpha(brand(), 230);
+                    painter.circle_stroke(hover, 12.0, Stroke::new(1.5_f32, ring));
+                    painter.circle_filled(hover, 2.5, ring);
+                }
+            }
         }
         for action in toggle_actions {
             match action {
@@ -18079,7 +18918,67 @@ fn perform_rig_action(
                     clip.tracks.len()
                 )
             }
-            RigAction::ExportGlb | RigAction::ExportRigJson => String::new(),
+            RigAction::CreateClip => {
+                let name = if form.new_clip_name.trim().is_empty() {
+                    "authored"
+                } else {
+                    form.new_clip_name.trim()
+                };
+                create_clip(rig, name, &[0.0, 0.5]).map_err(|err| err.to_string())?;
+                format!("Created clip '{name}' with keys [0.000, 0.500] s")
+            }
+            RigAction::DeleteClip => {
+                let name = form.clip_name.trim().to_owned();
+                delete_clip(rig, &name).map_err(|err| err.to_string())?;
+                format!("Deleted clip '{name}'")
+            }
+            RigAction::SetKey => {
+                let clip = clip_for_authoring(rig, form);
+                let joint = rig
+                    .joints
+                    .get(form.key_joint.min(rig.joints.len().saturating_sub(1)))
+                    .map(|joint| joint.name.clone())
+                    .ok_or_else(|| "rig has no joints".to_owned())?;
+                set_clip_key(
+                    rig,
+                    &clip,
+                    &joint,
+                    form.key_time,
+                    [form.key_qx, form.key_qy, form.key_qz, form.key_qw],
+                    None,
+                )
+                .map_err(|err| err.to_string())?;
+                format!(
+                    "Keyed joint '{joint}' at {:.3} s in clip '{clip}'",
+                    form.key_time
+                )
+            }
+            RigAction::DeleteKey => {
+                let clip = clip_for_authoring(rig, form);
+                let index = delete_clip_key(rig, &clip, form.delete_key_time)
+                    .map_err(|err| err.to_string())?;
+                format!(
+                    "Deleted key [{index}] at {:.3} s from clip '{clip}'",
+                    form.delete_key_time
+                )
+            }
+            RigAction::SetEasing => {
+                let clip = clip_for_authoring(rig, form);
+                let easing = ClipEasing::from_name(&form.key_easing)
+                    .ok_or_else(|| format!("unknown easing '{}'", form.key_easing))?;
+                let index = set_clip_easing(rig, &clip, form.easing_time, easing)
+                    .map_err(|err| err.to_string())?;
+                format!(
+                    "Set easing {} on key [{index}] at {:.3} s in clip '{clip}'",
+                    easing.as_str(),
+                    form.easing_time
+                )
+            }
+            RigAction::ExportGlb
+            | RigAction::ExportRigJson
+            | RigAction::OpenRigJson
+            | RigAction::ResetWeights
+            | RigAction::UndoWeights => String::new(),
         }
     };
     result.validate().map_err(|err| err.to_string())?;
@@ -20256,5 +21155,243 @@ mod tests {
         assert!(err.contains("above the"), "{err}");
         assert_eq!(app_large.settings.body_size, BodySize::Large);
         assert_eq!(app_large.settings.body_pose, BodyPose::TPose);
+    }
+
+    fn v30_fixture_app(app: &mut MuslinApp) {
+        let pattern = create_pattern(TemplateKind::Tshirt, None);
+        app.pattern = pattern.clone();
+        app.history = vec![pattern.clone()];
+        app.history_index = 0;
+        app.selected_piece = Some(0);
+        let config = SimConfig {
+            steps: 12,
+            spacing_mm: 80.0,
+            iterations: 3,
+            rig_animation: true,
+            avatar: true,
+            ..SimConfig::default()
+        };
+        let result = muslin_core::simulate(&pattern, &config).expect("default T-shirt simulate");
+        app.result = Some(result);
+        app.camera = Camera::default();
+        app.mode = ViewMode::View3d;
+    }
+
+    fn v30_fixture_path() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/rig/v30_fixture.rig.json")
+    }
+
+    #[test]
+    fn v30_desktop_paint_brush_clip_authoring_and_rig_json_cross_open() {
+        let mut app = test_app();
+        app.headless = true;
+        v30_fixture_app(&mut app);
+        let fixture_path = v30_fixture_path();
+        let fixture: RigData = serde_json::from_str(
+            &std::fs::read_to_string(&fixture_path).expect("committed fixture rig"),
+        )
+        .expect("fixture is RigData JSON");
+        let vertex_count = app.result.as_ref().unwrap().positions_m.len();
+        fixture.validate(vertex_count).expect("fixture validates");
+
+        // Open rig JSON (from the Rig panel path field) is what loads the fixture when the
+        // drape has no rig yet: a rig JSON exported from the desktop or the browser.
+        app.result.as_mut().unwrap().rig = None;
+        app.rig_form.rig_json_path = fixture_path.display().to_string();
+        app.open_rig_json_from_form();
+        assert!(
+            app.status_message.starts_with("Opened rig JSON"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(
+            app.result.as_ref().unwrap().rig.as_ref(),
+            Some(&fixture),
+            "opened rig equals the committed fixture JSON"
+        );
+
+        // Skin weight brush on the 3D view: the pointer pick finds the cloth vertex under
+        // the brush and paint_rig_dab paints through muslin_core::paint_skin_weights.
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0));
+        let positions = app.result.as_ref().unwrap().positions_m.clone();
+        let joint_index = fixture
+            .joints
+            .iter()
+            .position(|joint| joint.name == "left_upper_arm")
+            .expect("left_upper_arm joint");
+        let rest = fixture.joints[joint_index].rest_position_m;
+        let target = Vec3::new(rest[0], rest[1], rest[2]);
+        let vertex = positions
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| a.distance(target).total_cmp(&b.distance(target)))
+            .map(|(index, _)| index)
+            .expect("cloth vertices");
+        let point = positions[vertex];
+        let local = app
+            .project_local(rect, [point.x as f32, point.y as f32, point.z as f32])
+            .expect("vertex projects into the 3D view");
+        let screen = Pos2::new(rect.left() + local[0], rect.top() + local[1]);
+        assert_eq!(
+            app.nearest_cloth_vertex(rect, screen)
+                .map(|(index, _)| index),
+            Some(vertex),
+            "screen pick returns the projected vertex"
+        );
+        app.rig_form.paint_joint = "left_upper_arm".to_owned();
+        app.rig_form.paint_radius = 0.12;
+        app.rig_form.paint_strength = 0.6;
+        app.rig_form.paint_falloff = "smooth".to_owned();
+        app.rig_form.paint_mode = true;
+        app.rig_paint_before = app.result.as_ref().and_then(|result| result.rig.clone());
+        assert!(app.paint_rig_dab(rect, screen), "dab hit the cloth");
+        let painted = app.result.as_ref().unwrap().rig.clone().unwrap();
+        assert_ne!(painted.vertex_weights, fixture.vertex_weights);
+        painted.validate(vertex_count).expect("painted rig valid");
+        assert!(
+            app.rig_form
+                .paint_status
+                .starts_with("Painted joint 'left_upper_arm'"),
+            "{}",
+            app.rig_form.paint_status
+        );
+        assert!(app
+            .rig_form
+            .paint_status
+            .contains(&format!("Brush centre vertex {vertex}.")));
+
+        // Undo stroke restores the exact pre-stroke weights.
+        app.undo_rig_paint_stroke();
+        assert_eq!(app.result.as_ref().unwrap().rig.as_ref(), Some(&fixture));
+        assert!(app
+            .rig_form
+            .paint_status
+            .contains("Undo restored the skin weights of"));
+
+        // Paint again, then Reset weights returns the generated skin.
+        app.rig_paint_before = app.result.as_ref().and_then(|result| result.rig.clone());
+        assert!(app.paint_rig_dab(rect, screen));
+        app.reset_rig_weights();
+        assert!(
+            app.rig_form
+                .paint_status
+                .starts_with("Reset to generated weights"),
+            "{}",
+            app.rig_form.paint_status
+        );
+        let reset = app.result.as_ref().unwrap().rig.clone().unwrap();
+        reset.validate(vertex_count).expect("reset rig valid");
+        assert_eq!(reset.vertex_weights, fixture.vertex_weights);
+
+        // Clip authoring through the Rig panel actions calls the same core functions as the
+        // browser clip editor and produces the identical RigData.
+        app.result.as_mut().unwrap().rig = Some(fixture.clone());
+        let rotation_at = |angle: f64| {
+            let half = angle * 0.5;
+            [0.0, 0.0, half.sin(), half.cos()]
+        };
+        let mut form = app.rig_form.clone();
+        form.new_clip_name = "authored".to_owned();
+        {
+            let result = app.result.as_mut().unwrap();
+            let message = perform_rig_action(result, &form, RigAction::CreateClip).unwrap();
+            assert!(message.contains("Created clip 'authored'"), "{message}");
+            assert!(result
+                .rig
+                .as_ref()
+                .unwrap()
+                .clips
+                .iter()
+                .any(|clip| clip.name == "authored"));
+        }
+        form.clip_name = "authored".to_owned();
+        form.key_joint = joint_index;
+        for (time, angle) in [(0.0_f64, 0.0_f64), (0.5, 0.5), (0.25, 0.25)] {
+            form.key_time = time;
+            let rotation = rotation_at(angle);
+            form.key_qx = rotation[0];
+            form.key_qy = rotation[1];
+            form.key_qz = rotation[2];
+            form.key_qw = rotation[3];
+            let message =
+                perform_rig_action(app.result.as_mut().unwrap(), &form, RigAction::SetKey).unwrap();
+            assert!(
+                message.contains("Keyed joint 'left_upper_arm'"),
+                "{message}"
+            );
+        }
+        form.easing_time = 0.0;
+        form.key_easing = "ease_in".to_owned();
+        let message =
+            perform_rig_action(app.result.as_mut().unwrap(), &form, RigAction::SetEasing).unwrap();
+        assert!(message.contains("ease_in"), "{message}");
+        form.easing_time = 0.25;
+        form.key_easing = "step".to_owned();
+        perform_rig_action(app.result.as_mut().unwrap(), &form, RigAction::SetEasing).unwrap();
+        form.delete_key_time = 0.5;
+        let message =
+            perform_rig_action(app.result.as_mut().unwrap(), &form, RigAction::DeleteKey).unwrap();
+        assert!(message.contains("Deleted key"), "{message}");
+        let desktop_rig = app.result.as_ref().unwrap().rig.clone().unwrap();
+        desktop_rig
+            .validate(vertex_count)
+            .expect("authored rig valid");
+
+        // Expected: the same core calls made directly (the browser rig editor uses these).
+        let mut expected = fixture.clone();
+        create_clip(&mut expected, "authored", &[0.0, 0.5]).unwrap();
+        for (time, angle) in [(0.0_f64, 0.0_f64), (0.5, 0.5), (0.25, 0.25)] {
+            set_clip_key(
+                &mut expected,
+                "authored",
+                "left_upper_arm",
+                time,
+                rotation_at(angle),
+                None,
+            )
+            .unwrap();
+        }
+        set_clip_easing(&mut expected, "authored", 0.0, ClipEasing::EaseIn).unwrap();
+        set_clip_easing(&mut expected, "authored", 0.25, ClipEasing::Step).unwrap();
+        delete_clip_key(&mut expected, "authored", 0.5).unwrap();
+        assert_eq!(
+            desktop_rig, expected,
+            "desktop clip authoring equals the core/browser rig calls"
+        );
+
+        // Export -> reload is what the other app reads: identical RigData, clip format kept.
+        let json = serde_json::to_string_pretty(&desktop_rig).unwrap();
+        let reloaded: RigData = serde_json::from_str(&json).unwrap();
+        assert_eq!(reloaded, expected);
+        let clip = reloaded
+            .clips
+            .iter()
+            .find(|clip| clip.name == "authored")
+            .unwrap();
+        assert_eq!(clip.times_s, vec![0.0, 0.25]);
+        assert_eq!(clip.easings[0], ClipEasing::EaseIn);
+        assert_eq!(clip.easings[1], ClipEasing::Step);
+        reloaded.validate(vertex_count).unwrap();
+
+        // A rig JSON from a different drape is rejected and the current rig is kept.
+        let bad =
+            std::env::temp_dir().join(format!("muslin-v30-bad-rig-{}.json", std::process::id()));
+        let mut truncated = expected.clone();
+        truncated.vertex_weights.pop();
+        truncated.vertex_joints.pop();
+        std::fs::write(&bad, serde_json::to_string(&truncated).unwrap()).unwrap();
+        app.rig_form.rig_json_path = bad.display().to_string();
+        app.open_rig_json_from_form();
+        assert!(
+            app.status_message.contains("rejected"),
+            "{}",
+            app.status_message
+        );
+        assert_eq!(
+            app.result.as_ref().unwrap().rig.as_ref(),
+            Some(&expected),
+            "rejected rig JSON leaves the current rig unchanged"
+        );
+        let _ = std::fs::remove_file(&bad);
     }
 }
