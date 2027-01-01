@@ -217,6 +217,12 @@ export async function loadEngine(url) {
       call(ex.tm_import_mesh());
       return JSON.parse(outputText());
     },
+    /** Parse binary mesh bytes (base64) through the core importer (FBX auto-detects ASCII/binary). */
+    meshImportBytes(format, base64) {
+      writeInput(JSON.stringify({ format, base64 }));
+      call(ex.tm_import_mesh());
+      return JSON.parse(outputText());
+    },
     /** Rig edits through the shared core rig functions; returns {ok, message, rig}. */
     rigApply(params) {
       writeInput(JSON.stringify(params));

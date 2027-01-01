@@ -1849,6 +1849,7 @@ dependencies = [
 name = "muslin-core"
 version = "2.7.0"
 dependencies = [
+ "flate2",
  "serde",
  "serde_json",
  "spade",

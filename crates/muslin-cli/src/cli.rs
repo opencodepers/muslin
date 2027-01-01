@@ -467,6 +467,9 @@ pub enum MeshOutputArg {
     Json,
     Obj,
     Fbx,
+    /// Binary FBX 7.4 mesh (no rig).
+    #[value(name = "fbx-binary", alias = "fbx_binary")]
+    FbxBinary,
 }
 
 /// Camera preset accepted by `muslin render-3d --camera-preset`.
@@ -779,6 +782,9 @@ pub struct SimulateArgs {
     /// Write an ASCII FBX 7.4 mesh file.
     #[arg(long)]
     pub fbx: Option<PathBuf>,
+    /// Write a binary FBX 7.4 file (mesh, rig, skin weights and clips when the run has a rig).
+    #[arg(long)]
+    pub fbx_binary: Option<PathBuf>,
     /// UV layout method for OBJ, retopo, FBX, glTF, and GLB outputs.
     #[arg(long, value_enum, default_value = "seam-aware")]
     pub uv_mode: UvModeArg,
@@ -1100,6 +1106,9 @@ pub struct ExportArgs {
     /// Output ASCII FBX 7.4 mesh path.
     #[arg(long)]
     pub fbx: Option<PathBuf>,
+    /// Output binary FBX 7.4 path (mesh, and the result rig with skin weights and clips).
+    #[arg(long)]
+    pub fbx_binary: Option<PathBuf>,
     /// UV layout method for OBJ, retopo, FBX, glTF, and GLB outputs.
     #[arg(long, value_enum, default_value = "seam-aware")]
     pub uv_mode: UvModeArg,

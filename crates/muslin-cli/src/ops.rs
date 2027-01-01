@@ -9,8 +9,8 @@ use muslin_core::templates::create_pattern;
 use muslin_core::{
     export_fbx_string, export_fbx_with_texture, export_obj_document, generate_from_prompt,
     generate_from_sketch, generate_from_spec, import_mesh_file, mesh_document_summary,
-    run_pipeline, simulate, simulate_with_frames, sketch_to_draft, write_fbx_with_options,
-    write_glb, write_glb_with_texture, write_gltf, write_gltf_with_texture,
+    run_pipeline, simulate, simulate_with_frames, sketch_to_draft, write_fbx_binary_with_options,
+    write_fbx_with_options, write_glb, write_glb_with_texture, write_gltf, write_gltf_with_texture,
     write_mesh_document_json, write_obj, write_obj_with_options, write_obj_with_texture,
     write_retopo_obj, write_retopo_obj_with_options, write_texture_png, write_textured_retopo_obj,
     DesignDraft, DesignFlowOptions, DesignFlowResult, DesignSource, DesignUnderstanding,
@@ -43,6 +43,8 @@ pub struct SimOutputs {
     pub glb: Option<PathBuf>,
     /// Path for the ASCII FBX export.
     pub fbx: Option<PathBuf>,
+    /// Path for the binary FBX 7.4 export (mesh, rig, skin, clips).
+    pub fbx_binary: Option<PathBuf>,
     /// UV and mesh-processing options for OBJ/FBX outputs.
     pub obj_options: ObjOptions,
     /// Options for glTF/GLB outputs.
@@ -83,6 +85,8 @@ pub struct Outputs {
     /// FBX path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fbx: Option<String>,
+    /// Binary FBX 7.4 output path, if written.
+    pub fbx_binary: Option<String>,
     /// Per-frame OBJ directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub obj_frames: Option<String>,
@@ -110,6 +114,7 @@ impl Outputs {
             gltf: outputs.gltf.as_ref().map(|p| p.display().to_string()),
             glb: outputs.glb.as_ref().map(|p| p.display().to_string()),
             fbx: outputs.fbx.as_ref().map(|p| p.display().to_string()),
+            fbx_binary: outputs.fbx_binary.as_ref().map(|p| p.display().to_string()),
             obj_frames: outputs.obj_frames.as_ref().map(|p| p.display().to_string()),
             animation_cache: outputs
                 .animation_cache
@@ -207,6 +212,10 @@ pub fn simulate_pattern(
         write_fbx_with_options(&result, path, &outputs.obj_options)
             .with_context(|| format!("writing FBX to {}", path.display()))?;
     }
+    if let Some(path) = &outputs.fbx_binary {
+        write_fbx_binary_with_options(&result, path, &outputs.obj_options)
+            .with_context(|| format!("writing binary FBX to {}", path.display()))?;
+    }
     if let Some(path) = &outputs.gltf {
         write_gltf(&result, path, &outputs.gltf_options)
             .with_context(|| format!("writing glTF to {}", path.display()))?;
@@ -282,6 +291,8 @@ pub struct ExportRequest {
     pub glb: Option<PathBuf>,
     /// FBX path.
     pub fbx: Option<PathBuf>,
+    /// Binary FBX 7.4 path (mesh, rig, skin, clips).
+    pub fbx_binary: Option<PathBuf>,
     /// Per-frame OBJ output directory.
     pub obj_frames_dir: Option<PathBuf>,
     /// Prefix for per-frame OBJ files.
@@ -328,6 +339,12 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
         bytes += count;
         written.push(("FBX".to_owned(), path.display().to_string(), count));
     }
+    if let Some(path) = &request.fbx_binary {
+        let count = write_fbx_binary_with_options(&result, path, &request.obj_options)
+            .with_context(|| format!("writing binary FBX to {}", path.display()))?;
+        bytes += count;
+        written.push(("binary FBX".to_owned(), path.display().to_string(), count));
+    }
     if let Some(path) = &request.gltf {
         let count = write_gltf(&result, path, &request.gltf_options)
             .with_context(|| format!("writing glTF to {}", path.display()))?;
@@ -368,7 +385,7 @@ pub fn export_result_file_with(input: &Path, request: &ExportRequest) -> Result<
         written.push(("mesh report".to_owned(), path.display().to_string(), count));
     }
     if written.is_empty() {
-        bail!("export needs at least one output: --obj, --obj-retopo, --fbx, --gltf, --glb, --obj-frames-dir or --animation-cache");
+        bail!("export needs at least one output: --obj, --obj-retopo, --fbx, --fbx-binary, --gltf, --glb, --obj-frames-dir or --animation-cache");
     }
     Ok(ExportOutcome {
         vertices: result.positions_m.len(),
@@ -438,8 +455,27 @@ pub fn import_mesh_user_file(
             "json" | "mesh-json" | "mesh_json" => "json",
             "obj" => "obj",
             "fbx" | "fbx_ascii" => "fbx",
-            other => bail!("unknown mesh output format '{other}' (expected json, obj, or fbx)"),
+            "fbx-binary" | "fbx_binary" => "fbx-binary",
+            other => bail!(
+                "unknown mesh output format '{other}' (expected json, obj, fbx or fbx-binary)"
+            ),
         };
+        if normalised == "fbx-binary" {
+            let data = muslin_core::export_fbx_binary_rig(&outcome.document, None, VERSION)
+                .with_context(|| format!("writing binary FBX to {}", out_path.display()))?;
+            if let Some(parent) = out_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .with_context(|| format!("creating {}", parent.display()))?;
+                }
+            }
+            fs::write(out_path, &data)
+                .with_context(|| format!("writing mesh to {}", out_path.display()))?;
+            outcome.output = Some(out_path.display().to_string());
+            outcome.format = Some(normalised.to_owned());
+            outcome.bytes = Some(data.len());
+            return Ok(outcome);
+        }
         let (text, bytes) = match normalised {
             "json" => {
                 let bytes = write_mesh_document_json(&outcome.document, out_path)

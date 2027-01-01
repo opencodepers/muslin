@@ -763,7 +763,7 @@ pub fn import_obj_string(text: &str) -> Result<MeshDocument> {
 
 /// Import an OBJ or ASCII FBX mesh from disk into a mesh document.
 pub fn import_mesh_file(path: &Path) -> Result<MeshDocument> {
-    let text = fs::read_to_string(path).map_err(|err| {
+    let bytes = fs::read(path).map_err(|err| {
         MuslinError::Export(format!("cannot read mesh file {}: {err}", path.display()))
     })?;
     let extension = path
@@ -771,6 +771,15 @@ pub fn import_mesh_file(path: &Path) -> Result<MeshDocument> {
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    if extension == "fbx" && crate::fbx_binary::is_fbx_binary(&bytes) {
+        return Ok(crate::fbx_binary::import_fbx_binary(&bytes)?.document);
+    }
+    let text = String::from_utf8(bytes).map_err(|_| {
+        MuslinError::Export(format!(
+            "mesh file {} is not UTF-8 text and has no binary FBX header",
+            path.display()
+        ))
+    })?;
     match extension.as_str() {
         "fbx" => crate::fbx::import_fbx_string(&text),
         "obj" => import_obj_string(&text),
