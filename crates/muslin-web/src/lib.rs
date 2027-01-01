@@ -4903,4 +4903,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn import_pattern_matches_the_core_dxf_report_on_every_fixture() {
+        // The browser imports through `tm_import_pattern` -> `muslin_core::import_pattern_str`;
+        // the desktop dialog and CLI call `muslin_core::import_pattern_file`. Same parser, so the
+        // piece, annotation, approximation, refusal and ignored-metadata lists must be identical.
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for fixture in [
+            "cad_v30_arrays.dxf",
+            "cad_v30_annotations.dxf",
+            "cad_attrib_array.dxf",
+        ] {
+            let text = std::fs::read_to_string(format!("../../examples/patterns/{fixture}"))
+                .unwrap_or_else(|e| panic!("{fixture}: {e}"));
+            send(&text);
+            assert_eq!(tm_import_pattern(), 0, "{fixture}");
+            let out = out_json();
+            let report = &out["report"];
+            let (core_pattern, core_report) = import_pattern_str(
+                &text,
+                "imported_pattern",
+                PatternFormat::Dxf,
+                &PatternImportOptions::default(),
+            )
+            .unwrap_or_else(|e| panic!("{fixture}: {e}"));
+            let core_value = serde_json::to_value(&core_report).unwrap();
+            for field in [
+                "source_units",
+                "mm_per_unit",
+                "piece_count",
+                "hole_count",
+                "grainline_count",
+                "notch_count",
+                "seam_allowance_count",
+                "seam_count",
+                "sewing_relation_count",
+                "annotation_count",
+                "annotations",
+                "approximations",
+                "refusals",
+                "ignored_metadata",
+            ] {
+                assert_eq!(
+                    report[field], core_value[field],
+                    "{fixture} report field {field} differs between browser and core"
+                );
+            }
+            let browser_pattern: muslin_core::Pattern =
+                serde_json::from_value(out["pattern"].clone()).unwrap();
+            assert_eq!(
+                browser_pattern.annotations, core_pattern.annotations,
+                "{fixture} annotations differ between browser and core"
+            );
+            assert_eq!(browser_pattern.pieces.len(), core_pattern.pieces.len());
+        }
+    }
 }

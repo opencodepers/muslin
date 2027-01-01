@@ -1702,6 +1702,22 @@ fn parse_svg_path(d: &str) -> Result<Vec<Vec2>> {
     Ok(points)
 }
 
+/// Ordered `(x, y)` pairs of a repeated point code (for example 10/20 vertices of a LEADER).
+fn collect_point_pairs(entity: &DxfEntity, x_code: i32, y_code: i32) -> Vec<Vec2> {
+    let mut points = Vec::new();
+    let mut pending_x: Option<f64> = None;
+    for (code, value) in &entity.tags {
+        if *code == x_code {
+            pending_x = value.trim().parse::<f64>().ok();
+        } else if *code == y_code {
+            if let (Some(x), Ok(y)) = (pending_x.take(), value.trim().parse::<f64>()) {
+                points.push(Vec2::new(x, y));
+            }
+        }
+    }
+    points
+}
+
 fn parse_dxf(source: &str) -> Result<RawFile> {
     const SPLINE_TOLERANCE_MM: f64 = 0.25;
     const ARC_TOLERANCE_MM: f64 = 0.1;
@@ -1798,6 +1814,40 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
         }
         index += 1;
     }
+    // LEADER entities carry no text of their own: group 340 is a hard-pointer handle to the
+    // TEXT/MTEXT entity that holds the label. Resolve those handles once so the TEXT is imported
+    // at the leader's end instead of being imported twice.
+    let mut leader_text_handles: BTreeSet<String> = BTreeSet::new();
+    let mut leader_texts: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
+    for entity in &entities {
+        if entity.kind != "LEADER" {
+            continue;
+        }
+        let handle = entity.first(340).unwrap_or("").trim().to_ascii_uppercase();
+        if handle.is_empty() {
+            continue;
+        }
+        if let Some(target) = entities.iter().find(|candidate| {
+            matches!(candidate.kind.as_str(), "TEXT" | "MTEXT")
+                && candidate
+                    .first(5)
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case(&handle)
+        }) {
+            let text = target
+                .tags
+                .iter()
+                .filter(|(code, _)| *code == 1 || *code == 3)
+                .map(|(_, value)| value.as_str())
+                .collect::<String>();
+            if !text.trim().is_empty() {
+                leader_text_handles.insert(handle.clone());
+                leader_texts.insert(handle, text);
+            }
+        }
+    }
     let mut shapes: Vec<RawShape> = Vec::new();
     let mut approximations: Vec<String> = Vec::new();
     let mut refusals: Vec<String> = Vec::new();
@@ -1807,6 +1857,9 @@ fn parse_dxf(source: &str) -> Result<RawFile> {
         approximations: &mut approximations,
         refusals: &mut refusals,
         annotations: &mut annotations,
+        mm_per_unit,
+        leader_text_handles: &leader_text_handles,
+        leader_texts: &leader_texts,
         arc_tolerance_mm: ARC_TOLERANCE_MM,
         spline_tolerance_mm: SPLINE_TOLERANCE_MM,
     };
@@ -1945,6 +1998,9 @@ struct DxfContext<'a> {
     approximations: &'a mut Vec<String>,
     refusals: &'a mut Vec<String>,
     annotations: &'a mut Vec<PatternAnnotation>,
+    mm_per_unit: f64,
+    leader_text_handles: &'a BTreeSet<String>,
+    leader_texts: &'a std::collections::BTreeMap<String, String>,
     arc_tolerance_mm: f64,
     spline_tolerance_mm: f64,
 }
@@ -2068,6 +2124,15 @@ impl DxfContext<'_> {
                         i = next.saturating_sub(1);
                     }
                     let block_name = entity.first(2).unwrap_or("").to_ascii_uppercase();
+                    if block_name.starts_with("*D") {
+                        self.refusals.push(format!(
+                            "DXF {kind} block '{block_name}' on layer {layer} refused: anonymous dimension picture block; the DIMENSION entity supplies the text and this picture geometry is not imported"
+                        ));
+                        // Skip the INSERT and its trailing ATTRIB/SEQEND records; `continue`
+                        // skips the loop's own increment, so land on the next entity here.
+                        i = if has_seqend { next + 1 } else { next };
+                        continue;
+                    }
                     let cols = entity.int(70, 1).max(1);
                     let rows = entity.int(71, 1).max(1);
                     let total = (cols as usize).saturating_mul(rows as usize);
@@ -2170,9 +2235,105 @@ impl DxfContext<'_> {
                     }
                 }
                 "ARRAY" => {
-                    self.refusals.push(format!(
-                        "DXF ARRAY on layer {layer} refused: associative ARRAY is not converted; use INSERT/MINSERT arrays (group codes 70/71/44/45) or explode the array"
+                    // Legacy (R13/R14) ARRAY entity. Modern associative arrays are anonymous block
+                    // INSERTs (block name starting with `*`), which the INSERT arm already expands.
+                    // An ARRAY is read as a rectangular grid with the INSERT array codes: block
+                    // name (2), insertion point (10/20), scale (41/42), rotation (50), column and
+                    // row counts (70/71) and column and row spacing (44/45). Some old writers put
+                    // the spacing in 40/41 (the R12 REPEAT/ENDREP codes); those are accepted when
+                    // 44/45 are absent, and then the scale stays 1.
+                    let block_name = entity.first(2).unwrap_or("").trim().to_ascii_uppercase();
+                    if block_name.is_empty() {
+                        self.refusals.push(format!(
+                            "DXF ARRAY on layer {layer} refused: no block name (group 2); array geometry cannot be resolved"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let has_counts = entity
+                        .tags
+                        .iter()
+                        .any(|(code, _)| *code == 70 || *code == 71);
+                    if !has_counts {
+                        self.refusals.push(format!(
+                            "DXF ARRAY block '{block_name}' on layer {layer} refused: no column/row counts (group codes 70/71); a polar or associative-only ARRAY carries no rectangular grid to expand"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let cols = entity.int(70, 1).max(1);
+                    let rows = entity.int(71, 1).max(1);
+                    let total = (cols as usize).saturating_mul(rows as usize);
+                    if total > 64 {
+                        self.refusals.push(format!(
+                            "DXF ARRAY block '{block_name}' on layer {layer} refused: array {cols}x{rows} = {total} instances exceeds the limit of 64"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let has_insert_spacing = entity
+                        .tags
+                        .iter()
+                        .any(|(code, _)| *code == 44 || *code == 45);
+                    let col_spacing = if has_insert_spacing {
+                        entity.f64(44).unwrap_or(0.0)
+                    } else {
+                        entity.f64(40).unwrap_or(0.0)
+                    };
+                    let row_spacing = if has_insert_spacing {
+                        entity.f64(45).unwrap_or(0.0)
+                    } else {
+                        entity.f64(41).unwrap_or(0.0)
+                    };
+                    if (cols > 1 && col_spacing.abs() <= 1e-9)
+                        || (rows > 1 && row_spacing.abs() <= 1e-9)
+                    {
+                        self.refusals.push(format!(
+                            "DXF ARRAY block '{block_name}' on layer {layer} refused: array {cols}x{rows} has zero spacing (column {:.2} mm, row {:.2} mm); instances would overlap",
+                            col_spacing, row_spacing
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let Some(block) = self.blocks.iter().find(|b| b.name == block_name) else {
+                        self.refusals.push(format!(
+                            "DXF ARRAY block '{block_name}' on layer {layer} refused: block '{block_name}' is not defined; array {cols}x{rows} is not expanded"
+                        ));
+                        i += 1;
+                        continue;
+                    };
+                    if depth >= 8 {
+                        self.refusals.push(format!(
+                            "DXF ARRAY block '{block_name}' on layer {layer} refused: nesting deeper than 8"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let position =
+                        Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0));
+                    let (sx, sy) = if has_insert_spacing {
+                        (entity.f64(41).unwrap_or(1.0), entity.f64(42).unwrap_or(1.0))
+                    } else {
+                        (1.0, 1.0)
+                    };
+                    let rotation_rad = entity.f64(50).unwrap_or(0.0).to_radians();
+                    self.approximations.push(format!(
+                        "DXF ARRAY block '{block_name}' on layer {layer}: array {cols}x{rows} = {total} instances expanded (column spacing {:.2} mm, row spacing {:.2} mm)",
+                        col_spacing, row_spacing
                     ));
+                    let axis_x = Vec2::new(rotation_rad.cos(), rotation_rad.sin());
+                    let axis_y = Vec2::new(-rotation_rad.sin(), rotation_rad.cos());
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            let offset = axis_x * (col as f64 * col_spacing)
+                                + axis_y * (row as f64 * row_spacing);
+                            let instance_pos = position + offset;
+                            let local =
+                                DxfXform::insert(block.base, instance_pos, sx, sy, rotation_rad);
+                            let child = DxfXform::compose(&xform, &local);
+                            self.expand(&block.entities, child, Some(&layer), depth + 1, shapes);
+                        }
+                    }
                 }
                 "ATTRIB" => {
                     let tag = entity.first(2).unwrap_or("").trim().to_owned();
@@ -2181,6 +2342,12 @@ impl DxfContext<'_> {
                     ));
                 }
                 "TEXT" | "MTEXT" => {
+                    let text_handle = entity.first(5).unwrap_or("").trim().to_ascii_uppercase();
+                    if !text_handle.is_empty() && self.leader_text_handles.contains(&text_handle) {
+                        // Imported once by its LEADER (group 340 reference) at the leader end.
+                        i += 1;
+                        continue;
+                    }
                     let text = entity
                         .tags
                         .iter()
@@ -2215,6 +2382,203 @@ impl DxfContext<'_> {
                             layer: layer_name,
                         });
                     }
+                }
+                "DIMENSION" => {
+                    // Dimension geometry lives in an anonymous picture block (`*D#`) that this
+                    // importer does not read; the label is the override text (group 1) or the
+                    // measured value (group 42, or the distance between definition points
+                    // 13/14 for linear and aligned dimensions), converted to millimetres.
+                    let dim_type = entity.int(70, 0) & 0x07;
+                    let type_label = match dim_type {
+                        0 => "rotated",
+                        1 => "aligned",
+                        2 => "angular",
+                        3 => "diameter",
+                        4 => "radius",
+                        5 => "angular_3pt",
+                        6 => "ordinate",
+                        _ => "unknown",
+                    };
+                    let override_text = entity.first(1).unwrap_or("").trim().to_owned();
+                    let text = if override_text == " " {
+                        self.refusals.push(format!(
+                            "DXF DIMENSION ({type_label}) on layer {layer} refused: text suppressed (override is a single space)"
+                        ));
+                        i += 1;
+                        continue;
+                    } else if !override_text.is_empty() && override_text != "<>" {
+                        override_text
+                    } else {
+                        let measured = entity
+                            .f64(42)
+                            .filter(|value| value.is_finite() && *value > 0.0)
+                            .or_else(|| {
+                                match (
+                                    entity.f64(13),
+                                    entity.f64(23),
+                                    entity.f64(14),
+                                    entity.f64(24),
+                                ) {
+                                    (Some(x13), Some(y13), Some(x14), Some(y14)) => {
+                                        let distance = Vec2::new(x14 - x13, y14 - y13).length();
+                                        (distance > 0.0).then_some(distance)
+                                    }
+                                    _ => None,
+                                }
+                            });
+                        let Some(measured) = measured else {
+                            self.refusals.push(format!(
+                                "DXF DIMENSION ({type_label}) on layer {layer} refused: no text override (group 1) and no measurement (group 42 or definition points 13/14); the picture block is not read"
+                            ));
+                            i += 1;
+                            continue;
+                        };
+                        format!("{:.1} mm", measured * self.mm_per_unit)
+                    };
+                    let position = if entity.first(11).is_some() && entity.first(21).is_some() {
+                        Vec2::new(entity.f64(11).unwrap_or(0.0), entity.f64(21).unwrap_or(0.0))
+                    } else {
+                        Vec2::new(entity.f64(10).unwrap_or(0.0), entity.f64(20).unwrap_or(0.0))
+                    };
+                    let position = xform.apply(position);
+                    let index = self.annotations.len() + 1;
+                    self.annotations.push(PatternAnnotation {
+                        id: format!("annotation-{index}"),
+                        name: format!("DIMENSION_{type_label}_{index}"),
+                        text,
+                        position_mm: position,
+                        layer,
+                    });
+                }
+                "LEADER" => {
+                    let points = collect_point_pairs(entity, 10, 20);
+                    if points.is_empty() {
+                        self.refusals.push(format!(
+                            "DXF LEADER on layer {layer} refused: no vertices (group 10/20)"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let handle_ref = entity.first(340).unwrap_or("").trim().to_ascii_uppercase();
+                    if handle_ref.is_empty() {
+                        self.refusals.push(format!(
+                            "DXF LEADER on layer {layer} refused: no annotation reference (group 340); a leader with no text reference is not imported"
+                        ));
+                        i += 1;
+                        continue;
+                    }
+                    let Some(text) = self.leader_texts.get(&handle_ref) else {
+                        self.refusals.push(format!(
+                            "DXF LEADER on layer {layer} refused: annotation reference handle '{handle_ref}' (group 340) does not resolve to a TEXT/MTEXT entity in this file"
+                        ));
+                        i += 1;
+                        continue;
+                    };
+                    if entity.int(72, 0) == 1 {
+                        self.approximations.push(format!(
+                            "DXF LEADER on layer {layer}: spline path type (group 72 = 1) read from its {} listed vertices (group 10/20), not resampled",
+                            points.len()
+                        ));
+                    }
+                    let index = self.annotations.len() + 1;
+                    let position = xform.apply(*points.last().unwrap());
+                    self.annotations.push(PatternAnnotation {
+                        id: format!("annotation-{index}"),
+                        name: format!("LEADER_{index}"),
+                        text: text.clone(),
+                        position_mm: position,
+                        layer,
+                    });
+                }
+                "MLEADER" => {
+                    // MLEADER wraps its data in `300 CONTEXT_DATA{` ... `301 }` sections;
+                    // `302 LEADER{` ... `303 }` hold leader lines, `304 LEADER_LINE{` ... `305 }`
+                    // hold each line's vertices, and 304 outside a leader line is one line of
+                    // text content. 10/20 are leader vertices inside a leader line and the
+                    // content base position outside one; 12/22 are the text location.
+                    let mut in_leader_line = false;
+                    let mut leader_points: Vec<Vec2> = Vec::new();
+                    let mut content_points: Vec<Vec2> = Vec::new();
+                    let mut text_points: Vec<Vec2> = Vec::new();
+                    let mut texts: Vec<String> = Vec::new();
+                    let mut content_type: Option<i32> = None;
+                    let mut pending_x: Option<f64> = None;
+                    for (code, value) in &entity.tags {
+                        match *code {
+                            304 => {
+                                if value.trim() == "LEADER_LINE{" {
+                                    in_leader_line = true;
+                                } else if !in_leader_line {
+                                    texts.push(value.clone());
+                                }
+                            }
+                            305 => in_leader_line = false,
+                            10 => pending_x = value.trim().parse::<f64>().ok(),
+                            20 => {
+                                if let (Some(x), Ok(y)) =
+                                    (pending_x.take(), value.trim().parse::<f64>())
+                                {
+                                    if in_leader_line {
+                                        leader_points.push(Vec2::new(x, y));
+                                    } else {
+                                        content_points.push(Vec2::new(x, y));
+                                    }
+                                }
+                            }
+                            12 => pending_x = value.trim().parse::<f64>().ok(),
+                            22 => {
+                                if let (Some(x), Ok(y)) =
+                                    (pending_x.take(), value.trim().parse::<f64>())
+                                {
+                                    text_points.push(Vec2::new(x, y));
+                                }
+                            }
+                            172 => content_type = value.trim().parse::<i32>().ok(),
+                            _ => {}
+                        }
+                    }
+                    let text_joined = texts
+                        .iter()
+                        .map(|line| line.trim())
+                        .filter(|line| !line.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if text_joined.is_empty() {
+                        let reason = match content_type {
+                            Some(1) | Some(3) => {
+                                format!(
+                                    "content is a block (group 172 = {}); block content is not read and no text content (group 304) is present",
+                                    content_type.unwrap_or(0)
+                                )
+                            }
+                            _ => "no text content (group 304)".to_owned(),
+                        };
+                        self.refusals
+                            .push(format!("DXF MLEADER on layer {layer} refused: {reason}"));
+                        i += 1;
+                        continue;
+                    }
+                    let Some(position) = text_points
+                        .first()
+                        .or_else(|| content_points.first())
+                        .or_else(|| leader_points.last())
+                        .copied()
+                    else {
+                        self.refusals.push(format!(
+                            "DXF MLEADER on layer {layer} refused: no text location (group 12/22), content base position or leader vertex (group 10/20)"
+                        ));
+                        i += 1;
+                        continue;
+                    };
+                    let position = xform.apply(position);
+                    let index = self.annotations.len() + 1;
+                    self.annotations.push(PatternAnnotation {
+                        id: format!("annotation-{index}"),
+                        name: format!("MLEADER_{index}"),
+                        text: text_joined,
+                        position_mm: position,
+                        layer,
+                    });
                 }
                 "HATCH" => {
                     let pattern = entity.first(2).unwrap_or("").to_owned();
@@ -2789,7 +3153,11 @@ fn ignored_dxf_metadata(source: &str) -> Vec<String> {
                             | "SPLINE"
                             | "INSERT"
                             | "MINSERT"
+                            | "ARRAY"
                             | "ATTRIB"
+                            | "DIMENSION"
+                            | "LEADER"
+                            | "MLEADER"
                             | "BLOCK"
                             | "ENDBLK"
                             | "TEXT"
