@@ -17,6 +17,7 @@ pub mod error;
 pub mod export;
 pub mod fabric;
 pub mod fbx;
+pub mod fbx_binary;
 pub mod fit;
 pub mod generate;
 pub mod geom2d;
@@ -99,15 +100,18 @@ pub use edit::{
 pub use error::{MuslinError, Result};
 pub use export::{
     export_animation_cache, export_animation_cache_json, export_diagnostics,
-    export_fbx_with_options, export_fbx_with_texture, export_obj_frame_string,
-    export_obj_frame_with_options, export_obj_string, export_obj_with_options,
-    export_obj_with_texture, render_preview_svg, write_animation_cache, write_fbx_with_options,
-    write_obj, write_obj_frames, write_obj_with_options, write_obj_with_texture, write_preview_svg,
-    AnimationCache, ExportDiagnostics, MeshState, ObjOptions, PreviewOptions, TexturedObj,
-    UvLayoutSummary,
+    export_fbx_binary_with_options, export_fbx_with_options, export_fbx_with_texture,
+    export_obj_frame_string, export_obj_frame_with_options, export_obj_string,
+    export_obj_with_options, export_obj_with_texture, render_preview_svg, write_animation_cache,
+    write_fbx_binary_with_options, write_fbx_with_options, write_obj, write_obj_frames,
+    write_obj_with_options, write_obj_with_texture, write_preview_svg, AnimationCache,
+    ExportDiagnostics, MeshState, ObjOptions, PreviewOptions, TexturedObj, UvLayoutSummary,
 };
 pub use fabric::{search_fabrics, FabricKind, FabricMaterial, FabricParams, FabricPresetInfo};
 pub use fbx::{export_fbx_string, import_fbx_string, write_fbx_document};
+pub use fbx_binary::{
+    export_fbx_binary_rig, import_fbx_auto, import_fbx_binary, write_fbx_binary_document, FbxImport,
+};
 pub use fit::{critique, fit_lines, FitMetrics};
 pub use generate::{
     generate_from_draft, generate_from_prompt, generate_from_sketch, generate_from_spec,

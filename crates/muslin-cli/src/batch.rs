@@ -625,6 +625,7 @@ impl BatchState {
             gltf: take_path(options, "gltf")?,
             glb: take_path(options, "glb")?,
             fbx: take_path(options, "fbx")?,
+            fbx_binary: take_path(options, "fbx-binary")?,
             obj_options: ObjOptions {
                 uv_method,
                 process: process.clone(),
@@ -729,6 +730,7 @@ impl BatchState {
             gltf: None,
             glb: None,
             fbx: None,
+            fbx_binary: None,
             obj_frames_dir: None,
             frame_prefix: "cloth".to_owned(),
             animation_cache: None,
@@ -745,10 +747,11 @@ impl BatchState {
             "obj" => request.obj = Some(output.clone()),
             "retopo" => request.obj_retopo = Some(output.clone()),
             "fbx" => request.fbx = Some(output.clone()),
+            "fbx-binary" | "fbx_binary" => request.fbx_binary = Some(output.clone()),
             "gltf" => request.gltf = Some(output.clone()),
             "glb" => request.glb = Some(output.clone()),
             other => {
-                bail!("unknown export format '{other}' (expected obj, retopo, fbx, gltf, or glb)")
+                bail!("unknown export format '{other}' (expected obj, retopo, fbx, fbx-binary, gltf, or glb)")
             }
         }
         let outcome = ops::export_result_file_with(&input, &request)?;
@@ -768,7 +771,7 @@ impl BatchState {
     ) -> Result<Vec<String>> {
         ensure_allowed(options, &["format"])?;
         if positional.len() != 2 {
-            bail!("usage: import <input.obj|.fbx> <output.json|.obj|.fbx> [format=json|obj|fbx]");
+            bail!("usage: import <input.obj|.fbx> <output.json|.obj|.fbx> [format=json|obj|fbx|fbx-binary]");
         }
         let input = PathBuf::from(positional[0]);
         let output = PathBuf::from(positional[1]);

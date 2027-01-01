@@ -492,6 +492,44 @@ pub fn write_fbx_with_options(
     write_text(path, &text)
 }
 
+/// Build a binary FBX 7.4 file (mesh, and the rig with skin weights and clips when the result
+/// carries a rig whose skin matches the exported mesh vertex count).
+pub fn export_fbx_binary_with_options(
+    result: &SimulationResult,
+    options: &ObjOptions,
+) -> Result<Vec<u8>> {
+    result.validate()?;
+    options.process.validate()?;
+    let manual_uv = options.uv_edit.is_some();
+    let layout = export_uv_layout(result, options)?;
+    let (processed, _) = processed_for_layout(result, &layout, options, manual_uv)?;
+    let mut doc = mesh_document_from_processed(result, &processed, "muslin-simulation")?;
+    crate::meshio::append_trims_to_document(result, &mut doc, &result.positions_m)?;
+    let vertex_count = doc.positions_m.len();
+    let rig = result.rig.as_ref().filter(|rig| {
+        rig.vertex_joints.len() == vertex_count
+            && rig.vertex_weights.len() == vertex_count
+            && rig.validate(result.positions_m.len()).is_ok()
+    });
+    crate::fbx_binary::export_fbx_binary_rig(&doc, rig, &result.muslin_version)
+}
+
+/// Write a binary FBX 7.4 file and return the number of bytes written.
+pub fn write_fbx_binary_with_options(
+    result: &SimulationResult,
+    path: &Path,
+    options: &ObjOptions,
+) -> Result<usize> {
+    let bytes = export_fbx_binary_with_options(result, options)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(path, &bytes)?;
+    Ok(bytes.len())
+}
+
 /// Build an OBJ string for one captured animation frame. `frame_index` indexes
 /// [`SimulationResult::frames`]; use [`export_obj_string`] for the final pose.
 pub fn export_obj_frame_string(result: &SimulationResult, frame_index: usize) -> Result<String> {

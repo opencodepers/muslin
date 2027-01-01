@@ -6343,6 +6343,7 @@ function renderPanelBody() {
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-gltf" type="button"><span data-icon="download"></span> Download glTF</button>
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-glb" type="button"><span data-icon="download"></span> Download GLB</button>
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-fbx" type="button"><span data-icon="download"></span> Download FBX</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-fbx-binary" type="button"><span data-icon="download"></span> Download binary FBX (rig + clips)</button>
         </div>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-export-obj-textured" type="button"><span data-icon="download"></span> Download textured OBJ + MTL + PNG</button>
@@ -6396,6 +6397,7 @@ function renderPanelBody() {
       }
     });
     $("btn-export-fbx").addEventListener("click", () => exportFormat("fbx"));
+    if ($("btn-export-fbx-binary")) $("btn-export-fbx-binary").addEventListener("click", () => exportFormat("fbx-binary"));
     $("btn-export-obj-textured").addEventListener("click", () => exportFormat("obj-textured"));
     $("btn-export-gltf-textured").addEventListener("click", () => exportFormat("gltf-textured"));
     $("btn-export-glb-textured").addEventListener("click", () => exportFormat("glb-textured"));

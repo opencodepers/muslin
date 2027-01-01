@@ -125,6 +125,7 @@ fn run() -> Result<()> {
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
                 fbx: args.fbx.clone(),
+                fbx_binary: args.fbx_binary.clone(),
                 obj_options: muslin_core::ObjOptions {
                     uv_method,
                     process: process.clone(),
@@ -167,6 +168,7 @@ fn run() -> Result<()> {
                 gltf: args.gltf.clone(),
                 glb: args.glb.clone(),
                 fbx: args.fbx.clone(),
+                fbx_binary: args.fbx_binary.clone(),
                 obj_frames_dir: args.obj_frames_dir.clone(),
                 frame_prefix: args.frame_prefix.clone(),
                 animation_cache: args.animation_cache.clone(),
@@ -214,6 +216,7 @@ fn run() -> Result<()> {
                 MeshOutputArg::Json => "json",
                 MeshOutputArg::Obj => "obj",
                 MeshOutputArg::Fbx => "fbx",
+                MeshOutputArg::FbxBinary => "fbx-binary",
             });
             let outcome = ops::import_mesh_user_file(&args.input, args.output.as_deref(), format)?;
             let summary = ops::import_mesh_summary(&outcome.document);

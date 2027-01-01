@@ -166,6 +166,7 @@ enum ExportFormat {
     Obj,
     Retopo,
     Fbx,
+    FbxBinary,
     Gltf,
     Glb,
     TexturedObj,
@@ -176,10 +177,11 @@ enum ExportFormat {
 }
 
 impl ExportFormat {
-    const ALL: [ExportFormat; 10] = [
+    const ALL: [ExportFormat; 11] = [
         ExportFormat::Obj,
         ExportFormat::Retopo,
         ExportFormat::Fbx,
+        ExportFormat::FbxBinary,
         ExportFormat::Gltf,
         ExportFormat::Glb,
         ExportFormat::TexturedObj,
@@ -194,6 +196,7 @@ impl ExportFormat {
             ExportFormat::Obj => "OBJ mesh",
             ExportFormat::Retopo => "Retopo quad OBJ",
             ExportFormat::Fbx => "ASCII FBX 7.4 (.fbx)",
+            ExportFormat::FbxBinary => "Binary FBX 7.4 with rig, skin and clips (.fbx)",
             ExportFormat::Gltf => "glTF 2.0 (.gltf)",
             ExportFormat::Glb => "Binary glTF (.glb)",
             ExportFormat::TexturedObj => "Textured OBJ + MTL + PNG",
@@ -209,7 +212,7 @@ impl ExportFormat {
             ExportFormat::Obj | ExportFormat::Retopo | ExportFormat::TexturedObj => {
                 "Destination .obj path"
             }
-            ExportFormat::Fbx => "Destination .fbx path",
+            ExportFormat::Fbx | ExportFormat::FbxBinary => "Destination .fbx path",
             ExportFormat::Gltf | ExportFormat::TexturedGltf => "Destination .gltf path",
             ExportFormat::Glb | ExportFormat::TexturedGlb => "Destination .glb path",
             ExportFormat::ObjFrames => "Destination folder for frame OBJ files",
@@ -220,7 +223,7 @@ impl ExportFormat {
     fn extension(self) -> &'static str {
         match self {
             ExportFormat::Obj | ExportFormat::Retopo | ExportFormat::TexturedObj => "obj",
-            ExportFormat::Fbx => "fbx",
+            ExportFormat::Fbx | ExportFormat::FbxBinary => "fbx",
             ExportFormat::Gltf | ExportFormat::TexturedGltf => "gltf",
             ExportFormat::Glb | ExportFormat::TexturedGlb => "glb",
             ExportFormat::ObjFrames => "frames",
@@ -234,6 +237,7 @@ impl ExportFormat {
             self,
             ExportFormat::Obj
                 | ExportFormat::Fbx
+                | ExportFormat::FbxBinary
                 | ExportFormat::Gltf
                 | ExportFormat::Glb
                 | ExportFormat::TexturedObj
@@ -259,6 +263,7 @@ impl std::str::FromStr for ExportFormat {
             "obj" => Ok(ExportFormat::Obj),
             "retopo" | "obj-retopo" => Ok(ExportFormat::Retopo),
             "fbx" => Ok(ExportFormat::Fbx),
+            "fbx-binary" | "fbx_binary" | "binary-fbx" => Ok(ExportFormat::FbxBinary),
             "gltf" => Ok(ExportFormat::Gltf),
             "glb" => Ok(ExportFormat::Glb),
             "textured-obj" | "obj-textured" => Ok(ExportFormat::TexturedObj),
@@ -267,7 +272,7 @@ impl std::str::FromStr for ExportFormat {
             "obj-frames" | "frames" => Ok(ExportFormat::ObjFrames),
             "animation-cache" | "cache" => Ok(ExportFormat::AnimationCache),
             other => Err(format!(
-                "unknown export format '{other}' (expected obj, retopo, fbx, gltf, glb, textured-obj, textured-gltf, textured-glb, obj-frames, animation-cache)"
+                "unknown export format '{other}' (expected obj, retopo, fbx, fbx-binary, gltf, glb, textured-obj, textured-gltf, textured-glb, obj-frames, animation-cache)"
             )),
         }
     }
@@ -5605,6 +5610,11 @@ impl MuslinApp {
             }
             ExportFormat::Fbx => write_fbx_with_options(result, path, &obj_options)
                 .map(|bytes| format!("Exported ASCII FBX to {display} ({bytes} bytes)")),
+            ExportFormat::FbxBinary => {
+                muslin_core::write_fbx_binary_with_options(result, path, &obj_options).map(|bytes| {
+                    format!("Exported binary FBX 7.4 (mesh, rig, skin, clips) to {display} ({bytes} bytes)")
+                })
+            }
             ExportFormat::Gltf => write_gltf(result, path, &gltf_options).map(|bytes| {
                 format!(
                     "Exported glTF to {display} ({bytes} bytes, {} mesh)",
@@ -19361,6 +19371,7 @@ mod tests {
             ("obj", ExportFormat::Obj),
             ("retopo", ExportFormat::Retopo),
             ("fbx", ExportFormat::Fbx),
+            ("fbx-binary", ExportFormat::FbxBinary),
             ("gltf", ExportFormat::Gltf),
             ("glb", ExportFormat::Glb),
             ("textured-obj", ExportFormat::TexturedObj),
@@ -21681,5 +21692,62 @@ mod tests {
             "rejected rig JSON leaves the current rig unchanged"
         );
         let _ = std::fs::remove_file(&bad);
+    }
+
+    #[test]
+    fn editor_exports_binary_fbx_and_imports_the_rig_fixture_through_core() {
+        assert_eq!(
+            "fbx-binary".parse::<ExportFormat>().unwrap(),
+            ExportFormat::FbxBinary
+        );
+        assert!(ExportFormat::FbxBinary.label().contains("Binary FBX 7.4"));
+        let mut app = test_app();
+        app.pattern = create_pattern(TemplateKind::Tshirt, None);
+        let mut config = app.sim_config_for(&app.pattern);
+        config.steps = 4;
+        config.spacing_mm = 80.0;
+        config.substeps = 1;
+        config.iterations = 2;
+        config.rig_animation = true;
+        config.avatar = true;
+        let result = simulate_with_frames(&app.pattern, &config, 1, |_| {}).unwrap();
+        app.result = Some(result);
+        let dir = std::env::temp_dir().join(format!("muslin-binfbx-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rig.fbx");
+        let msg = app
+            .export_to(ExportFormat::FbxBinary, &path)
+            .expect("binary FBX export");
+        assert!(msg.contains("binary FBX 7.4"), "{msg}");
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(
+            muslin_core::fbx_binary::is_fbx_binary(&bytes),
+            "desktop export writes a binary FBX header"
+        );
+        // The same core importer the CLI uses reads the desktop export back with its rig.
+        let imported = muslin_core::import_fbx_auto(&bytes).expect("import desktop export");
+        assert_eq!(imported.format, "fbx_binary");
+        let rig = imported.rig.expect("rig exported with the T-shirt result");
+        assert!(rig.joints.len() >= 13, "{} joints", rig.joints.len());
+        assert_eq!(
+            rig.vertex_weights.len(),
+            imported.document.positions_m.len()
+        );
+        let max_sum_err = rig
+            .vertex_weights
+            .iter()
+            .map(|w| (w.iter().sum::<f32>() - 1.0).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_sum_err <= 1e-6, "weights sum error {max_sum_err}");
+        // The committed 14-joint fixture opens through that same core entry point.
+        let fixture = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/fbx/rigmesh_v31.fbx"
+        ))
+        .unwrap();
+        let fixture_import = muslin_core::import_fbx_auto(&fixture).expect("import fixture");
+        assert_eq!(fixture_import.rig.expect("fixture rig").joints.len(), 14);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

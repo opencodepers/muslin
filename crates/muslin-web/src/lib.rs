@@ -10,8 +10,9 @@
 use muslin_core::decimate::{MeshProcessOptions, RemeshMode};
 use muslin_core::edit::{self, PointField};
 use muslin_core::export::{
-    export_diagnostics, export_fbx_with_options, export_obj_with_options, export_obj_with_texture,
-    render_preview_svg, MeshState, ObjOptions, PreviewOptions,
+    export_diagnostics, export_fbx_binary_with_options, export_fbx_with_options,
+    export_obj_with_options, export_obj_with_texture, render_preview_svg, MeshState, ObjOptions,
+    PreviewOptions,
 };
 use muslin_core::fabric::FabricKind;
 use muslin_core::gltf::{
@@ -3151,6 +3152,38 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Decode standard base64 (with optional whitespace). Returns a named error on bad input.
+fn base64_decode(text: &str) -> std::result::Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut buffer: u32 = 0;
+    let mut bits = 0u32;
+    for ch in text.bytes() {
+        if ch.is_ascii_whitespace() {
+            continue;
+        }
+        let value = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a' + 26,
+            b'0'..=b'9' => ch - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => continue,
+            other => {
+                return Err(format!(
+                    "base64 input has an invalid character 0x{other:02x}"
+                ))
+            }
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
 fn parse_process(input: &Value) -> Result<MeshProcessOptions, String> {
     let process = input.get("process");
     let decimate = process
@@ -3312,6 +3345,16 @@ fn export_request(s: &State, input: &Value) -> Result<Value, String> {
             ));
             label = "ASCII FBX";
         }
+        "fbx-binary" => {
+            let bytes = export_fbx_binary_with_options(result, &obj_options)
+                .map_err(|e| format!("binary FBX export failed: {e}"))?;
+            files.push(export_file(
+                &format!("{base}.fbx"),
+                "application/octet-stream",
+                &bytes,
+            ));
+            label = "Binary FBX 7.4 (mesh, rig, skin, clips)";
+        }
         "obj-textured" => {
             let paint = parse_paint(input)?;
             let textured = export_obj_with_texture(result, &obj_options, &paint)
@@ -3373,7 +3416,7 @@ fn export_request(s: &State, input: &Value) -> Result<Value, String> {
         }
         other => {
             return Err(format!(
-                "unknown export format '{other}' (use obj, gltf, glb, fbx, obj-textured, gltf-textured, glb-textured or svg)"
+                "unknown export format '{other}' (use obj, gltf, glb, fbx, fbx-binary, obj-textured, gltf-textured, glb-textured or svg)"
             ));
         }
     }
@@ -3417,30 +3460,68 @@ pub extern "C" fn tm_import_mesh() -> u32 {
             .and_then(Value::as_str)
             .unwrap_or("obj")
             .to_ascii_lowercase();
-        let text = input
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "mesh import needs 'text'".to_string())?;
-        let document = match format.as_str() {
-            "obj" => import_obj_string(text).map_err(|e| format!("OBJ import failed: {e}"))?,
-            "fbx" => muslin_core::import_fbx_string(text)
-                .map_err(|e| format!("FBX import failed: {e}"))?,
+        let text = input.get("text").and_then(Value::as_str);
+        let bytes = match input.get("base64").and_then(Value::as_str) {
+            Some(b64) => Some(base64_decode(b64)?),
+            None => None,
+        };
+        let (document, rig, imported_format) = match format.as_str() {
+            "obj" => {
+                let text = text.ok_or_else(|| "OBJ mesh import needs 'text'".to_string())?;
+                (
+                    import_obj_string(text).map_err(|e| format!("OBJ import failed: {e}"))?,
+                    None,
+                    "obj".to_owned(),
+                )
+            }
+            "fbx" | "fbx-binary" => {
+                let imported = if let Some(bytes) = &bytes {
+                    muslin_core::import_fbx_auto(bytes)
+                        .map_err(|e| format!("FBX import failed: {e}"))?
+                } else {
+                    let text =
+                        text.ok_or_else(|| "FBX mesh import needs 'text' or 'base64'".to_string())?;
+                    muslin_core::import_fbx_auto(text.as_bytes())
+                        .map_err(|e| format!("FBX import failed: {e}"))?
+                };
+                (imported.document, imported.rig, imported.format)
+            }
             other => {
                 return Err(format!(
-                    "unknown mesh import format '{other}' (use obj or fbx)"
+                    "unknown mesh import format '{other}' (use obj, fbx or fbx-binary)"
                 ))
             }
         };
         let mut summary = mesh_document_summary(&document);
         summary["ok"] = json!(true);
         summary["requestedFormat"] = json!(format);
-        s.message = format!(
-            "Imported {} mesh: {} vertices, {} triangles, {} groups",
-            format.to_ascii_uppercase(),
-            document.stats.vertices,
-            document.stats.triangles,
-            document.stats.groups
-        );
+        summary["importedFormat"] = json!(imported_format);
+        if let Some(rig) = &rig {
+            summary["rig"] = json!({
+                "joints": rig.joints.len(),
+                "clips": rig.clips.iter().map(|clip| clip.name.clone()).collect::<Vec<_>>(),
+                "skinnedVertices": rig.vertex_weights.len(),
+                "sourceFrameCount": rig.source_frame_count,
+            });
+        }
+        s.message = match &rig {
+            Some(rig) => format!(
+                "Imported {} mesh: {} vertices, {} triangles, {} groups, {} joints, {} clip(s)",
+                imported_format.to_ascii_uppercase(),
+                document.stats.vertices,
+                document.stats.triangles,
+                document.stats.groups,
+                rig.joints.len(),
+                rig.clips.len()
+            ),
+            None => format!(
+                "Imported {} mesh: {} vertices, {} triangles, {} groups",
+                imported_format.to_ascii_uppercase(),
+                document.stats.vertices,
+                document.stats.triangles,
+                document.stats.groups
+            ),
+        };
         s.output = summary.to_string().into_bytes();
         Ok(())
     });
@@ -4195,6 +4276,21 @@ pub extern "C" fn tm_export() -> u32 {
                     .map_err(|e| format!("GLB export failed: {e}"))?,
                 "GLB",
             ),
+            "fbx-binary" => {
+                let bytes = muslin_core::export_fbx_binary_with_options(
+                    result,
+                    &ObjOptions {
+                        uv_method: UvMethod::SeamAware,
+                        process: Default::default(),
+                        uv_edit: manual,
+                        mesh_state,
+                    },
+                )
+                .map_err(|e| format!("binary FBX export failed: {e}"))?;
+                s.message = format!("Exported binary FBX ({} bytes)", bytes.len());
+                s.output = bytes;
+                return Ok(());
+            }
             "svg" => (
                 render_preview_svg(
                     result,
@@ -5052,5 +5148,79 @@ mod tests {
             );
             assert_eq!(browser_pattern.pieces.len(), core_pattern.pieces.len());
         }
+    }
+
+    #[test]
+    fn fbx_binary_export_and_import_share_the_core_path() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        send(
+            r#"{"template":"tshirt","steps":4,"substeps":1,"iterations":2,"spacingMm":80,"avatar":true,"rigAnimation":true,"resetPattern":true}"#,
+        );
+        assert_eq!(
+            tm_simulate(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        // The desktop path: the core exporter called directly on the same result.
+        let core_bytes = with_state(|s| {
+            let result = s.result.as_ref().ok_or("no result")?;
+            muslin_core::export_fbx_binary_with_options(result, &muslin_core::ObjOptions::default())
+                .map_err(|e| e.to_string())
+        })
+        .unwrap();
+        assert!(muslin_core::fbx_binary::is_fbx_binary(&core_bytes));
+        // The browser path: tm_export with the fbx-binary export request.
+        send(r#"{"format":"fbx-binary","meshState":"draped","baseName":"muslin-tshirt"}"#);
+        assert_eq!(
+            tm_export(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let response = out_json();
+        assert_eq!(response["label"], "Binary FBX 7.4 (mesh, rig, skin, clips)");
+        let file = &response["files"][0];
+        assert_eq!(file["name"], "muslin-tshirt.fbx");
+        assert_eq!(file["mime"], "application/octet-stream");
+        let wasm_bytes = base64_decode(file["base64"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            wasm_bytes, core_bytes,
+            "browser fbx-binary export bytes must equal the core (desktop) bytes"
+        );
+        // Round trip through the browser import entry (base64 bytes of the committed fixture).
+        let fixture = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/fbx/rigmesh_v31.fbx"
+        ))
+        .unwrap();
+        send(&format!(
+            "{{\"format\":\"fbx\",\"base64\":\"{}\"}}",
+            base64_encode(&fixture)
+        ));
+        assert_eq!(
+            tm_import_mesh(),
+            0,
+            "{}",
+            with_state(|s| Ok(s.message.clone())).unwrap()
+        );
+        let summary = out_json();
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["importedFormat"], "fbx_binary");
+        assert_eq!(summary["rig"]["joints"], 14);
+        assert_eq!(summary["rig"]["clips"], serde_json::json!(["walk", "turn"]));
+        assert_eq!(summary["rig"]["skinnedVertices"], 7);
+        assert_eq!(summary["vertices"], 7);
+        // Unreadable bytes get a named refusal through the browser path too.
+        send(&format!(
+            "{{\"format\":\"fbx\",\"base64\":\"{}\"}}",
+            base64_encode(b"Kaydara FBX Binary  \x00\x1a\x00")
+        ));
+        assert_ne!(tm_import_mesh(), 0);
+        let msg = with_state(|s| Ok(s.message.clone())).unwrap();
+        assert!(
+            msg.contains("truncated"),
+            "named refusal expected, got: {msg}"
+        );
     }
 }
