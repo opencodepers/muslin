@@ -1826,6 +1826,7 @@ dependencies = [
  "egui_kittest",
  "muslin-core",
  "muslin-render",
+ "muslin-share-server",
  "png 0.17.16",
  "pollster 0.4.0",
  "serde_json",
@@ -1875,6 +1876,15 @@ dependencies = [
  "png 0.17.16",
  "pollster 0.4.0",
  "wgpu",
+]
+
+[[package]]
+name = "muslin-share-server"
+version = "2.7.0"
+dependencies = [
+ "muslin-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

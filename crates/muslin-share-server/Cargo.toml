@@ -1,0 +1,20 @@
+[package]
+name = "muslin-share-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Small std-only server that stores one Muslin share payload behind a short id."
+
+[[bin]]
+name = "muslin-share-server"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+muslin-core = { path = "../muslin-core" }
+serde.workspace = true
+serde_json.workspace = true
