@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Muslin solver thread-mode probe</title>
+</head>
+<body>
+<pre id="out">loading</pre>
+<script type="module">
+import { detectSolverThreads, planWorkerPool, THREADS_MAX_WORKERS } from "../src/threads.js";
+const detected = detectSolverThreads();
+const threadedCase = detectSolverThreads(globalThis, { threadedWasm: true });
+window.__probe = {
+  detected,
+  threadedCase,
+  hardwareConcurrency: navigator.hardwareConcurrency,
+  plannedFor: [1, 2, 4, 8, 16].map((hw) => ({ hw, workers: planWorkerPool(hw) })),
+  maxWorkers: THREADS_MAX_WORKERS,
+};
+document.getElementById("out").textContent = JSON.stringify(window.__probe, null, 2);
+</script>
+</body>
+</html>
