@@ -4,6 +4,7 @@
 // pattern canvas and the export buttons.
 
 import { loadEngine } from "./wasm.js";
+import { detectSolverThreads, planWorkerPool, THREADS_MAX_WORKERS } from "./threads.js";
 import { icon } from "./icons.js";
 import { buildShareLink, decodeShareLink, SHARE_LINK_MAX, analyzeRunLink, analyzePatternLink, RUN_SETTING_ORDER, describeRunSettingValue } from "./share.js";
 import { installPrimitives, openDialog, closeDialog, syncAllSliderFills, syncSliderFill, showToast, Table } from "./primitives.js";
@@ -7018,6 +7019,9 @@ async function boot() {
 }
 
 window.__muslin = {
+  solverThreads: () => detectSolverThreads(),
+  plannedWorkerPool: (hw) => planWorkerPool(hw),
+  threadsMaxWorkers: THREADS_MAX_WORKERS,
   status: () => ({
     ready: state.ready,
     backend: state.backend,
