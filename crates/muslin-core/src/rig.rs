@@ -13,6 +13,72 @@ use serde::{Deserialize, Serialize};
 /// Schema version of the rig data stored in result JSON.
 pub const RIG_SCHEMA_VERSION: u32 = 1;
 
+/// Easing applied to the segment from one clip key to the next key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipEasing {
+    /// Straight linear blend between the two keys.
+    #[default]
+    Linear,
+    /// Hold the first key until just before the next key time, then jump.
+    Step,
+    /// Quadratic ease-in (slow start, fast end).
+    EaseIn,
+    /// Quadratic ease-out (fast start, slow end).
+    EaseOut,
+    /// Quadratic ease-in-out (slow start and end).
+    EaseInOut,
+}
+
+impl ClipEasing {
+    /// Stable lowercase name used in rig JSON and the UI.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Step => "step",
+            Self::EaseIn => "ease_in",
+            Self::EaseOut => "ease_out",
+            Self::EaseInOut => "ease_in_out",
+        }
+    }
+
+    /// Parse an easing name (accepts the JSON spelling and `ease-in` style dashes).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "linear" => Some(Self::Linear),
+            "step" => Some(Self::Step),
+            "ease_in" => Some(Self::EaseIn),
+            "ease_out" => Some(Self::EaseOut),
+            "ease_in_out" => Some(Self::EaseInOut),
+            _ => None,
+        }
+    }
+
+    /// Map a normalized segment parameter `u` in 0..=1 to the eased parameter.
+    pub fn apply(self, u: f64) -> f64 {
+        let u = u.clamp(0.0, 1.0);
+        match self {
+            Self::Linear => u,
+            Self::Step => {
+                if u >= 1.0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            Self::EaseIn => u * u,
+            Self::EaseOut => 1.0 - (1.0 - u) * (1.0 - u),
+            Self::EaseInOut => {
+                if u < 0.5 {
+                    2.0 * u * u
+                } else {
+                    1.0 - (-2.0 * u + 2.0) * (-2.0 * u + 2.0) / 2.0
+                }
+            }
+        }
+    }
+}
+
 /// One skeleton joint in world rest space.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +116,20 @@ pub struct RigClip {
     pub times_s: Vec<f64>,
     /// Joint tracks keyed at `times_s`.
     pub tracks: Vec<RigTrack>,
+    /// Easing for the segment that starts at each key time (one entry per key time,
+    /// or empty for all-linear). The entry for the last key is unused.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easings: Vec<ClipEasing>,
+}
+
+impl RigClip {
+    /// Easing for the segment from key `segment` to key `segment + 1` (linear by default).
+    pub fn easing_for_segment(&self, segment: usize) -> ClipEasing {
+        self.easings
+            .get(segment)
+            .copied()
+            .unwrap_or(ClipEasing::Linear)
+    }
 }
 
 /// An IK handle attached to a limb joint. Solving moves the chain so the end joint reaches the
@@ -95,6 +175,9 @@ pub struct RigData {
     /// IK handles on limbs. Empty for a freshly generated rig.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ik_handles: Vec<RigIkHandle>,
+    /// Optional second rig with shorter proportions that clips are retargeted onto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secondary_rig: Option<Box<RigData>>,
 }
 
 fn quat_axis_angle(axis: Vec3, angle: f64) -> [f64; 4] {
@@ -272,15 +355,18 @@ pub fn generate_rig(result: &SimulationResult) -> RigData {
                 name: "walk".to_owned(),
                 times_s: times.clone(),
                 tracks: walk_tracks,
+                easings: Vec::new(),
             },
             RigClip {
                 name: "turn".to_owned(),
                 times_s: times,
                 tracks: turn_tracks,
+                easings: Vec::new(),
             },
         ],
         source_frame_count: result.frames.len(),
         ik_handles: Vec::new(),
+        secondary_rig: None,
     }
 }
 
@@ -380,6 +466,14 @@ impl RigData {
                     clip.name
                 )));
             }
+            if !clip.easings.is_empty() && clip.easings.len() != clip.times_s.len() {
+                return Err(MuslinError::Simulation(format!(
+                    "rig clip '{}' has {} easing entries for {} keys",
+                    clip.name,
+                    clip.easings.len(),
+                    clip.times_s.len()
+                )));
+            }
             for track in &clip.tracks {
                 if track.joint >= self.joints.len() || track.rotations.len() != clip.times_s.len() {
                     return Err(MuslinError::Simulation(format!(
@@ -395,6 +489,14 @@ impl RigData {
                     )));
                 }
             }
+        }
+        if let Some(secondary) = &self.secondary_rig {
+            if secondary.secondary_rig.is_some() {
+                return Err(MuslinError::Simulation(
+                    "rig secondary form cannot have its own secondary rig".to_owned(),
+                ));
+            }
+            secondary.validate(vertex_count)?;
         }
         Ok(())
     }
@@ -990,9 +1092,78 @@ pub fn add_ik_handle(
     Ok(handle)
 }
 
-/// Solve one IK handle with cyclic coordinate descent on the rest pose. Returns the local
-/// rotation quaternion for each joint in the chain, in parent-to-child order.
-pub fn solve_ik_handle(rig: &RigData, handle: &RigIkHandle) -> Result<Vec<(usize, [f64; 4])>> {
+/// Update an existing IK handle target and/or iteration count. The handle id and chain are
+/// kept; returns the updated handle.
+pub fn update_ik_handle(
+    rig: &mut RigData,
+    id: &str,
+    target_position_m: Option<[f64; 3]>,
+    iterations: Option<u32>,
+) -> Result<RigIkHandle> {
+    if let Some(target) = target_position_m {
+        if target.iter().any(|value| !value.is_finite()) {
+            return Err(MuslinError::Simulation(
+                "rig IK target must be finite".to_owned(),
+            ));
+        }
+    }
+    if let Some(count) = iterations {
+        if count == 0 || count > 256 {
+            return Err(MuslinError::Simulation(
+                "rig IK iterations must be in 1..=256".to_owned(),
+            ));
+        }
+    }
+    let handle = rig
+        .ik_handles
+        .iter_mut()
+        .find(|handle| handle.id == id)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig IK handle '{id}' not found")))?;
+    if let Some(target) = target_position_m {
+        handle.target_position_m = target;
+    }
+    if let Some(count) = iterations {
+        handle.iterations = count;
+    }
+    Ok(handle.clone())
+}
+
+/// Remove an IK handle by id. Returns the removed handle.
+pub fn remove_ik_handle(rig: &mut RigData, id: &str) -> Result<RigIkHandle> {
+    let index = rig
+        .ik_handles
+        .iter()
+        .position(|handle| handle.id == id)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig IK handle '{id}' not found")))?;
+    Ok(rig.ik_handles.remove(index))
+}
+
+/// Measured result of solving one IK handle: end-effector distance to the target before and
+/// after the cyclic coordinate descent solve.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct IkSolveReport {
+    /// Handle id.
+    pub handle_id: String,
+    /// End-effector joint name.
+    pub joint: String,
+    /// First joint of the solved chain.
+    pub chain_root: String,
+    /// Number of joints in the solved chain.
+    pub chain_joints: usize,
+    /// Distance from the rest end joint to the target before solving, in metres.
+    pub before_error_m: f64,
+    /// Distance from the solved end joint to the target after solving, in metres.
+    pub after_error_m: f64,
+    /// CCD iterations used.
+    pub iterations: u32,
+}
+
+type SolvedRotations = Vec<(usize, [f64; 4])>;
+
+fn solve_ik_handle_world(
+    rig: &RigData,
+    handle: &RigIkHandle,
+) -> Result<(SolvedRotations, Vec<Vec3>)> {
     let chain = ik_chain(rig, handle.chain_root, handle.joint)?;
     let end = handle.joint;
     let target = vec3_from_array(handle.target_position_m);
@@ -1038,7 +1209,9 @@ pub fn solve_ik_handle(rig: &RigData, handle: &RigIkHandle) -> Result<Vec<(usize
             if axis_len <= 1e-12 {
                 continue;
             }
-            let angle = to_end.dot(to_target).clamp(-1.0, 1.0).acos();
+            let angle = (to_end.dot(to_target) / (to_end.length() * to_target.length()))
+                .clamp(-1.0, 1.0)
+                .acos();
             let delta = quat_axis_angle(axis, angle);
             for &descendant in &subtrees[slot] {
                 world_positions[descendant] =
@@ -1057,7 +1230,42 @@ pub fn solve_ik_handle(rig: &RigData, handle: &RigIkHandle) -> Result<Vec<(usize
         let local = quat_normalize(quat_mul(quat_inverse(parent_world), world_quats[joint]));
         out.push((joint, local));
     }
-    Ok(out)
+    Ok((out, world_positions))
+}
+
+/// Solve one IK handle with cyclic coordinate descent on the rest pose. Returns the local
+/// rotation quaternion for each joint in the chain, in parent-to-child order.
+pub fn solve_ik_handle(rig: &RigData, handle: &RigIkHandle) -> Result<SolvedRotations> {
+    Ok(solve_ik_handle_world(rig, handle)?.0)
+}
+
+/// Solve one IK handle and measure the end-effector error before and after the solve.
+pub fn solve_ik_handle_report(
+    rig: &RigData,
+    handle_id: &str,
+) -> Result<(SolvedRotations, IkSolveReport)> {
+    let handle = rig
+        .ik_handles
+        .iter()
+        .find(|handle| handle.id == handle_id)
+        .cloned()
+        .ok_or_else(|| MuslinError::Simulation(format!("rig IK handle '{handle_id}' not found")))?;
+    let chain = ik_chain(rig, handle.chain_root, handle.joint)?;
+    let target = vec3_from_array(handle.target_position_m);
+    let rest_end = vec3_from_array(rig.joints[handle.joint].rest_position_m);
+    let before_error_m = (rest_end - target).length();
+    let (solved, world_positions) = solve_ik_handle_world(rig, &handle)?;
+    let after_error_m = (world_positions[handle.joint] - target).length();
+    let report = IkSolveReport {
+        handle_id: handle.id.clone(),
+        joint: rig.joints[handle.joint].name.clone(),
+        chain_root: rig.joints[handle.chain_root].name.clone(),
+        chain_joints: chain.len(),
+        before_error_m,
+        after_error_m,
+        iterations: handle.iterations.max(1),
+    };
+    Ok((solved, report))
 }
 
 /// Solve an IK handle and write the solved rotations into a clip (or a new `ik` clip).
@@ -1066,13 +1274,17 @@ pub fn apply_ik_handle(
     handle_id: &str,
     clip_name: Option<&str>,
 ) -> Result<String> {
-    let handle = rig
-        .ik_handles
-        .iter()
-        .find(|handle| handle.id == handle_id)
-        .cloned()
-        .ok_or_else(|| MuslinError::Simulation(format!("rig IK handle '{handle_id}' not found")))?;
-    let solved = solve_ik_handle(rig, &handle)?;
+    Ok(apply_ik_handle_report(rig, handle_id, clip_name)?.0)
+}
+
+/// Solve an IK handle, write the solved rotations into a clip, and return the clip name with
+/// the measured before/after end-effector error.
+pub fn apply_ik_handle_report(
+    rig: &mut RigData,
+    handle_id: &str,
+    clip_name: Option<&str>,
+) -> Result<(String, IkSolveReport)> {
+    let (solved, report) = solve_ik_handle_report(rig, handle_id)?;
     let name = clip_name
         .map(str::to_owned)
         .or_else(|| rig.clips.first().map(|clip| clip.name.clone()))
@@ -1084,6 +1296,7 @@ pub fn apply_ik_handle(
             name: name.clone(),
             times_s: vec![0.0, 0.5],
             tracks: Vec::new(),
+            easings: Vec::new(),
         });
         rig.clips.len() - 1
     };
@@ -1105,7 +1318,7 @@ pub fn apply_ik_handle(
         };
         track.rotations = vec![rotation; key_count];
     }
-    Ok(name)
+    Ok((name, report))
 }
 
 /// Retarget a clip from one rig to another by matching joint names. Rotations are copied and
@@ -1179,6 +1392,7 @@ pub fn retarget_clip(
         name: name.clone(),
         times_s: clip.times_s.clone(),
         tracks,
+        easings: clip.easings.clone(),
     };
     if let Some(existing) = target.clips.iter_mut().find(|clip| clip.name == name) {
         *existing = retargeted.clone();
@@ -1221,6 +1435,7 @@ pub fn create_clip(rig: &mut RigData, name: &str, times_s: &[f64]) -> Result<usi
         name: name.to_owned(),
         times_s: times_s.to_vec(),
         tracks: Vec::new(),
+        easings: Vec::new(),
     };
     if let Some(existing) = rig.clips.iter_mut().find(|clip| clip.name == name) {
         *existing = clip;
@@ -1371,6 +1586,199 @@ pub fn delete_clip(rig: &mut RigData, name: &str) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Delete one key time from a clip. The time is removed from `times_s`, every track's
+/// rotations and translations, and the easing list; at least two keys must remain.
+/// Returns the removed key index.
+pub fn delete_clip_key(rig: &mut RigData, clip_name: &str, time_s: f64) -> Result<usize> {
+    let clip = rig
+        .clips
+        .iter_mut()
+        .find(|clip| clip.name == clip_name)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig clip '{clip_name}' not found")))?;
+    if clip.times_s.len() <= 2 {
+        return Err(MuslinError::Simulation(format!(
+            "rig clip '{clip_name}' needs at least two keys; cannot delete the last remaining key"
+        )));
+    }
+    let index = clip
+        .times_s
+        .iter()
+        .position(|existing| (*existing - time_s).abs() <= 1e-9)
+        .ok_or_else(|| {
+            MuslinError::Simulation(format!(
+                "rig clip '{clip_name}' has no key at {time_s:.3} s"
+            ))
+        })?;
+    clip.times_s.remove(index);
+    for track in &mut clip.tracks {
+        if index < track.rotations.len() {
+            track.rotations.remove(index);
+        }
+        if !track.translations.is_empty() && index < track.translations.len() {
+            track.translations.remove(index);
+        }
+    }
+    if !clip.easings.is_empty() && index < clip.easings.len() {
+        clip.easings.remove(index);
+    }
+    Ok(index)
+}
+
+/// Set the easing of the segment that starts at key time `time_s` in a clip. Missing easing
+/// entries default to linear; the list is kept at one entry per key time. Returns the key
+/// index.
+pub fn set_clip_easing(
+    rig: &mut RigData,
+    clip_name: &str,
+    time_s: f64,
+    easing: ClipEasing,
+) -> Result<usize> {
+    let clip = rig
+        .clips
+        .iter_mut()
+        .find(|clip| clip.name == clip_name)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig clip '{clip_name}' not found")))?;
+    let index = clip
+        .times_s
+        .iter()
+        .position(|existing| (*existing - time_s).abs() <= 1e-9)
+        .ok_or_else(|| {
+            MuslinError::Simulation(format!(
+                "rig clip '{clip_name}' has no key at {time_s:.3} s"
+            ))
+        })?;
+    if clip.easings.len() != clip.times_s.len() {
+        clip.easings.resize(clip.times_s.len(), ClipEasing::Linear);
+    }
+    clip.easings[index] = easing;
+    Ok(index)
+}
+
+/// Expand eased clip segments into dense key samples for export. Linear clips are returned
+/// unchanged; step segments keep the first value until just before the next key; eased
+/// segments get eight samples with quaternion slerp and translation lerp. The result has
+/// linear interpolation semantics and no easing list, so glTF linear samplers reproduce it.
+pub fn bake_clip_for_export(clip: &RigClip) -> RigClip {
+    let segment_count = clip.times_s.len().saturating_sub(1);
+    let needs_bake = (0..segment_count).any(|i| clip.easing_for_segment(i) != ClipEasing::Linear);
+    if !needs_bake || clip.times_s.len() < 2 {
+        return clip.clone();
+    }
+    let mut samples: Vec<(f64, usize, f64)> = vec![(clip.times_s[0], 0, 0.0)];
+    for i in 0..segment_count {
+        let t0 = clip.times_s[i];
+        let t1 = clip.times_s[i + 1];
+        let duration = t1 - t0;
+        if duration.is_nan() || duration <= 0.0 {
+            continue;
+        }
+        let easing = clip.easing_for_segment(i);
+        match easing {
+            ClipEasing::Linear => samples.push((t1, i, 1.0)),
+            ClipEasing::Step => {
+                let hold = t1 - (duration * 1e-4).max(1e-6);
+                if hold > t0 {
+                    samples.push((hold, i, 0.0));
+                }
+                samples.push((t1, i, 1.0));
+            }
+            _ => {
+                let steps = 8usize;
+                for k in 1..steps {
+                    let u = k as f64 / steps as f64;
+                    samples.push((t0 + duration * u, i, easing.apply(u)));
+                }
+                samples.push((t1, i, 1.0));
+            }
+        }
+    }
+    let mut times: Vec<f64> = Vec::with_capacity(samples.len());
+    let mut kept: Vec<(usize, f64)> = Vec::with_capacity(samples.len());
+    for (time, segment, alpha) in samples {
+        if let Some(&last) = times.last() {
+            if time <= last + 1e-9 {
+                continue;
+            }
+        }
+        times.push(time);
+        kept.push((segment, alpha));
+    }
+    let mut tracks = Vec::with_capacity(clip.tracks.len());
+    for track in &clip.tracks {
+        let mut rotations = Vec::with_capacity(times.len());
+        let has_translations = !track.translations.is_empty();
+        let mut translations = if has_translations {
+            Vec::with_capacity(times.len())
+        } else {
+            Vec::new()
+        };
+        for &(segment, alpha) in &kept {
+            let i = segment.min(clip.times_s.len().saturating_sub(2));
+            let j = (i + 1).min(track.rotations.len().saturating_sub(1));
+            let a = *track.rotations.get(i).unwrap_or(&IDENTITY);
+            let b = *track.rotations.get(j).unwrap_or(&IDENTITY);
+            let q = if (alpha - 1.0).abs() < 1e-12 {
+                b
+            } else if alpha.abs() < 1e-12 {
+                a
+            } else {
+                quat_slerp(a, b, alpha)
+            };
+            rotations.push(q);
+            if has_translations {
+                let ta = *track.translations.get(i).unwrap_or(&[0.0, 0.0, 0.0]);
+                let tb = *track.translations.get(j).unwrap_or(&ta);
+                translations.push([
+                    ta[0] + (tb[0] - ta[0]) * alpha,
+                    ta[1] + (tb[1] - ta[1]) * alpha,
+                    ta[2] + (tb[2] - ta[2]) * alpha,
+                ]);
+            }
+        }
+        tracks.push(RigTrack {
+            joint: track.joint,
+            rotations,
+            translations,
+        });
+    }
+    RigClip {
+        name: clip.name.clone(),
+        times_s: times,
+        tracks,
+        easings: Vec::new(),
+    }
+}
+
+/// Build a second rig with the same joint names as `rig` but shorter proportions (92% height,
+/// 94% width/depth) around the lowest joint. Used by desktop and browser clip retargeting.
+pub fn second_rig(rig: &RigData) -> RigData {
+    let mut source = rig.clone();
+    source.ik_handles.clear();
+    source.secondary_rig = None;
+    let pivot_y = rig
+        .joints
+        .iter()
+        .map(|joint| joint.rest_position_m[1])
+        .fold(f64::INFINITY, f64::min);
+    for joint in &mut source.joints {
+        joint.rest_position_m[1] = pivot_y + (joint.rest_position_m[1] - pivot_y) * 0.92;
+        joint.rest_position_m[0] *= 0.94;
+        joint.rest_position_m[2] *= 0.94;
+    }
+    for index in 0..source.joints.len() {
+        let world = source.joints[index].rest_position_m;
+        let local = match source.joints[index].parent {
+            Some(parent) => {
+                let p = source.joints[parent].rest_position_m;
+                [world[0] - p[0], world[1] - p[1], world[2] - p[2]]
+            }
+            None => world,
+        };
+        source.joints[index].local_translation_m = local;
+    }
+    source
 }
 
 /// Rename a clip. Names must be non-empty and unique in the rig.

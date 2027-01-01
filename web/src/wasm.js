@@ -226,6 +226,12 @@ export async function loadEngine(url) {
       if (result && result.pose) result.pose.elapsedMs = performance.now() - started;
       return result;
     },
+    /** Import rig JSON onto the current result; returns the imported rig JSON. */
+    rigImport(text) {
+      writeInput(String(text));
+      call(ex.tm_rig_import());
+      return JSON.parse(outputText());
+    },
     /** Rigged glTF/GLB (skin, bind pose and every authored clip) or rig JSON bytes. */
     rigExport(format) {
       writeInput(String(format || "glb"));

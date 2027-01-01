@@ -39,18 +39,18 @@ use muslin_core::{
     remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
     remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
     resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
-    seam_length_report, set_joint_parent, set_outline_point, set_piece_layer, set_pleat,
-    set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing,
-    set_tack, set_trim, set_zipper_open, sew_block, sew_seams, simulate_with_frames,
-    sketch_to_draft, unsew_block, unsew_seams, update_dart, validation_issues, write_pattern_file,
-    AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath, BlockKind,
-    BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, GradeSize,
-    InternalLineKind, LayerSetting, LibraryEntry, MotionClip, MotionRetime, ObjOptions,
-    PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind, PointField, PoseBlend,
-    PressureMode, RetopoOptions, RigClip, RigClipPose, RigData, SeamEase, SeamRef, SegmentGeometry,
-    SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
-    SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue,
-    Vec2 as PVec2, Vec3, DEFAULT_TOLERANCE_PERCENT,
+    seam_length_report, second_rig, set_joint_parent, set_outline_point, set_piece_layer,
+    set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage,
+    set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block, sew_seams,
+    simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams, update_dart,
+    validation_issues, write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements,
+    AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole,
+    DesignDraft, FabricKind, GradeSize, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
+    MotionRetime, ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat,
+    PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigClipPose, RigData,
+    SeamEase, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
+    SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim,
+    TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3, DEFAULT_TOLERANCE_PERCENT,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -17797,30 +17797,7 @@ fn perform_rig_action(
 /// Build a second template rig with the same joint names but slightly shorter proportions, so the
 /// editor can demonstrate retargeting a clip from one rig to another.
 fn template_rig(rig: &RigData) -> RigData {
-    let mut source = rig.clone();
-    source.ik_handles.clear();
-    let pivot_y = rig
-        .joints
-        .iter()
-        .map(|joint| joint.rest_position_m[1])
-        .fold(f64::INFINITY, f64::min);
-    for joint in &mut source.joints {
-        joint.rest_position_m[1] = pivot_y + (joint.rest_position_m[1] - pivot_y) * 0.92;
-        joint.rest_position_m[0] *= 0.94;
-        joint.rest_position_m[2] *= 0.94;
-    }
-    for index in 0..source.joints.len() {
-        let world = source.joints[index].rest_position_m;
-        let local = match source.joints[index].parent {
-            Some(parent) => {
-                let p = source.joints[parent].rest_position_m;
-                [world[0] - p[0], world[1] - p[1], world[2] - p[2]]
-            }
-            None => world,
-        };
-        source.joints[index].local_translation_m = local;
-    }
-    source
+    second_rig(rig)
 }
 
 fn apply_demo_layer_settings(settings: &mut AppSimSettings) {

@@ -39,6 +39,11 @@ const state = {
   rig: null,
   rigJoint: 0,
   rigClip: "",
+  rigHandle: "",
+  rigKeyTime: null,
+  rigEasingTime: null,
+  rigKeyEasing: "linear",
+  rigIkReport: null,
   rigEditMessage: "",
   rigExport: null,
   rigPreview: null,
@@ -4974,6 +4979,12 @@ function rigEditorHtml() {
       <label class="tm-edit-field"><span>Quat Z</span><input class="spectrum-NumberField-input" id="rig-key-qz" type="number" step="0.05" value="0"></label>
       <label class="tm-edit-field"><span>Quat W</span><input class="spectrum-NumberField-input" id="rig-key-qw" type="number" step="0.05" value="1"></label>
     </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Translation X (m)</span><input class="spectrum-NumberField-input" id="rig-key-tx" type="number" step="0.01" value="${Number(j.localTranslationM ? j.localTranslationM[0] : 0).toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Translation Y (m)</span><input class="spectrum-NumberField-input" id="rig-key-ty" type="number" step="0.01" value="${Number(j.localTranslationM ? j.localTranslationM[1] : 0).toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Translation Z (m)</span><input class="spectrum-NumberField-input" id="rig-key-tz" type="number" step="0.01" value="${Number(j.localTranslationM ? j.localTranslationM[2] : 0).toFixed(4)}"></label>
+    </div>
+    <div class="tm-row-toggle"><label for="rig-key-use-translation">Also key the local translation</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="rig-key-use-translation"></div>
     <div class="tm-btn-row">
       <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-set-key" type="button">Set key</button>
     </div>
@@ -4984,7 +4995,7 @@ function rigEditorHtml() {
       const previewTime = Math.max(0, Math.min(Number(state.rigPreviewTime) || 0, previewDuration || 0));
       const previewOpts = clips.map((c) => `<option value="${esc(c.name)}"${c.name === previewClip ? " selected" : ""}>${esc(c.name)} (${rigPreviewClipDuration(c.name).toFixed(2)} s)</option>`).join("");
       const speedOpts = [[0.5, "0.5x"], [1, "1x"], [2, "2x"]].map(([v, label]) => `<option value="${v}"${Number(state.rigPreviewSpeed) === v ? " selected" : ""}>${label}</option>`).join("");
-      return `<div class="tm-subhead">Live clip preview (before export)</div>
+      const previewHtml = `<div class="tm-subhead">Live clip preview (before export)</div>
     <p class="tm-section-note" id="rig-preview-status">${esc(rigPreviewStatusText())}</p>
     <div class="tm-edit-row3">
       <label class="tm-edit-field"><span>Preview clip</span><select class="spectrum-Picker-input" id="rig-preview-clip">${previewOpts}</select></label>
@@ -5001,6 +5012,80 @@ function rigEditorHtml() {
       <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-preview-play" type="button">${state.rigPreviewPlaying ? "Pause preview" : "Play preview"}</button>
       <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-preview-exit" type="button">Exit preview</button>
     </div>`;
+      const clip = clips.find((c) => c.name === clipName) || null;
+      const times = clip && Array.isArray(clip.timesS) ? clip.timesS : [];
+      const easings = clip && Array.isArray(clip.easings) ? clip.easings : [];
+      const keyTime = times.includes(Number(state.rigKeyTime)) ? Number(state.rigKeyTime) : (times[0] ?? 0);
+      const easingTime = times.includes(Number(state.rigEasingTime)) ? Number(state.rigEasingTime) : (times[0] ?? 0);
+      const timeOpts = (selected) => times.map((t) => `<option value="${t}"${Math.abs(t - selected) < 1e-9 ? " selected" : ""}>t=${Number(t).toFixed(3)} s</option>`).join("");
+      const easingLabels = [["linear", "Linear"], ["step", "Step"], ["ease_in", "Ease in"], ["ease_out", "Ease out"], ["ease_in_out", "Ease in-out"]];
+      const currentEasing = easings[Math.max(0, times.indexOf(easingTime))] || "linear";
+      const easingOpts = easingLabels.map(([id, label]) => `<option value="${id}"${id === (state.rigKeyEasing || currentEasing) ? " selected" : ""}>${label}</option>`).join("");
+      const summary = times.length ? `Keys [${times.map((t) => Number(t).toFixed(3)).join(", ")}] s · easings [${times.slice(0, -1).map((_, i) => (easings[i] || "linear")).join(", ")}] · translation keys on ${(clip.tracks || []).filter((t) => (t.translations || []).length > 0).length} track(s)` : "No keys in this clip yet.";
+      const secondary = rig.secondaryRig || null;
+      const secondaryClips = secondary ? (secondary.clips || []).map((c) => `${c.name} (${(c.timesS || []).length} keys)`).join(", ") : "none";
+      const retargetOpts = clips.map((c) => `<option value="${esc(c.name)}"${c.name === clipName ? " selected" : ""}>${esc(c.name)}</option>`).join("");
+      return previewHtml + `<div class="tm-subhead">Key deletion and easing</div>
+    <p class="tm-section-note" id="rig-clip-summary">${esc(summary)}${secondary ? ` · Secondary rig (${(secondary.joints || []).length} joints): clips ${esc(secondaryClips || "none")}` : ""}</p>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Delete key at (s)</span><select class="spectrum-Picker-input" id="rig-delete-key-time">${timeOpts(keyTime)}</select></label>
+      <label class="tm-edit-field"><span>Easing key at (s)</span><select class="spectrum-Picker-input" id="rig-easing-time">${timeOpts(easingTime)}</select></label>
+      <label class="tm-edit-field"><span>Easing to next key</span><select class="spectrum-Picker-input" id="rig-key-easing">${easingOpts}</select></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-delete-key" type="button">Delete key</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-apply-easing" type="button">Set easing</button>
+    </div>
+    <div class="tm-subhead">Retarget clip onto a second rig</div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Source clip</span><select class="spectrum-Picker-input" id="rig-retarget-clip">${retargetOpts}</select></label>
+      <label class="tm-edit-field"><span>New clip name</span><input class="spectrum-TextField-input" id="rig-retarget-name" type="text" placeholder="walk_short"></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-retarget" type="button">Retarget clip</button>
+    </div>
+    <p class="tm-section-note" id="rig-secondary-status">Second rig: ${secondary ? `${(secondary.joints || []).length} joints (92% height, 94% width/depth), ${(secondary.clips || []).length} clip(s): ${esc(secondaryClips || "none")}` : "not built yet; Retarget builds it with the shared core second_rig() helper."}</p>`;
+    })()}
+    ${(() => {
+      const handles = rig.ikHandles || [];
+      const selectedId = handles.some((h) => h.id === state.rigHandle) ? state.rigHandle : (handles[0] ? handles[0].id : "");
+      const handle = handles.find((h) => h.id === selectedId) || null;
+      const handleOpts = handles.length
+        ? handles.map((h) => `<option value="${esc(h.id)}"${h.id === selectedId ? " selected" : ""}>${esc(h.id)} · ${esc(joints[h.joint] ? joints[h.joint].name : "?")} → chain root ${esc(joints[h.chainRoot] ? joints[h.chainRoot].name : "?")}</option>`).join("")
+        : `<option value="">No IK handles yet</option>`;
+      const tx = handle ? Number(handle.targetPositionM[0]) : Number(j.restPositionM[0]) + 0.08;
+      const ty = handle ? Number(handle.targetPositionM[1]) : Number(j.restPositionM[1]) + 0.05;
+      const tz = handle ? Number(handle.targetPositionM[2]) : Number(j.restPositionM[2]) + 0.02;
+      const iterations = handle ? Number(handle.iterations || 16) : 16;
+      const padX = Math.max(0, Math.min(1, (tx + 0.6) / 1.2)) * 100;
+      const padY = Math.max(0, Math.min(1, (1.8 - ty) / 1.8)) * 100;
+      const report = state.rigIkReport;
+      const reportText = report
+        ? `IK report: ${report.handleId} on ${report.joint} (chain root ${report.chainRoot}, ${report.chainJoints} joints, ${report.iterations} iterations): end effector error ${Number(report.beforeErrorM).toFixed(6)} m before → ${Number(report.afterErrorM).toFixed(6)} m after solving.`
+        : "No IK solve yet. Add a handle on the selected joint, drag the pad or edit the target, then Solve IK.";
+      return `<div class="tm-subhead">IK handles</div>
+    <p class="tm-section-note" id="rig-ik-status">${handles.length} IK handle(s) on this rig. Add IK creates a handle on the selected joint (${ji}: ${esc(j.name)}) with the chain root taken from its grandparent, the same core add_ik_handle() the desktop uses.</p>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Handle</span><select class="spectrum-Picker-input" id="rig-ik-handle">${handleOpts}</select></label>
+      <label class="tm-edit-field"><span>New handle id</span><input class="spectrum-TextField-input" id="rig-ik-id" type="text" placeholder="ik_arm"></label>
+      <label class="tm-edit-field"><span>Iterations</span><input class="spectrum-NumberField-input" id="rig-ik-iterations" type="number" min="1" max="256" step="1" value="${iterations}"></label>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Target X (m)</span><input class="spectrum-NumberField-input" id="rig-ik-x" type="number" step="0.005" value="${tx.toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Target Y (m)</span><input class="spectrum-NumberField-input" id="rig-ik-y" type="number" step="0.005" value="${ty.toFixed(4)}"></label>
+      <label class="tm-edit-field"><span>Target Z (m)</span><input class="spectrum-NumberField-input" id="rig-ik-z" type="number" step="0.005" value="${tz.toFixed(4)}"></label>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Solve into clip (new or existing)</span><input class="spectrum-TextField-input" id="rig-ik-clip-name" type="text" placeholder="ik (blank = selected clip)"></label>
+    </div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-add-ik" type="button">Add IK</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-update-ik" type="button">Update IK</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-remove-ik" type="button">Remove IK</button>
+      <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-solve-ik" type="button">Solve IK</button>
+    </div>
+    <label class="tm-edit-field"><span>Drag target in the panel (horizontal = X, vertical = Y)</span><div class="tm-ik-pad" id="rig-ik-pad" role="slider" tabindex="0" aria-label="Drag IK target X and Y" aria-valuetext="X ${tx.toFixed(3)} m, Y ${ty.toFixed(3)} m"><span class="tm-ik-pad-dot" id="rig-ik-pad-dot" style="left:${padX.toFixed(2)}%;top:${padY.toFixed(2)}%"></span></div></label>
+    <p class="tm-section-note" id="rig-ik-report">${esc(reportText)}</p>`;
     })()}`;
 }
 
@@ -6194,9 +6279,12 @@ function bindRigEditor() {
   if ($("btn-rig-set-key")) $("btn-rig-set-key").addEventListener("click", () => {
     const clip = $("rig-clip").value;
     if (!clip) { setMessage("Create a clip first.", true); return; }
-    const res = rigDo({ action: "set_key", clip, joint: $("rig-key-joint").value, time: num("rig-key-time"), rotation: [num("rig-key-qx"), num("rig-key-qy"), num("rig-key-qz", 1), num("rig-key-qw", 1)] });
+    const params = { action: "set_key", clip, joint: $("rig-key-joint").value, time: num("rig-key-time"), rotation: [num("rig-key-qx"), num("rig-key-qy"), num("rig-key-qz", 1), num("rig-key-qw", 1)] };
+    if ($("rig-key-use-translation") && $("rig-key-use-translation").checked) params.translation = [num("rig-key-tx"), num("rig-key-ty"), num("rig-key-tz")];
+    const res = rigDo(params);
     if (!res) return;
     state.rigClip = clip;
+    state.rigKeyTime = num("rig-key-time");
     renderPanel(); updateStatus();
   });
   // Live clip preview controls (item 3): pick clip, scrub time, play/pause, speed, skeleton.
@@ -6235,6 +6323,136 @@ function bindRigEditor() {
     exitRigPreview(true);
     renderPanel(); updateStatus();
   });
+  const keySel = $("rig-delete-key-time");
+  if (keySel) keySel.addEventListener("change", (ev) => { state.rigKeyTime = Number(ev.target.value); });
+  const easingSel = $("rig-easing-time");
+  if (easingSel) easingSel.addEventListener("change", (ev) => { state.rigEasingTime = Number(ev.target.value); renderPanel(); });
+  const easingKind = $("rig-key-easing");
+  if (easingKind) easingKind.addEventListener("change", (ev) => { state.rigKeyEasing = ev.target.value; });
+  if ($("btn-rig-delete-key")) $("btn-rig-delete-key").addEventListener("click", () => {
+    const clip = $("rig-clip").value;
+    if (!clip) { setMessage("Select a clip first.", true); return; }
+    const time = num("rig-delete-key-time");
+    const res = rigDo({ action: "delete_key", clip, time });
+    if (!res) return;
+    state.rigClip = clip;
+    state.rigKeyTime = null;
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-apply-easing")) $("btn-rig-apply-easing").addEventListener("click", () => {
+    const clip = $("rig-clip").value;
+    if (!clip) { setMessage("Select a clip first.", true); return; }
+    const time = num("rig-easing-time");
+    const easing = $("rig-key-easing").value;
+    const res = rigDo({ action: "set_easing", clip, time, easing });
+    if (!res) return;
+    state.rigClip = clip;
+    state.rigEasingTime = time;
+    state.rigKeyEasing = easing;
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-retarget")) $("btn-rig-retarget").addEventListener("click", () => {
+    const clip = $("rig-retarget-clip").value;
+    if (!clip) { setMessage("Select a clip to retarget first.", true); return; }
+    const newName = ($("rig-retarget-name").value || "").trim();
+    const res = rigDo({ action: "retarget", clip, newName: newName || undefined });
+    if (!res) return;
+    renderPanel(); updateStatus();
+  });
+  const currentHandleId = () => {
+    const sel = $("rig-ik-handle");
+    if (sel && sel.value) return sel.value;
+    return (state.rig.ikHandles || [])[0] ? state.rig.ikHandles[0].id : "";
+  };
+  if ($("rig-ik-handle")) $("rig-ik-handle").addEventListener("change", (ev) => { state.rigHandle = ev.target.value; renderPanel(); });
+  if ($("btn-rig-add-ik")) $("btn-rig-add-ik").addEventListener("click", () => {
+    const joints = state.rig.joints || [];
+    const joint = joints[Math.max(0, Math.min(Number(state.rigJoint) || 0, joints.length - 1))];
+    const id = ($("rig-ik-id").value || "").trim();
+    const params = { action: "add_ik", joint: joint.name, target: [num("rig-ik-x"), num("rig-ik-y"), num("rig-ik-z")], iterations: Math.max(1, Math.round(num("rig-ik-iterations", 16))) };
+    if (id) params.id = id;
+    const res = rigDo(params);
+    if (!res) return;
+    const handles = res.rig.ikHandles || [];
+    state.rigHandle = handles.length ? handles[handles.length - 1].id : "";
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-update-ik")) $("btn-rig-update-ik").addEventListener("click", () => {
+    const id = currentHandleId();
+    if (!id) { setMessage("Add an IK handle first.", true); return; }
+    const res = rigDo({ action: "update_ik", id, target: [num("rig-ik-x"), num("rig-ik-y"), num("rig-ik-z")], iterations: Math.max(1, Math.round(num("rig-ik-iterations", 16))) });
+    if (!res) return;
+    state.rigHandle = id;
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-remove-ik")) $("btn-rig-remove-ik").addEventListener("click", () => {
+    const id = currentHandleId();
+    if (!id) { setMessage("No IK handle to remove.", true); return; }
+    const res = rigDo({ action: "remove_ik", id });
+    if (!res) return;
+    state.rigHandle = "";
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-solve-ik")) $("btn-rig-solve-ik").addEventListener("click", () => {
+    const id = currentHandleId();
+    if (!id) { setMessage("Add an IK handle first.", true); return; }
+    const clipName = ($("rig-ik-clip-name").value || "").trim();
+    const params = { action: "apply_ik", id };
+    if (clipName) params.clip = clipName;
+    const res = rigDo(params);
+    if (!res) return;
+    state.rigIkReport = res.ikReport || null;
+    state.rigHandle = id;
+    if (clipName) state.rigClip = clipName;
+    renderPanel(); updateStatus();
+  });
+  const pad = $("rig-ik-pad");
+  if (pad) {
+    let drag = null;
+    const readTarget = () => [num("rig-ik-x", 0), num("rig-ik-y", 0), num("rig-ik-z", 0)];
+    const writeTarget = (x, y, z) => {
+      $("rig-ik-x").value = x.toFixed(4);
+      $("rig-ik-y").value = y.toFixed(4);
+      $("rig-ik-z").value = z.toFixed(4);
+      const dot = $("rig-ik-pad-dot");
+      if (dot) {
+        dot.style.left = `${(Math.max(0, Math.min(1, (x + 0.6) / 1.2)) * 100).toFixed(2)}%`;
+        dot.style.top = `${(Math.max(0, Math.min(1, (1.8 - y) / 1.8)) * 100).toFixed(2)}%`;
+      }
+      pad.setAttribute("aria-valuetext", `X ${x.toFixed(3)} m, Y ${y.toFixed(3)} m`);
+    };
+    const clampTarget = (x, y) => [Math.min(0.6, Math.max(-0.6, x)), Math.min(1.8, Math.max(0, y))];
+    pad.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      try { pad.setPointerCapture(ev.pointerId); } catch (e) {}
+      const t = readTarget();
+      drag = { id: ev.pointerId, startX: ev.clientX, startY: ev.clientY, x: t[0], y: t[1], z: t[2] };
+      pad.classList.add("is-active");
+    });
+    pad.addEventListener("pointermove", (ev) => {
+      if (!drag) return;
+      const [nx, ny] = clampTarget(drag.x + (ev.clientX - drag.startX) * 0.001, drag.y - (ev.clientY - drag.startY) * 0.001);
+      writeTarget(nx, ny, drag.z);
+    });
+    const endPad = (ev) => {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      pad.classList.remove("is-active");
+      try { pad.releasePointerCapture(ev.pointerId); } catch (e) {}
+      if (Math.hypot(ev.clientX - d.startX, ev.clientY - d.startY) < 2) return;
+      const [nx, ny] = clampTarget(d.x + (ev.clientX - d.startX) * 0.001, d.y - (ev.clientY - d.startY) * 0.001);
+      const r4 = (v) => Math.round(v * 10000) / 10000;
+      const handleId = currentHandleId();
+      if (!handleId) { setMessage("Add an IK handle before dragging its target.", true); return; }
+      const res = rigDo({ action: "update_ik", id: handleId, target: [r4(nx), r4(ny), d.z], iterations: Math.max(1, Math.round(num("rig-ik-iterations", 16))) });
+      if (!res) return;
+      state.rigHandle = handleId;
+      renderPanel(); updateStatus();
+    };
+    pad.addEventListener("pointerup", endPad);
+    pad.addEventListener("pointercancel", endPad);
+  }
 }
 
 async function exportRig(kind) {
@@ -6579,8 +6797,9 @@ window.__muslin = {
     bodyMotionCycles: state.bodyMotionCycles,
     bodyMotionPeakDisplacementM: state.bodyMotionPeakDisplacementM,
     rigAnimation: state.rigAnimation,
-    rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips, ikHandles: state.rig.ikHandles || [] } : null,
+    rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips, ikHandles: state.rig.ikHandles || [], secondaryRig: state.rig.secondaryRig || null } : null,
     rigEditMessage: state.rigEditMessage || "",
+    rigIkReport: state.rigIkReport ? { ...state.rigIkReport } : null,
     rigExport: state.rigExport ? { ...state.rigExport } : null,
     rigPreview: state.rigPreview ? {
       clip: state.rigPreview.clip,
@@ -6861,6 +7080,16 @@ window.__muslin = {
   uvDetail: () => state.uv,
   shareLink: () => (state.patternOrigin === "template" ? buildShareLink(location.href.split("#")[0], state.template, state.editLog) : Promise.resolve(null)),
   patternJsonText: () => new TextDecoder().decode(state.engine.patternJson()),
+  rigImportJson: (text) => {
+    if (!state.result) throw new Error("run a simulation first");
+    state.engine.rigImport(text);
+    const res = state.engine.rigApply({ action: "get" });
+    state.rig = res.rig || null;
+    state.rigEditMessage = "Imported rig JSON";
+    renderPanel();
+    setMessage("Imported rig JSON");
+    return res.rig;
+  },
   runLinkFor: (ops, run) => buildShareLink(location.href.split("#")[0], state.template, ops, { run: run || currentRunSettings() }),
   analyzeRun: (ops, run) => analyzeRunLink(location.href.split("#")[0], state.template, ops, run || currentRunSettings(), { fabrics: FABRIC_IDS }),
   notCarried: () => shareNotCarriedItems(),

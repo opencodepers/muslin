@@ -4269,6 +4269,210 @@ try {
     await lcCtx.close();
   }
 
+  // -------------------------------------------- v2.9.0 items 1-2: IK handles and clip editing
+  section("v2.9.0 browser IK handles and clip editing (translation keys, key deletion, easing, retarget)");
+  {
+    const ikErrors = [];
+    const { context: ikCtx, page: ikp } = await openFreshPage(browser, base, ikErrors);
+    await ikp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await ikp.waitForTimeout(150);
+    await ikp.selectOption("#sim-template", "tshirt");
+    await waitStatus(ikp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await ikp.locator("#sim-avatar").isChecked())) await ikp.locator("#sim-avatar").check();
+    if (!(await ikp.locator("#sim-rig").isChecked())) await ikp.locator("#sim-rig").check();
+    await setNumber(ikp, "sim-steps", 20);
+    await ikp.click("#btn-run-panel");
+    const ikBase = await waitStatus(ikp, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.joints && s.rig.joints.length === 13 && s.rig.clips && s.rig.clips.length >= 2; }, 180000);
+    const ikControls = await ikp.evaluate(() => Boolean(document.getElementById("rig-ik-handle") && document.getElementById("btn-rig-add-ik") && document.getElementById("btn-rig-solve-ik") && document.getElementById("rig-ik-pad") && document.getElementById("btn-rig-delete-key") && document.getElementById("btn-rig-apply-easing") && document.getElementById("btn-rig-retarget") && document.getElementById("rig-key-use-translation")));
+    // ---- Item 1: create an IK handle on the forearm, drag the target pad, update and solve it.
+    await ikp.selectOption("#rig-joint", "6");
+    await ikp.waitForTimeout(120);
+    const forearm = ikBase.rig.joints[6];
+    const rest = forearm.restPositionM.map(Number);
+    await ikp.fill("#rig-ik-id", "ik_arm");
+    await ikp.fill("#rig-ik-x", (rest[0] + 0.05).toFixed(4));
+    await ikp.fill("#rig-ik-y", (rest[1] + 0.06).toFixed(4));
+    await ikp.fill("#rig-ik-z", (rest[2] + 0.02).toFixed(4));
+    await ikp.fill("#rig-ik-iterations", "32");
+    await ikp.click("#btn-rig-add-ik");
+    const ikAdded = await waitStatus(ikp, () => { const s = window.__muslin.status(); return s.rig && s.rig.ikHandles && s.rig.ikHandles.length === 1 && s.rig.ikHandles[0].id === "ik_arm"; });
+    const ikHandle = ikAdded.rig.ikHandles[0];
+    const ikAddOk = ikHandle.joint === 6 && ikHandle.chainRoot === 2 && ikAdded.rig.joints[2].name === "chest" && ikHandle.iterations === 32 && Math.abs(Number(ikHandle.targetPositionM[1]) - (rest[1] + 0.06)) < 1e-4 && /Added IK handle 'ik_arm'/.test(ikAdded.rigEditMessage || "");
+    // Drag the target pad 30 px right and 20 px up => +0.030 m in X and +0.020 m in Y.
+    await ikp.locator("#rig-ik-pad").scrollIntoViewIfNeeded();
+    await ikp.waitForTimeout(150);
+    const padBox = await ikp.locator("#rig-ik-pad").boundingBox();
+    await ikp.mouse.move(padBox.x + padBox.width / 2, padBox.y + padBox.height / 2);
+    await ikp.mouse.down();
+    await ikp.mouse.move(padBox.x + padBox.width / 2 + 30, padBox.y + padBox.height / 2 - 20, { steps: 6 });
+    await ikp.mouse.up();
+    const ikDragged = await waitStatus(ikp, (arg) => {
+      const s = window.__muslin.status();
+      const h = s.rig && s.rig.ikHandles && s.rig.ikHandles[0];
+      return h && Number(h.targetPositionM[0]) > arg.x + 0.075 && Number(h.targetPositionM[1]) > arg.y + 0.075;
+    }, 60000, { x: rest[0], y: rest[1] });
+    const dragTarget = ikDragged.rig.ikHandles[0].targetPositionM.map(Number);
+    const dragDelta = [dragTarget[0] - (rest[0] + 0.05), dragTarget[1] - (rest[1] + 0.06), dragTarget[2] - (rest[2] + 0.02)];
+    const dragOk = Math.abs(dragDelta[0] - 0.03) < 0.002 && Math.abs(dragDelta[1] - 0.02) < 0.002 && Math.abs(dragDelta[2]) < 2e-4 && /Updated IK handle 'ik_arm'/.test(ikDragged.rigEditMessage || "");
+    // Set the target back through the numeric fields with Update IK, then solve into a new clip.
+    const solveTarget = [rest[0] + 0.05, rest[1] + 0.06, rest[2] + 0.02];
+    const expectedBefore = Math.hypot(0.05, 0.06, 0.02);
+    await ikp.fill("#rig-ik-x", solveTarget[0].toFixed(4));
+    await ikp.fill("#rig-ik-y", solveTarget[1].toFixed(4));
+    await ikp.fill("#rig-ik-z", solveTarget[2].toFixed(4));
+    await ikp.click("#btn-rig-update-ik");
+    await waitStatus(ikp, (arg) => {
+      const s = window.__muslin.status();
+      const h = s.rig && s.rig.ikHandles && s.rig.ikHandles[0];
+      return h && Math.abs(Number(h.targetPositionM[0]) - arg[0]) < 1e-4 && Math.abs(Number(h.targetPositionM[1]) - arg[1]) < 1e-4 && Math.abs(Number(h.targetPositionM[2]) - arg[2]) < 1e-4;
+    }, 60000, solveTarget);
+    await ikp.fill("#rig-ik-clip-name", "ik_arm_clip");
+    await ikp.click("#btn-rig-solve-ik");
+    const ikSolved = await waitStatus(ikp, () => {
+      const s = window.__muslin.status();
+      return s.rigIkReport && s.rigIkReport.afterErrorM < 0.01 && s.rig.clips.some((c) => c.name === "ik_arm_clip");
+    }, 60000);
+    const rep = ikSolved.rigIkReport;
+    const ikClip = ikSolved.rig.clips.find((c) => c.name === "ik_arm_clip");
+    const ikTrackJoints = ikClip ? ikClip.tracks.map((t) => t.joint).sort((a, b) => a - b) : [];
+    const ikReportOk = rep && rep.handleId === "ik_arm" && rep.joint === "left_forearm" && rep.chainRoot === "chest" && rep.chainJoints === 3 && rep.iterations === 32 && Math.abs(rep.beforeErrorM - expectedBefore) < 2e-4 && rep.afterErrorM < rep.beforeErrorM * 0.25 && rep.afterErrorM < 0.01 && ikClip && ikClip.timesS.length === 2 && ikTrackJoints.join(",") === "2,5,6" && /Applied IK handle 'ik_arm' into clip 'ik_arm_clip'/.test(ikSolved.rigEditMessage || "");
+    const reportText = await ikp.locator("#rig-ik-report").innerText();
+    ok("browser IK handle: create on the selected joint, drag the target pad in the panel, update the target and solve it into a clip with measured before/after end-effector error",
+      ikControls && ikAddOk && dragOk && ikReportOk && /before/.test(reportText) && /after/.test(reportText),
+      `flags controls ${ikControls} add ${ikAddOk} drag ${dragOk} solve ${ikReportOk} reportText ${/before/.test(reportText) && /after/.test(reportText)}; handle ${ikHandle.id} on joint ${ikHandle.joint} (${forearm.name}) chain root ${ikHandle.chainRoot} (${ikAdded.rig.joints[ikHandle.chainRoot].name}) ${ikHandle.iterations} iterations; drag delta (${dragDelta.map((v) => v.toFixed(4)).join(", ")}) m; solve before ${rep ? Number(rep.beforeErrorM).toFixed(6) : "?"} m -> after ${rep ? Number(rep.afterErrorM).toFixed(6) : "?"} m (${rep ? rep.chainJoints : 0} joints, ${rep ? rep.iterations : 0} iterations); clip ik_arm_clip ${ikClip ? ikClip.timesS.length : 0} keys, tracks [${ikTrackJoints.join(", ")}]`);
+    // ---- Item 2: translation keys, key deletion, easing curves and retargeting onto a second rig.
+    await ikp.selectOption("#rig-joint", "1");
+    await ikp.waitForTimeout(100);
+    await ikp.fill("#rig-new-clip", "v29clip");
+    await ikp.click("#btn-rig-create-clip");
+    await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); return c && c.timesS.length === 2; });
+    await ikp.selectOption("#rig-clip", "v29clip");
+    await ikp.selectOption("#rig-key-joint", "spine");
+    await ikp.fill("#rig-key-time", "0.25");
+    await ikp.fill("#rig-key-qx", "0");
+    await ikp.fill("#rig-key-qy", "0");
+    await ikp.fill("#rig-key-qz", "0.382683");
+    await ikp.fill("#rig-key-qw", "0.92388");
+    if (!(await ikp.locator("#rig-key-use-translation").isChecked())) await ikp.locator("#rig-key-use-translation").check();
+    await ikp.fill("#rig-key-tx", "0.01");
+    await ikp.fill("#rig-key-ty", "0.02");
+    await ikp.fill("#rig-key-tz", "0");
+    await ikp.click("#btn-rig-set-key");
+    await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); const t = c && c.tracks.find((tr) => tr.joint === 1); return c && c.timesS.length === 3 && t && t.translations && t.translations.length === 3; });
+    // Add a temporary key at 0.4 s, then delete it through the panel.
+    await ikp.fill("#rig-key-time", "0.4");
+    await ikp.fill("#rig-key-qz", "0");
+    await ikp.fill("#rig-key-qw", "1");
+    if (await ikp.locator("#rig-key-use-translation").isChecked()) await ikp.locator("#rig-key-use-translation").uncheck();
+    await ikp.waitForTimeout(150);
+    await ikp.click("#btn-rig-set-key");
+    await ikp.waitForTimeout(150);
+    await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); return c && c.timesS.length === 4 && c.timesS.some((t) => Math.abs(t - 0.4) < 1e-6); });
+    await ikp.selectOption("#rig-delete-key-time", "0.4");
+    await ikp.click("#btn-rig-delete-key");
+    const ikDeleted = await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); return c && c.timesS.length === 3 && !c.timesS.some((t) => Math.abs(t - 0.4) < 1e-9); });
+    // Easing on segment 0 (ease_in_out) and segment 1 (ease_out).
+    await ikp.selectOption("#rig-easing-time", "0");
+    await ikp.selectOption("#rig-key-easing", "ease_in_out");
+    await ikp.click("#btn-rig-apply-easing");
+    await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); return c && c.easings && c.easings[0] === "ease_in_out"; });
+    await ikp.selectOption("#rig-easing-time", "0.25");
+    await ikp.selectOption("#rig-key-easing", "ease_out");
+    await ikp.click("#btn-rig-apply-easing");
+    const ikEased = await waitStatus(ikp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "v29clip"); return c && c.easings && c.easings[1] === "ease_out"; });
+    const editedClip = ikEased.rig.clips.find((c) => c.name === "v29clip");
+    const editedTrack = editedClip.tracks.find((t) => t.joint === 1);
+    const clipEditOk = editedClip.timesS.join(",") === "0,0.25,0.5" && editedClip.easings.join(",") === "ease_in_out,ease_out,linear" && editedTrack && editedTrack.rotations.length === 3 && Math.abs(editedTrack.rotations[1][2] - 0.382683) < 1e-4 && editedTrack.translations && editedTrack.translations.length === 3 && Math.abs(editedTrack.translations[1][1] - 0.02) < 1e-9 && /Deleted key/.test(ikDeleted.rigEditMessage || "") && /Set easing/.test(ikEased.rigEditMessage || "");
+    // Retarget the clip onto a second, shorter rig.
+    await ikp.selectOption("#rig-retarget-clip", "v29clip");
+    await ikp.fill("#rig-retarget-name", "v29clip_short");
+    await ikp.click("#btn-rig-retarget");
+    const ikRetargeted = await waitStatus(ikp, () => { const s = window.__muslin.status(); return s.rig && s.rig.secondaryRig && s.rig.secondaryRig.clips && s.rig.secondaryRig.clips.some((c) => c.name === "v29clip_short"); });
+    const second = ikRetargeted.rig.secondaryRig;
+    const secondClip = second.clips.find((c) => c.name === "v29clip_short");
+    const secondTrack = secondClip && secondClip.tracks.find((t) => t.joint === 1);
+    const secondaryStatus = await ikp.locator("#rig-secondary-status").innerText();
+    const retargetOk = second && second.joints.length === 13 && second.clips.length === 1 && secondClip.timesS.join(",") === "0,0.25,0.5" && secondClip.easings.join(",") === "ease_in_out,ease_out,linear" && secondClip.tracks.length === 1 && secondTrack && secondTrack.translations.length === 3 && second.joints[4].restPositionM[1] < ikBase.rig.joints[4].restPositionM[1] && /v29clip_short/.test(secondaryStatus) && /Retargeted clip 'v29clip'/.test(ikRetargeted.rigEditMessage || "");
+    ok("browser clip editing: translation keys, key deletion, per-segment easing curves and retargeting onto a second rig all run through the shared core rig functions",
+      clipEditOk && retargetOk,
+      `clip v29clip keys [${editedClip.timesS.join(", ")}], easings [${editedClip.easings.join(", ")}], spine keys ${editedTrack ? editedTrack.rotations.length : 0}, translations ${editedTrack && editedTrack.translations ? editedTrack.translations.length : 0}, translation Y at 0.25 s ${editedTrack && editedTrack.translations ? editedTrack.translations[1][1] : "?"}; secondary rig ${second ? second.joints.length : 0} joints, clips [${second ? second.clips.map((c) => c.name).join(", ") : ""}], retargeted keys [${secondClip ? secondClip.timesS.join(", ") : ""}] easings [${secondClip ? secondClip.easings.join(", ") : ""}] tracks ${secondClip ? secondClip.tracks.length : 0}`);
+    // ---- Export glTF, GLB and rig JSON, then import the rig JSON in a fresh page.
+    await ikp.locator("#rig-ik-pad").scrollIntoViewIfNeeded();
+    await ikp.screenshot({ path: path.join(CHECKS, "v29-ik-clips-1440.png") });
+    await ikp.locator('.tm-rail-btn[data-panel="export"]').click();
+    await ikp.waitForTimeout(150);
+    const dlIkGltf = await grabDownload(ikp, () => ikp.click("#btn-export-rig-gltf"));
+    let ikGltf = null;
+    try { ikGltf = JSON.parse(dlIkGltf.buf.toString("utf8")); } catch (e) {}
+    const dlIkGlb = await grabDownload(ikp, () => ikp.click("#btn-export-rig-glb"));
+    let ikGlb = null;
+    if (dlIkGlb.buf.length > 20 && dlIkGlb.buf.subarray(0, 4).toString("latin1") === "glTF") {
+      const jsonLen = dlIkGlb.buf.readUInt32LE(12);
+      try { ikGlb = JSON.parse(dlIkGlb.buf.subarray(20, 20 + jsonLen).toString("utf8")); } catch (e) {}
+    }
+    const dlIkJson = await grabDownload(ikp, () => ikp.click("#btn-export-rig-json"));
+    let ikRigJson = null;
+    try { ikRigJson = JSON.parse(dlIkJson.buf.toString("utf8")); } catch (e) {}
+    const gltfAnims = ikGltf && Array.isArray(ikGltf.animations) ? ikGltf.animations : [];
+    const gltfAnimNames = gltfAnims.map((a) => a.name);
+    const gltfNodes = ikGltf && Array.isArray(ikGltf.nodes) ? ikGltf.nodes : [];
+    const spineNodeIdx = gltfNodes.findIndex((n) => n.name === "joint_spine");
+    const secondaryNode = gltfNodes.some((n) => n.name === "secondary_joint_spine");
+    const authoredAnim = gltfAnims.find((a) => a.name === "v29clip");
+    const spineRotChannel = authoredAnim && authoredAnim.channels.find((ch) => ch.target && ch.target.node === spineNodeIdx && ch.target.path === "rotation");
+    const spineTransChannel = authoredAnim && authoredAnim.channels.find((ch) => ch.target && ch.target.node === spineNodeIdx && ch.target.path === "translation");
+    const accessors = ikGltf && Array.isArray(ikGltf.accessors) ? ikGltf.accessors : [];
+    const rotIn = spineRotChannel ? accessors[authoredAnim.samplers[spineRotChannel.sampler].input] : null;
+    const rotOut = spineRotChannel ? accessors[authoredAnim.samplers[spineRotChannel.sampler].output] : null;
+    const jsonClip = ikRigJson && Array.isArray(ikRigJson.clips) ? ikRigJson.clips.find((c) => c.name === "v29clip") : null;
+    const jsonSecond = ikRigJson && ikRigJson.secondary_rig ? ikRigJson.secondary_rig : null;
+    const gltfOk = ikGltf && ikGltf.asset && ikGltf.asset.version === "2.0" && gltfAnimNames.includes("ik_arm_clip") && gltfAnimNames.includes("v29clip") && gltfAnimNames.includes("v29clip_short") && secondaryNode && gltfNodes.some((n) => n.name === "joint_spine") && rotIn && rotOut && rotIn.count > 3 && rotOut.count === rotIn.count && spineTransChannel && ikGlb && Array.isArray(ikGlb.animations) && ikGlb.animations.map((a) => a.name).includes("v29clip_short") && ikGlb.nodes.some((n) => n.name === "secondary_joint_spine");
+    const jsonOk = jsonClip && jsonClip.times_s.join(",") === "0,0.25,0.5" && jsonClip.easings.join(",") === "ease_in_out,ease_out,linear" && jsonClip.tracks.some((t) => t.joint === 1 && t.translations.length === 3) && jsonSecond && jsonSecond.clips.some((c) => c.name === "v29clip_short" && c.easings.join(",") === "ease_in_out,ease_out,linear");
+    // Fresh page: run a short simulation, import the rig JSON exported above and check keys, easing, IK and the retargeted clip survive.
+    const frErrors = [];
+    const { context: frCtx, page: frp } = await openFreshPage(browser, base, frErrors);
+    await frp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await frp.waitForTimeout(150);
+    await frp.selectOption("#sim-template", "tshirt");
+    await waitStatus(frp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await frp.locator("#sim-avatar").isChecked())) await frp.locator("#sim-avatar").check();
+    if (!(await frp.locator("#sim-rig").isChecked())) await frp.locator("#sim-rig").check();
+    await setNumber(frp, "sim-steps", 20);
+    await frp.click("#btn-run-panel");
+    await waitStatus(frp, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.joints && s.rig.joints.length === 13; }, 180000);
+    const imported = await frp.evaluate((text) => window.__muslin.rigImportJson(text), dlIkJson.buf.toString("utf8"));
+    const importedClip = imported.clips.find((c) => c.name === "v29clip");
+    const importedSecond = imported.secondaryRig;
+    const importOk = imported.ikHandles.length === 1 && imported.ikHandles[0].id === "ik_arm" && imported.ikHandles[0].iterations === 32 && importedClip && importedClip.timesS.join(",") === "0,0.25,0.5" && importedClip.easings.join(",") === "ease_in_out,ease_out,linear" && importedClip.tracks.some((t) => t.joint === 1 && t.translations.length === 3 && Math.abs(t.translations[1][1] - 0.02) < 1e-9) && importedSecond && importedSecond.clips.some((c) => c.name === "v29clip_short" && c.easings.join(",") === "ease_in_out,ease_out,linear");
+    ok("browser rig export and re-import: glTF/GLB carry the eased, translated clip and the retargeted secondary clip, rig JSON keeps easings, translations and the secondary rig, and a fresh page imports it with no errors",
+      gltfOk && jsonOk && importOk && ikErrors.length === 0 && frErrors.length === 0,
+      `glTF ${dlIkGltf.buf.length} bytes animations [${gltfAnimNames.join(", ")}] secondary node ${secondaryNode}, v29clip spine rotation keys ${rotIn ? rotIn.count : 0} (output ${rotOut ? rotOut.count : 0}), translation channel ${Boolean(spineTransChannel)}; GLB ${dlIkGlb.buf.length} bytes; rig JSON ${dlIkJson.buf.length} bytes clips [${ikRigJson ? ikRigJson.clips.map((c) => c.name).join(", ") : "?"}], secondary clips [${jsonSecond ? jsonSecond.clips.map((c) => c.name).join(", ") : "?"}]; fresh page import ${importOk ? "ok" : "failed"} (errors ${ikErrors.length}/${frErrors.length})`);
+    numbers.rigIkClips = {
+      baseJoints: ikBase.rig.jointCount,
+      ik: {
+        handleId: ikHandle.id,
+        joint: forearm.name,
+        chainRoot: ikAdded.rig.joints[ikHandle.chainRoot].name,
+        iterations: ikHandle.iterations,
+        dragDeltaM: dragDelta,
+        beforeErrorM: rep ? rep.beforeErrorM : null,
+        afterErrorM: rep ? rep.afterErrorM : null,
+        chainJoints: rep ? rep.chainJoints : null,
+        clip: ikClip ? { name: ikClip.name, keys: ikClip.timesS.length, tracks: ikTrackJoints } : null,
+      },
+      clip: editedClip ? { name: editedClip.name, timesS: editedClip.timesS, easings: editedClip.easings, tracks: editedClip.tracks.map((t) => ({ joint: t.joint, keys: t.rotations.length, translations: t.translations.length })) } : null,
+      retarget: secondClip ? { rigJoints: second.joints.length, clip: secondClip.name, timesS: secondClip.timesS, easings: secondClip.easings, tracks: secondClip.tracks.length } : null,
+      gltf: { name: dlIkGltf.name, bytes: dlIkGltf.buf.length, animations: gltfAnimNames, v29clipSpineRotationKeys: rotIn ? rotIn.count : 0, secondaryNode },
+      glb: { name: dlIkGlb.name, bytes: dlIkGlb.buf.length, animations: ikGlb ? ikGlb.animations.map((a) => a.name) : [] },
+      rigJson: { name: dlIkJson.name, bytes: dlIkJson.buf.length },
+      freshImport: importOk,
+      pageErrors: ikErrors,
+      freshPageErrors: frErrors,
+    };
+    await frCtx.close();
+    await ikCtx.close();
+  }
+
   const report = {
     generatedAt: new Date().toISOString(),
     userAgent: await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua; })(),

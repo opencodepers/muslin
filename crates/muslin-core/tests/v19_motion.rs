@@ -54,9 +54,11 @@ fn sample_rig() -> RigData {
             name: "walk".to_owned(),
             times_s: clip_times,
             tracks: clip_tracks,
+            easings: Vec::new(),
         }],
         source_frame_count: 31,
         ik_handles: Vec::new(),
+        secondary_rig: None,
     }
 }
 
