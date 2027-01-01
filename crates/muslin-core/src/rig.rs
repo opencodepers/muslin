@@ -253,29 +253,7 @@ pub fn generate_rig(result: &SimulationResult) -> RigData {
     let skin_joints: Vec<usize> = (0..joints.len()).collect();
 
     // Two nearest joints per cloth vertex with inverse-square-distance weights.
-    let mut vertex_joints = Vec::with_capacity(result.positions_m.len());
-    let mut vertex_weights = Vec::with_capacity(result.positions_m.len());
-    for p in &result.positions_m {
-        let mut ranked: Vec<(usize, f64)> = joints
-            .iter()
-            .enumerate()
-            .map(|(index, joint)| {
-                let r = &joint.rest_position_m;
-                let dx = p.x - r[0];
-                let dy = p.y - r[1];
-                let dz = p.z - r[2];
-                (index, 1.0 / (dx * dx + dy * dy + dz * dz + 1e-4))
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-        let j0 = ranked.first().copied().unwrap_or((0, 1.0));
-        let j1 = ranked.get(1).copied().unwrap_or((0, 0.0));
-        let total = (j0.1 + j1.1).max(1e-12);
-        let w0 = (j0.1 / total) as f32;
-        let w1 = (j1.1 / total) as f32;
-        vertex_joints.push([j0.0 as u16, j1.0 as u16, 0, 0]);
-        vertex_weights.push([w0, w1, 0.0, 0.0]);
-    }
+    let (vertex_joints, vertex_weights) = auto_skin_weights(&joints, &result.positions_m);
 
     // Key times come from the solver frames so the clips follow the captured cloth motion.
     let times: Vec<f64> = if result.frames.len() >= 2 {
@@ -368,6 +346,375 @@ pub fn generate_rig(result: &SimulationResult) -> RigData {
         ik_handles: Vec::new(),
         secondary_rig: None,
     }
+}
+
+/// Accepted falloff names for [`paint_skin_weights`].
+pub const SKIN_FALLOFFS: [&str; 3] = ["smooth", "linear", "constant"];
+
+/// Two nearest joints per cloth vertex with inverse-square-distance weights.
+/// This is the generated skin shared by [`generate_rig`] and [`reset_skin_weights`].
+pub fn auto_skin_weights(
+    joints: &[RigJoint],
+    positions: &[Vec3],
+) -> (Vec<[u16; 4]>, Vec<[f32; 4]>) {
+    let mut vertex_joints = Vec::with_capacity(positions.len());
+    let mut vertex_weights = Vec::with_capacity(positions.len());
+    for p in positions {
+        let mut ranked: Vec<(usize, f64)> = joints
+            .iter()
+            .enumerate()
+            .map(|(index, joint)| {
+                let r = &joint.rest_position_m;
+                let dx = p.x - r[0];
+                let dy = p.y - r[1];
+                let dz = p.z - r[2];
+                (index, 1.0 / (dx * dx + dy * dy + dz * dz + 1e-4))
+            })
+            .collect();
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let j0 = ranked.first().copied().unwrap_or((0, 1.0));
+        let j1 = ranked.get(1).copied().unwrap_or((0, 0.0));
+        let total = (j0.1 + j1.1).max(1e-12);
+        let w0 = (j0.1 / total) as f32;
+        let w1 = (j1.1 / total) as f32;
+        vertex_joints.push([j0.0 as u16, j1.0 as u16, 0, 0]);
+        vertex_weights.push([w0, w1, 0.0, 0.0]);
+    }
+    (vertex_joints, vertex_weights)
+}
+
+/// Result of one skin weight paint, reset or measurement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaintReport {
+    /// Painted joint index.
+    pub joint_index: usize,
+    /// Painted joint name.
+    pub joint_name: String,
+    /// Falloff name used (`smooth`, `linear`, `constant`, or `reset`).
+    pub falloff: String,
+    /// Brush radius in metres.
+    pub radius_m: f64,
+    /// Brush strength in 0..=1.
+    pub strength: f64,
+    /// Vertices whose weights changed.
+    pub affected_vertices: usize,
+    /// Vertices with a non-zero weight for the painted joint after the edit.
+    pub weighted_vertices: usize,
+    /// Largest change of the painted joint weight on one vertex.
+    pub max_weight_delta: f32,
+    /// Mean change of the painted joint weight over changed vertices.
+    pub mean_weight_delta: f64,
+    /// Minimum weight sum over all vertices after the edit.
+    pub weight_sum_min: f32,
+    /// Maximum weight sum over all vertices after the edit.
+    pub weight_sum_max: f32,
+}
+
+fn weight_sums(weights: &[[f32; 4]]) -> (f32, f32) {
+    let mut min = f32::INFINITY;
+    let mut max = f32::NEG_INFINITY;
+    for w in weights {
+        let s: f32 = w.iter().sum();
+        min = min.min(s);
+        max = max.max(s);
+    }
+    if !min.is_finite() {
+        min = 0.0;
+    }
+    if !max.is_finite() {
+        max = 0.0;
+    }
+    (min, max)
+}
+
+/// Paint one joint's skin weight with a sphere brush.
+///
+/// Every cloth vertex within `radius_m` of `center_m` blends toward `joint_name` by
+/// `strength * falloff(1 - d / radius)`. The four weights stay non-negative and normalized to 1.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_skin_weights(
+    rig: &mut RigData,
+    positions: &[Vec3],
+    joint_name: &str,
+    center_m: [f64; 3],
+    radius_m: f64,
+    strength: f64,
+    falloff: &str,
+) -> Result<PaintReport> {
+    if positions.len() != rig.vertex_joints.len() || positions.len() != rig.vertex_weights.len() {
+        return Err(MuslinError::Simulation(format!(
+            "rig skin count does not match {} cloth vertices",
+            positions.len()
+        )));
+    }
+    let joint = joint_index(rig, joint_name)?;
+    if center_m.iter().any(|v| !v.is_finite()) {
+        return Err(MuslinError::Simulation(
+            "rig skin brush centre must be finite".to_owned(),
+        ));
+    }
+    if !radius_m.is_finite() || radius_m <= 0.0 || radius_m > 10.0 {
+        return Err(MuslinError::Simulation(
+            "rig skin brush radius must be finite and in (0, 10] metres".to_owned(),
+        ));
+    }
+    if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+        return Err(MuslinError::Simulation(
+            "rig skin brush strength must be finite and in 0..=1".to_owned(),
+        ));
+    }
+    if !SKIN_FALLOFFS.contains(&falloff) {
+        return Err(MuslinError::Simulation(format!(
+            "unknown skin falloff '{falloff}' (use smooth, linear or constant)"
+        )));
+    }
+    let center = Vec3::new(center_m[0], center_m[1], center_m[2]);
+    let mut changed = 0usize;
+    let mut max_delta = 0.0f32;
+    let mut delta_sum = 0.0f64;
+    for (index, p) in positions.iter().enumerate() {
+        let d = p.distance(center);
+        if d > radius_m {
+            continue;
+        }
+        let t = (1.0 - d / radius_m).clamp(0.0, 1.0);
+        let factor = match falloff {
+            "linear" => t,
+            "constant" => 1.0,
+            _ => t * t * (3.0 - 2.0 * t),
+        };
+        let amount = strength * factor;
+        if amount <= 1e-12 {
+            continue;
+        }
+        let mut joints = rig.vertex_joints[index];
+        let mut weights = rig.vertex_weights[index];
+        let slot = match joints.iter().position(|&j| j as usize == joint) {
+            Some(slot) => slot,
+            None => {
+                let mut best = 0usize;
+                for s in 1..4 {
+                    if weights[s] < weights[best] {
+                        best = s;
+                    }
+                }
+                joints[best] = joint as u16;
+                weights[best] = 0.0;
+                best
+            }
+        };
+        let old = weights[slot];
+        if old >= 1.0 - 1e-6 {
+            continue;
+        }
+        let new_weight = old + (1.0 - old) * amount as f32;
+        let delta = new_weight - old;
+        if delta.abs() <= 1e-9 {
+            continue;
+        }
+        let scale = if old > 1e-6 {
+            (1.0 - new_weight) / (1.0 - old)
+        } else {
+            1.0 - new_weight
+        };
+        for (s, weight) in weights.iter_mut().enumerate() {
+            if s != slot {
+                *weight *= scale;
+            }
+        }
+        weights[slot] = new_weight;
+        let sum: f32 = weights.iter().sum();
+        if sum > 0.0 {
+            for w in &mut weights {
+                *w /= sum;
+            }
+        }
+        rig.vertex_joints[index] = joints;
+        rig.vertex_weights[index] = weights;
+        changed += 1;
+        max_delta = max_delta.max(delta.abs());
+        delta_sum += delta.abs() as f64;
+    }
+    rig.validate(positions.len())?;
+    let weighted_vertices = rig
+        .vertex_joints
+        .iter()
+        .zip(rig.vertex_weights.iter())
+        .filter(|(joints, weights)| {
+            joints
+                .iter()
+                .zip(weights.iter())
+                .any(|(&j, &w)| j as usize == joint && w > 0.0)
+        })
+        .count();
+    let (weight_sum_min, weight_sum_max) = weight_sums(&rig.vertex_weights);
+    Ok(PaintReport {
+        joint_index: joint,
+        joint_name: joint_name.to_owned(),
+        falloff: falloff.to_owned(),
+        radius_m,
+        strength,
+        affected_vertices: changed,
+        weighted_vertices,
+        max_weight_delta: max_delta,
+        mean_weight_delta: if changed > 0 {
+            delta_sum / changed as f64
+        } else {
+            0.0
+        },
+        weight_sum_min,
+        weight_sum_max,
+    })
+}
+
+/// Reset the skin weights to the generated two-nearest-joint weights.
+pub fn reset_skin_weights(rig: &mut RigData, positions: &[Vec3]) -> Result<PaintReport> {
+    if positions.len() != rig.vertex_joints.len() || positions.len() != rig.vertex_weights.len() {
+        return Err(MuslinError::Simulation(format!(
+            "rig skin count does not match {} cloth vertices",
+            positions.len()
+        )));
+    }
+    let (new_joints, new_weights) = auto_skin_weights(&rig.joints, positions);
+    let mut changed = 0usize;
+    let mut max_delta = 0.0f32;
+    let mut delta_sum = 0.0f64;
+    for index in 0..positions.len() {
+        let old = rig.vertex_weights[index];
+        let fresh = new_weights[index];
+        let mut vertex_delta = 0.0f32;
+        for s in 0..4 {
+            vertex_delta = vertex_delta.max((old[s] - fresh[s]).abs());
+        }
+        let joints_changed = rig.vertex_joints[index] != new_joints[index];
+        if vertex_delta > 0.0 || joints_changed {
+            changed += 1;
+            max_delta = max_delta.max(vertex_delta);
+            delta_sum += vertex_delta as f64;
+        }
+    }
+    rig.vertex_joints = new_joints;
+    rig.vertex_weights = new_weights;
+    rig.validate(positions.len())?;
+    let (weight_sum_min, weight_sum_max) = weight_sums(&rig.vertex_weights);
+    Ok(PaintReport {
+        joint_index: 0,
+        joint_name: String::new(),
+        falloff: "reset".to_owned(),
+        radius_m: 0.0,
+        strength: 0.0,
+        affected_vertices: changed,
+        weighted_vertices: positions.len(),
+        max_weight_delta: max_delta,
+        mean_weight_delta: if changed > 0 {
+            delta_sum / changed as f64
+        } else {
+            0.0
+        },
+        weight_sum_min,
+        weight_sum_max,
+    })
+}
+
+/// Linear-blend skin the cloth with one joint rotated about `axis` by `angle_deg` from rest.
+pub fn skin_pose_positions(
+    rig: &RigData,
+    positions: &[Vec3],
+    joint_name: &str,
+    axis: [f64; 3],
+    angle_deg: f64,
+) -> Result<Vec<Vec3>> {
+    if positions.len() != rig.vertex_joints.len() || positions.len() != rig.vertex_weights.len() {
+        return Err(MuslinError::Simulation(format!(
+            "rig skin count does not match {} cloth vertices",
+            positions.len()
+        )));
+    }
+    let target = joint_index(rig, joint_name)?;
+    if axis.iter().any(|v| !v.is_finite()) || !angle_deg.is_finite() {
+        return Err(MuslinError::Simulation(
+            "rig pose axis and angle must be finite".to_owned(),
+        ));
+    }
+    let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if len <= 1e-12 {
+        return Err(MuslinError::Simulation(
+            "rig pose axis must not be zero".to_owned(),
+        ));
+    }
+    let mut local_rot = vec![IDENTITY; rig.joints.len()];
+    local_rot[target] = quat_axis_angle(
+        Vec3::new(axis[0] / len, axis[1] / len, axis[2] / len),
+        angle_deg.to_radians(),
+    );
+    let mut world_rot = vec![IDENTITY; rig.joints.len()];
+    let mut world_pos = vec![Vec3::zero(); rig.joints.len()];
+    for (index, joint) in rig.joints.iter().enumerate() {
+        let local_t = vec3_from_array(joint.local_translation_m);
+        match joint.parent {
+            Some(parent) if parent < index => {
+                world_rot[index] = quat_normalize(quat_mul(world_rot[parent], local_rot[index]));
+                world_pos[index] = world_pos[parent] + quat_rotate(world_rot[parent], local_t);
+            }
+            _ => {
+                world_rot[index] = local_rot[index];
+                world_pos[index] = local_t;
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(positions.len());
+    for (index, p) in positions.iter().enumerate() {
+        let joints = rig.vertex_joints[index];
+        let weights = rig.vertex_weights[index];
+        let mut acc = Vec3::zero();
+        for slot in 0..4 {
+            let w = weights[slot] as f64;
+            if w <= 0.0 {
+                continue;
+            }
+            let j = joints[slot] as usize;
+            if j >= rig.joints.len() {
+                continue;
+            }
+            let rest = vec3_from_array(rig.joints[j].rest_position_m);
+            let moved = world_pos[j] + quat_rotate(world_rot[j], *p - rest);
+            acc += moved * w;
+        }
+        out.push(acc);
+    }
+    Ok(out)
+}
+
+/// Deformed cloth positions as flat `[x, y, z]` triples after posing one joint.
+pub fn skin_deformed_positions(
+    rig: &RigData,
+    positions: &[Vec3],
+    joint_name: &str,
+    axis: [f64; 3],
+    angle_deg: f64,
+) -> Result<Vec<[f32; 3]>> {
+    Ok(
+        skin_pose_positions(rig, positions, joint_name, axis, angle_deg)?
+            .into_iter()
+            .map(|p| [p.x as f32, p.y as f32, p.z as f32])
+            .collect(),
+    )
+}
+
+/// Count moved vertices and the largest rest-to-posed displacement in metres.
+pub fn skin_displacement(rest: &[Vec3], posed: &[Vec3]) -> (usize, f64) {
+    let mut moved = 0usize;
+    let mut max = 0.0f64;
+    for (a, b) in rest.iter().zip(posed.iter()) {
+        let d = a.distance(*b);
+        if d > 1e-9 {
+            moved += 1;
+        }
+        if d > max {
+            max = d;
+        }
+    }
+    (moved, max)
 }
 
 impl RigData {

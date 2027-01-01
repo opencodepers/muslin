@@ -4502,6 +4502,146 @@ try {
     await sgCtx.close();
   }
 
+  // -------------------------------------------- v2.9.0 item 4: skin weight painting
+  section("v2.9.0 browser skin weight painting (pick joint, falloff brush, deformed pose preview, rig JSON + glTF skin)");
+  {
+    const skErrors = [];
+    const { context: skCtx, page: skp } = await openFreshPage(browser, base, skErrors);
+    await skp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await skp.waitForTimeout(150);
+    await skp.selectOption("#sim-template", "tshirt");
+    await waitStatus(skp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await skp.locator("#sim-avatar").isChecked())) await skp.locator("#sim-avatar").check();
+    if (!(await skp.locator("#sim-rig").isChecked())) await skp.locator("#sim-rig").check();
+    await setNumber(skp, "sim-steps", 20);
+    await skp.click("#btn-run-panel");
+    const skBase = await waitStatus(skp, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.joints && s.rig.joints.length === 13; }, 180000);
+    await skp.click('.tm-view-tab[data-view="3d"]');
+    await skp.waitForTimeout(250);
+    const skControls = await skp.evaluate(() => Boolean(document.getElementById("rig-paint-joint") && document.getElementById("rig-paint-radius") && document.getElementById("rig-paint-strength") && document.getElementById("rig-paint-falloff") && document.getElementById("rig-paint-mode") && document.getElementById("rig-pose-enabled") && document.getElementById("btn-rig-reset-weights") && document.getElementById("btn-rig-undo-weights")));
+    await skp.selectOption("#rig-paint-joint", "left_upper_arm");
+    await skp.fill("#rig-paint-radius", "0.12");
+    await skp.fill("#rig-paint-strength", "0.7");
+    await skp.selectOption("#rig-paint-falloff", "smooth");
+    await skp.waitForTimeout(120);
+    const probe = await skp.evaluate(() => window.__muslin.rigPaintProbe("left_upper_arm"));
+    const weightsBefore = await skp.evaluate(() => window.__muslin.rigSkinWeights("left_upper_arm"));
+    await skp.locator("#rig-paint-mode").scrollIntoViewIfNeeded();
+    await skp.locator("#rig-paint-mode").check();
+    await skp.waitForTimeout(120);
+    const px = Math.round(probe.css.x), py = Math.round(probe.css.y);
+    await skp.mouse.move(px, py);
+    await skp.mouse.down();
+    await skp.mouse.move(px + 12, py - 6, { steps: 4 });
+    await skp.mouse.up();
+    const skAfter = await waitStatus(skp, () => window.__muslin.rigSkinState().strokes > 0, 60000);
+    const skState = await skp.evaluate(() => window.__muslin.rigSkinState());
+    const weightsAfter = await skp.evaluate(() => window.__muslin.rigSkinWeights("left_upper_arm"));
+    let changed = 0, maxDelta = 0;
+    for (let i = 0; i < weightsAfter.weights.length; i++) {
+      const d = Math.abs(weightsAfter.weights[i] - weightsBefore.weights[i]);
+      if (d > 1e-7) changed++;
+      if (d > maxDelta) maxDelta = d;
+    }
+    const probeBefore = weightsBefore.weights[probe.vertex] || 0;
+    const probeAfter = weightsAfter.weights[probe.vertex] || 0;
+    const baseJoints = skBase.rig.joints.length;
+    // Deformed pose preview: rotate the painted joint 45 deg about Z.
+    await skp.locator("#rig-pose-enabled").scrollIntoViewIfNeeded();
+    await skp.locator("#rig-pose-enabled").check();
+    await waitStatus(skp, () => window.__muslin.rigSkinState().poseActive === true, 60000);
+    const poseState = await skp.evaluate(() => window.__muslin.rigSkinState());
+    const poseSnap = await skp.evaluate(() => ({ pose: window.__muslin.poseSnapshot(), base: window.__muslin.positionsSnapshot() }));
+    let poseMoved = 0, poseMax = 0;
+    for (let i = 0; i < poseSnap.pose.length; i += 3) {
+      const d = Math.hypot(poseSnap.pose[i] - poseSnap.base[i], poseSnap.pose[i + 1] - poseSnap.base[i + 1], poseSnap.pose[i + 2] - poseSnap.base[i + 2]);
+      if (d > 1e-6) poseMoved++;
+      if (d > poseMax) poseMax = d;
+    }
+    await skp.locator("#rig-pose-enabled").uncheck();
+    await skp.waitForTimeout(100);
+    // Export rigged glTF, GLB and rig JSON through the Export panel.
+    await skp.locator('.tm-rail-btn[data-panel="export"]').click();
+    await skp.waitForTimeout(150);
+    const dlSkGltf = await grabDownload(skp, () => skp.click("#btn-export-rig-gltf"));
+    const dlSkGlb = await grabDownload(skp, () => skp.click("#btn-export-rig-glb"));
+    const dlSkJson = await grabDownload(skp, () => skp.click("#btn-export-rig-json"));
+    const skGltf = JSON.parse(dlSkGltf.buf.toString("utf8"));
+    const skJson = JSON.parse(dlSkJson.buf.toString("utf8"));
+    let skGlb = null;
+    if (dlSkGlb.buf.length > 20 && dlSkGlb.buf.subarray(0, 4).toString("latin1") === "glTF") {
+      const jsonLen = dlSkGlb.buf.readUInt32LE(12);
+      try { skGlb = JSON.parse(dlSkGlb.buf.subarray(20, 20 + jsonLen).toString("utf8")); } catch (e) {}
+    }
+    const attrs = skGltf.meshes[0].primitives[0].attributes;
+    const wAcc = skGltf.accessors[attrs.WEIGHTS_0];
+    const jAcc = skGltf.accessors[attrs.JOINTS_0];
+    const wView = skGltf.bufferViews[wAcc.bufferView];
+    const jView = skGltf.bufferViews[jAcc.bufferView];
+    const bin = Buffer.from(skGltf.buffers[0].uri.split(",")[1], "base64");
+    const wOff = (wView.byteOffset || 0) + (wAcc.byteOffset || 0);
+    const jOff = (jView.byteOffset || 0) + (jAcc.byteOffset || 0);
+    const nVerts = skJson.vertex_weights.length;
+    let weightSumMin = Infinity, weightSumMax = -Infinity, maxWeightErr = 0, maxJointErr = 0, paintedInGltf = 0;
+    const jointIndex = skJson.joints.findIndex((j) => j.name === "left_upper_arm");
+    for (let v = 0; v < nVerts; v++) {
+      let sum = 0;
+      for (let s = 0; s < 4; s++) {
+        const actual = bin.readFloatLE(wOff + (v * 4 + s) * 4);
+        const expected = skJson.vertex_weights[v][s];
+        sum += actual;
+        maxWeightErr = Math.max(maxWeightErr, Math.abs(actual - expected));
+        const jActual = bin.readUInt16LE(jOff + (v * 4 + s) * 2);
+        maxJointErr = Math.max(maxJointErr, Math.abs(jActual - skJson.vertex_joints[v][s]));
+        if (jActual === jointIndex && actual > 0) paintedInGltf++;
+      }
+      weightSumMin = Math.min(weightSumMin, sum);
+      weightSumMax = Math.max(weightSumMax, sum);
+    }
+    let jsonColumnErr = 0;
+    for (let v = 0; v < nVerts; v++) {
+      let w = 0;
+      for (let s = 0; s < 4; s++) if (skJson.vertex_joints[v][s] === jointIndex) w += skJson.vertex_weights[v][s];
+      jsonColumnErr = Math.max(jsonColumnErr, Math.abs(w - weightsAfter.weights[v]));
+    }
+    const skinPaintOk = skControls && skBase.result.particles === nVerts && skState.report && skState.report.affectedVertices > 0 && skState.report.maxWeightDelta > 0.01 && changed > 0 && maxDelta >= skState.report.maxWeightDelta - 1e-4 && probeAfter > probeBefore + 0.05 && /Painted/i.test(skAfter.rigEditMessage || "") && poseState.pose && poseMoved > 0 && poseMax > 0.001 && Math.abs(poseState.pose.maxDisplacementM - poseMax) < 1e-3 && maxWeightErr < 1e-5 && maxJointErr === 0 && jsonColumnErr < 1e-6 && weightSumMin > 0.99 && weightSumMax < 1.01 && skGlb && skGlb.meshes[0].primitives[0].attributes.WEIGHTS_0 !== undefined && dlSkGlb.buf.length > 50000 && dlSkJson.buf.length > 20000 && skErrors.length === 0;
+    ok("browser skin weight painting: pick a joint, paint with a falloff brush on the 3D cloth, see the deformed pose preview, and keep the weights in rig JSON and the glTF/GLB skin", skinPaintOk, `joint left_upper_arm, probe vertex ${probe.vertex} weight ${probeBefore.toFixed(4)} -> ${probeAfter.toFixed(4)}, changed ${changed} vertices, max delta ${maxDelta.toFixed(4)}, report ${skState.report ? skState.report.affectedVertices + " vertices / max " + Number(skState.report.maxWeightDelta).toFixed(4) : "none"}; pose ${poseState.pose ? poseState.pose.jointName + " " + poseState.pose.angleDeg + " deg, " + poseState.pose.movedVertices + " vertices, max " + (poseState.pose.maxDisplacementM * 1000).toFixed(2) + " mm" : "none"}; rig JSON ${dlSkJson.buf.length} bytes ${nVerts} vertices column err ${jsonColumnErr.toExponential(1)}; glTF ${dlSkGltf.buf.length} bytes weights max err ${maxWeightErr.toExponential(1)}, joints max err ${maxJointErr}, weight sums ${weightSumMin.toFixed(4)}..${weightSumMax.toFixed(4)}, glb ${dlSkGlb.buf.length} bytes; errors ${skErrors.length}`);
+    // Undo stroke restores the pre-paint weights; paint again then Reset restores generated weights.
+    await skp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await skp.waitForTimeout(150);
+    await skp.locator("#btn-rig-undo-weights").scrollIntoViewIfNeeded();
+    await skp.click("#btn-rig-undo-weights");
+    await waitStatus(skp, () => { const r = window.__muslin.rigSkinState().report; return r && r.restored === true; }, 60000);
+    const weightsUndo = await skp.evaluate(() => window.__muslin.rigSkinWeights("left_upper_arm"));
+    let undoErr = 0;
+    for (let i = 0; i < nVerts; i++) undoErr = Math.max(undoErr, Math.abs(weightsUndo.weights[i] - weightsBefore.weights[i]));
+    await skp.locator("#rig-paint-mode").scrollIntoViewIfNeeded();
+    if (!(await skp.locator("#rig-paint-mode").isChecked())) await skp.locator("#rig-paint-mode").check();
+    await skp.waitForTimeout(100);
+    await skp.mouse.move(px, py);
+    await skp.mouse.down();
+    await skp.mouse.move(px + 10, py - 5, { steps: 3 });
+    await skp.mouse.up();
+    await waitStatus(skp, () => window.__muslin.rigSkinState().strokes >= 2, 60000);
+    await skp.locator("#rig-paint-mode").uncheck();
+    await skp.locator("#btn-rig-reset-weights").scrollIntoViewIfNeeded();
+    await skp.click("#btn-rig-reset-weights");
+    await waitStatus(skp, () => { const r = window.__muslin.rigSkinState().report; return r && r.reset === true; }, 60000);
+    const weightsReset = await skp.evaluate(() => window.__muslin.rigSkinWeights("left_upper_arm"));
+    let resetErr = 0;
+    for (let i = 0; i < nVerts; i++) resetErr = Math.max(resetErr, Math.abs(weightsReset.weights[i] - weightsBefore.weights[i]));
+    ok("browser skin weight painting: Undo stroke restores the pre-stroke weights and Reset weights returns the generated weights",
+      undoErr < 1e-6 && resetErr < 1e-6 && skErrors.length === 0,
+      `undo weights max err ${undoErr.toExponential(1)}; reset max err ${resetErr.toExponential(1)}; page errors ${skErrors.length}`);
+    await skp.screenshot({ path: path.join(CHECKS, "v29-skin-weights-1440.png") });
+    numbers.skinWeights = {
+      baseJoints, vertexCount: nVerts, probe: { joint: "left_upper_arm", vertex: probe.vertex, before: probeBefore, after: probeAfter },
+      changed, maxDelta, report: skState.report, pose: poseState.pose, gltf: { bytes: dlSkGltf.buf.length, weightsMaxErr: maxWeightErr, jointsMaxErr: maxJointErr, weightSumMin, weightSumMax, paintedInGltf },
+      glbBytes: dlSkGlb.buf.length, rigJsonBytes: dlSkJson.buf.length, undoErr, resetErr, pageErrors: skErrors,
+    };
+    await skCtx.close();
+  }
+
   const report = {
     generatedAt: new Date().toISOString(),
     userAgent: await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua; })(),
