@@ -4781,4 +4781,126 @@ mod tests {
             .len()
         );
     }
+
+    #[test]
+    fn desktop_ik_target_drag_and_wasm_browser_path_solve_to_the_same_numbers() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Default T-shirt pattern with avatar and rig animation, 20 steps: the check-web.mjs
+        // v2.9.0 item 1 fixture.
+        send(r#"{"template":"tshirt"}"#);
+        assert_eq!(tm_new(), 0);
+        send(
+            r#"{"template":"tshirt","steps":20,"avatar":true,"rigAnimation":true,"resetPattern":true}"#,
+        );
+        assert_eq!(tm_simulate(), 0);
+        let rig = with_state(|s| Ok(s.result.as_ref().and_then(|result| result.rig.clone())))
+            .unwrap()
+            .expect("rig animation run creates a rig");
+        assert_eq!(rig.joints.len(), 13);
+        let forearm = rig
+            .joints
+            .iter()
+            .position(|joint| joint.name == "left_forearm")
+            .expect("left_forearm joint");
+        let rest = rig.joints[forearm].rest_position_m;
+        let start_target = [rest[0] + 0.05, rest[1] + 0.06, rest[2] + 0.02];
+
+        // Desktop path: the exact core calls the 3D IK drag makes (add handle, drag 30 px
+        // right and 20 px up from the start target with the default 16 iterations, live solve).
+        let mut desktop_rig = rig.clone();
+        muslin_core::add_ik_handle(
+            &mut desktop_rig,
+            "ik_arm",
+            "left_forearm",
+            start_target,
+            None,
+        )
+        .unwrap();
+        let (desktop_report, dragged_target) =
+            muslin_core::drag_ik_target_step(&mut desktop_rig, "ik_arm", start_target, 30.0, -20.0)
+                .unwrap();
+        let (desktop_clip_name, desktop_apply_report) =
+            muslin_core::apply_ik_handle_report(&mut desktop_rig, "ik_arm", Some("ik_arm_clip"))
+                .unwrap();
+        assert_eq!(desktop_apply_report, desktop_report);
+        let desktop_clip = desktop_rig
+            .clips
+            .iter()
+            .find(|clip| clip.name == desktop_clip_name)
+            .expect("desktop apply writes the clip")
+            .clone();
+
+        // Browser path: the wasm entry points the page calls (add_ik, update_ik, apply_ik).
+        send(
+            &json!({
+                "action": "add_ik",
+                "id": "ik_arm",
+                "joint": "left_forearm",
+                "target": start_target,
+            })
+            .to_string(),
+        );
+        assert_eq!(tm_rig_apply(), 0);
+        send(
+            &json!({
+                "action": "update_ik",
+                "id": "ik_arm",
+                "target": dragged_target,
+                "iterations": 16,
+            })
+            .to_string(),
+        );
+        assert_eq!(tm_rig_apply(), 0);
+        let updated = out_json();
+        let handles = updated["rig"]["ikHandles"].as_array().unwrap();
+        assert_eq!(handles.len(), 1);
+        assert_eq!(handles[0]["targetPositionM"], json!(dragged_target));
+        assert_eq!(handles[0]["iterations"], json!(16));
+        send(&json!({"action": "apply_ik", "id": "ik_arm", "clip": "ik_arm_clip"}).to_string());
+        assert_eq!(tm_rig_apply(), 0);
+        let solved = out_json();
+        let report = &solved["ikReport"];
+        assert_eq!(report["handleId"], json!("ik_arm"));
+        assert_eq!(report["joint"], json!("left_forearm"));
+        assert_eq!(report["chainRoot"], json!("chest"));
+        assert_eq!(report["chainJoints"], json!(3));
+        assert_eq!(report["iterations"], json!(16));
+        assert_eq!(
+            report["beforeErrorM"].as_f64().unwrap(),
+            desktop_report.before_error_m,
+            "before error identical on the desktop drag path and the browser apply_ik path"
+        );
+        assert_eq!(
+            report["afterErrorM"].as_f64().unwrap(),
+            desktop_report.after_error_m,
+            "after error identical on the desktop drag path and the browser apply_ik path"
+        );
+        assert!(desktop_report.after_error_m < 0.01, "{desktop_report:?}");
+
+        // The solved rotations written into the clip are identical too.
+        let browser_clip = solved["rig"]["clips"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|clip| clip["name"] == json!(desktop_clip.name))
+            .expect("browser apply_ik writes the clip");
+        let browser_tracks = browser_clip["tracks"].as_array().unwrap();
+        assert_eq!(browser_tracks.len(), desktop_clip.tracks.len());
+        for (track, browser_track) in desktop_clip.tracks.iter().zip(browser_tracks.iter()) {
+            assert_eq!(browser_track["joint"], json!(track.joint));
+            let rotations = browser_track["rotations"].as_array().unwrap();
+            assert_eq!(rotations.len(), track.rotations.len());
+            for (rotation, browser_rotation) in track.rotations.iter().zip(rotations.iter()) {
+                let values = browser_rotation.as_array().unwrap();
+                for (value, browser_value) in rotation.iter().zip(values.iter()) {
+                    assert_eq!(
+                        browser_value.as_f64().unwrap(),
+                        *value,
+                        "joint {} rotation differs between the desktop drag step and the browser path",
+                        track.joint
+                    );
+                }
+            }
+        }
+    }
 }

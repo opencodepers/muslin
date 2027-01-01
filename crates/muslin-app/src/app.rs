@@ -32,25 +32,28 @@ use muslin_core::uv::UvMethod;
 use muslin_core::{
     add_buttonhole, add_dart, add_ik_handle, add_internal_line, add_joint, add_pleat, add_point,
     add_seam, add_sewing, add_tack, add_trim, apply_ik_handle, auto_fit_pattern, blend_rig_clips,
-    collision_overlay_vec3, default_library_dir, duplicate_piece, fasten_button, generate_rig,
-    get_block, grade_nest, grade_pattern, grade_set, import_motion_file, import_pattern_file,
-    insert_block, list_library, load_from_library, measurement_table, mirror_piece, move_dart,
-    move_joint, move_pleat, pose_rig_clip, preview_seam_mapping, remove_buttonhole, remove_dart,
-    remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
-    remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
-    resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
-    seam_length_report, second_rig, set_joint_parent, set_outline_point, set_piece_layer,
-    set_pleat, set_pleat_fold, set_pleat_spacing, set_segment_kind, set_sewing_stage,
-    set_sewing_timing, set_tack, set_trim, set_zipper_open, sew_block, sew_seams,
-    simulate_with_frames, sketch_to_draft, unsew_block, unsew_seams, update_dart,
-    validation_issues, write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements,
-    AvatarSpec, BezierPath, BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole,
-    DesignDraft, FabricKind, GradeSize, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
+    collision_overlay_vec3, default_library_dir, drag_ik_target_step, duplicate_piece,
+    fasten_button, generate_rig, get_block, grade_nest, grade_pattern, grade_set,
+    import_motion_file, import_pattern_file, insert_block, list_library, load_from_library,
+    measurement_table, mirror_piece, move_dart, move_joint, move_pleat, pose_rig_clip,
+    preview_seam_mapping, remove_buttonhole, remove_dart, remove_from_library,
+    remove_internal_line, remove_joint, remove_piece, remove_pleat, remove_point, remove_seam,
+    remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece, resize_dart, resize_pleat,
+    retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library, seam_length_report,
+    second_rig, set_joint_parent, set_outline_point, set_piece_layer, set_pleat, set_pleat_fold,
+    set_pleat_spacing, set_segment_kind, set_sewing_stage, set_sewing_timing, set_tack, set_trim,
+    set_zipper_open, sew_block, sew_seams, simulate_with_frames, sketch_to_draft,
+    solve_ik_handle_report, unsew_block, unsew_seams, update_dart, validation_issues,
+    write_pattern_file, AutoFitOptions, AutoFitResult, AvatarMeasurements, AvatarSpec, BezierPath,
+    BlockKind, BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind,
+    GradeSize, IkSolveReport, InternalLineKind, LayerSetting, LibraryEntry, MotionClip,
     MotionRetime, ObjOptions, PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat,
     PleatKind, PointField, PoseBlend, PressureMode, RetopoOptions, RigClip, RigClipPose, RigData,
     SeamEase, SeamRef, SegmentGeometry, SegmentKind, SewingRelation, SimConfig, SimulationFrame,
     SimulationResult, SketchOptions, SolverKind, Tack, TackTarget, TemplateKind, Trim,
     TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3, DEFAULT_TOLERANCE_PERCENT,
+    IK_DEFAULT_ITERATIONS, IK_TARGET_X_MAX_M, IK_TARGET_X_MIN_M, IK_TARGET_Y_MAX_M,
+    IK_TARGET_Y_MIN_M,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -340,6 +343,18 @@ enum Drag3dKind {
 pub const DRAG3D_ROT_OFFSET_PX: f32 = 30.0;
 /// Hit radius in pixels of a 3D drag handle on a selected point, trim or buttonhole.
 pub const DRAG3D_ITEM_RADIUS_PX: f32 = 16.0;
+/// Hit radius in pixels of an IK handle target ring in the desktop 3D view.
+pub const IK_TARGET_HANDLE_RADIUS_PX: f32 = 16.0;
+
+/// One live drag of an IK handle target in the 3D view. The pointer delta maps through
+/// `muslin_core::drag_ik_target` with the same 0.001 m/px, clamp and 4-decimal rounding as the
+/// browser IK pad, so the same pointer delta gives the same target and solve on both clients.
+#[derive(Clone)]
+struct IkDrag {
+    handle_id: String,
+    start_screen: Pos2,
+    start_target: [f64; 3],
+}
 
 /// Screen distance in pixels from the selection centre to the rotation knob (same as the web build).
 pub const SELECTION_KNOB_OFFSET_PX: f32 = 44.0;
@@ -758,6 +773,10 @@ pub struct MuslinApp {
     rig_preview_enabled: bool,
     rig_preview_pose: Option<RigClipPose>,
     rig_preview_elapsed_ms: f64,
+    /// Live drag of one IK handle target in the 3D view, if a drag is in progress.
+    ik_drag: Option<IkDrag>,
+    /// Last measured IK solve report (drag frame, Solve IK button or the rig-ik demo).
+    ik_report: Option<IkSolveReport>,
     block_kind: BlockKind,
     block_size: BlockSize,
     frames: Vec<SimulationFrame>,
@@ -980,6 +999,8 @@ impl MuslinApp {
             rig_preview_enabled: false,
             rig_preview_pose: None,
             rig_preview_elapsed_ms: 0.0,
+            ik_drag: None,
+            ik_report: None,
             block_kind: BlockKind::Bodice,
             block_size: BlockSize::M,
             frames: Vec::new(),
@@ -1143,6 +1164,8 @@ impl MuslinApp {
             "trim"
                 | "blocks"
                 | "rig"
+                | "rig-ik"
+                | "rig-ik-drag"
                 | "pattern"
                 | "layer-stack"
                 | "motion"
@@ -1246,7 +1269,7 @@ impl MuslinApp {
             self.history = vec![self.pattern.clone()];
             self.history_index = 0;
         }
-        if demo == "rig" {
+        if demo == "rig" || demo == "rig-ik" || demo == "rig-ik-drag" {
             self.settings.rig_animation = true;
         }
         if demo == "pattern" {
@@ -2942,7 +2965,12 @@ impl MuslinApp {
         }
         if matches!(
             headless.ui_demo.as_deref(),
-            Some("trim") | Some("blocks") | Some("rig") | Some("dart-pleat")
+            Some("trim")
+                | Some("blocks")
+                | Some("rig")
+                | Some("rig-ik")
+                | Some("rig-ik-drag")
+                | Some("dart-pleat")
         ) {
             self.pattern = create_pattern(TemplateKind::Ensemble, None);
             self.result = None;
@@ -3112,7 +3140,7 @@ impl MuslinApp {
         }
         if matches!(
             headless.ui_demo.as_deref(),
-            Some("rig") | Some("motion-import")
+            Some("rig") | Some("rig-ik") | Some("rig-ik-drag") | Some("motion-import")
         ) {
             config.rig_animation = true;
             if headless.steps.is_none() {
@@ -3277,7 +3305,7 @@ impl MuslinApp {
                     }
                     self.headless_scroll_offset = 0.0;
                 }
-                "rig" => {
+                "rig" | "rig-ik" | "rig-ik-drag" => {
                     self.selected_piece = self
                         .pattern
                         .pieces
@@ -3311,6 +3339,9 @@ impl MuslinApp {
                                 .unwrap_or_default();
                         }
                         let _ = result.validate();
+                    }
+                    if demo == "rig-ik" || demo == "rig-ik-drag" {
+                        self.setup_rig_ik_demo(demo == "rig-ik-drag");
                     }
                 }
                 "export-dialog" | "export-retopo" => {
@@ -8785,6 +8816,34 @@ impl MuslinApp {
                         action = Some(RigAction::SolveIk);
                     }
                 });
+                ui.label(
+                    RichText::new(format!(
+                        "Drag a target ring in the 3D view to move the target and solve live: X right, Y up, 0.001 m per px, X clamped to {:.1}..{:.1} m and Y to {:.1}..{:.1} m, {} iterations by default (same limits as the browser IK pad).",
+                        IK_TARGET_X_MIN_M,
+                        IK_TARGET_X_MAX_M,
+                        IK_TARGET_Y_MIN_M,
+                        IK_TARGET_Y_MAX_M,
+                        IK_DEFAULT_ITERATIONS
+                    ))
+                    .size(TEXT_MICRO)
+                    .color(faint()),
+                );
+                if let Some(report) = &self.ik_report {
+                    ui.label(
+                        RichText::new(format!(
+                            "IK report: {} on {} (chain root {}, {} joints, {} iterations): end effector error {:.6} m before -> {:.6} m after solving",
+                            report.handle_id,
+                            report.joint,
+                            report.chain_root,
+                            report.chain_joints,
+                            report.iterations,
+                            report.before_error_m,
+                            report.after_error_m
+                        ))
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                    );
+                }
                 ui.separator();
                 ui.label(
                     RichText::new("Retarget clip")
@@ -9023,7 +9082,11 @@ impl MuslinApp {
                 }
             }
         }
-        if self.headless_ui.as_deref() == Some("rig") && self.headless_scroll_offset == 0.0 {
+        if matches!(
+            self.headless_ui.as_deref(),
+            Some("rig") | Some("rig-ik") | Some("rig-ik-drag")
+        ) && self.headless_scroll_offset == 0.0
+        {
             self.headless_scroll_offset =
                 (rig_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
         }
@@ -9067,6 +9130,22 @@ impl MuslinApp {
                     match perform_rig_action(result, &form, other) {
                         Ok(message) => self.status_message = message,
                         Err(err) => self.status_message = format!("Rig edit failed: {err}"),
+                    }
+                    if matches!(other, RigAction::SolveIk) {
+                        let solved_id = if form.selected_handle.trim().is_empty() {
+                            result
+                                .rig
+                                .as_ref()
+                                .and_then(|rig| rig.ik_handles.last().map(|h| h.id.clone()))
+                                .unwrap_or_default()
+                        } else {
+                            form.selected_handle.clone()
+                        };
+                        self.ik_report = result
+                            .rig
+                            .as_ref()
+                            .and_then(|rig| solve_ik_handle_report(rig, &solved_id).ok())
+                            .map(|(_, report)| report);
                     }
                     self.rig_form.sync_joint = None;
                     if let Some(rig) = result.rig.as_ref() {
@@ -13306,6 +13385,207 @@ impl MuslinApp {
         }
     }
 
+    /// Screen positions of every IK handle target on the result rig, in handle order.
+    fn ik_handle_screen_positions(&self, rect: Rect) -> Vec<(String, Pos2)> {
+        let Some(rig) = self.result.as_ref().and_then(|result| result.rig.as_ref()) else {
+            return Vec::new();
+        };
+        rig.ik_handles
+            .iter()
+            .filter_map(|handle| {
+                let target = handle.target_position_m;
+                let local = self
+                    .project_local(rect, [target[0] as f32, target[1] as f32, target[2] as f32])?;
+                Some((
+                    handle.id.clone(),
+                    Pos2::new(rect.left() + local[0], rect.top() + local[1]),
+                ))
+            })
+            .collect()
+    }
+
+    /// Draw every IK handle target of the result rig as a ring with a centre dot and four
+    /// ticks. The dragged handle uses the success colour, the selected handle the brand
+    /// colour, the rest the info colour.
+    fn draw_ik_handles(&self, painter: &egui::Painter, rect: Rect) {
+        for (id, pos) in self.ik_handle_screen_positions(rect) {
+            let active = self
+                .ik_drag
+                .as_ref()
+                .is_some_and(|drag| drag.handle_id == id);
+            let selected = self.rig_form.selected_handle == id;
+            let color = if active {
+                success()
+            } else if selected {
+                brand()
+            } else {
+                info()
+            };
+            painter.circle_filled(pos, 9.0, alpha(bg(), 220));
+            painter.circle_stroke(pos, 9.0, Stroke::new(2.2_f32, color));
+            painter.circle_filled(pos, 2.6, color);
+            for (dx, dy) in [(11.0_f32, 0.0_f32), (-11.0, 0.0), (0.0, 11.0), (0.0, -11.0)] {
+                painter.line_segment(
+                    [
+                        Pos2::new(pos.x + dx * 0.45, pos.y + dy * 0.45),
+                        Pos2::new(pos.x + dx, pos.y + dy),
+                    ],
+                    Stroke::new(1.4_f32, color),
+                );
+            }
+            painter.text(
+                Pos2::new(pos.x + 13.0, pos.y - 11.0),
+                Align2::LEFT_BOTTOM,
+                format!("IK {id}"),
+                FontId::new(TEXT_MICRO, FontFamily::Proportional),
+                color,
+            );
+        }
+    }
+
+    /// Start an IK target drag when the pointer is within 16 px of a handle target ring.
+    /// Returns false so the caller falls through to the cloth drag and orbit.
+    fn begin_ik_drag(&mut self, rect: Rect, pos: Pos2) -> bool {
+        let hit = self
+            .ik_handle_screen_positions(rect)
+            .into_iter()
+            .filter(|(_, screen)| pos.distance(*screen) <= IK_TARGET_HANDLE_RADIUS_PX)
+            .min_by(|a, b| pos.distance(a.1).total_cmp(&pos.distance(b.1)));
+        let Some((id, _screen)) = hit else {
+            return false;
+        };
+        let Some(handle) = self
+            .result
+            .as_ref()
+            .and_then(|result| result.rig.as_ref())
+            .and_then(|rig| rig.ik_handles.iter().find(|handle| handle.id == id))
+            .cloned()
+        else {
+            return false;
+        };
+        self.rig_form.selected_handle = id.clone();
+        self.rig_form.target_x = handle.target_position_m[0];
+        self.rig_form.target_y = handle.target_position_m[1];
+        self.rig_form.target_z = handle.target_position_m[2];
+        self.ik_report = None;
+        self.status_message = format!(
+            "Dragging IK target '{id}': X right, Y up, {:.3} m per px, X clamped to [{:.1}, {:.1}] m and Y to [{:.1}, {:.1}] m",
+            muslin_core::IK_TARGET_DRAG_M_PER_PX,
+            IK_TARGET_X_MIN_M,
+            IK_TARGET_X_MAX_M,
+            IK_TARGET_Y_MIN_M,
+            IK_TARGET_Y_MAX_M
+        );
+        self.ik_drag = Some(IkDrag {
+            handle_id: id,
+            start_screen: pos,
+            start_target: handle.target_position_m,
+        });
+        true
+    }
+
+    /// One live IK drag frame: map the pointer delta with the shared browser pad mapping,
+    /// store the clamped target on the handle and solve the handle live with its iteration
+    /// count. The Target X/Y/Z fields and the measured report follow the pointer.
+    fn update_ik_drag(&mut self, pos: Pos2) {
+        let Some(drag) = self.ik_drag.clone() else {
+            return;
+        };
+        let dx = (pos.x - drag.start_screen.x) as f64;
+        let dy = (pos.y - drag.start_screen.y) as f64;
+        let Some(rig) = self.result.as_mut().and_then(|result| result.rig.as_mut()) else {
+            return;
+        };
+        match drag_ik_target_step(rig, &drag.handle_id, drag.start_target, dx, dy) {
+            Ok((report, target)) => {
+                self.rig_form.target_x = target[0];
+                self.rig_form.target_y = target[1];
+                self.rig_form.target_z = target[2];
+                self.status_message = format!(
+                    "IK target '{}' at ({:.4}, {:.4}, {:.4}) m: end effector error {:.6} m before -> {:.6} m after ({} chain joints, {} iterations)",
+                    report.handle_id,
+                    target[0],
+                    target[1],
+                    target[2],
+                    report.before_error_m,
+                    report.after_error_m,
+                    report.chain_joints,
+                    report.iterations
+                );
+                self.ik_report = Some(report);
+                self.viewport_dirty = true;
+            }
+            Err(err) => {
+                self.status_message = format!("IK drag failed: {err}");
+                self.ik_drag = None;
+            }
+        }
+    }
+
+    /// Release the IK target drag: the handle keeps the last clamped target and the last
+    /// measured report. The Solve IK button writes the solved rotations into a clip.
+    fn finish_ik_drag(&mut self) {
+        let Some(drag) = self.ik_drag.take() else {
+            return;
+        };
+        if let Some(report) = &self.ik_report {
+            self.status_message = format!(
+                "IK target '{}' at ({:.4}, {:.4}, {:.4}) m; live solve: {:.6} m before -> {:.6} m after ({} chain joints, {} iterations). Solve IK writes the solved rotations into the clip.",
+                drag.handle_id,
+                self.rig_form.target_x,
+                self.rig_form.target_y,
+                self.rig_form.target_z,
+                report.before_error_m,
+                report.after_error_m,
+                report.chain_joints,
+                report.iterations
+            );
+        }
+        self.viewport_dirty = true;
+    }
+
+    /// Demo state for the `rig-ik` screenshots: the `rig` demo handle is dragged 30 px right
+    /// and 20 px up (the check-web.mjs pad drag) through the same core drag step the pointer
+    /// uses, and the measured report is shown. `active_drag` keeps the drag state so the
+    /// dragged ring is drawn in its active colour.
+    fn setup_rig_ik_demo(&mut self, active_drag: bool) {
+        let Some(rig) = self.result.as_mut().and_then(|result| result.rig.as_mut()) else {
+            return;
+        };
+        let Some(handle) = rig.ik_handles.first().cloned() else {
+            return;
+        };
+        // Undo the demo handle offset, then drag from the rest target like the panel drag.
+        let start_target = handle.target_position_m;
+        let Ok((report, target)) = drag_ik_target_step(rig, &handle.id, start_target, 30.0, -20.0)
+        else {
+            return;
+        };
+        self.rig_form.selected_handle = handle.id.clone();
+        self.rig_form.target_x = target[0];
+        self.rig_form.target_y = target[1];
+        self.rig_form.target_z = target[2];
+        if active_drag {
+            self.ik_drag = Some(IkDrag {
+                handle_id: handle.id.clone(),
+                start_screen: Pos2::ZERO,
+                start_target,
+            });
+        }
+        self.status_message = format!(
+            "IK target '{}' at ({:.4}, {:.4}, {:.4}) m: end effector error {:.6} m before -> {:.6} m after ({} chain joints, {} iterations)",
+            report.handle_id,
+            target[0],
+            target[1],
+            target[2],
+            report.before_error_m,
+            report.after_error_m,
+            report.chain_joints,
+            report.iterations
+        );
+        self.ik_report = Some(report);
+    }
+
     fn draw_3d_column(&mut self, ui: &mut Ui, size: Vec2) {
         let view_size = Vec2::new(size.x, (size.y - timeline_height()).max(1.0));
         let (rect, response) = ui.allocate_exact_size(view_size, Sense::click_and_drag());
@@ -13390,6 +13670,7 @@ impl MuslinApp {
             }
         }
         self.draw_drag3d_handle(&painter, rect);
+        self.draw_ik_handles(&painter, rect);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, line()), StrokeKind::Inside);
         // Top-left chip with viewport label.
         let chip_label = if self.show_retopo_overlay {
@@ -13533,13 +13814,24 @@ impl MuslinApp {
                 }
             }
         }
-        // 3D cloth drag handle first, then orbit and zoom.
+        // IK target rings, then the 3D cloth drag handles, then orbit and zoom.
         if response.drag_started() {
             if let Some(pos) = response.interact_pointer_pos() {
-                self.begin_drag3d(rect, pos);
+                if !self.begin_ik_drag(rect, pos) {
+                    self.begin_drag3d(rect, pos);
+                }
             }
         }
-        if self.drag3d.is_some() {
+        if self.ik_drag.is_some() {
+            if response.dragged() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    self.update_ik_drag(pos);
+                }
+            }
+            if response.drag_stopped() {
+                self.finish_ik_drag();
+            }
+        } else if self.drag3d.is_some() {
             if response.dragged() {
                 if let Some(pos) = response.interact_pointer_pos() {
                     self.update_drag3d(pos);

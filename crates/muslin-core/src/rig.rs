@@ -1670,6 +1670,60 @@ pub fn apply_ik_handle_report(
     Ok((name, report))
 }
 
+/// Lower X limit of an IK handle target drag, in metres (same as the browser IK pad clamp).
+pub const IK_TARGET_X_MIN_M: f64 = -0.6;
+/// Upper X limit of an IK handle target drag, in metres (same as the browser IK pad clamp).
+pub const IK_TARGET_X_MAX_M: f64 = 0.6;
+/// Lower Y limit of an IK handle target drag, in metres (same as the browser IK pad clamp).
+pub const IK_TARGET_Y_MIN_M: f64 = 0.0;
+/// Upper Y limit of an IK handle target drag, in metres (same as the browser IK pad clamp).
+///
+/// The browser pad and the desktop 3D drag both move 0.001 m per screen pixel: right is +X,
+/// up is +Y, Z stays unchanged, the target is clamped to X in [-0.6, 0.6] m and Y in
+/// [0, 1.8] m, and the dragged X and Y are rounded to 4 decimals.
+pub const IK_TARGET_Y_MAX_M: f64 = 1.8;
+/// Metres of target movement per screen pixel of a pointer drag (same as the browser IK pad).
+pub const IK_TARGET_DRAG_M_PER_PX: f64 = 0.001;
+/// Default CCD iteration count for an IK handle (same as [`default_ik_iterations`]).
+pub const IK_DEFAULT_ITERATIONS: u32 = 16;
+
+fn round_4(value: f64) -> f64 {
+    (value * 10_000.0).round() / 10_000.0
+}
+
+/// Map a pointer drag (pixels, screen axes: +x right, +y down) onto an IK handle target.
+///
+/// This is the exact mapping the browser IK pad uses (web/src/app.js `clampTarget` and the
+/// `endPad` rounding): X moves right, Y moves up, Z is kept, X is clamped to
+/// [IK_TARGET_X_MIN_M, IK_TARGET_X_MAX_M], Y to [IK_TARGET_Y_MIN_M, IK_TARGET_Y_MAX_M], and
+/// the dragged X and Y are rounded to 4 decimals. The desktop 3D IK target drag calls this
+/// same function, so the same pointer delta gives the same target on both clients.
+pub fn drag_ik_target(start_target_m: [f64; 3], dx_px: f64, dy_px: f64) -> [f64; 3] {
+    let x = (start_target_m[0] + dx_px * IK_TARGET_DRAG_M_PER_PX)
+        .clamp(IK_TARGET_X_MIN_M, IK_TARGET_X_MAX_M);
+    let y = (start_target_m[1] - dy_px * IK_TARGET_DRAG_M_PER_PX)
+        .clamp(IK_TARGET_Y_MIN_M, IK_TARGET_Y_MAX_M);
+    [round_4(x), round_4(y), start_target_m[2]]
+}
+
+/// One live IK target drag frame: move the handle target from its pointer-down target by the
+/// screen delta through [`drag_ik_target`], store the new target on the handle, solve the
+/// handle with its own iteration count (16 for a new handle) and return the measured report
+/// and the stored target. The chain root and joint are unchanged, so the desktop drag and the
+/// browser IK pad produce the same handle target and the same solve for the same delta.
+pub fn drag_ik_target_step(
+    rig: &mut RigData,
+    handle_id: &str,
+    start_target_m: [f64; 3],
+    dx_px: f64,
+    dy_px: f64,
+) -> Result<(IkSolveReport, [f64; 3])> {
+    let target = drag_ik_target(start_target_m, dx_px, dy_px);
+    update_ik_handle(rig, handle_id, Some(target), None)?;
+    let (_solved, report) = solve_ik_handle_report(rig, handle_id)?;
+    Ok((report, target))
+}
+
 /// Retarget a clip from one rig to another by matching joint names. Rotations are copied and
 /// root translations are scaled by the height ratio of the two rigs. Returns the new clip.
 pub fn retarget_clip(

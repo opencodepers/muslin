@@ -175,13 +175,15 @@ pub use retopo::{
 };
 pub use rig::{
     add_ik_handle, add_joint, apply_ik_handle, apply_ik_handle_report, auto_skin_weights,
-    bake_clip_for_export, create_clip, delete_clip, delete_clip_key, generate_rig, ik_chain,
-    move_joint, paint_skin_weights, pose_rig_clip, remove_ik_handle, remove_joint, rename_clip,
-    rename_joint, reset_skin_weights, retarget_clip, second_rig, set_bind_pose_joint,
-    set_clip_easing, set_clip_key, set_joint_parent, skin_deformed_positions, skin_displacement,
-    skin_pose_positions, solve_ik_handle, solve_ik_handle_report, update_ik_handle, ClipEasing,
-    IkSolveReport, PaintReport, RigClip, RigClipPose, RigData, RigIkHandle, RigJoint, RigTrack,
-    RIG_SCHEMA_VERSION, SKIN_FALLOFFS,
+    bake_clip_for_export, create_clip, delete_clip, delete_clip_key, drag_ik_target,
+    drag_ik_target_step, generate_rig, ik_chain, move_joint, paint_skin_weights, pose_rig_clip,
+    remove_ik_handle, remove_joint, rename_clip, rename_joint, reset_skin_weights, retarget_clip,
+    second_rig, set_bind_pose_joint, set_clip_easing, set_clip_key, set_joint_parent,
+    skin_deformed_positions, skin_displacement, skin_pose_positions, solve_ik_handle,
+    solve_ik_handle_report, update_ik_handle, ClipEasing, IkSolveReport, PaintReport, RigClip,
+    RigClipPose, RigData, RigIkHandle, RigJoint, RigTrack, IK_DEFAULT_ITERATIONS,
+    IK_TARGET_DRAG_M_PER_PX, IK_TARGET_X_MAX_M, IK_TARGET_X_MIN_M, IK_TARGET_Y_MAX_M,
+    IK_TARGET_Y_MIN_M, RIG_SCHEMA_VERSION, SKIN_FALLOFFS,
 };
 pub use sewing::{
     apply_sewing_plan, preview_seam_mapping, propose_sewing, propose_sewing_with_tolerance,
