@@ -556,7 +556,8 @@ fn quat_slerp(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
 /// Sample one track at `time_s` (already clamped to the clip range). Returns the local
 /// rotation and the optional local translation key; `None` means use the joint's rest local
 /// translation.
-fn sample_track(track: &RigTrack, times_s: &[f64], time_s: f64) -> ([f64; 4], Option<[f64; 3]>) {
+fn sample_track(track: &RigTrack, clip: &RigClip, time_s: f64) -> ([f64; 4], Option<[f64; 3]>) {
+    let times_s = &clip.times_s;
     let n = times_s.len().min(track.rotations.len());
     if n == 0 {
         return (IDENTITY, None);
@@ -601,6 +602,7 @@ fn sample_track(track: &RigTrack, times_s: &[f64], time_s: f64) -> ([f64; 4], Op
     } else {
         0.0
     };
+    let t = clip.easing_for_segment(segment).apply(t);
     let rotation = quat_slerp(track.rotations[segment], track.rotations[segment + 1], t);
     let translation = if track.translations.is_empty() {
         None
@@ -666,7 +668,7 @@ pub fn pose_rig_clip(
         if track.joint >= joint_count || track.rotations.is_empty() {
             continue;
         }
-        let (rotation, translation) = sample_track(track, &clip.times_s, sampled_time_s);
+        let (rotation, translation) = sample_track(track, clip, sampled_time_s);
         local_rotations[track.joint] = rotation;
         if let Some(translation) = translation {
             local_translations[track.joint] = translation;
