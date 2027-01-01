@@ -10,7 +10,7 @@ Unicode True
   !define OUT_FILE "dist\muslin-setup.exe"
 !endif
 !ifndef ICON_FILE
-  !define ICON_FILE "packaging\windows\muslin.ico"
+  !define ICON_FILE "${__FILEDIR__}muslin.ico"
 !endif
 Name "Muslin ${APP_VERSION}"
 OutFile "${OUT_FILE}"

@@ -58,7 +58,13 @@ if ($makensis) {
   if (Test-Path $setupPath) { Remove-Item -Force $setupPath }
   $stage = Join-Path "dist" ".stage"
   $nsisExe = if ($makensis -is [System.Management.Automation.CommandInfo]) { $makensis.Source } else { $makensis.FullName }
-  & $nsisExe /DAPP_VERSION=$Tag /DSTAGE_DIR="$stage" /DOUT_FILE="$setupPath" /DICON_FILE="packaging\windows\muslin.ico" "packaging\windows\muslin.nsi"
+  # NSIS resolves every relative path against the .nsi file's own folder, so pass absolute paths.
+  $root = (Get-Location).Path
+  $nsiPath = Join-Path $root "packaging\windows\muslin.nsi"
+  $iconPath = Join-Path $root "packaging\windows\muslin.ico"
+  $stagePath = (Resolve-Path $stage).Path
+  $outPath = Join-Path $root $setupPath
+  & $nsisExe /DAPP_VERSION=$Tag /DSTAGE_DIR="$stagePath" /DOUT_FILE="$outPath" /DICON_FILE="$iconPath" $nsiPath
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setupPath)) { throw "NSIS installer build failed" }
   $setupHash = (Get-FileHash -Algorithm SHA256 -Path $setupPath).Hash.ToLowerInvariant()
   $setupLine = "$setupHash  $setupName`n"
