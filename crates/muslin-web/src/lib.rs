@@ -3463,6 +3463,28 @@ fn rig_vec3(v: &Value, key: &str) -> Result<[f64; 3], String> {
     Err(format!("rig action needs '{key}' as [x, y, z]"))
 }
 
+type SkinUndo = Option<(u64, Vec<[u16; 4]>, Vec<[f32; 4]>)>;
+
+thread_local! {
+    static SKIN_UNDO: std::cell::RefCell<SkinUndo> = const { std::cell::RefCell::new(None) };
+}
+
+fn skin_paint_json(report: &muslin_core::PaintReport) -> Value {
+    json!({
+        "joint": report.joint_index,
+        "jointName": report.joint_name,
+        "falloff": report.falloff,
+        "radiusM": report.radius_m,
+        "strength": report.strength,
+        "affectedVertices": report.affected_vertices,
+        "weightedVertices": report.weighted_vertices,
+        "maxWeightDelta": report.max_weight_delta,
+        "meanWeightDelta": report.mean_weight_delta,
+        "weightSumMin": report.weight_sum_min,
+        "weightSumMax": report.weight_sum_max,
+    })
+}
+
 /// Edit the current result's rig through the same core functions as the desktop rig panel:
 /// joint add/remove/rename/move/parent, bind-pose position, clip create/rename/delete and
 /// authored joint keys, plus IK handles. Input is JSON with `action`:
@@ -3527,6 +3549,10 @@ pub extern "C" fn tm_rig_apply() -> u32 {
             }));
         }
         let mut ik_report: Option<muslin_core::IkSolveReport> = None;
+        let positions_for_skin = result.positions_m.clone();
+        let mut skin_extra: Option<Value> = None;
+        let mut skin_paint: Option<Value> = None;
+        let mut skin_preview: Option<Value> = None;
         let message = {
             let rig = result.rig.as_mut().expect("rig ensured");
             match action.as_str() {
@@ -3800,6 +3826,181 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                     ik_report = Some(report);
                     format!("Applied IK handle '{id}' into clip '{name}'")
                 }
+                "weights" => {
+                    let joint = str_field(&input, "joint", "weights")?;
+                    let index = rig
+                        .joints
+                        .iter()
+                        .position(|j| j.name == joint)
+                        .or_else(|| {
+                            joint
+                                .parse::<usize>()
+                                .ok()
+                                .filter(|i| *i < rig.joints.len())
+                        })
+                        .ok_or_else(|| format!("rig joint '{joint}' not found"))?;
+                    let weights: Vec<f32> = rig
+                        .vertex_joints
+                        .iter()
+                        .zip(rig.vertex_weights.iter())
+                        .map(|(joints, ws)| {
+                            joints
+                                .iter()
+                                .zip(ws.iter())
+                                .filter(|(&j, _)| j as usize == index)
+                                .map(|(_, &w)| w)
+                                .sum::<f32>()
+                        })
+                        .collect();
+                    skin_extra = Some(json!({
+                        "skin": {
+                            "joint": index,
+                            "jointName": rig.joints[index].name,
+                            "weights": weights,
+                            "vertexCount": weights.len(),
+                        }
+                    }));
+                    format!(
+                        "Skin weights for joint '{}' ({} vertices)",
+                        rig.joints[index].name,
+                        rig.vertex_weights.len()
+                    )
+                }
+                "paint_weights" => {
+                    let joint = str_field(&input, "joint", "paint_weights")?;
+                    let center = rig_vec3(&input, "center")?;
+                    let radius = f64_of(&input, "radius", 0.12);
+                    let strength = f64_of(&input, "strength", 0.6);
+                    let falloff = input
+                        .get("falloff")
+                        .and_then(Value::as_str)
+                        .unwrap_or("smooth");
+                    let stroke = input.get("stroke").and_then(Value::as_u64).unwrap_or(0);
+                    let need_snapshot = SKIN_UNDO.with(|cell| match &*cell.borrow() {
+                        Some((id, _, _)) => *id != stroke,
+                        None => true,
+                    });
+                    if need_snapshot {
+                        let backup = (
+                            stroke,
+                            rig.vertex_joints.clone(),
+                            rig.vertex_weights.clone(),
+                        );
+                        SKIN_UNDO.with(|cell| *cell.borrow_mut() = Some(backup));
+                    }
+                    let report = muslin_core::paint_skin_weights(
+                        rig,
+                        &positions_for_skin,
+                        joint,
+                        center,
+                        radius,
+                        strength,
+                        falloff,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    skin_paint = Some(skin_paint_json(&report));
+                    format!(
+                        "Painted joint '{joint}' on {} vertex(es) ({falloff} falloff, max delta {:.4})",
+                        report.affected_vertices, report.max_weight_delta
+                    )
+                }
+                "reset_weights" => {
+                    let report = muslin_core::reset_skin_weights(rig, &positions_for_skin)
+                        .map_err(|e| e.to_string())?;
+                    let mut value = skin_paint_json(&report);
+                    value["reset"] = json!(true);
+                    skin_paint = Some(value);
+                    format!(
+                        "Reset skin weights to the generated skin: {} vertex(es) changed, max delta {:.4}",
+                        report.affected_vertices, report.max_weight_delta
+                    )
+                }
+                "undo_weights" => {
+                    let backup = SKIN_UNDO.with(|cell| cell.borrow_mut().take());
+                    let Some((_, joints, weights)) = backup else {
+                        return Err("no painted skin stroke to undo".to_string());
+                    };
+                    if joints.len() != positions_for_skin.len()
+                        || weights.len() != positions_for_skin.len()
+                    {
+                        return Err(
+                            "saved skin stroke does not match the current cloth vertices"
+                                .to_string(),
+                        );
+                    }
+                    let count = weights.len();
+                    rig.vertex_joints = joints;
+                    rig.vertex_weights = weights;
+                    let mut value = json!({
+                        "restored": true,
+                        "vertexCount": count,
+                        "affectedVertices": count,
+                        "maxWeightDelta": 0.0_f32,
+                        "weightSumMin": 1.0_f32,
+                        "weightSumMax": 1.0_f32,
+                    });
+                    let (min, max) = {
+                        let mut min = f32::INFINITY;
+                        let mut max = f32::NEG_INFINITY;
+                        for w in &rig.vertex_weights {
+                            let s: f32 = w.iter().sum();
+                            min = min.min(s);
+                            max = max.max(s);
+                        }
+                        (min, max)
+                    };
+                    value["weightSumMin"] = json!(min);
+                    value["weightSumMax"] = json!(max);
+                    skin_paint = Some(value);
+                    format!("Undid the last skin paint stroke on {count} vertex(es)")
+                }
+                "skin_preview" => {
+                    let joint = str_field(&input, "joint", "skin_preview")?;
+                    let axis = match input.get("axis") {
+                        Some(Value::String(name)) => match name.as_str() {
+                            "x" | "X" => [1.0, 0.0, 0.0],
+                            "y" | "Y" => [0.0, 1.0, 0.0],
+                            "z" | "Z" => [0.0, 0.0, 1.0],
+                            other => {
+                                return Err(format!(
+                                    "skin preview axis must be x, y, z or [x, y, z], got '{other}'"
+                                ))
+                            }
+                        },
+                        Some(Value::Array(arr)) if arr.len() == 3 => [
+                            arr[0].as_f64().unwrap_or(f64::NAN),
+                            arr[1].as_f64().unwrap_or(f64::NAN),
+                            arr[2].as_f64().unwrap_or(f64::NAN),
+                        ],
+                        _ => [0.0, 0.0, 1.0],
+                    };
+                    let angle_deg = f64_of(&input, "angleDeg", 45.0);
+                    let posed = muslin_core::skin_pose_positions(
+                        rig,
+                        &positions_for_skin,
+                        joint,
+                        axis,
+                        angle_deg,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    let (moved, max) = muslin_core::skin_displacement(&positions_for_skin, &posed);
+                    let mut flat: Vec<f32> = Vec::with_capacity(posed.len() * 3);
+                    for p in &posed {
+                        flat.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
+                    }
+                    skin_preview = Some(json!({
+                        "jointName": joint,
+                        "angleDeg": angle_deg,
+                        "axis": axis,
+                        "movedVertices": moved,
+                        "maxDisplacementM": max,
+                        "positions": flat,
+                    }));
+                    format!(
+                        "Skin pose preview: joint '{joint}' rotated {angle_deg:.1} deg, {moved} vertices moved, max displacement {:.2} mm",
+                        max * 1000.0
+                    )
+                }
                 other => return Err(format!("unknown rig action '{other}'")),
             }
         };
@@ -3816,6 +4017,19 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                 "afterErrorM": report.after_error_m,
                 "iterations": report.iterations,
             });
+        }
+        if let Some(extra) = skin_extra {
+            if let Some(map) = extra.as_object() {
+                for (key, value) in map {
+                    response[key] = value.clone();
+                }
+            }
+        }
+        if let Some(value) = skin_paint {
+            response["skinPaint"] = value;
+        }
+        if let Some(value) = skin_preview {
+            response["skinPreview"] = value;
         }
         Ok(response)
     });

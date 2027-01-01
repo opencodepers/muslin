@@ -55,6 +55,19 @@ const state = {
   rigPreviewLast: null,
   rigPreviewClock: 0,
   rigPreviewShowSkeleton: true,
+  rigPaintJoint: "",
+  rigPaintRadius: 0.12,
+  rigPaintStrength: 0.6,
+  rigPaintFalloff: "smooth",
+  rigPaintMode: false,
+  rigPaintReport: null,
+  rigPaintStroke: null,
+  rigPaintStrokeId: 0,
+  rigStrokes: 0,
+  rigPoseEnabled: false,
+  rigPoseAxis: "z",
+  rigPoseAngle: 45,
+  rigPose: null,
   bodyMotionPeakDisplacementM: 0,
   frameIntervalS: null,
   bodyFrameInfo: null,
@@ -593,7 +606,9 @@ function buildClothView() {
   disposeView(prev3d);
   disposeView(prev2d);
   const useMap = state.viewMapping && state.mapping;
-  const pos = useMap ? state.mapping.positions : state.positions;
+  // Skin pose preview swaps in the deformed cloth positions computed by muslin-core.
+  const posePos = !useMap && state.rigPose && state.rigPose.active && state.rigPose.positions && state.positions && state.rigPose.positions.length === state.positions.length ? state.rigPose.positions : null;
+  const pos = useMap ? state.mapping.positions : (posePos || state.positions);
   const tris = useMap ? state.mapping.triangles : state.triangles;
   if (!pos || !tris || pos.length === 0) return;
   const n = pos.length / 3;
@@ -2080,6 +2095,14 @@ function draw() {
 // ---------------------------------------------------------------------------
 canvas3d.addEventListener("pointerdown", (ev) => {
   canvas3d.setPointerCapture(ev.pointerId);
+  if (state.view === "3d" && state.rigPaintMode && state.rig) {
+    // Skin weight painting takes priority: the nearest cloth vertex is the brush centre.
+    state.rigPaintStrokeId = (state.rigPaintStrokeId || 0) + 1;
+    state.rigPaintStroke = { lastX: ev.clientX, lastY: ev.clientY, strokeId: state.rigPaintStrokeId };
+    const painted = paintRigAt(ev.clientX, ev.clientY);
+    if (painted) return;
+    state.rigPaintStroke = null;
+  }
   if (state.view === "3d") {
     // Item handles (points, trims, buttonholes) take priority over the piece ring and knob.
     for (const ih of drag3dItemHandles()) {
@@ -2126,6 +2149,15 @@ canvas3d.addEventListener("pointerdown", (ev) => {
   p.lastY = ev.clientY;
 });
 canvas3d.addEventListener("pointermove", (ev) => {
+  if (state.rigPaintStroke && state.rigPaintMode) {
+    const dx = ev.clientX - state.rigPaintStroke.lastX;
+    const dy = ev.clientY - state.rigPaintStroke.lastY;
+    if (Math.hypot(dx, dy) < 8) return;
+    state.rigPaintStroke.lastX = ev.clientX;
+    state.rigPaintStroke.lastY = ev.clientY;
+    paintRigAt(ev.clientX, ev.clientY);
+    return;
+  }
   if (state.drag3d) {
     const d = state.drag3d;
     if (d.kind === "rotate") d.deg = drag3dRotateDeg(d, ev.clientX, ev.clientY);
@@ -2149,6 +2181,7 @@ canvas3d.addEventListener("pointermove", (ev) => {
 });
 function endPointer(ev) {
   state.pointer.down = false;
+  state.rigPaintStroke = null;
   try { canvas3d.releasePointerCapture(ev.pointerId); } catch (e) {}
   const d = state.drag3d;
   if (d) {
@@ -3657,6 +3690,10 @@ async function runSimulation(overrides) {
     state.rigPreviewLast = null;
     state.rigPreviewClock = 0;
     state.rig = data.rig || null;
+    state.rigPose = null;
+    state.rigPaintReport = null;
+    state.rigPaintMode = false;
+    state.rigPaintStroke = null;
     state.rigAnimation = Boolean(data.rigAnimation);
     state.bodyMotion = data.bodyMotion || state.bodyMotion;
     state.bodyMotionCycles = data.bodyMotionCycles || state.bodyMotionCycles;
@@ -4028,7 +4065,7 @@ function updateStatus() {
       : "muslin-core validator: no pattern issues";
   }
   updateChrome();
-  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · animation clips (glTF/GLB import, clip picker, playback posed by the core at the simulated frame times), built-in Walk/Turn body motion that moves the jointed mannequin collision body and the cloth, rig animation (13 joints, walk/turn clips on the frame times), live rig clip preview before export (shared core pose_rig_clip: pick, scrub and play an authored clip to deform the cloth with a skeleton overlay; pose cost measured at 585 vertices), 3D cloth texture mapping · renderer ${esc(state.backend)}`;
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · animation clips (glTF/GLB import, clip picker, playback posed by the core at the simulated frame times), built-in Walk/Turn body motion that moves the jointed mannequin collision body and the cloth, rig animation (13 joints, walk/turn clips on the frame times), browser rig editor (joints, bind pose, clips, IK handles, skin weight painting with a smooth/linear/constant falloff brush on the 3D cloth and deformed pose preview, Undo stroke and Reset weights; weights kept in rig JSON and glTF/GLB skin JOINTS_0/WEIGHTS_0), 3D cloth texture mapping · renderer ${esc(state.backend)}`;
   $("status-limits").textContent = "limits: full list in Status (hover)";
   $("status-limits").title = fullLimits;
 }
@@ -4283,6 +4320,10 @@ function applyLoadedDrape(data, wall, note) {
   }));
   state.current_frame = Math.max(0, state.frames.length - 1);
   state.rig = data.rig || null;
+  state.rigPose = null;
+  state.rigPaintReport = null;
+  state.rigPaintMode = false;
+  state.rigPaintStroke = null;
   state.rigAnimation = Boolean(data.rigAnimation);
   state.bodyMotion = data.bodyMotion || "none";
   state.bodyMotionCycles = data.bodyMotionCycles || 1;
@@ -4927,6 +4968,122 @@ function syncSwatchActive() {
   }
 }
 
+function rigPaintJointName() {
+  const joints = (state.rig && state.rig.joints) || [];
+  if (!joints.length) return "";
+  if (state.rigPaintJoint && joints.some((j) => j.name === state.rigPaintJoint)) return state.rigPaintJoint;
+  const j = joints[Math.max(0, Math.min(Number(state.rigJoint) || 0, joints.length - 1))];
+  return j ? j.name : "";
+}
+
+function rigPaintSettings() {
+  const num = (id, fallback) => {
+    const el = $(id);
+    const v = el ? Number(el.value) : Number.NaN;
+    return Number.isFinite(v) ? v : fallback;
+  };
+  const sel = $("rig-paint-falloff");
+  return {
+    radius: Math.max(0.001, num("rig-paint-radius", Number(state.rigPaintRadius) || 0.12)),
+    strength: Math.max(0, Math.min(1, num("rig-paint-strength", Number(state.rigPaintStrength)))),
+    falloff: (sel && sel.value) || state.rigPaintFalloff || "smooth",
+  };
+}
+
+function rigSkinStatusText() {
+  const parts = [];
+  const p = state.rigPaintReport;
+  if (p) {
+    if (p.restored) parts.push(`Undo restored the skin weights of ${p.vertexCount} vertices.`);
+    else if (p.reset) parts.push(`Reset to generated weights: ${p.affectedVertices} vertex(es) changed, max delta ${Number(p.maxWeightDelta).toFixed(4)}.`);
+    else parts.push(`Painted joint '${p.jointName}' on ${p.affectedVertices} vertex(es) (${p.falloff} falloff, radius ${Number(p.radiusM).toFixed(3)} m, strength ${Number(p.strength).toFixed(2)}): max weight delta ${Number(p.maxWeightDelta).toFixed(4)}, mean ${Number(p.meanWeightDelta).toFixed(4)}, weight sum ${Number(p.weightSumMin).toFixed(4)}..${Number(p.weightSumMax).toFixed(4)}.`);
+  }
+  const pr = state.rigPose && state.rigPose.report;
+  if (state.rigPoseEnabled && pr) {
+    parts.push(`Pose preview: joint '${pr.jointName}' rotated ${Number(pr.angleDeg).toFixed(1)} deg about ${Array.isArray(pr.axis) ? pr.axis.map((v) => Math.round(v)).join("/") : pr.axis}, ${pr.movedVertices} vertices moved, max displacement ${(Number(pr.maxDisplacementM) * 1000).toFixed(2)} mm.`);
+  }
+  if (!parts.length) parts.push("Skin weight painting: pick a joint, set radius, strength and falloff, turn on Paint mode, then drag on the 3D cloth view.");
+  return parts.join(" ");
+}
+
+function updateRigSkinStatus() {
+  const el = $("rig-paint-status");
+  if (el) el.textContent = rigSkinStatusText();
+}
+
+/** Deformed view preview: pos e.g. the paint joint with muslin_core::skin_pose_positions. */
+function applyRigPosePreview(show) {
+  if (!state.rig || !state.result || !state.positions) {
+    state.rigPose = null;
+    if (state.rigPoseEnabled) state.rigPoseEnabled = false;
+    updateRigSkinStatus();
+    return false;
+  }
+  if (!show) {
+    state.rigPose = null;
+    if (state.view === "3d") { buildClothView(); draw(); } else draw();
+    updateRigSkinStatus();
+    return true;
+  }
+  const joint = rigPaintJointName();
+  if (!joint) return false;
+  try {
+    const res = state.engine.rigApply({ action: "skin_preview", joint, axis: state.rigPoseAxis || "z", angleDeg: Number(state.rigPoseAngle) || 0 });
+    if (!res.skinPreview) return false;
+    state.rigPose = { active: true, positions: new Float32Array(res.skinPreview.positions), report: res.skinPreview };
+    if (state.view === "3d") { buildClothView(); draw(); } else draw();
+    updateRigSkinStatus();
+    return true;
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    return false;
+  }
+}
+
+/** Cloth vertex nearest the pointer on the 3D view (screen-space picking, 60 px radius). */
+function nearestClothVertexCss(clientX, clientY) {
+  if (!state.positions || state.view !== "3d" || !state.view3d) return null;
+  const n = Math.floor(state.positions.length / 3);
+  let best = -1;
+  let bestD = Infinity;
+  for (let i = 0; i < n; i++) {
+    const css = projectWorldCss([state.positions[i * 3], state.positions[i * 3 + 1], state.positions[i * 3 + 2]]);
+    if (!css) continue;
+    const d = (css.x - clientX) * (css.x - clientX) + (css.y - clientY) * (css.y - clientY);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best < 0 || bestD > 60 * 60) return null;
+  return { vertex: best, world: [state.positions[best * 3], state.positions[best * 3 + 1], state.positions[best * 3 + 2]], css: { x: clientX, y: clientY } };
+}
+
+/** Paint one brush dab at pointer position through muslin_core::paint_skin_weights. */
+function paintRigAt(clientX, clientY) {
+  if (!state.rig || !state.rigPaintMode) return null;
+  const joint = rigPaintJointName();
+  if (!joint) return null;
+  const hit = nearestClothVertexCss(clientX, clientY);
+  if (!hit) return null;
+  const settings = rigPaintSettings();
+  try {
+    const res = state.engine.rigApply({
+      action: "paint_weights", joint, center: hit.world,
+      radius: settings.radius, strength: settings.strength, falloff: settings.falloff,
+      stroke: state.rigPaintStroke ? state.rigPaintStroke.strokeId : undefined,
+    });
+    state.rig = res.rig;
+    state.rigPaintReport = res.skinPaint || null;
+    state.rigEditMessage = res.message || "";
+    state.rigStrokes = (state.rigStrokes || 0) + 1;
+    setMessage(res.message || "Painted skin weights");
+    if (state.rigPoseEnabled) applyRigPosePreview(true);
+    else updateRigSkinStatus();
+    return res;
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    return null;
+  }
+}
+
 function rigEditorHtml() {
   const rig = state.rig;
   if (!rig || !rig.joints || !rig.joints.length) {
@@ -4943,6 +5100,10 @@ function rigEditorHtml() {
   const jointOpts = joints.map((c, i) => `<option value="${i}"${i === ji ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
   const clipOpts = clips.map((c) => `<option value="${esc(c.name)}"${c.name === clipName ? " selected" : ""}>${esc(c.name)} (${(c.timesS || []).length} keys, ${(c.tracks || []).length} tracks)</option>`).join("");
   const keyJointOpts = joints.map((c, i) => `<option value="${esc(c.name)}"${i === ji ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
+  const paintName = rigPaintJointName();
+  const paintJointOpts = joints.map((c, i) => `<option value="${esc(c.name)}"${c.name === paintName ? " selected" : ""}>${i}: ${esc(c.name)}</option>`).join("");
+  const falloffOpts = [["smooth", "Smooth"], ["linear", "Linear"], ["constant", "Constant"]].map(([id, label]) => `<option value="${id}"${id === state.rigPaintFalloff ? " selected" : ""}>${label}</option>`).join("");
+  const axisOpts = [["x", "X"], ["y", "Y"], ["z", "Z"]].map(([id, label]) => `<option value="${id}"${id === state.rigPoseAxis ? " selected" : ""}>${label}</option>`).join("");
   return `<div class="tm-subhead" id="rig-editor">Rig editor (shared core rig functions)</div>
     <p class="tm-section-note" id="rig-editor-status">${rig.joints.length} joints · ${rig.clips.length} clips · ${(rig.ikHandles || []).length} IK handles${state.rigEditMessage ? ` · ${esc(state.rigEditMessage)}` : ""}. Bind pose = rest joint positions; edits call <code>muslin_core::rig</code> and the glTF/GLB export writes the binding skin and every clip.</p>
     <label class="tm-edit-field"><span>Joint</span><select class="spectrum-Picker-input" id="rig-joint">${jointOpts}</select></label>
@@ -5085,7 +5246,26 @@ function rigEditorHtml() {
       <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-solve-ik" type="button">Solve IK</button>
     </div>
     <label class="tm-edit-field"><span>Drag target in the panel (horizontal = X, vertical = Y)</span><div class="tm-ik-pad" id="rig-ik-pad" role="slider" tabindex="0" aria-label="Drag IK target X and Y" aria-valuetext="X ${tx.toFixed(3)} m, Y ${ty.toFixed(3)} m"><span class="tm-ik-pad-dot" id="rig-ik-pad-dot" style="left:${padX.toFixed(2)}%;top:${padY.toFixed(2)}%"></span></div></label>
-    <p class="tm-section-note" id="rig-ik-report">${esc(reportText)}</p>`;
+    <p class="tm-section-note" id="rig-ik-report">${esc(reportText)}</p>
+    <div class="tm-subhead">Skin weight painting</div>
+    <p class="tm-section-note">Paint one joint's skin weight with a sphere brush through <code>muslin_core::paint_skin_weights</code>. Turn on Paint mode and drag on the 3D cloth view: the cloth vertex nearest the pointer becomes the brush centre. Weights stay normalized (sum 1) and are written to the rig JSON and the glTF/GLB skin JOINTS_0 and WEIGHTS_0.</p>
+    <label class="tm-edit-field"><span>Paint joint</span><select class="spectrum-Picker-input" id="rig-paint-joint">${paintJointOpts}</select></label>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Radius (m)</span><input class="spectrum-NumberField-input" id="rig-paint-radius" type="number" min="0.01" max="1" step="0.01" value="${Number(state.rigPaintRadius).toFixed(2)}"></label>
+      <label class="tm-edit-field"><span>Strength</span><input class="spectrum-NumberField-input" id="rig-paint-strength" type="number" min="0" max="1" step="0.05" value="${Number(state.rigPaintStrength).toFixed(2)}"></label>
+      <label class="tm-edit-field"><span>Falloff</span><select class="spectrum-Picker-input" id="rig-paint-falloff">${falloffOpts}</select></label>
+    </div>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Pose axis</span><select class="spectrum-Picker-input" id="rig-pose-axis">${axisOpts}</select></label>
+      <label class="tm-edit-field"><span>Pose angle (deg)</span><input class="spectrum-NumberField-input" id="rig-pose-angle" type="number" min="-180" max="180" step="5" value="${Number(state.rigPoseAngle).toFixed(0)}"></label>
+    </div>
+    <div class="tm-row-toggle"><label for="rig-paint-mode">Paint weights on the 3D cloth view</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="rig-paint-mode"${state.rigPaintMode ? " checked" : ""}></div>
+    <div class="tm-row-toggle"><label for="rig-pose-enabled">Show deformed pose preview (rotate paint joint)</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="rig-pose-enabled"${state.rigPoseEnabled ? " checked" : ""}></div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-reset-weights" type="button">Reset weights</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-undo-weights" type="button">Undo stroke</button>
+    </div>
+    <p class="tm-section-note" id="rig-paint-status">${rigSkinStatusText()}</p>`;
     })()}`;
 }
 
@@ -6456,6 +6636,63 @@ function bindRigEditor() {
     pad.addEventListener("pointerup", endPad);
     pad.addEventListener("pointercancel", endPad);
   }
+  if ($("rig-paint-joint")) $("rig-paint-joint").addEventListener("change", (ev) => {
+    state.rigPaintJoint = ev.target.value;
+    if (state.rigPoseEnabled) applyRigPosePreview(true);
+    renderPanel();
+  });
+  if ($("rig-paint-radius")) $("rig-paint-radius").addEventListener("change", (ev) => {
+    const v = Number(ev.target.value);
+    if (Number.isFinite(v)) state.rigPaintRadius = v;
+  });
+  if ($("rig-paint-strength")) $("rig-paint-strength").addEventListener("change", (ev) => {
+    const v = Number(ev.target.value);
+    if (Number.isFinite(v)) state.rigPaintStrength = v;
+  });
+  if ($("rig-paint-falloff")) $("rig-paint-falloff").addEventListener("change", (ev) => {
+    state.rigPaintFalloff = ev.target.value;
+  });
+  if ($("rig-paint-mode")) $("rig-paint-mode").addEventListener("change", (ev) => {
+    state.rigPaintMode = Boolean(ev.target.checked);
+    state.rigPaintStroke = null;
+    setMessage(state.rigPaintMode
+      ? `Paint mode on: drag on the 3D cloth view to paint joint '${rigPaintJointName()}' weights (${state.rigPaintFalloff} falloff, radius ${Number(state.rigPaintRadius).toFixed(2)} m, strength ${Number(state.rigPaintStrength).toFixed(2)}).`
+      : "Paint mode off.");
+    updateRigSkinStatus();
+  });
+  if ($("rig-pose-enabled")) $("rig-pose-enabled").addEventListener("change", (ev) => {
+    state.rigPoseEnabled = Boolean(ev.target.checked);
+    if (!applyRigPosePreview(state.rigPoseEnabled) && state.rigPoseEnabled) {
+      state.rigPoseEnabled = false;
+      setMessage("Pose preview needs a rig, a cloth mesh and a 3D view.", true);
+    }
+    renderPanel();
+  });
+  if ($("rig-pose-axis")) $("rig-pose-axis").addEventListener("change", (ev) => {
+    state.rigPoseAxis = ev.target.value;
+    if (state.rigPoseEnabled) applyRigPosePreview(true);
+    renderPanel();
+  });
+  if ($("rig-pose-angle")) $("rig-pose-angle").addEventListener("change", (ev) => {
+    const v = Number(ev.target.value);
+    if (Number.isFinite(v)) state.rigPoseAngle = v;
+    if (state.rigPoseEnabled) applyRigPosePreview(true);
+    renderPanel();
+  });
+  if ($("btn-rig-reset-weights")) $("btn-rig-reset-weights").addEventListener("click", () => {
+    const res = rigDo({ action: "reset_weights" });
+    if (!res) return;
+    state.rigPaintReport = res.skinPaint || null;
+    if (state.rigPoseEnabled) applyRigPosePreview(true); else updateRigSkinStatus();
+    renderPanel(); updateStatus();
+  });
+  if ($("btn-rig-undo-weights")) $("btn-rig-undo-weights").addEventListener("click", () => {
+    const res = rigDo({ action: "undo_weights" });
+    if (!res) return;
+    state.rigPaintReport = res.skinPaint || null;
+    if (state.rigPoseEnabled) applyRigPosePreview(true); else updateRigSkinStatus();
+    renderPanel(); updateStatus();
+  });
 }
 
 async function exportRig(kind) {
@@ -6825,6 +7062,15 @@ window.__muslin = {
     rigPreviewPlaying: state.rigPreviewPlaying,
     rigPreviewSpeed: state.rigPreviewSpeed,
     rigPreviewShowSkeleton: state.rigPreviewShowSkeleton,
+    rigSkin: {
+      paintMode: Boolean(state.rigPaintMode),
+      paintJoint: rigPaintJointName(),
+      strokes: state.rigStrokes || 0,
+      report: state.rigPaintReport ? { ...state.rigPaintReport } : null,
+      poseEnabled: Boolean(state.rigPoseEnabled),
+      poseActive: Boolean(state.rigPose && state.rigPose.active),
+      pose: state.rigPose && state.rigPose.report ? { ...state.rigPose.report, positions: undefined } : null,
+    },
     frameIntervalS: state.frameIntervalS,
     playbackIntervalS: frameIntervalSeconds() / Math.max(0.25, state.playback_speed),
     frameTimesS: state.frames.map((f) => f.simulatedTimeS),
@@ -7104,6 +7350,37 @@ window.__muslin = {
   applyShare: (raw) => applyShareLink(raw),
   drag3dHandle: () => drag3dHandle(),
   drag3dRotateHandle: () => drag3dRotateHandle(),
+  /** Screen position of the cloth vertex with the strongest weight for a joint (for paint tests). */
+  rigPaintProbe: (joint) => {
+    if (!state.rig || !state.positions || state.view !== "3d") return null;
+    const name = joint || rigPaintJointName();
+    const res = state.engine.rigApply({ action: "weights", joint: name });
+    const skin = res.skin || {};
+    const weights = skin.weights || [];
+    let best = -1, bestW = -1;
+    for (let i = 0; i < weights.length; i++) {
+      if (weights[i] > bestW) { bestW = weights[i]; best = i; }
+    }
+    if (best < 0) return null;
+    const world = [state.positions[best * 3], state.positions[best * 3 + 1], state.positions[best * 3 + 2]];
+    const css = projectWorldCss(world);
+    return { joint: skin.joint, jointName: skin.jointName, vertex: best, weight: bestW, world, css };
+  },
+  /** Current skin weights for one joint (array of per-vertex weights). */
+  rigSkinWeights: (joint) => {
+    if (!state.rig) return null;
+    return state.engine.rigApply({ action: "weights", joint: joint || rigPaintJointName() }).skin || null;
+  },
+  rigSkinState: () => ({
+    paintMode: Boolean(state.rigPaintMode),
+    paintJoint: rigPaintJointName(),
+    strokes: state.rigStrokes || 0,
+    report: state.rigPaintReport ? { ...state.rigPaintReport } : null,
+    poseEnabled: Boolean(state.rigPoseEnabled),
+    poseActive: Boolean(state.rigPose && state.rigPose.active),
+    pose: state.rigPose && state.rigPose.report ? { ...state.rigPose.report, positions: undefined } : null,
+  }),
+  poseSnapshot: () => (state.rigPose && state.rigPose.active ? Array.from(state.rigPose.positions) : null),
   handleBasis: (pieceId) => { const w = pieceRegionMean(pieceId); return w ? drag3dBasis(w) : null; },
   pieceParticleMean: (pieceId) => pieceRegionMean(pieceId),
   pieceBounds: (pieceId) => {
