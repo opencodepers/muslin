@@ -1,6 +1,9 @@
 use muslin_core::sim::SimConfig;
 use muslin_core::templates::{create_pattern, TemplateKind};
-use muslin_core::{create_clip, generate_rig, pose_rig_clip, set_clip_key, simulate, RigData};
+use muslin_core::{
+    create_clip, generate_rig, pose_rig_clip, set_clip_easing, set_clip_key, simulate, ClipEasing,
+    RigData,
+};
 use std::time::Instant;
 
 fn rigged_result() -> muslin_core::SimulationResult {
@@ -61,6 +64,24 @@ fn pose_clip_samples_keys_clamps_time_and_skins_the_cloth() {
     assert!(
         (mid_q[3] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-9,
         "{mid_q:?}"
+    );
+    // Per-segment easing changes the live sample the same way the baked export does.
+    let mut eased = rig.clone();
+    set_clip_easing(&mut eased, "bend", 0.0, ClipEasing::EaseIn).unwrap();
+    let eased_mid = pose_rig_clip(&eased, base, "bend", 0.5).unwrap();
+    let eased_q = eased_mid.joint_world_rotations[spine];
+    assert!(
+        (eased_q[2] - 22.5_f64.to_radians().sin()).abs() < 1e-9,
+        "ease_in mid qz {} should match 45 deg total rotation",
+        eased_q[2]
+    );
+    let mut stepped = rig.clone();
+    set_clip_easing(&mut stepped, "bend", 0.0, ClipEasing::Step).unwrap();
+    let stepped_mid = pose_rig_clip(&stepped, base, "bend", 0.5).unwrap();
+    let stepped_q = stepped_mid.joint_world_rotations[spine];
+    assert!(
+        stepped_q[2].abs() < 1e-9 && (stepped_q[3] - 1.0).abs() < 1e-9,
+        "step holds the first key at mid segment: {stepped_q:?}"
     );
     let end = pose_rig_clip(&rig, base, "bend", 99.0).unwrap();
     assert_eq!(end.sampled_time_s, 1.0, "time is clamped to the last key");
