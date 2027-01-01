@@ -3428,8 +3428,10 @@ fn rig_vec3(v: &Value, key: &str) -> Result<[f64; 3], String> {
 /// joint add/remove/rename/move/parent, bind-pose position, clip create/rename/delete and
 /// authored joint keys, plus IK handles. Input is JSON with `action`:
 /// `get`, `update_joint`, `add_joint`, `remove_joint`, `set_bind_pose`, `create_clip`,
-/// `set_key`, `delete_clip`, `rename_clip`, `add_ik`, `apply_ik`. Output is
-/// `{ok, message, rig}` with the full rig (joints, clips, tracks, IK handles).
+/// `set_key`, `delete_clip`, `rename_clip`, `add_ik`, `apply_ik`, `pose_clip`. Output is
+/// `{ok, message, rig}` with the full rig (joints, clips, tracks, IK handles); `pose_clip`
+/// (input `clip`, `time`) also returns `pose` with skinned cloth positions and joint world
+/// transforms for the live preview before export.
 #[no_mangle]
 pub extern "C" fn tm_rig_apply() -> u32 {
     let r = with_state(|s| {
@@ -3444,6 +3446,44 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                 return Err("result has no rig and fewer than two captured frames".to_string());
             }
             result.rig = Some(muslin_core::generate_rig(result));
+        }
+        if action == "pose_clip" {
+            let clip = str_field(&input, "clip", "pose_clip")?.to_owned();
+            let time = f64_of(&input, "time", 0.0);
+            let rig = result.rig.as_ref().expect("rig ensured");
+            let pose = muslin_core::pose_rig_clip(rig, &result.positions_m, &clip, time)
+                .map_err(|e| e.to_string())?;
+            let positions: Vec<f32> = pose
+                .vertices_m
+                .iter()
+                .flat_map(|p| [p.x as f32, p.y as f32, p.z as f32])
+                .collect();
+            let rig_json = rig_json_full(rig);
+            return Ok(json!({
+                "ok": true,
+                "message": format!(
+                    "Posed clip '{}' at {:.3} s on {} vertices (max move {:.4} m)",
+                    pose.clip,
+                    pose.sampled_time_s,
+                    pose.vertices_m.len(),
+                    pose.max_displacement_m
+                ),
+                "rig": rig_json,
+                "pose": {
+                    "clip": pose.clip,
+                    "timeS": pose.time_s,
+                    "sampledTimeS": pose.sampled_time_s,
+                    "durationS": pose.duration_s,
+                    "iterations": 1,
+                    "vertices": pose.vertices_m.len(),
+                    "joints": pose.joint_world_positions_m.len(),
+                    "jointWorldPositions": pose.joint_world_positions_m,
+                    "jointWorldRotations": pose.joint_world_rotations,
+                    "maxDisplacementM": pose.max_displacement_m,
+                    "movedVertices": pose.moved_vertices,
+                    "positions": positions,
+                },
+            }));
         }
         let message = {
             let rig = result.rig.as_mut().expect("rig ensured");

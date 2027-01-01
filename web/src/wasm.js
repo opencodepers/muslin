@@ -217,6 +217,15 @@ export async function loadEngine(url) {
       call(ex.tm_rig_apply());
       return JSON.parse(outputText());
     },
+    /** Pose a rig clip on the live cloth before export; returns {ok, message, rig, pose}. */
+    rigPose(clip, timeS) {
+      const started = performance.now();
+      writeInput(JSON.stringify({ action: "pose_clip", clip, time: timeS }));
+      call(ex.tm_rig_apply());
+      const result = JSON.parse(outputText());
+      if (result && result.pose) result.pose.elapsedMs = performance.now() - started;
+      return result;
+    },
     /** Rigged glTF/GLB (skin, bind pose and every authored clip) or rig JSON bytes. */
     rigExport(format) {
       writeInput(String(format || "glb"));
