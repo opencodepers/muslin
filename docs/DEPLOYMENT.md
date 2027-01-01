@@ -80,3 +80,18 @@ This writes `web/dist-preview/preview/` and leaves `web/dist` untouched.
 A preview artifact is a static snapshot, not a long-lived URL. If a public
 preview URL is needed later, host the unzipped `preview/` folder on a separate
 static host or a separate repository; do not point the stable Pages site at it.
+
+## v2.9.0 round (2027-01-01)
+
+- Stable site: <https://opencodepers.github.io/muslin/> is rebuilt and deployed
+  by `.github/workflows/pages.yml` from `main` whenever `web/**`,
+  `crates/muslin-web/**`, `crates/muslin-core/**`, `Cargo.toml`, `Cargo.lock`
+  or the workflow change. After the v2.9.0 items merged into `main`, the Pages
+  workflow runs on that push; the stable site is the only hosted URL for this
+  round.
+- Preview channel: unchanged. GitHub Pages allows one deployment per
+  repository, so there is no second hosted preview URL. `preview.yml` uploads
+  the `muslin-preview-<run id>` artifact whose `preview/index.html` carries the
+  **PREVIEW BUILD** banner, names the source ref and says it is not the stable
+  site and not deployment-ready. No preview branch or pull request deploys to
+  Pages.
