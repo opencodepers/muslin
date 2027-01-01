@@ -378,6 +378,7 @@ fn rig_json_full(rig: &muslin_core::RigData) -> Value {
         "clips": rig.clips.iter().map(|c| json!({
             "name": c.name,
             "timesS": c.times_s,
+            "easings": c.easings.iter().map(|e| e.as_str()).collect::<Vec<&str>>(),
             "trackCount": c.tracks.len(),
             "tracks": c.tracks.iter().map(|t| json!({
                 "joint": t.joint,
@@ -392,6 +393,7 @@ fn rig_json_full(rig: &muslin_core::RigData) -> Value {
             "targetPositionM": h.target_position_m,
             "iterations": h.iterations,
         })).collect::<Vec<Value>>(),
+        "secondaryRig": rig.secondary_rig.as_deref().map(rig_json_full),
     })
 }
 
@@ -3063,6 +3065,43 @@ pub extern "C" fn tm_rig_json() -> u32 {
     }
 }
 
+/// Import rig JSON (`RigData`) onto the current simulation result and validate it against
+/// the result's cloth vertices. Input is rig JSON text; output is the imported rig JSON.
+#[no_mangle]
+pub extern "C" fn tm_rig_import() -> u32 {
+    let r = with_state(|s| {
+        let text = String::from_utf8(s.input.clone())
+            .map_err(|e| format!("rig JSON is not UTF-8: {e}"))?;
+        let rig: muslin_core::RigData =
+            serde_json::from_str(&text).map_err(|e| format!("rig JSON error: {e}"))?;
+        let result = s
+            .result
+            .as_mut()
+            .ok_or_else(|| "no simulation result yet: run a simulation first".to_string())?;
+        rig.validate(result.positions_m.len())
+            .map_err(|e| format!("imported rig is not valid: {e}"))?;
+        let output = serde_json::to_string(&rig).map_err(|e| e.to_string())?;
+        s.message = format!(
+            "Imported rig JSON: {} joints, {} clips, {} IK handles{}",
+            rig.joints.len(),
+            rig.clips.len(),
+            rig.ik_handles.len(),
+            if rig.secondary_rig.is_some() {
+                " and a secondary rig"
+            } else {
+                ""
+            }
+        );
+        result.rig = Some(rig);
+        s.output = output.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn tm_load_result() -> u32 {
     let r = with_state(|s| {
@@ -3428,10 +3467,12 @@ fn rig_vec3(v: &Value, key: &str) -> Result<[f64; 3], String> {
 /// joint add/remove/rename/move/parent, bind-pose position, clip create/rename/delete and
 /// authored joint keys, plus IK handles. Input is JSON with `action`:
 /// `get`, `update_joint`, `add_joint`, `remove_joint`, `set_bind_pose`, `create_clip`,
-/// `set_key`, `delete_clip`, `rename_clip`, `add_ik`, `apply_ik`, `pose_clip`. Output is
-/// `{ok, message, rig}` with the full rig (joints, clips, tracks, IK handles); `pose_clip`
-/// (input `clip`, `time`) also returns `pose` with skinned cloth positions and joint world
-/// transforms for the live preview before export.
+/// `set_key`, `delete_key`, `set_easing`, `retarget`, `delete_clip`, `rename_clip`,
+/// `add_ik`, `update_ik`, `remove_ik`, `apply_ik`, `pose_clip`. Output is
+/// `{ok, message, rig}` with the full rig (joints, clips with easings, tracks, IK handles,
+/// secondary rig); `apply_ik` also returns `ikReport` with the measured end-effector error
+/// before and after the solve; `pose_clip` (input `clip`, `time`) also returns `pose` with
+/// skinned cloth positions and joint world transforms for the live preview before export.
 #[no_mangle]
 pub extern "C" fn tm_rig_apply() -> u32 {
     let r = with_state(|s| {
@@ -3485,6 +3526,7 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                 },
             }));
         }
+        let mut ik_report: Option<muslin_core::IkSolveReport> = None;
         let message = {
             let rig = result.rig.as_mut().expect("rig ensured");
             match action.as_str() {
@@ -3615,6 +3657,60 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                         .map_err(|e| e.to_string())?;
                     format!("Set key t={time:.3} s on clip '{clip}' joint '{joint}'")
                 }
+                "delete_key" => {
+                    let clip = str_field(&input, "clip", "delete_key")?;
+                    let time = f64_of(&input, "time", 0.0);
+                    let index =
+                        muslin_core::delete_clip_key(rig, clip, time).map_err(|e| e.to_string())?;
+                    format!("Deleted key [{index}] at t={time:.3} s from clip '{clip}'")
+                }
+                "set_easing" => {
+                    let clip = str_field(&input, "clip", "set_easing")?;
+                    let time = f64_of(&input, "time", 0.0);
+                    let easing_name = str_field(&input, "easing", "set_easing")?;
+                    let easing = muslin_core::ClipEasing::from_name(easing_name).ok_or_else(|| {
+                        format!(
+                            "unknown easing '{easing_name}' (use linear, step, ease_in, ease_out or ease_in_out)"
+                        )
+                    })?;
+                    let index = muslin_core::set_clip_easing(rig, clip, time, easing)
+                        .map_err(|e| e.to_string())?;
+                    format!(
+                        "Set easing '{}' on segment [{index}] at t={time:.3} s in clip '{clip}'",
+                        easing.as_str()
+                    )
+                }
+                "retarget" => {
+                    let clip = str_field(&input, "clip", "retarget")?;
+                    let new_name = input
+                        .get("newName")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty());
+                    let source = {
+                        let mut copy = rig.clone();
+                        copy.secondary_rig = None;
+                        copy
+                    };
+                    let mut second = match rig.secondary_rig.take() {
+                        Some(existing) if existing.joints.len() == source.joints.len() => *existing,
+                        _ => {
+                            let mut built = muslin_core::second_rig(&source);
+                            built.clips.clear();
+                            built
+                        }
+                    };
+                    let retargeted =
+                        muslin_core::retarget_clip(&source, clip, &mut second, new_name)
+                            .map_err(|e| e.to_string())?;
+                    let track_count = retargeted.tracks.len();
+                    let name = retargeted.name.clone();
+                    rig.secondary_rig = Some(Box::new(second));
+                    format!(
+                        "Retargeted clip '{}' onto the secondary rig as '{}' ({track_count} tracks)",
+                        clip, name
+                    )
+                }
                 "delete_clip" => {
                     let name = str_field(&input, "name", "delete_clip")?;
                     muslin_core::delete_clip(rig, name).map_err(|e| e.to_string())?;
@@ -3627,21 +3723,81 @@ pub extern "C" fn tm_rig_apply() -> u32 {
                     format!("Renamed clip '{old}' to '{new}'")
                 }
                 "add_ik" => {
-                    let id = str_field(&input, "id", "add_ik")?;
                     let joint = str_field(&input, "joint", "add_ik")?;
                     let target = rig_vec3(&input, "target")?;
-                    let handle = muslin_core::add_ik_handle(rig, id, joint, target, None)
+                    let id = match input
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                    {
+                        Some(id) => id.to_owned(),
+                        None => {
+                            let mut suffix = rig.ik_handles.len() + 1;
+                            let mut candidate = format!("ik_{suffix}");
+                            while rig.ik_handles.iter().any(|h| h.id == candidate) {
+                                suffix += 1;
+                                candidate = format!("ik_{suffix}");
+                            }
+                            candidate
+                        }
+                    };
+                    let chain_root = input
+                        .get("chainRoot")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize);
+                    let iterations = input
+                        .get("iterations")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as u32);
+                    let mut handle =
+                        muslin_core::add_ik_handle(rig, &id, joint, target, chain_root)
+                            .map_err(|e| e.to_string())?;
+                    if let Some(count) = iterations {
+                        handle = muslin_core::update_ik_handle(rig, &id, None, Some(count))
+                            .map_err(|e| e.to_string())?;
+                    }
+                    format!(
+                        "Added IK handle '{}' on {} chain root {} ({} iterations)",
+                        handle.id, joint, handle.chain_root, handle.iterations
+                    )
+                }
+                "update_ik" => {
+                    let id = str_field(&input, "id", "update_ik")?;
+                    let target = if input.get("target").is_some() && !input["target"].is_null() {
+                        Some(rig_vec3(&input, "target")?)
+                    } else {
+                        None
+                    };
+                    let iterations = input
+                        .get("iterations")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as u32);
+                    if target.is_none() && iterations.is_none() {
+                        return Err("update_ik needs a target or iterations".to_string());
+                    }
+                    let handle = muslin_core::update_ik_handle(rig, id, target, iterations)
                         .map_err(|e| e.to_string())?;
                     format!(
-                        "Added IK handle '{}' on {} chain root {}",
-                        handle.id, joint, handle.chain_root
+                        "Updated IK handle '{}' target ({:.3}, {:.3}, {:.3}) m, {} iterations",
+                        handle.id,
+                        handle.target_position_m[0],
+                        handle.target_position_m[1],
+                        handle.target_position_m[2],
+                        handle.iterations
                     )
+                }
+                "remove_ik" => {
+                    let id = str_field(&input, "id", "remove_ik")?;
+                    muslin_core::remove_ik_handle(rig, id).map_err(|e| e.to_string())?;
+                    format!("Removed IK handle '{id}'")
                 }
                 "apply_ik" => {
                     let id = str_field(&input, "id", "apply_ik")?;
                     let clip = input.get("clip").and_then(Value::as_str);
-                    let name =
-                        muslin_core::apply_ik_handle(rig, id, clip).map_err(|e| e.to_string())?;
+                    let (name, report) = muslin_core::apply_ik_handle_report(rig, id, clip)
+                        .map_err(|e| e.to_string())?;
+                    ik_report = Some(report);
                     format!("Applied IK handle '{id}' into clip '{name}'")
                 }
                 other => return Err(format!("unknown rig action '{other}'")),
@@ -3649,7 +3805,19 @@ pub extern "C" fn tm_rig_apply() -> u32 {
         };
         result.validate().map_err(|e| e.to_string())?;
         let rig_json = result.rig.as_ref().map(rig_json_full);
-        Ok(json!({ "ok": true, "message": message, "rig": rig_json }))
+        let mut response = json!({ "ok": true, "message": message, "rig": rig_json });
+        if let Some(report) = ik_report {
+            response["ikReport"] = json!({
+                "handleId": report.handle_id,
+                "joint": report.joint,
+                "chainRoot": report.chain_root,
+                "chainJoints": report.chain_joints,
+                "beforeErrorM": report.before_error_m,
+                "afterErrorM": report.after_error_m,
+                "iterations": report.iterations,
+            });
+        }
+        Ok(response)
     });
     finish_json(r)
 }

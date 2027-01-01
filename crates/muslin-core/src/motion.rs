@@ -1624,6 +1624,7 @@ pub fn retarget_motion_to_rig(
         name: name.clone(),
         times_s: retimed.times_s.clone(),
         tracks: mapped.into_values().collect(),
+        easings: Vec::new(),
     };
     if let Some(existing) = rig.clips.iter_mut().find(|existing| existing.name == name) {
         *existing = rig_clip.clone();
@@ -1702,6 +1703,7 @@ pub fn blend_rig_clips(a: &RigClip, b: &RigClip, weight: f64, name: &str) -> Res
         },
         times_s,
         tracks,
+        easings: Vec::new(),
     })
 }
 

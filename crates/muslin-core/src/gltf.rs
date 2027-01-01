@@ -762,6 +762,7 @@ fn build_document_with_texture(
 
     // Skeleton nodes, inverse bind matrices, and the skin binding the cloth node.
     let mut joint_node_base: Option<usize> = None;
+    let mut secondary_node_base: Option<usize> = None;
     if let Some(rig) = rig_data {
         let base = root["nodes"].as_array().map(|a| a.len()).unwrap_or(1);
         joint_node_base = Some(base);
@@ -835,6 +836,45 @@ fn build_document_with_texture(
             "skeleton": base + root_joint,
             "inverseBindMatrices": ibm_accessor,
         }]);
+        if let Some(secondary) = rig.secondary_rig.as_deref() {
+            // Second (shorter) skeleton for clips retargeted onto it: joint nodes only,
+            // animated by the secondary rig's clips below; the cloth skin stays on the main rig.
+            let sbase = root["nodes"].as_array().map(|a| a.len()).unwrap_or(1);
+            secondary_node_base = Some(sbase);
+            let mut snodes: Vec<Value> = secondary
+                .joints
+                .iter()
+                .map(|joint| {
+                    json!({
+                        "name": format!("secondary_joint_{}", joint.name),
+                        "translation": joint.local_translation_m,
+                    })
+                })
+                .collect();
+            for (index, joint) in secondary.joints.iter().enumerate() {
+                if let Some(parent) = joint.parent {
+                    if let Some(parent_node) = snodes.get_mut(parent) {
+                        let mut children = parent_node
+                            .get("children")
+                            .and_then(|c| c.as_array())
+                            .cloned()
+                            .unwrap_or_default();
+                        children.push(json!(sbase + index));
+                        parent_node["children"] = json!(children);
+                    }
+                }
+            }
+            let sroot = secondary
+                .joints
+                .iter()
+                .position(|joint| joint.parent.is_none())
+                .unwrap_or(0);
+            root["nodes"].as_array_mut().unwrap().extend(snodes);
+            root["scenes"][0]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(sbase + sroot));
+        }
         root["accessors"] = json!(builder.accessors);
         root["bufferViews"] = json!(builder.views);
     }
@@ -890,103 +930,20 @@ fn build_document_with_texture(
         })];
         if let (Some(rig), Some(base)) = (rig_data, joint_node_base) {
             for clip in &rig.clips {
-                let mut clip_times: Vec<f64> = clip.times_s.clone();
-                for pair in clip_times.windows(2) {
-                    if pair[1] <= pair[0] {
-                        clip_times = Vec::new();
-                        break;
-                    }
-                }
-                if clip_times.len() < 2 {
-                    continue;
-                }
-                let mut times_data = Vec::with_capacity(clip_times.len() * 4);
-                let mut min_t = f32::INFINITY;
-                let mut max_t = f32::NEG_INFINITY;
-                for t in &clip_times {
-                    let tf = *t as f32;
-                    min_t = min_t.min(tf);
-                    max_t = max_t.max(tf);
-                    times_data.extend_from_slice(&tf.to_le_bytes());
-                }
-                let times_view = builder.push_view(&times_data, None);
-                let clip_input = builder.push_accessor(
-                    times_view,
-                    5126,
-                    clip_times.len(),
-                    "SCALAR",
-                    Some(vec![min_t]),
-                    Some(vec![max_t]),
+                push_rig_clip_animation(
+                    &mut builder,
+                    clip,
+                    base,
+                    &mut animations,
+                    Some((weights_accessor, frames.len())),
                 );
-                let mut samplers: Vec<Value> = Vec::new();
-                let mut channels: Vec<Value> = Vec::new();
-                let mut push_sampler =
-                    |output: usize, interpolation: &str, node: usize, path: &str| {
-                        let sampler = samplers.len();
-                        samplers.push(json!({
-                            "input": clip_input,
-                            "output": output,
-                            "interpolation": interpolation,
-                        }));
-                        channels.push(json!({
-                            "sampler": sampler,
-                            "target": {"node": node, "path": path},
-                        }));
-                    };
-                for track in &clip.tracks {
-                    let mut rotation_data = Vec::with_capacity(track.rotations.len() * 16);
-                    for q in &track.rotations {
-                        for &value in q {
-                            rotation_data.extend_from_slice(&(value as f32).to_le_bytes());
-                        }
-                    }
-                    let rotation_view = builder.push_view(&rotation_data, None);
-                    let rotation_accessor = builder.push_accessor(
-                        rotation_view,
-                        5126,
-                        track.rotations.len(),
-                        "VEC4",
-                        None,
-                        None,
-                    );
-                    push_sampler(rotation_accessor, "LINEAR", base + track.joint, "rotation");
-                    if !track.translations.is_empty() {
-                        let mut translation_data =
-                            Vec::with_capacity(track.translations.len() * 12);
-                        for t in &track.translations {
-                            for &value in t {
-                                translation_data.extend_from_slice(&(value as f32).to_le_bytes());
-                            }
-                        }
-                        let translation_view = builder.push_view(&translation_data, None);
-                        let translation_accessor = builder.push_accessor(
-                            translation_view,
-                            5126,
-                            track.translations.len(),
-                            "VEC3",
-                            None,
-                            None,
-                        );
-                        push_sampler(
-                            translation_accessor,
-                            "LINEAR",
-                            base + track.joint,
-                            "translation",
-                        );
-                    }
+            }
+            if let (Some(sbase), Some(secondary)) =
+                (secondary_node_base, rig.secondary_rig.as_deref())
+            {
+                for clip in &secondary.clips {
+                    push_rig_clip_animation(&mut builder, clip, sbase, &mut animations, None);
                 }
-                // Keep the cloth morph on the same clip timeline when frames were captured.
-                if target_count > 0 && clip_times.len() == frames.len() {
-                    push_sampler(weights_accessor, "STEP", 0, "weights");
-                }
-                if channels.is_empty() {
-                    continue;
-                }
-                animations.push(json!({
-                    "name": clip.name,
-                    "samplers": samplers,
-                    "channels": channels,
-                }));
             }
         }
         root["animations"] = json!(animations);
@@ -1001,6 +958,125 @@ fn build_document_with_texture(
     // The buffer length changed while adding animation and trim views.
     root["buffers"][0]["byteLength"] = json!(builder.bin.len());
     Ok((root, builder.bin))
+}
+
+/// Push one rig clip as a glTF animation targeting joint nodes at `base`. Eased segments are
+/// baked to dense linear samples, keeping the exported glTF valid. When `cloth_weights` is
+/// given and the clip timeline matches the captured frames, the cloth morph is keyed on the
+/// same timeline.
+fn push_rig_clip_animation(
+    builder: &mut GltfBuilder,
+    clip: &crate::rig::RigClip,
+    base: usize,
+    animations: &mut Vec<Value>,
+    cloth_weights: Option<(usize, usize)>,
+) {
+    let baked = crate::rig::bake_clip_for_export(clip);
+    let mut clip_times: Vec<f64> = baked.times_s.clone();
+    for pair in clip_times.windows(2) {
+        if pair[1] <= pair[0] {
+            clip_times = Vec::new();
+            break;
+        }
+    }
+    if clip_times.len() < 2 {
+        return;
+    }
+    let mut times_data = Vec::with_capacity(clip_times.len() * 4);
+    let mut min_t = f32::INFINITY;
+    let mut max_t = f32::NEG_INFINITY;
+    for t in &clip_times {
+        let tf = *t as f32;
+        min_t = min_t.min(tf);
+        max_t = max_t.max(tf);
+        times_data.extend_from_slice(&tf.to_le_bytes());
+    }
+    let times_view = builder.push_view(&times_data, None);
+    let clip_input = builder.push_accessor(
+        times_view,
+        5126,
+        clip_times.len(),
+        "SCALAR",
+        Some(vec![min_t]),
+        Some(vec![max_t]),
+    );
+    let mut samplers: Vec<Value> = Vec::new();
+    let mut channels: Vec<Value> = Vec::new();
+    let mut push_sampler = |output: usize, interpolation: &str, node: usize, path: &str| {
+        let sampler = samplers.len();
+        samplers.push(json!({
+            "input": clip_input,
+            "output": output,
+            "interpolation": interpolation,
+        }));
+        channels.push(json!({
+            "sampler": sampler,
+            "target": {"node": node, "path": path},
+        }));
+    };
+    for track in &baked.tracks {
+        if track.rotations.len() != baked.times_s.len() {
+            continue;
+        }
+        let mut rotation_data = Vec::with_capacity(track.rotations.len() * 16);
+        for q in &track.rotations {
+            for &value in q {
+                rotation_data.extend_from_slice(&(value as f32).to_le_bytes());
+            }
+        }
+        let rotation_view = builder.push_view(&rotation_data, None);
+        let rotation_accessor = builder.push_accessor(
+            rotation_view,
+            5126,
+            track.rotations.len(),
+            "VEC4",
+            None,
+            None,
+        );
+        push_sampler(rotation_accessor, "LINEAR", base + track.joint, "rotation");
+        if !track.translations.is_empty() && track.translations.len() == baked.times_s.len() {
+            let mut translation_data = Vec::with_capacity(track.translations.len() * 12);
+            for t in &track.translations {
+                for &value in t {
+                    translation_data.extend_from_slice(&(value as f32).to_le_bytes());
+                }
+            }
+            let translation_view = builder.push_view(&translation_data, None);
+            let translation_accessor = builder.push_accessor(
+                translation_view,
+                5126,
+                track.translations.len(),
+                "VEC3",
+                None,
+                None,
+            );
+            push_sampler(
+                translation_accessor,
+                "LINEAR",
+                base + track.joint,
+                "translation",
+            );
+        }
+    }
+    if let Some((weights_accessor, frame_count)) = cloth_weights {
+        if clip_times.len() == frame_count {
+            push_sampler(weights_accessor, "STEP", 0, "weights");
+        }
+    }
+    if channels.is_empty() {
+        return;
+    }
+    // Keep the authored clip name; if a secondary clip adds the same name as an existing
+    // animation, suffix it so viewers can tell them apart.
+    let mut name = clip.name.clone();
+    if animations.iter().any(|a| a["name"] == name) {
+        name = format!("{name}_secondary");
+    }
+    animations.push(json!({
+        "name": name,
+        "samplers": samplers,
+        "channels": channels,
+    }));
 }
 
 fn base64_encode(bytes: &[u8]) -> String {

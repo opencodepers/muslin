@@ -593,3 +593,8 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
 .tm-swatch.is-active { border-color: var(--spectrum-focus-ring-color); background: var(--spectrum-gray-100); }
 .tm-swatch-chip { display: block; width: 100%; aspect-ratio: 2 / 1; border: var(--spectrum-border-width-100) solid var(--spectrum-gray-300); border-radius: var(--spectrum-corner-radius-small-default); }
 .tm-swatch-name { display: block; width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: var(--spectrum-font-size-50); line-height: var(--spectrum-line-height-font-size-50); text-align: center; }
+
+.tm-ik-pad { position: relative; width: calc(var(--spectrum-spacing-400) * 3); height: calc(var(--spectrum-spacing-400) * 3); border: var(--spectrum-border-width-100) solid var(--spectrum-gray-400); border-radius: var(--spectrum-corner-radius-medium-default); background: var(--spectrum-background-layer-1-color); touch-action: none; cursor: crosshair; }
+.tm-ik-pad:focus-visible { outline: var(--spectrum-border-width-200) solid var(--spectrum-focus-ring-color); outline-offset: var(--spectrum-spacing-25); }
+.tm-ik-pad.is-active { border-color: var(--spectrum-focus-ring-color); }
+.tm-ik-pad-dot { position: absolute; left: 50%; top: 50%; width: var(--spectrum-spacing-100); height: var(--spectrum-spacing-100); margin: calc(var(--spectrum-spacing-100) / -2) 0 0 calc(var(--spectrum-spacing-100) / -2); border-radius: var(--spectrum-corner-radius-full); background: var(--spectrum-accent-content-color-default); pointer-events: none; }
