@@ -1,4 +1,8 @@
-## Unreleased - 2027-01-01 round 10 (v3.0.0): desktop paint/clip editor, desktop 3D IK drag, DXF arrays/annotations, hosted preview check, docs
+## Unreleased - v3.1.0 (round 11, in progress)
+
+- Work in progress on `feat/v31-short-links`, `feat/v31-binary-fbx`, `feat/v31-wasm-threads`; the round entry is written at round close.
+
+## v3.0.0 - 2027-01-01 (round 10): desktop paint/clip editor, desktop 3D IK drag, DXF arrays/annotations, hosted preview check, docs
 
 - **Round docs batch:** README, ROADMAP, CHANGELOG, `docs/PARITY.md`, `docs/releases/v3.0.0.md` and `docs/measurements/v3.0.0-item{1..5}.md` record this round with measured figures, the machine named, and what tests prove and what only real hardware, a real display, a CAD app or a third-party glTF viewer can prove. Final combined check, hosted build and round close are in `docs/measurements/v3.0.0-item6.md`. Item 1 (triage) is recorded there too.
 
