@@ -4250,6 +4250,100 @@ pub extern "C" fn tm_stats() -> u32 {
     finish_json(r)
 }
 
+/// Short-link base URL normalisation through `muslin_core::normalize_share_base`.
+/// Input: raw base URL text. Output JSON `{ok, base}` or `{ok:false, error}`.
+#[no_mangle]
+pub extern "C" fn tm_share_base() -> u32 {
+    let text =
+        with_state(|s| Ok(String::from_utf8_lossy(&s.input).to_string())).unwrap_or_default();
+    let result = match muslin_core::normalize_share_base(&text) {
+        Ok(base) => json!({ "ok": true, "base": base }),
+        Err(err) => json!({ "ok": false, "error": err.to_string() }),
+    };
+    finish_json(Some(result));
+    0
+}
+
+/// Share payload validation through `muslin_core::validate_share_payload`.
+/// Input: raw payload text. Output JSON `{ok, chars, cap, overCap, error?}`.
+#[no_mangle]
+pub extern "C" fn tm_share_payload() -> u32 {
+    let text =
+        with_state(|s| Ok(String::from_utf8_lossy(&s.input).to_string())).unwrap_or_default();
+    let chars = text.chars().count();
+    let cap = muslin_core::SHARE_PAYLOAD_MAX_CHARS;
+    let over_cap = chars > cap;
+    let result = match muslin_core::validate_share_payload(&text) {
+        Ok(count) => json!({
+            "ok": true,
+            "chars": count,
+            "cap": cap,
+            "overCap": over_cap,
+        }),
+        Err(err) => json!({
+            "ok": false,
+            "chars": chars,
+            "cap": cap,
+            "overCap": over_cap,
+            "error": err.to_string(),
+        }),
+    };
+    finish_json(Some(result));
+    0
+}
+
+/// Short link URL parsing through `muslin_core::parse_short_link_url`.
+/// Input: URL text. Output JSON `{short:true, base, id}` or `{short:false}`.
+#[no_mangle]
+pub extern "C" fn tm_share_parse_short() -> u32 {
+    let text =
+        with_state(|s| Ok(String::from_utf8_lossy(&s.input).to_string())).unwrap_or_default();
+    let result = match muslin_core::parse_short_link_url(&text) {
+        Some((base, id)) => json!({ "short": true, "base": base, "id": id }),
+        None => json!({ "short": false }),
+    };
+    finish_json(Some(result));
+    0
+}
+
+/// Link history push through `muslin_core::push_share_history`.
+/// Input JSON: `{"entries":[...],"entry":{...}}`. Output JSON:
+/// `{ok:true, entries:[...], trimmed:bool, max:50}` or `{ok:false, error}`.
+#[no_mangle]
+pub extern "C" fn tm_share_history_push() -> u32 {
+    let result = with_state(|s| {
+        let text = String::from_utf8_lossy(&s.input).to_string();
+        let input: Value =
+            serde_json::from_str(&text).map_err(|e| format!("invalid history JSON: {e}"))?;
+        let entries: Vec<muslin_core::ShareHistoryEntry> = match input.get("entries") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|e| format!("invalid history entries: {e}"))?,
+        };
+        let entry: muslin_core::ShareHistoryEntry = match input.get("entry") {
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|e| format!("invalid history entry: {e}"))?,
+            None => return Err("history push needs an entry".to_owned()),
+        };
+        let mut entries = entries;
+        let trimmed = muslin_core::push_share_history(&mut entries, entry);
+        Ok(json!({
+            "ok": true,
+            "entries": entries,
+            "trimmed": trimmed,
+            "max": muslin_core::SHARE_HISTORY_MAX,
+        }))
+    });
+    if result.is_none() {
+        let error = with_state(|s| Ok(s.message.clone()))
+            .unwrap_or_else(|| "history push failed".to_owned());
+        finish_json(Some(json!({ "ok": false, "error": error })));
+        return 0;
+    }
+    finish_json(result);
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,0 +1,113 @@
+{
+  "generatedAt": "2027-01-01T18:03:17.472Z",
+  "passed": 11,
+  "failed": 0,
+  "total": 11,
+  "numbers": {
+    "shareServerStart": "muslin-share-server listening on http://127.0.0.1:34907 (base http://127.0.0.1:34907, data dir /tmp/muslin-share-check-3KKWH2/share-data)",
+    "longRunLinkChars": 36243,
+    "longRunLinkPayloadBytes": 62773,
+    "shortUrl": "http://127.0.0.1:34907/13aq2s3qe0b9d",
+    "shortUrlChars": 36,
+    "shortPayloadChars": 36243,
+    "historyLocalStorageBytes": 239,
+    "longHistoryEntryChars": 36243,
+    "shortHistoryEntryChars": 36,
+    "webRoundTrip": {
+      "id": "13aq2s3qe0b9d",
+      "post": {
+        "medianMs": 5.099999999627471,
+        "minMs": 3.599999999627471,
+        "maxMs": 8.599999999627471,
+        "runs": 50
+      },
+      "get": {
+        "medianMs": 5.099999999627471,
+        "minMs": 3.599999999627471,
+        "maxMs": 5.400000000372529,
+        "runs": 50
+      }
+    },
+    "overCap": {
+      "length": 126051,
+      "cap": 64000,
+      "overBy": 62051,
+      "refused": "share link is 126051 characters, above the 64,000-character cap",
+      "moduleRefused": "share payload is 126051 characters, above the 64000-character cap",
+      "moduleOverCapError": "share payload is 64001 characters, above the 64000-character cap",
+      "serverStatus": 413,
+      "serverBody": "{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}"
+    },
+    "pageErrors": {
+      "first": [
+        "console: Failed to load resource: the server responded with a status of 413 (Payload Too Large)"
+      ],
+      "reopen": [],
+      "paste": [
+        "console: Failed to load resource: net::ERR_UNSAFE_PORT"
+      ]
+    },
+    "unexpectedPageErrors": {
+      "first": [],
+      "reopen": [],
+      "paste": []
+    }
+  },
+  "results": [
+    {
+      "name": "web fallback: with no base URL configured the long link stays, no short link is made and nothing is stored",
+      "ok": true,
+      "detail": "state \"No short-link server base URL configured: the long link is used (offline fallback). Nothing was sent.\", history 0"
+    },
+    {
+      "name": "web short link: Create short link stores the real v5 run link on the local server and shows the short URL",
+      "ok": true,
+      "detail": "short http://127.0.0.1:34907/13aq2s3qe0b9d (36 chars) for the 36243-char v5 run link; id 13aq2s3qe0b9d"
+    },
+    {
+      "name": "web history: the made short link is stored in localStorage and listed with a Reopen button",
+      "ok": true,
+      "detail": "entries 1, entry chars 237, list bytes 239"
+    },
+    {
+      "name": "web history: copying the long link adds a long entry (newest first) next to the short one",
+      "ok": true,
+      "detail": "entries 2: long 36243 chars, short 36 chars"
+    },
+    {
+      "name": "web round trip: POST create and GET fetch against the local server return the exact payload every run",
+      "ok": true,
+      "detail": "POST median 5.100 ms (min 3.600, max 8.600, 50 runs), GET median 5.100 ms (min 3.600, max 5.400, 50 runs)"
+    },
+    {
+      "name": "over-cap refusal: a payload over the 64,000-character cap is still refused by the long-link builder, the short-link module and the server",
+      "ok": true,
+      "detail": "over-cap link 126051 chars (62051 over), decode error \"share link is 126051 characters, above the 64,000-character cap\", module error \"share payload is 64001 characters, above the 64000-character cap\", server HTTP 413 \"{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}\""
+    },
+    {
+      "name": "web history reopen: Reopen on the short entry fetches the payload from the server and restores the run link",
+      "ok": true,
+      "detail": "rows 2: \"short run · 36 chars · 2027-01-01 18:03:14 UTC · http://127.0.0.1:3490\"; state \"Reopened short run from history (36 characters).\""
+    },
+    {
+      "name": "web history reopen: Reopen on the long entry opens the stored long link without any server",
+      "ok": true,
+      "detail": "state \"Reopened long run from history (36243 characters).\""
+    },
+    {
+      "name": "web short link open: pasting the short URL into Open a pasted link fetches GET /<id> and opens the same v5 run link",
+      "ok": true,
+      "detail": "short http://127.0.0.1:34907/13aq2s3qe0b9d opened with 4 pieces; message \"Opened shared v5 link: restored the full pattern, final drape, 7 timeline frames, 2 rig clips and th\"; panel note \"\""
+    },
+    {
+      "name": "web short link failure: an unreachable short-link server gives a named error and the page keeps working",
+      "ok": true,
+      "detail": "\"Not opened: short link not opened: Failed to fetch\""
+    },
+    {
+      "name": "web short links: no unexpected console or page errors in the three browser sessions",
+      "ok": true,
+      "detail": "unexpected 0 of 2 logged lines (expected 413 / unreachable-port lines filtered)"
+    }
+  ]
+}

@@ -238,6 +238,30 @@ export async function loadEngine(url) {
       call(ex.tm_rig_import());
       return JSON.parse(outputText());
     },
+    /** Normalise a short-link server base URL through `muslin_core::normalize_share_base`. */
+    shareBase(base) {
+      writeInput(String(base));
+      call(ex.tm_share_base());
+      return JSON.parse(outputText());
+    },
+    /** Validate a share payload through `muslin_core::validate_share_payload`. */
+    shareValidatePayload(text) {
+      writeInput(String(text));
+      call(ex.tm_share_payload());
+      return JSON.parse(outputText());
+    },
+    /** Parse a short link URL through `muslin_core::parse_short_link_url`. */
+    shareParseShortUrl(url) {
+      writeInput(String(url));
+      call(ex.tm_share_parse_short());
+      return JSON.parse(outputText());
+    },
+    /** Push one entry into the link history through `muslin_core::push_share_history`. */
+    shareHistoryPush(entries, entry) {
+      writeInput(JSON.stringify({ entries: entries || [], entry }));
+      call(ex.tm_share_history_push());
+      return JSON.parse(outputText());
+    },
     /** Rigged glTF/GLB (skin, bind pose and every authored clip) or rig JSON bytes. */
     rigExport(format) {
       writeInput(String(format || "glb"));

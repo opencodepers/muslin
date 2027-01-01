@@ -37,6 +37,7 @@ pub mod regression;
 pub mod retopo;
 pub mod rig;
 pub mod sewing;
+pub mod share_link;
 pub mod sim;
 pub mod sketch;
 pub mod templates;
@@ -189,6 +190,13 @@ pub use sewing::{
     apply_sewing_plan, preview_seam_mapping, propose_sewing, propose_sewing_with_tolerance,
     seam_length_report, LengthMismatch, SeamLengthReport, SeamMappingPreview, SewingPlan,
     SewingProposal, UnpairedSeam, DEFAULT_TOLERANCE_PERCENT,
+};
+pub use share_link::{
+    normalize_share_base, parse_short_link_url, push_share_history, share_short_id, short_link_url,
+    validate_share_payload, validate_short_id, ShareCreateRequest, ShareCreateResponse,
+    ShareFetchResponse, ShareHistoryEntry, SHARE_BASE_ENV, SHARE_CREATE_ROUTE, SHARE_HISTORY_MAX,
+    SHARE_HISTORY_MAX_CHARS, SHARE_PAYLOAD_MAX_CHARS, SHARE_SERVER_BODY_MAX_BYTES,
+    SHARE_SERVER_DEFAULT_BIND, SHORT_ID_MAX_LEN, SHORT_ID_MIN_LEN,
 };
 pub use sim::{
     avatar_wrap_map, simulate, simulate_with_frames, AvatarWrapMap, LayerSetting, PressureMode,

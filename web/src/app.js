@@ -6,6 +6,7 @@
 import { loadEngine } from "./wasm.js";
 import { icon } from "./icons.js";
 import { buildShareLink, decodeShareLink, SHARE_LINK_MAX, analyzeRunLink, analyzePatternLink, RUN_SETTING_ORDER, describeRunSettingValue } from "./share.js";
+import { readShareBase, writeShareBase, normalizeShareBase, createShortShare, fetchShortPayload, parseShortLink, readShareHistory, addShareHistoryEntry, clearShareHistory } from "./share-links.js";
 import { installPrimitives, openDialog, closeDialog, syncAllSliderFills, syncSliderFill, showToast, Table } from "./primitives.js";
 
 const enginePromise = loadEngine("muslin_web.wasm");
@@ -113,6 +114,8 @@ const state = {
   sharePatAnalysis: null,
   shareAnalysis: null,
   shareNotCarried: null,
+  shareShort: null,
+  shareHistory: [],
   notCarriedAtCopy: null,
   simCapWarning: "",
   edit: { piece: null, point: "start" },
@@ -4393,7 +4396,7 @@ function fullShareViewState() {
   };
 }
 
-const V5_NOT_CARRIED = "v5 link carries the full pattern (including manual UV edits), run settings, final drape, animation timeline frames (0.1 mm quantized, up to 120 frames), rig joints and clips (names, key times, rotations, translations) and view, camera, theme and panel state. Still cannot travel: resolved trim/buttonhole/tack overlays, undo/redo history, library items and a hosted short link (there is no server). Links over the 64,000-character cap are refused with the named contributors, not cut down.";
+const V5_NOT_CARRIED = "v5 link carries the full pattern (including manual UV edits), run settings, final drape, animation timeline frames (0.1 mm quantized, up to 120 frames), rig joints and clips (names, key times, rotations, translations) and view, camera, theme and panel state. Still cannot travel: resolved trim/buttonhole/tack overlays, undo/redo history, library items and a hosted short link (the optional short-link server stores a payload behind a short id; with no server configured the long link is used). Links over the 64,000-character cap are refused with the named contributors, not cut down.";
 
 function rigSummaryFromFull(rig) {
   if (!rig || !Array.isArray(rig.joints) || !Array.isArray(rig.clips)) return null;
@@ -4534,8 +4537,22 @@ function restoreSharedV5(parsed) {
 async function applyShareLink(raw, options = {}) {
   const autoRun = options.autoRun !== false;
   const t0 = performance.now();
+  let linkText = String(raw === undefined || raw === null ? "" : raw).trim();
+  // A short link (http://host:port/<id>) is fetched from the short-link server first.
+  if (linkText && !linkText.includes("#") && parseShortLink(linkText)) {
+    const parsedShort = parseShortLink(linkText);
+    const got = await fetchShortPayload(parsedShort.base, parsedShort.id);
+    if (!got.ok) {
+      const record = { ok: false, kind: null, error: `short link not opened: ${got.error}`, ms: performance.now() - t0 };
+      state.shareLast = record;
+      if (state.panel === "share" && $("share-open-msg")) $("share-open-msg").textContent = `Not opened: ${record.error}`;
+      setMessage(`Short link not opened: ${got.error}. The long links above still work offline.`, true);
+      return record;
+    }
+    linkText = got.payload;
+  }
   try {
-    const parsed = await decodeShareLink(raw);
+    const parsed = await decodeShareLink(linkText);
     const isV3 = parsed.kind === "run" && parsed.version === 3;
     const isFull = parsed.version === 4 || parsed.version === 5;
     const isV5 = parsed.version === 5;
@@ -4876,8 +4893,9 @@ async function copyShareLink(which = "pattern") {
     setMessage(`${label[0].toUpperCase() + label.slice(1)} copy blocked: ${why}.${detail}`, true);
     return false;
   }
-  if (res.link.length > SHARE_LINK_MAX) {
-    if (msg) msg.textContent = `Copy blocked: link is ${res.link.length} characters, above the ${SHARE_LINK_MAX}-character cap.`;
+  const copyCap = res.cap || SHARE_LINK_MAX;
+  if (res.link.length > copyCap) {
+    if (msg) msg.textContent = `Copy blocked: link is ${res.link.length} characters, above the ${copyCap}-character cap.`;
     return false;
   }
   let copied = false;
@@ -4898,9 +4916,140 @@ async function copyShareLink(which = "pattern") {
   }
   if (msg) msg.textContent = copied ? `Copied ${res.length.toLocaleString("en-US")} characters. ${ncText}` : `Clipboard is not available; the link is selected in the box above. ${ncText}`;
   const what = res.full ? `${res.drape ? "full pattern and final drape" : "full pattern"}${isRun ? `, ${describeRunSettings(res.run)}` : ""}` : `${res.edits} edits${isRun ? `, ${describeRunSettings(res.run)}` : ""}`;
+  {
+    // The link was made whether or not the clipboard call succeeded.
+    try {
+      addShareHistoryEntry({ kind: res.kind === "run" ? "run" : "pattern", url: res.link, short: false, id: "", base: "", template: res.template || state.template || "", chars: res.link.length, payloadChars: res.payloadBytes || res.link.length, label: what.slice(0, 90) }, state.engine);
+      renderShareHistory();
+    } catch (e) {}
+  }
   setMessage(copied ? `Copied the ${label} (${what}, ${res.length} characters) to the clipboard.` : "Clipboard is not available; select the link box and copy it.", !copied);
   showToast(copied ? `Copied the ${label} (${res.length} characters).` : "Clipboard is not available; select the link and copy it.", copied ? "positive" : "negative");
   return copied;
+}
+
+
+/** Rebuilds the link history list in the Share panel from localStorage. */
+function renderShareHistory() {
+  const list = $("share-history-list");
+  if (!list) return;
+  const history = readShareHistory();
+  state.shareHistory = history;
+  list.textContent = "";
+  if (!history.length) {
+    const empty = document.createElement("p");
+    empty.className = "tm-section-note";
+    empty.textContent = "No links in history yet. Copy a long link or create a short link and it appears here.";
+    list.appendChild(empty);
+    return;
+  }
+  history.forEach((entry, index) => {
+    const row = document.createElement("div");
+    row.className = "tm-history-row";
+    const text = document.createElement("span");
+    text.className = "tm-history-text";
+    const when = new Date(Number(entry.created_at_ms) || 0).toISOString().replace("T", " ").slice(0, 19);
+    const shown = entry.url.length > 100 ? `${entry.url.slice(0, 97)}...` : entry.url;
+    text.textContent = `${entry.short ? "short" : "long"} ${entry.kind || "link"} · ${entry.chars} chars · ${when} UTC · ${shown}`;
+    const reopen = document.createElement("button");
+    reopen.type = "button";
+    reopen.className = "spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS tm-history-reopen";
+    reopen.dataset.index = String(index);
+    reopen.textContent = "Reopen";
+    row.appendChild(text);
+    row.appendChild(reopen);
+    list.appendChild(row);
+  });
+}
+
+function updateShareBaseState() {
+  const el = $("share-base-state");
+  if (!el) return;
+  const base = readShareBase();
+  el.textContent = base
+    ? `Short-link server base: ${base}. Create short link stores the current v5 run link (or the run link when v5 is unavailable) with POST ${base}/api/share and shows ${base}/<id>.`
+    : "No short-link server base URL configured: links stay long URL fragments in the address bar and nothing is sent to a server.";
+}
+
+function saveShareBaseFromPanel() {
+  const input = $("share-base-input");
+  const trimmed = String((input && input.value) || "").trim();
+  if (trimmed && !normalizeShareBase(trimmed)) {
+    if ($("share-base-state")) $("share-base-state").textContent = `Not saved: '${trimmed}' is not http://host[:port] (or https://host[:port]) with no query or fragment. The long link is still used.`;
+    return "";
+  }
+  const saved = writeShareBase(trimmed);
+  if (input) input.value = saved;
+  updateShareBaseState();
+  setMessage(saved ? `Short-link server base URL saved: ${saved}` : "Short-link server base URL cleared: links stay long URL fragments.", false);
+  return saved;
+}
+
+async function createShortLinkFromPanel() {
+  const stateEl = $("share-short-state");
+  const box = $("share-short-box");
+  const copyBtn = $("btn-share-short-copy");
+  if ($("share-base-input")) {
+    const typed = normalizeShareBase($("share-base-input").value || "");
+    const stored = readShareBase();
+    if (typed && typed !== stored) writeShareBase(typed);
+    else if (!String($("share-base-input").value || "").trim() && stored) writeShareBase("");
+  }
+  const configured = readShareBase();
+  if (!configured) {
+    state.shareShort = null;
+    if (box) box.value = "";
+    if (copyBtn) copyBtn.disabled = true;
+    if (stateEl) stateEl.textContent = "No short-link server base URL configured: the long link is used (offline fallback). Nothing was sent.";
+    setMessage("No short-link server base URL configured: the long link is used.", false);
+    return { ok: false, skipped: true, error: "no short-link server base URL configured" };
+  }
+  const source = state.shareV5Run && !state.shareV5Run.overCap ? state.shareV5Run : state.shareRun && !state.shareRun.overCap ? state.shareRun : state.share && !state.share.overCap ? state.share : null;
+  if (!source) {
+    if (stateEl) stateEl.textContent = "No share link to store: build a link first or run a simulation.";
+    return { ok: false, error: "no share link to store" };
+  }
+  if (source.overCap) {
+    const why = `share payload is ${source.length} characters, above the ${source.cap}-character cap`;
+    if (stateEl) stateEl.textContent = `Refused: ${why}. Nothing was stored.`;
+    return { ok: false, error: why };
+  }
+  if (stateEl) stateEl.textContent = `Storing the ${source.length}-character ${source.kind || "pattern"} link on ${configured}…`;
+  const res = await createShortShare(configured, source.link);
+  if (!res.ok) {
+    state.shareShort = null;
+    if (box) box.value = "";
+    if (copyBtn) copyBtn.disabled = true;
+    const why = res.skipped ? res.error : `server unavailable (${res.error}); the long link is used`;
+    if (stateEl) stateEl.textContent = `Short link not created: ${why}. Fallback: the long link (${source.length} characters) still works offline.`;
+    setMessage(`Short link not created: ${why}`, false);
+    return res;
+  }
+  state.shareShort = { ...res, payloadChars: source.length, kind: source.kind || "pattern" };
+  if (box) box.value = res.url;
+  if (copyBtn) copyBtn.disabled = false;
+  if (stateEl) stateEl.textContent = `Short link created: ${res.url} (${res.url.length} characters) stores the ${source.length}-character ${source.kind || "pattern"} link (id ${res.id}); the long link above is unchanged.`;
+  addShareHistoryEntry({ kind: source.kind === "run" ? "run" : "pattern", url: res.url, short: true, id: res.id, base: res.base, template: state.template || "", chars: res.url.length, payloadChars: source.length, label: `${source.length}-char payload` }, state.engine);
+  renderShareHistory();
+  setMessage(`Created short link ${res.url} (${res.url.length} characters) for the ${source.length}-character link.`, false);
+  return res;
+}
+
+async function reopenShareHistory(index) {
+  const history = readShareHistory();
+  const entry = history[index];
+  const msg = $("share-history-state");
+  if (!entry) {
+    if (msg) msg.textContent = "That history entry is gone (history changed or was cleared).";
+    return { ok: false, error: "no entry" };
+  }
+  if ($("share-open-input")) $("share-open-input").value = entry.url;
+  if (msg) msg.textContent = `Reopening ${entry.short ? "short" : "long"} ${entry.kind || "link"} (${entry.url.length} characters)…`;
+  const res = await applyShareLink(entry.url);
+  // The Share panel re-renders after a link is opened, so look the status line up again.
+  const after = $("share-history-state");
+  if (after) after.textContent = res.ok ? `Reopened ${entry.short ? "short" : "long"} ${entry.kind || "link"} from history (${entry.url.length} characters).` : `Not reopened: ${res.error}`;
+  return res;
 }
 
 async function openShareFromInput() {
@@ -4923,7 +5072,7 @@ const PANEL_META = {
   results: { title: "Results", icon: "table", chip: "core summary" },
   views: { title: "Views", icon: "gear", chip: "3D + 2D" },
   export: { title: "Export", icon: "download", chip: "OBJ · glTF · GLB · SVG · JSON" },
-  share: { title: "Share link", icon: "link", chip: "no backend · URL fragment" },
+  share: { title: "Share link", icon: "link", chip: "URL fragment · optional short-link server" },
 };
 
 function rowRange(id, label, value, min, max, step, hint = "") {
@@ -6082,7 +6231,7 @@ function renderPanelBody() {
       </div>
       <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="link"></span> Rich link v5 (timeline frames, rig clips, view state)</button>
-        <p class="tm-section-note">The v5 link carries the full pattern, run settings, final drape, every animation timeline frame (positions quantized to 0.1 mm, up to 120 frames), the rig joints and clips (names, key times, rotations and translations) and the view, camera, theme, panel and playback state. The measured character cap is 64,000 characters; links over the cap are refused with the named contributors and are not cut down. Old v1 to v4 links still open. Still cannot travel: resolved trim/buttonhole/tack overlays, undo/redo history, library items and a hosted short link (there is no server).</p>
+        <p class="tm-section-note">The v5 link carries the full pattern, run settings, final drape, every animation timeline frame (positions quantized to 0.1 mm, up to 120 frames), the rig joints and clips (names, key times, rotations and translations) and the view, camera, theme, panel and playback state. The measured character cap is 64,000 characters; links over the cap are refused with the named contributors and are not cut down. Old v1 to v4 links still open. Still cannot travel: resolved trim/buttonhole/tack overlays, undo/redo history, library items and a hosted short link (the optional short-link server stores a payload behind a short id; with no server configured the long link is used).</p>
         <p class="tm-section-note" id="share-v5-state">Building the v5 link…</p>
         <div class="tm-btn-row">
           <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-v5-copy" type="button" disabled>Copy v5 link</button>
@@ -6101,6 +6250,23 @@ function renderPanelBody() {
         <p class="tm-section-note" id="share-v5-run-not-carried"></p>
       </div>
       <div class="tm-section">
+        <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="link"></span> Short links (optional server) and link history</button>
+        <p class="tm-section-note">Share links are long URL fragments. If you run the small <code>muslin-share-server</code>, it stores one payload behind a short id: <code>POST /api/share</code> creates it and <code>GET /&lt;id&gt;</code> returns it, so the link becomes <code>&lt;base&gt;/&lt;id&gt;</code> (for example <code>http://127.0.0.1:8787/abc123defghij</code>). With no base URL configured, or when the server cannot be reached, the long links above stay in use and nothing breaks. The cap stays 64,000 characters; a longer payload is refused, not stored. Every made link (long or short) is kept in this browser's localStorage so it can be reopened; entries drop oldest first at 50 entries or 2,000,000 URL characters.</p>
+        <label class="tm-edit-field"><span>Short-link server base URL (http://host:port, empty = use the long link)</span><input class="spectrum-TextField-input" type="text" id="share-base-input" placeholder="http://127.0.0.1:8787" autocomplete="off"></label>
+        <div class="tm-btn-row">
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-base-save" type="button">Save base URL</button>
+          <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-share-short-create" type="button">Create short link</button>
+          <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-short-copy" type="button" disabled>Copy short link</button>
+        </div>
+        <p class="tm-section-note" id="share-base-state"></p>
+        <p class="tm-section-note" id="share-short-state"></p>
+        <textarea class="spectrum-TextField-input tm-share-box" id="share-short-box" rows="2" readonly aria-label="Short share link"></textarea>
+        <div class="tm-subhead">Link history (stored in this browser)</div>
+        <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-history-clear" type="button">Clear history</button></div>
+        <div id="share-history-list"></div>
+        <p class="tm-section-note" id="share-history-state"></p>
+      </div>
+      <div class="tm-section">
         <button type="button" class="tm-section-title spectrum-ActionButton spectrum-ActionButton--sizeS spectrum-ActionButton--quiet" aria-expanded="true"><span data-icon="upload"></span> Open a pasted link</button>
         <textarea class="spectrum-TextField-input tm-share-box" id="share-open-input" rows="2" placeholder="#pattern=v1z... or #run=v1z... or a full share URL" aria-label="Pasted share link"></textarea>
         <div class="tm-btn-row"><button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-share-open" type="button">Open link</button></div>
@@ -6115,6 +6281,34 @@ function renderPanelBody() {
     $("btn-share-v5-run-copy").addEventListener("click", () => copyShareLink("v5Run"));
     $("btn-share-refresh").addEventListener("click", () => refreshShareLink());
     $("btn-share-open").addEventListener("click", () => openShareFromInput());
+    $("share-base-input").value = readShareBase();
+    updateShareBaseState();
+    renderShareHistory();
+    $("btn-share-base-save").addEventListener("click", () => saveShareBaseFromPanel());
+    $("btn-share-short-create").addEventListener("click", () => createShortLinkFromPanel());
+    $("btn-share-short-copy").addEventListener("click", async () => {
+      const url = state.shareShort && state.shareShort.url ? state.shareShort.url : "";
+      if (!url) return;
+      let copied = false;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        }
+      } catch (e) {}
+      setMessage(copied ? `Copied the short link (${url.length} characters).` : "Clipboard is not available; select the short link box and copy it.", !copied);
+    });
+    $("btn-share-history-clear").addEventListener("click", () => {
+      clearShareHistory();
+      if ($("share-history-state")) $("share-history-state").textContent = "History cleared.";
+      renderShareHistory();
+    });
+    $("share-history-list").addEventListener("click", (ev) => {
+      const target = ev.target;
+      if (!target || !target.classList || !target.classList.contains("tm-history-reopen")) return;
+      const index = Number(target.dataset.index);
+      if (Number.isInteger(index) && index >= 0) reopenShareHistory(index);
+    });
     refreshShareLink();
     return;
   }
@@ -7050,6 +7244,9 @@ window.__muslin = {
     simCapWarning: state.simCapWarning || "",
     shareBoot: state.shareBoot ? { ...state.shareBoot } : null,
     shareLast: state.shareLast ? { ...state.shareLast } : null,
+    shareBase: readShareBase(),
+    shareShort: state.shareShort ? { ...state.shareShort } : null,
+    shareHistory: readShareHistory().length,
     fabric: state.fabric,
     fabricPattern: state.fabricPattern,
     fabrics: state.fabrics.length,

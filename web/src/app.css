@@ -491,6 +491,10 @@ textarea.spectrum-TextField-input { height: auto; padding: var(--spectrum-spacin
 
 /* Share link panel */
 .tm-share-box { width: 100%; font-family: var(--spectrum-font-mono-stack); font-size: var(--spectrum-font-size-50); line-height: var(--spectrum-line-height-font-size-50); resize: vertical; word-break: break-all; }
+.tm-history-row { display: flex; align-items: center; justify-content: space-between; gap: var(--spectrum-spacing-75); padding: var(--spectrum-spacing-50) 0; border-bottom: var(--spectrum-border-width-100) solid var(--spectrum-semantic-border-default); }
+.tm-history-row:last-child { border-bottom: none; }
+.tm-history-text { min-width: 0; word-break: break-all; font-size: var(--spectrum-font-size-75); line-height: var(--spectrum-line-height-font-size-75); color: var(--spectrum-neutral-subdued-content-color-default); }
+.tm-history-reopen { flex: 0 0 auto; }
 .tm-share-warning { color: var(--spectrum-negative-content-color-default); font-weight: var(--spectrum-bold-font-weight); }
 
 /* 3D drag handles drawn over the canvas (positioned with transforms) */

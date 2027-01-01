@@ -929,6 +929,12 @@ pub struct MuslinApp {
     modal: Option<ModalKind>,
     modal_path: String,
     run_link_error: Option<String>,
+    share_base: String,
+    share_short_url: String,
+    share_short_msg: String,
+    share_history: Vec<muslin_core::ShareHistoryEntry>,
+    share_history_msg: String,
+    share_state_loaded: bool,
     export_format: ExportFormat,
     export_mesh_state: MeshState,
     export_retopo_quads: String,
@@ -1155,6 +1161,12 @@ impl MuslinApp {
             modal: None,
             run_link_error: None,
             modal_path: String::new(),
+            share_base: String::new(),
+            share_short_url: String::new(),
+            share_short_msg: String::new(),
+            share_history: Vec::new(),
+            share_history_msg: String::new(),
+            share_state_loaded: false,
             export_format: ExportFormat::Obj,
             export_mesh_state: MeshState::Draped,
             export_retopo_quads: String::new(),
@@ -3674,6 +3686,39 @@ impl MuslinApp {
                     self.pending_action = Some(PendingAction::New(TemplateKind::Tshirt));
                     self.modal = Some(ModalKind::ConfirmDiscard);
                 }
+                "run-link-short" => {
+                    // UI demo state: sample short link and history rows (not measurements).
+                    self.modal = Some(ModalKind::RunLink);
+                    self.modal_path = "#run=v3p.demo".to_owned();
+                    self.share_base = "http://127.0.0.1:8787".to_owned();
+                    self.share_short_url = "http://127.0.0.1:8787/5k2m9x7q1abz4".to_owned();
+                    self.share_short_msg = "Created short link http://127.0.0.1:8787/5k2m9x7q1abz4 (36 characters) for the sample run link; copied to the clipboard. The long link above is still the offline fallback.".to_owned();
+                    self.share_history = vec![
+                        crate::share_links::history_entry(
+                            "run",
+                            "http://127.0.0.1:8787/5k2m9x7q1abz4",
+                            true,
+                            "http://127.0.0.1:8787",
+                            "5k2m9x7q1abz4",
+                            "Sample rig",
+                            36000,
+                            "short run link",
+                        ),
+                        crate::share_links::history_entry(
+                            "run",
+                            "http://example.test/muslin/#run=v3p.sample",
+                            false,
+                            "",
+                            "",
+                            "Sample rig",
+                            5200,
+                            "long run link",
+                        ),
+                    ];
+                    self.share_history_msg =
+                        "History loaded from the demo state (sample rows).".to_owned();
+                    self.share_state_loaded = true;
+                }
                 _ => {}
             }
         }
@@ -5169,7 +5214,13 @@ impl MuslinApp {
     /// Opens a desktop run link: replaces the pattern and restores the run settings,
     /// body and avatar it was made with. A bad link leaves the app unchanged.
     pub fn open_run_link(&mut self, input: &str) -> Result<String, String> {
-        let data = decode_run_link(input)?;
+        let resolved = if muslin_core::parse_short_link_url(input.trim()).is_some() {
+            crate::share_links::resolve_short_link(input)
+                .map_err(|err| format!("Short link not opened: {err}."))?
+        } else {
+            input.trim().to_owned()
+        };
+        let data = decode_run_link(&resolved)?;
         let run = data.run.clone();
         let can_sim = !self.headless && validation_issues(&data.pattern).is_empty();
         self.pattern_path = None;
@@ -6189,6 +6240,11 @@ impl MuslinApp {
             ImportPattern,
             OpenRunLink,
             CopyRunLink,
+            SaveShareBase,
+            CreateShortLink,
+            CopyShortLink,
+            ReopenShareHistory(usize),
+            ClearShareHistory,
         }
         let mut action = Action::None;
         let title = match kind {
@@ -6477,6 +6533,11 @@ impl MuslinApp {
                         });
                     }
                     ModalKind::RunLink => {
+                        if !self.share_state_loaded {
+                            self.share_base = crate::share_links::load_share_base();
+                            self.share_history = crate::share_links::load_history();
+                            self.share_state_loaded = true;
+                        }
                         ui.label(
                             RichText::new(
                                 "Open a saved run link: the pattern, run settings, body size, pose, custom measurements and imported avatar come with it.",
@@ -6511,15 +6572,114 @@ impl MuslinApp {
                                 action = Action::Close;
                             }
                         });
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.label(
+                            RichText::new("Short link (optional server)")
+                                .size(TEXT_CAPTION)
+                                .color(muted()),
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "A small muslin-share-server stores this run link behind a short id: POST /api/share creates it and GET /<id> returns it. With no base URL configured, or when the server cannot be reached, the long #run=v3p link stays the fallback. The desktop client speaks plain http:// only. History is stored in {}.",
+                                crate::share_links::history_file_path().display()
+                            ))
+                            .size(TEXT_CAPTION)
+                            .color(faint()),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Server base").size(TEXT_MICRO).color(faint()));
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.share_base)
+                                    .desired_width(240.0)
+                                    .hint_text("http://127.0.0.1:8787"),
+                            );
+                            if action_button(ui, "check", "Save base", false, true).clicked() {
+                                action = Action::SaveShareBase;
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "plus", "Create short link", false, true).clicked() {
+                                action = Action::CreateShortLink;
+                            }
+                            if action_button(ui, "path", "Copy short link", false, !self.share_short_url.is_empty())
+                                .clicked()
+                            {
+                                action = Action::CopyShortLink;
+                            }
+                        });
+                        if !self.share_short_url.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.share_short_url)
+                                    .desired_width(f32::INFINITY)
+                                    .font(FontId::new(12.0, FontFamily::Monospace)),
+                            );
+                        }
+                        if !self.share_short_msg.is_empty() {
+                            ui.label(
+                                RichText::new(&self.share_short_msg)
+                                    .size(TEXT_CAPTION)
+                                    .color(muted()),
+                            );
+                        }
                         ui.add_space(6.0);
                         ui.label(
                             RichText::new(format!(
-                                "Desktop format v3p (base64url JSON, no compression) · cap {} characters",
-                                crate::run_link::RUN_LINK_V3_MAX
+                                "Link history ({} entries)",
+                                self.share_history.len()
                             ))
                             .size(TEXT_CAPTION)
                             .color(muted()),
                         );
+                        if self.share_history.is_empty() {
+                            ui.label(
+                                RichText::new("No links in history yet. Copy a long link or create a short link.")
+                                    .size(TEXT_MICRO)
+                                    .color(faint()),
+                            );
+                        } else {
+                            let mut reopen: Option<usize> = None;
+                            egui::ScrollArea::vertical().max_height(128.0).show(ui, |ui| {
+                                for (index, entry) in self.share_history.iter().take(12).enumerate() {
+                                    ui.horizontal(|ui| {
+                                        let full_summary = entry.summary();
+                                        let summary: String = if full_summary.chars().count() > 52 {
+                                            let mut short: String =
+                                                full_summary.chars().take(51).collect();
+                                            short.push('…');
+                                            short
+                                        } else {
+                                            full_summary
+                                        };
+                                        ui.label(
+                                            RichText::new(summary)
+                                                .size(TEXT_MICRO)
+                                                .color(muted()),
+                                        );
+                                        if action_button(ui, "rotate-ccw", "Reopen", false, true).clicked() {
+                                            reopen = Some(index);
+                                        }
+                                    });
+                                }
+                            });
+                            if let Some(index) = reopen {
+                                action = Action::ReopenShareHistory(index);
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            if action_button(ui, "trash-2", "Clear history", false, !self.share_history.is_empty())
+                                .clicked()
+                            {
+                                action = Action::ClearShareHistory;
+                            }
+                        });
+                        if !self.share_history_msg.is_empty() {
+                            ui.label(
+                                RichText::new(&self.share_history_msg)
+                                    .size(TEXT_CAPTION)
+                                    .color(muted()),
+                            );
+                        }
                     }
                     ModalKind::ConfirmDiscard => {
                         ui.label(
@@ -7179,12 +7339,140 @@ impl MuslinApp {
                     ctx.copy_text(link.clone());
                     self.modal_path = link.clone();
                     self.run_link_error = None;
+                    let entry = crate::share_links::history_entry(
+                        "run",
+                        &link,
+                        false,
+                        "",
+                        "",
+                        &self.pattern.name,
+                        link.len(),
+                        "desktop v3p run link",
+                    );
+                    match crate::share_links::add_history(entry) {
+                        Ok(list) => {
+                            self.share_history = list;
+                            self.share_history_msg = format!(
+                                "Added the long link ({} characters) to history.",
+                                link.len()
+                            );
+                        }
+                        Err(err) => self.share_history_msg = format!("History not saved: {err}"),
+                    }
                     self.status_message = format!(
                         "Copied run link ({} characters) for the current pattern, settings, body and avatar.",
                         link.len()
                     );
                 }
                 Err(err) => self.run_link_error = Some(err),
+            },
+            Action::SaveShareBase => match crate::share_links::save_share_base(&self.share_base) {
+                Ok(saved) => {
+                    self.share_base = saved.clone();
+                    self.share_short_msg = if saved.is_empty() {
+                        "Short-link server base URL cleared: the long run link is used.".to_owned()
+                    } else {
+                        format!("Saved short-link server base URL {saved}.")
+                    };
+                    self.status_message = self.share_short_msg.clone();
+                }
+                Err(err) => self.share_short_msg = format!("Base URL not saved: {err}"),
+            },
+            Action::CreateShortLink => {
+                let base = self.share_base.trim().to_owned();
+                match self.encode_current_run_link() {
+                    Ok(link) => {
+                        if base.is_empty() {
+                            self.share_short_msg = format!(
+                                "No short-link server base URL configured: the long run link ({} characters) is ready and copied with Copy current run link (offline fallback). Nothing was sent.",
+                                link.len()
+                            );
+                        } else if let Err(err) = crate::share_links::save_share_base(&base) {
+                            self.share_short_msg = format!("Base URL not saved: {err}");
+                        } else {
+                            match crate::share_links::create_short_link(&base, &link) {
+                                Ok(res) => {
+                                    ctx.copy_text(res.url.clone());
+                                    self.share_short_url = res.url.clone();
+                                    let entry = crate::share_links::history_entry(
+                                        "run",
+                                        &res.url,
+                                        true,
+                                        &base,
+                                        &res.id,
+                                        &self.pattern.name,
+                                        link.len(),
+                                        "desktop v3p payload",
+                                    );
+                                    match crate::share_links::add_history(entry) {
+                                        Ok(list) => self.share_history = list,
+                                        Err(err) => {
+                                            self.share_history_msg =
+                                                format!("History not saved: {err}");
+                                        }
+                                    }
+                                    self.share_short_msg = format!(
+                                        "Created short link {} ({} characters) for the {}-character run link; copied to the clipboard. The long link above is still the offline fallback.",
+                                        res.url,
+                                        res.url.chars().count(),
+                                        link.len()
+                                    );
+                                }
+                                Err(err) => {
+                                    self.share_short_msg = format!(
+                                        "Short link not created: {err}. Fallback: the long run link ({} characters) still works offline.",
+                                        link.len()
+                                    );
+                                }
+                            }
+                        }
+                        self.status_message = self.share_short_msg.clone();
+                    }
+                    Err(err) => self.share_short_msg = format!("No run link yet: {err}"),
+                }
+            }
+            Action::CopyShortLink => {
+                if !self.share_short_url.is_empty() {
+                    ctx.copy_text(self.share_short_url.clone());
+                    self.share_short_msg = format!(
+                        "Copied short link {} ({} characters).",
+                        self.share_short_url,
+                        self.share_short_url.chars().count()
+                    );
+                    self.status_message = self.share_short_msg.clone();
+                }
+            }
+            Action::ReopenShareHistory(index) => {
+                if let Some(entry) = self.share_history.get(index).cloned() {
+                    match self.open_run_link(&entry.url) {
+                        Ok(_) => {
+                            let kind_word = if entry.short { "short" } else { "long" };
+                            self.share_history_msg = format!(
+                                "Reopened {kind_word} {} link from history ({} characters).",
+                                if entry.kind.is_empty() {
+                                    "run"
+                                } else {
+                                    entry.kind.as_str()
+                                },
+                                entry.url.chars().count()
+                            );
+                        }
+                        Err(err) => {
+                            self.share_history_msg = format!("Not reopened: {err}");
+                            self.run_link_error = Some(err);
+                        }
+                    }
+                } else {
+                    self.share_history_msg = "That history entry is gone.".to_owned();
+                }
+            }
+            Action::ClearShareHistory => match crate::share_links::clear_history() {
+                Ok(()) => {
+                    self.share_history.clear();
+                    self.share_history_msg = "History cleared.".to_owned();
+                    self.status_message = self.share_history_msg.clone();
+                }
+                Err(err) => self.share_history_msg = format!("History not cleared: {err}"),
             },
             Action::ConfirmDiscard => self.run_pending_action(ctx),
             Action::ConfirmCancel => {
