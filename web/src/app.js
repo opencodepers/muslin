@@ -7344,6 +7344,35 @@ window.__muslin = {
     setMessage("Imported rig JSON");
     return res.rig;
   },
+  // Measurement probe: time `runs` calls of one rig action through the same wasm entry
+  // point (tm_rig_apply) the IK panel calls. `build` is called before every run so each run
+  // sends a fresh action object. Returns the sorted wall times in ms and the last report.
+  rigApplyTimed: (build, runs) => {
+    const n = Math.max(1, Number(runs) || 1);
+    const times = [];
+    let res = null;
+    let batchMs = 0;
+    for (let i = 0; i < n; i++) {
+      const params = typeof build === "function" ? build(i) : build;
+      const t0 = performance.now();
+      res = state.engine.rigApply(params);
+      const dt = performance.now() - t0;
+      batchMs += dt;
+      times.push(dt);
+    }
+    times.sort((a, b) => a - b);
+    return {
+      runs: n,
+      medianMs: times[Math.floor(n / 2)],
+      minMs: times[0],
+      maxMs: times[n - 1],
+      batchMs,
+      perCallMs: batchMs / n,
+      message: res ? res.message || "" : "",
+      report: res && res.ikReport ? res.ikReport : null,
+      handle: res && res.rig && res.rig.ikHandles && res.rig.ikHandles[0] ? res.rig.ikHandles[0] : null,
+    };
+  },
   runLinkFor: (ops, run) => buildShareLink(location.href.split("#")[0], state.template, ops, { run: run || currentRunSettings() }),
   analyzeRun: (ops, run) => analyzeRunLink(location.href.split("#")[0], state.template, ops, run || currentRunSettings(), { fabrics: FABRIC_IDS }),
   notCarried: () => shareNotCarriedItems(),
