@@ -22,15 +22,16 @@ use muslin_core::{
 };
 use serde_json::json;
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Options for [`bind`].
 #[derive(Clone, Debug, Default)]
@@ -183,6 +184,10 @@ pub fn bind(options: ServerOptions) -> Result<BoundShareServer, String> {
         while !flag.load(Ordering::SeqCst) {
             match listener.accept() {
                 Ok((stream, _peer)) => {
+                    // Accepted sockets can inherit non-blocking mode from the listener on
+                    // macOS/BSD (not on Linux), which would make the first read return
+                    // WouldBlock before the client's bytes arrive. Always block.
+                    let _ = stream.set_nonblocking(false);
                     let store = store.clone();
                     let base = base_override.clone();
                     thread::spawn(move || handle_connection(stream, store, addr, base));
@@ -230,8 +235,8 @@ fn handle_connection(
     local_addr: SocketAddr,
     base_override: Option<String>,
 ) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(REQUEST_READ_TIMEOUT));
     let response = match read_request(&mut stream) {
         Ok(request) => route(&request, &store, local_addr, base_override.as_deref()),
         Err(response) => response,
@@ -242,6 +247,7 @@ fn handle_connection(
 fn read_request(stream: &mut TcpStream) -> Result<Request, HttpResponse> {
     let mut buffer = Vec::new();
     let mut chunk = [0_u8; 4096];
+    let deadline = Instant::now() + REQUEST_READ_TIMEOUT;
     let header_end = loop {
         if let Some(pos) = buffer.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos;
@@ -252,10 +258,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, HttpResponse> {
                 format!("request headers are above the {MAX_HEADER_BYTES}-byte limit"),
             ));
         }
-        match stream.read(&mut chunk) {
-            Ok(0) => return Err(error_response(400, "empty request")),
-            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
-            Err(_) => return Err(error_response(408, "request read timed out")),
+        match read_some(stream, &mut chunk, deadline, "request read")? {
+            0 => return Err(error_response(400, "empty request")),
+            n => buffer.extend_from_slice(&chunk[..n]),
         }
     };
     let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
@@ -289,10 +294,9 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, HttpResponse> {
             ));
         }
         while body.len() < length {
-            match stream.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(n) => body.extend_from_slice(&chunk[..n]),
-                Err(_) => return Err(error_response(408, "request body read timed out")),
+            match read_some(stream, &mut chunk, deadline, "request body read")? {
+                0 => break,
+                n => body.extend_from_slice(&chunk[..n]),
             }
         }
         body.truncate(length);
@@ -305,6 +309,37 @@ fn read_request(stream: &mut TcpStream) -> Result<Request, HttpResponse> {
         headers,
         body,
     })
+}
+
+/// Read one chunk from `stream` until `deadline`. Retries `Interrupted`; treats
+/// `WouldBlock`/`TimedOut` as a 408 only after the deadline; any other I/O error is a
+/// named 400 instead of being mislabelled as a timeout.
+fn read_some(
+    stream: &mut TcpStream,
+    chunk: &mut [u8],
+    deadline: Instant,
+    what: &str,
+) -> Result<usize, HttpResponse> {
+    loop {
+        match stream.read(chunk) {
+            Ok(n) => return Ok(n),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err)
+                if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
+            {
+                if Instant::now() >= deadline {
+                    return Err(error_response(408, format!("{what} timed out")));
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(err) => {
+                return Err(error_response(
+                    400,
+                    format!("{what} failed: {:?}", err.kind()),
+                ));
+            }
+        }
+    }
 }
 
 fn route(
