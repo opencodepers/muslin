@@ -199,6 +199,12 @@ export async function loadEngine(url) {
       call(ex.tm_export());
       return outputBytes();
     },
+    /** Pattern SVG export from shared core `export_pattern_svg` (real <text> annotations). */
+    patternSvg() {
+      writeInput("");
+      call(ex.tm_pattern_svg());
+      return outputBytes();
+    },
     /** JSON export request: mesh density, texture paint and file list with base64 bytes. */
     exportRequest(params) {
       writeInput(JSON.stringify(params));

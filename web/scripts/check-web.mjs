@@ -4473,6 +4473,35 @@ try {
     await ikCtx.close();
   }
 
+  // -------------------------------------------- v2.9.0 item 5: SVG <text> annotations and DXF ATTRIB/arrays
+  section("v2.9.0 SVG <text> annotation export and DXF ATTRIB/array import");
+  {
+    const sgErrors = [];
+    const { context: sgCtx, page: sgp } = await openFreshPage(browser, base, sgErrors);
+    await sgp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await sgp.waitForTimeout(150);
+    const fixture = path.resolve(here, "..", "..", "examples", "patterns", "cad_attrib_array.dxf");
+    await sgp.setInputFiles("#file-pattern", fixture);
+    const sgImp = await waitStatus(sgp, () => { const s = window.__muslin.status(); return s.patternOrigin === "file" && s.patternImport && s.patternImport.format === "dxf" && s.patternImport.piece_count === 9 && s.patternImport.annotation_count === 4; }, 120000);
+    const rep = sgImp.patternImport;
+    const names = (rep.annotations || []).map((a) => `${a.name}=${a.text}`).join(" | ");
+    const importOk = rep.piece_count === 9 && rep.annotation_count === 4 && rep.annotations.some((a) => a.name === "PART" && a.text === "front & back panel" && a.layer === "NOTES" && Math.abs(a.position_mm[0] - 110) < 1e-6 && Math.abs(a.position_mm[1] - 110) < 1e-6) && rep.annotations.some((a) => a.name === "NOTES" && a.text === "Array note") && rep.approximations.length === 2 && rep.approximations.some((a) => /array 3x2/.test(a) && /6 instances/.test(a) && /column spacing 40\.00 mm/.test(a) && /row spacing 30\.00 mm/.test(a)) && rep.approximations.some((a) => /array 2x1/.test(a) && /column spacing 20\.00 mm/.test(a)) && rep.refusals.length === 0 && !rep.ignored_metadata.includes("DXF entity ATTRIB");
+    const note = ((await sgp.locator("#pattern-import-note").textContent()) || "").replace(/\s+/g, " ").trim();
+    ok("browser imports the ATTRIB + INSERT/MINSERT array DXF fixture: 9 pieces, 4 named annotations, 2 array approximations, 0 refusals", importOk && note.includes("4 annotations"), `${names}; approximations [${rep.approximations.join(" | ")}]; refusals [${rep.refusals.join(" | ")}]; note "${note.slice(0, 220)}"`);
+    await sgp.locator('.tm-rail-btn[data-panel="export"]').click();
+    await sgp.waitForTimeout(150);
+    const svgControls = await sgp.evaluate(() => Boolean(document.getElementById("btn-export-pattern-svg")));
+    const dlPatSvg = await grabDownload(sgp, () => sgp.click("#btn-export-pattern-svg"));
+    const svgText = dlPatSvg.buf.toString("utf8");
+    const textCount = (svgText.match(/<text class="muslin-annotation"/g) || []).length;
+    const svgOk = svgControls && dlPatSvg.name === "imported-pattern.svg" && svgText.includes('<g id="annotations"') && textCount === 4 && svgText.includes('data-annotation-name="PART"') && svgText.includes("front &amp; back panel</text>") && svgText.includes('data-layer="NOTES"') && /x="110" y="110"/.test(svgText);
+    ok("browser pattern SVG export writes real <text> annotations for the imported ATTRIB/TEXT annotations with escaped content", svgOk, `file ${dlPatSvg.name} ${dlPatSvg.buf.length} bytes, <text class="muslin-annotation"> elements ${textCount}, has group ${svgText.includes('<g id="annotations"')}`);
+    await sgp.screenshot({ path: path.join(CHECKS, "desktop-svg-annotations-1440.png") });
+    numbers.svgAnnotations = { fixture: "cad_attrib_array.dxf", pieces: rep.piece_count, annotations: rep.annotations, approximationCount: rep.approximations.length, approximations: rep.approximations, refusals: rep.refusals, patternImportNote: note, svg: { name: dlPatSvg.name, bytes: dlPatSvg.buf.length, textElements: textCount }, pageErrors: sgErrors };
+    ok("SVG annotation check: page has no console errors", sgErrors.length === 0, sgErrors.join(" | "));
+    await sgCtx.close();
+  }
+
   const report = {
     generatedAt: new Date().toISOString(),
     userAgent: await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua; })(),

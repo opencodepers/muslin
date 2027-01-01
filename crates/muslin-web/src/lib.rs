@@ -3894,6 +3894,25 @@ pub extern "C" fn tm_rig_export() -> u32 {
 /// "texture":{"pattern":"stripes","size":512}}`). Then the output is JSON with
 /// `files` (name, mime, bytes, base64), the core `report` (mesh-process counts and UV
 /// distortion) and a message. A saved manual UV edit is carried through decimation/remesh.
+/// Export the current edited pattern as an SVG 1.1 document with real `<text>`
+/// annotations through the shared core `export_pattern_svg`.
+#[no_mangle]
+pub extern "C" fn tm_pattern_svg() -> u32 {
+    let r = with_state(|s| {
+        let pattern = s.pattern.clone().ok_or_else(|| {
+            "no pattern loaded yet: choose a template or open a file first".to_string()
+        })?;
+        let svg = muslin_core::export_pattern_svg(&pattern);
+        s.message = format!("Exported pattern SVG ({} bytes)", svg.len());
+        s.output = svg.into_bytes();
+        Ok(())
+    });
+    match r {
+        Some(()) => 0,
+        None => 1,
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn tm_export() -> u32 {
     let r = with_state(|s| {
