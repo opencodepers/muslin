@@ -175,9 +175,9 @@ pub use retopo::{
 };
 pub use rig::{
     add_ik_handle, add_joint, apply_ik_handle, create_clip, delete_clip, generate_rig, ik_chain,
-    move_joint, remove_joint, rename_clip, rename_joint, retarget_clip, set_bind_pose_joint,
-    set_clip_key, set_joint_parent, solve_ik_handle, RigClip, RigData, RigIkHandle, RigJoint,
-    RigTrack, RIG_SCHEMA_VERSION,
+    move_joint, pose_rig_clip, remove_joint, rename_clip, rename_joint, retarget_clip,
+    set_bind_pose_joint, set_clip_key, set_joint_parent, solve_ik_handle, RigClip, RigClipPose,
+    RigData, RigIkHandle, RigJoint, RigTrack, RIG_SCHEMA_VERSION,
 };
 pub use sewing::{
     apply_sewing_plan, preview_seam_mapping, propose_sewing, propose_sewing_with_tolerance,

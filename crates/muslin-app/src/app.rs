@@ -35,7 +35,7 @@ use muslin_core::{
     collision_overlay_vec3, default_library_dir, duplicate_piece, fasten_button, generate_rig,
     get_block, grade_nest, grade_pattern, grade_set, import_motion_file, import_pattern_file,
     insert_block, list_library, load_from_library, measurement_table, mirror_piece, move_dart,
-    move_joint, move_pleat, preview_seam_mapping, remove_buttonhole, remove_dart,
+    move_joint, move_pleat, pose_rig_clip, preview_seam_mapping, remove_buttonhole, remove_dart,
     remove_from_library, remove_internal_line, remove_joint, remove_piece, remove_pleat,
     remove_point, remove_seam, remove_sewing, remove_tack, remove_trim, rename_joint, rename_piece,
     resize_dart, resize_pleat, retarget_clip, retarget_motion_to_rig, rotate_dart, save_to_library,
@@ -47,10 +47,10 @@ use muslin_core::{
     BlockSize, BodyMotion, BodyPose, BodySize, Buttonhole, DesignDraft, FabricKind, GradeSize,
     InternalLineKind, LayerSetting, LibraryEntry, MotionClip, MotionRetime, ObjOptions,
     PathSegment, Pattern, PatternImportOptions, PinTarget, Pleat, PleatKind, PointField, PoseBlend,
-    PressureMode, RetopoOptions, RigClip, RigData, SeamEase, SeamRef, SegmentGeometry, SegmentKind,
-    SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions, SolverKind, Tack,
-    TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue, Vec2 as PVec2, Vec3,
-    DEFAULT_TOLERANCE_PERCENT,
+    PressureMode, RetopoOptions, RigClip, RigClipPose, RigData, SeamEase, SeamRef, SegmentGeometry,
+    SegmentKind, SewingRelation, SimConfig, SimulationFrame, SimulationResult, SketchOptions,
+    SolverKind, Tack, TackTarget, TemplateKind, Trim, TrimAttachment, TrimKind, ValidationIssue,
+    Vec2 as PVec2, Vec3, DEFAULT_TOLERANCE_PERCENT,
 };
 use muslin_core::{
     add_notch, effective_allowances, mesh_edges, notch_geometry, offset_piece_outline,
@@ -678,6 +678,11 @@ struct RigForm {
     source_clip: String,
     target_clip: String,
     sync_joint: Option<usize>,
+    preview_clip: String,
+    preview_time: f64,
+    preview_playing: bool,
+    preview_speed: f32,
+    preview_show_skeleton: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -709,6 +714,11 @@ impl Default for RigForm {
             source_clip: "walk".to_owned(),
             target_clip: "walk_template".to_owned(),
             sync_joint: None,
+            preview_clip: "walk".to_owned(),
+            preview_time: 0.0,
+            preview_playing: false,
+            preview_speed: 1.0,
+            preview_show_skeleton: true,
         }
     }
 }
@@ -745,6 +755,9 @@ pub struct MuslinApp {
     trim_form: TrimForm,
     rig_form: RigForm,
     rig_source: Option<RigData>,
+    rig_preview_enabled: bool,
+    rig_preview_pose: Option<RigClipPose>,
+    rig_preview_elapsed_ms: f64,
     block_kind: BlockKind,
     block_size: BlockSize,
     frames: Vec<SimulationFrame>,
@@ -964,6 +977,9 @@ impl MuslinApp {
             trim_form: initial_trim,
             rig_form: RigForm::default(),
             rig_source: None,
+            rig_preview_enabled: false,
+            rig_preview_pose: None,
+            rig_preview_elapsed_ms: 0.0,
             block_kind: BlockKind::Bodice,
             block_size: BlockSize::M,
             frames: Vec::new(),
@@ -3509,7 +3525,19 @@ impl MuslinApp {
     ) -> Result<Vec<u8>, String> {
         let result = self.result.as_ref();
         let settings = self.viewport_settings(px);
-        let positions: Option<&[Vec3]> = if self.frames.is_empty() {
+        let preview_positions = self.rig_preview_pose.as_ref().map(|pose| {
+            if result
+                .map(|r| pose.vertices_m.len() == r.positions_m.len())
+                .unwrap_or(false)
+            {
+                Some(pose.vertices_m.as_slice())
+            } else {
+                None
+            }
+        });
+        let positions: Option<&[Vec3]> = if let Some(preview) = preview_positions.flatten() {
+            Some(preview)
+        } else if self.frames.is_empty() {
             result.map(|r| r.positions_m.as_slice())
         } else {
             let index = self.current_frame.min(self.frames.len() - 1);
@@ -8819,7 +8847,182 @@ impl MuslinApp {
                         action = Some(RigAction::ExportRigJson);
                     }
                 });
+                ui.separator();
+                ui.label(
+                    RichText::new("Live clip preview (before export)")
+                        .size(TEXT_MICRO)
+                        .color(faint()),
+                );
+                let preview_clips: Vec<String> =
+                    rig.clips.iter().map(|clip| clip.name.clone()).collect();
+                if !preview_clips
+                    .iter()
+                    .any(|clip| clip == &self.rig_form.preview_clip)
+                {
+                    if let Some(first) = preview_clips.first() {
+                        self.rig_form.preview_clip = first.clone();
+                    }
+                }
+                if preview_clips.is_empty() {
+                    ui.label(
+                        RichText::new("No clips yet: create or author a clip first.")
+                            .size(TEXT_MICRO)
+                            .color(faint()),
+                    );
+                } else {
+                    let preview_duration = rig
+                        .clips
+                        .iter()
+                        .find(|clip| clip.name == self.rig_form.preview_clip)
+                        .and_then(|clip| clip.times_s.last().copied())
+                        .unwrap_or(0.0)
+                        .max(0.0);
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Clip").size(TEXT_MICRO).color(faint()));
+                            egui::ComboBox::from_id_salt("rig-preview-clip")
+                                .selected_text(self.rig_form.preview_clip.clone())
+                                .width(120.0)
+                                .show_ui(ui, |ui| {
+                                    for clip in &preview_clips {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.rig_form.preview_clip,
+                                                clip.clone(),
+                                                clip,
+                                            )
+                                            .changed()
+                                        {
+                                            self.rig_form.preview_time = 0.0;
+                                        }
+                                    }
+                                });
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Time (s)").size(TEXT_MICRO).color(faint()));
+                            ui.add(
+                                egui::DragValue::new(&mut self.rig_form.preview_time)
+                                    .range(0.0..=preview_duration.max(0.001))
+                                    .speed(0.01)
+                                    .max_decimals(3),
+                            );
+                        });
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Speed").size(TEXT_MICRO).color(faint()));
+                            egui::ComboBox::from_id_salt("rig-preview-speed")
+                                .selected_text(format!("{:.1}x", self.rig_form.preview_speed))
+                                .width(64.0)
+                                .show_ui(ui, |ui| {
+                                    for speed in [0.5_f32, 1.0, 2.0] {
+                                        ui.selectable_value(
+                                            &mut self.rig_form.preview_speed,
+                                            speed,
+                                            format!("{speed:.1}x"),
+                                        );
+                                    }
+                                });
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        if action_button(
+                            ui,
+                            if self.rig_form.preview_playing {
+                                "pause"
+                            } else {
+                                "play"
+                            },
+                            if self.rig_preview_enabled {
+                                if self.rig_form.preview_playing {
+                                    "Pause preview"
+                                } else {
+                                    "Resume preview"
+                                }
+                            } else {
+                                "Preview clip"
+                            },
+                            false,
+                            true,
+                        )
+                        .clicked()
+                        {
+                            if !self.rig_preview_enabled {
+                                self.rig_preview_enabled = true;
+                                self.rig_form.preview_playing = true;
+                            } else {
+                                self.rig_form.preview_playing =
+                                    !self.rig_form.preview_playing;
+                            }
+                        }
+                        if self.rig_preview_enabled
+                            && action_button(ui, "x", "Exit preview", false, true).clicked()
+                        {
+                            self.rig_preview_enabled = false;
+                            self.rig_preview_pose = None;
+                            self.rig_form.preview_playing = false;
+                            self.viewport_dirty = true;
+                        }
+                        ui.checkbox(
+                            &mut self.rig_form.preview_show_skeleton,
+                            RichText::new("Skeleton").size(TEXT_MICRO).color(muted()),
+                        );
+                    });
+                    let status = if let Some(pose) = &self.rig_preview_pose {
+                        format!(
+                            "Live preview '{}' t={:.3}/{:.2} s · {} vertices · max move {:.4} m · pose {:.3} ms",
+                            pose.clip,
+                            pose.sampled_time_s,
+                            pose.duration_s,
+                            pose.vertices_m.len(),
+                            pose.max_displacement_m,
+                            self.rig_preview_elapsed_ms
+                        )
+                    } else {
+                        "Press Preview clip to deform the cloth from the clip keys before export."
+                            .to_owned()
+                    };
+                    ui.label(RichText::new(status).size(TEXT_MICRO).color(faint()));
+                }
             });
+        if self.rig_preview_enabled {
+            let dt = ui.ctx().input(|i| i.stable_dt).min(0.1) as f64;
+            if let Some(rig) = rig_snapshot.as_ref() {
+                let duration = rig
+                    .clips
+                    .iter()
+                    .find(|clip| clip.name == self.rig_form.preview_clip)
+                    .and_then(|clip| clip.times_s.last().copied())
+                    .unwrap_or(0.0)
+                    .max(0.0);
+                if self.rig_form.preview_playing && duration > 0.0 {
+                    self.rig_form.preview_time += dt * self.rig_form.preview_speed.max(0.25) as f64;
+                    if self.rig_form.preview_time > duration {
+                        self.rig_form.preview_time %= duration;
+                    }
+                }
+                let clip = self.rig_form.preview_clip.clone();
+                let time = self.rig_form.preview_time;
+                if let Some(result) = self.result.as_ref() {
+                    if let Some(rig) = result.rig.as_ref() {
+                        let started = std::time::Instant::now();
+                        match pose_rig_clip(rig, &result.positions_m, &clip, time) {
+                            Ok(pose) => {
+                                self.rig_preview_elapsed_ms =
+                                    started.elapsed().as_secs_f64() * 1000.0;
+                                self.rig_preview_pose = Some(pose);
+                                self.viewport_dirty = true;
+                            }
+                            Err(err) => {
+                                self.status_message = format!("Live clip preview failed: {err}");
+                                self.rig_preview_enabled = false;
+                                self.rig_preview_pose = None;
+                                self.rig_form.preview_playing = false;
+                                self.viewport_dirty = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if self.headless_ui.as_deref() == Some("rig") && self.headless_scroll_offset == 0.0 {
             self.headless_scroll_offset =
                 (rig_frame.response.rect.top() - top_bar_height() - 28.0).max(0.0);
@@ -12575,6 +12778,16 @@ impl MuslinApp {
     // ------------------------------------------------------------------ 3D drag handle on the cloth
     /// Particle positions currently shown in the 3D view (playback frame, else final result).
     fn cloth_frame_positions(&self) -> Option<&[Vec3]> {
+        if let Some(pose) = &self.rig_preview_pose {
+            if self
+                .result
+                .as_ref()
+                .map(|result| pose.vertices_m.len() == result.positions_m.len())
+                .unwrap_or(false)
+            {
+                return Some(pose.vertices_m.as_slice());
+            }
+        }
         if let Some(frame) = self.frames.get(self.current_frame) {
             if !frame.positions_m.is_empty() {
                 return Some(&frame.positions_m);
@@ -13126,6 +13339,55 @@ impl MuslinApp {
         }
         if self.show_collision {
             self.draw_collision_overlay(&painter, rect);
+        }
+        if self.rig_preview_enabled {
+            if let Some(pose) = &self.rig_preview_pose {
+                if let Some(result) = &self.result {
+                    if let Some(rig) = result.rig.as_ref() {
+                        let bone = alpha(brand(), 220);
+                        for (index, joint) in rig.joints.iter().enumerate() {
+                            if let Some(parent) = joint.parent {
+                                let a = pose.joint_world_positions_m.get(parent).and_then(|p| {
+                                    self.project_local(
+                                        rect,
+                                        [p[0] as f32, p[1] as f32, p[2] as f32],
+                                    )
+                                });
+                                let b = pose.joint_world_positions_m.get(index).and_then(|p| {
+                                    self.project_local(
+                                        rect,
+                                        [p[0] as f32, p[1] as f32, p[2] as f32],
+                                    )
+                                });
+                                if let (Some(a), Some(b)) = (a, b) {
+                                    painter.line_segment(
+                                        [
+                                            Pos2::new(rect.left() + a[0], rect.top() + a[1]),
+                                            Pos2::new(rect.left() + b[0], rect.top() + b[1]),
+                                        ],
+                                        Stroke::new(1.5_f32, bone),
+                                    );
+                                }
+                            }
+                        }
+                        if self.rig_form.preview_show_skeleton {
+                            for p in &pose.joint_world_positions_m {
+                                if let Some(pt) = self
+                                    .project_local(rect, [p[0] as f32, p[1] as f32, p[2] as f32])
+                                {
+                                    let pos = Pos2::new(rect.left() + pt[0], rect.top() + pt[1]);
+                                    painter.circle_filled(pos, 3.0, alpha(brand(), 235));
+                                    painter.circle_stroke(
+                                        pos,
+                                        3.0,
+                                        Stroke::new(1.0_f32, alpha(text(), 200)),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.draw_drag3d_handle(&painter, rect);
         painter.rect_stroke(rect, 0.0, Stroke::new(1.0_f32, line()), StrokeKind::Inside);

@@ -41,6 +41,15 @@ const state = {
   rigClip: "",
   rigEditMessage: "",
   rigExport: null,
+  rigPreview: null,
+  rigPreviewClip: "",
+  rigPreviewTime: 0,
+  rigPreviewPlaying: false,
+  rigPreviewSpeed: 1.0,
+  rigPreviewRaf: null,
+  rigPreviewLast: null,
+  rigPreviewClock: 0,
+  rigPreviewShowSkeleton: true,
   bodyMotionPeakDisplacementM: 0,
   frameIntervalS: null,
   bodyFrameInfo: null,
@@ -775,7 +784,7 @@ function ensureFabricTexture() {
 
 function draw3d(onlyOverlays = false, onlyAvatar = false) {
   const gl = state.gl;
-  if (!gl) { drawCollisionOverlayCanvas(); return; }
+  if (!gl) { drawCollisionOverlayCanvas(); drawRigOverlayCanvas(); return; }
   resizeCanvases();
   gl.viewport(0, 0, canvas3d.width, canvas3d.height);
   gl.clearColor(0.018, 0.025, 0.036, 1);
@@ -783,7 +792,7 @@ function draw3d(onlyOverlays = false, onlyAvatar = false) {
   gl.disable(gl.DEPTH_TEST);
   for (let i = 0; i < 8; i++) gl.disableVertexAttribArray(i);
   const mesh = state.view3d;
-  if (!mesh) { drawCollisionOverlayCanvas(); return; }
+  if (!mesh) { drawCollisionOverlayCanvas(); drawRigOverlayCanvas(); return; }
   const { vp } = cameraMatrices();
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
@@ -890,6 +899,192 @@ function draw3d(onlyOverlays = false, onlyAvatar = false) {
   }));
   state.overlayDraw = { draws: overlayDraws, triangles: Math.round(overlayTriangles) };
   drawCollisionOverlayCanvas();
+  drawRigOverlayCanvas();
+}
+
+// Live rig clip preview: pose through muslin_core::pose_rig_clip in the core and show the
+// skinned cloth plus a skeleton overlay before export.
+function rigPreviewClipDuration(clipName) {
+  const clip = state.rig && (state.rig.clips || []).find((c) => c.name === clipName);
+  const times = clip && Array.isArray(clip.timesS) ? clip.timesS : [];
+  return times.length ? Math.max(0, Number(times[times.length - 1]) || 0) : 0;
+}
+function rigPreviewStatusText() {
+  const p = state.rigPreview;
+  if (!p) return "No live preview yet. Pick a clip, scrub the time or press Play preview: the cloth deforms from the clip keys before export.";
+  return `Live preview '${p.clip}' at ${Number(p.timeS).toFixed(3)} s / ${Number(p.durationS).toFixed(2)} s · ${p.vertices} vertices · ${p.movedVertices} moved · max move ${Number(p.maxDisplacementM).toFixed(4)} m · pose ${Number(p.elapsedMs).toFixed(3)} ms${state.rigPreviewPlaying ? " · playing" : ""}`;
+}
+function updateRigPreviewStatusDom() {
+  const status = $("rig-preview-status");
+  if (status) status.textContent = rigPreviewStatusText();
+  const clipSel = $("rig-preview-clip");
+  if (clipSel && state.rigPreviewClip) clipSel.value = state.rigPreviewClip;
+  const t = Number(state.rigPreviewTime) || 0;
+  const range = $("rig-preview-time");
+  const num = $("rig-preview-time-n");
+  const max = rigPreviewClipDuration(state.rigPreviewClip);
+  if (range) {
+    if (max > 0) range.max = String(max);
+    if (document.activeElement !== range) range.value = String(t);
+    syncSliderFill(range);
+  }
+  if (num && document.activeElement !== num) num.value = t.toFixed(2);
+  const play = $("btn-rig-preview-play");
+  if (play) play.textContent = state.rigPreviewPlaying ? "Pause preview" : "Play preview";
+}
+function stopRigPreviewPlayback() {
+  state.rigPreviewPlaying = false;
+  if (state.rigPreviewRaf) {
+    cancelAnimationFrame(state.rigPreviewRaf);
+    state.rigPreviewRaf = null;
+  }
+  state.rigPreviewLast = null;
+  updateRigPreviewStatusDom();
+}
+function poseRigPreview(clip, timeS) {
+  if (!state.rig || !state.result) {
+    setMessage("Run a simulation with Rig animation enabled first.", true);
+    return null;
+  }
+  const clipName = clip || state.rigPreviewClip || state.rigClip || ((state.rig.clips || [])[0] || {}).name || "";
+  if (!clipName) {
+    setMessage("No rig clip to preview: create a clip first.", true);
+    return null;
+  }
+  try {
+    const res = state.engine.rigPose(clipName, Number(timeS) || 0);
+    if (!res || !res.pose) throw new Error("pose_clip returned no pose");
+    if (res.rig) state.rig = res.rig;
+    const pose = res.pose;
+    state.rigPreview = {
+      clip: pose.clip,
+      timeS: pose.sampledTimeS,
+      requestedTimeS: pose.timeS,
+      durationS: pose.durationS,
+      elapsedMs: pose.elapsedMs,
+      maxDisplacementM: pose.maxDisplacementM,
+      movedVertices: pose.movedVertices,
+      vertices: pose.vertices,
+      joints: pose.joints,
+      iterations: pose.iterations,
+      jointWorldPositions: pose.jointWorldPositions,
+      jointWorldRotations: pose.jointWorldRotations,
+    };
+    state.rigPreviewClip = pose.clip;
+    state.rigPreviewTime = pose.sampledTimeS;
+    state.positions = Float32Array.from(pose.positions);
+    state.drag3d = null;
+    buildClothView();
+    draw();
+    updateRigPreviewStatusDom();
+    return state.rigPreview;
+  } catch (err) {
+    setMessage(String(err.message || err), true);
+    return null;
+  }
+}
+function tickRigPreview(ts) {
+  if (!state.rigPreviewPlaying) {
+    state.rigPreviewRaf = null;
+    return;
+  }
+  if (!state.rigPreviewLast) state.rigPreviewLast = ts;
+  const dt = Math.min(0.1, Math.max(0, (ts - state.rigPreviewLast) / 1000));
+  state.rigPreviewLast = ts;
+  const clip = state.rigPreviewClip;
+  const duration = rigPreviewClipDuration(clip);
+  const base = Number.isFinite(state.rigPreviewClock) ? state.rigPreviewClock : state.rigPreviewTime;
+  state.rigPreviewClock = base + dt * Math.max(0.25, state.rigPreviewSpeed || 1);
+  const t = duration > 0 ? state.rigPreviewClock % duration : 0;
+  if (!poseRigPreview(clip, t)) {
+    stopRigPreviewPlayback();
+    return;
+  }
+  if (state.rigPreviewPlaying) state.rigPreviewRaf = requestAnimationFrame(tickRigPreview);
+  else state.rigPreviewRaf = null;
+}
+function toggleRigPreviewPlayback() {
+  if (state.rigPreviewPlaying) {
+    stopRigPreviewPlayback();
+    return;
+  }
+  const clip = state.rigPreviewClip || state.rigClip || ((state.rig && (state.rig.clips || [])[0]) || {}).name || "";
+  if (!clip) { setMessage("Create a clip first.", true); return; }
+  if (!state.rigPreview && !poseRigPreview(clip, state.rigPreviewTime)) return;
+  state.rigPreviewPlaying = true;
+  state.rigPreviewClock = state.rigPreviewTime;
+  state.rigPreviewLast = null;
+  state.rigPreviewRaf = requestAnimationFrame(tickRigPreview);
+  updateRigPreviewStatusDom();
+}
+function exitRigPreview(restore = true) {
+  const had = Boolean(state.rigPreview);
+  if (state.rigPreviewPlaying || state.rigPreviewRaf) {
+    state.rigPreviewPlaying = false;
+    if (state.rigPreviewRaf) cancelAnimationFrame(state.rigPreviewRaf);
+    state.rigPreviewRaf = null;
+  }
+  state.rigPreview = null;
+  state.rigPreviewTime = 0;
+  state.rigPreviewLast = null;
+  if (had && restore) {
+    applyFrame(state.current_frame);
+  } else {
+    drawRigOverlayCanvas();
+    updateRigPreviewStatusDom();
+  }
+}
+// Skeleton overlay for the live clip preview, projected through the same camera as the cloth.
+function drawRigOverlayCanvas() {
+  const overlay = $("rig-overlay");
+  if (!overlay) return;
+  const rect = canvas3d.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (overlay.width !== w || overlay.height !== h) { overlay.width = w; overlay.height = h; }
+  const ctx = overlay.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  const preview = state.rigPreview;
+  const mesh = state.view3d;
+  if (state.view !== "3d" || !preview || !state.rigPreviewShowSkeleton || !mesh || !state.rig) { overlay.hidden = true; return; }
+  overlay.hidden = false;
+  const { vp } = cameraMatrices();
+  const k = mesh.k, c = mesh.center;
+  const project = (p) => {
+    if (!p) return null;
+    const nx = (p[0] - c[0]) * k, ny = (p[1] - c[1]) * k, nz = (p[2] - c[2]) * k;
+    const cx = vp[0] * nx + vp[4] * ny + vp[8] * nz + vp[12];
+    const cy = vp[1] * nx + vp[5] * ny + vp[9] * nz + vp[13];
+    const cw = vp[3] * nx + vp[7] * ny + vp[11] * nz + vp[15];
+    if (!(cw > 1e-6)) return null;
+    return [(cx / cw * 0.5 + 0.5) * rect.width, (1 - (cy / cw * 0.5 + 0.5)) * rect.height];
+  };
+  const joints = state.rig.joints || [];
+  const pts = (preview.jointWorldPositions || []).map(project);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = tokAlpha("--spectrum-accent-visual-color", 0.9);
+  for (let i = 0; i < joints.length; i++) {
+    const parent = joints[i].parent;
+    if (parent === null || parent === undefined || !pts[i] || !pts[parent]) continue;
+    ctx.beginPath();
+    ctx.moveTo(pts[parent][0], pts[parent][1]);
+    ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+  }
+  const accent = tok("--spectrum-accent-visual-color");
+  const bone = tok("--spectrum-neutral-content-color-default");
+  for (const p of pts) {
+    if (!p) continue;
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], 3, 0, Math.PI * 2);
+    ctx.fillStyle = accent;
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = bone;
+    ctx.stroke();
+  }
 }
 
 // Self-collision overlay: contacts from muslin_core::collision_overlay_vec3, projected
@@ -3448,6 +3643,14 @@ async function runSimulation(overrides) {
       bodyPositions: frame.bodyPositions ? new Float32Array(frame.bodyPositions) : null,
     }));
     state.current_frame = Math.max(0, state.frames.length - 1);
+    if (state.rigPreviewRaf) cancelAnimationFrame(state.rigPreviewRaf);
+    state.rigPreviewRaf = null;
+    state.rigPreviewPlaying = false;
+    state.rigPreview = null;
+    state.rigPreviewClip = "";
+    state.rigPreviewTime = 0;
+    state.rigPreviewLast = null;
+    state.rigPreviewClock = 0;
     state.rig = data.rig || null;
     state.rigAnimation = Boolean(data.rigAnimation);
     state.bodyMotion = data.bodyMotion || state.bodyMotion;
@@ -3550,6 +3753,13 @@ function updateBodyForFrame(index) {
 }
 function applyFrame(index, keepPlaying = false) {
   if (!state.frames.length) return;
+  if (state.rigPreview || state.rigPreviewPlaying || state.rigPreviewRaf) {
+    state.rigPreview = null;
+    state.rigPreviewPlaying = false;
+    if (state.rigPreviewRaf) cancelAnimationFrame(state.rigPreviewRaf);
+    state.rigPreviewRaf = null;
+    state.rigPreviewLast = null;
+  }
   const i = Math.max(0, Math.min(state.frames.length - 1, index));
   state.current_frame = i;
   state.positions = state.frames[i].positions;
@@ -3813,7 +4023,7 @@ function updateStatus() {
       : "muslin-core validator: no pattern issues";
   }
   updateChrome();
-  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · animation clips (glTF/GLB import, clip picker, playback posed by the core at the simulated frame times), built-in Walk/Turn body motion that moves the jointed mannequin collision body and the cloth, rig animation (13 joints, walk/turn clips on the frame times), 3D cloth texture mapping · renderer ${esc(state.backend)}`;
+  const fullLimits = `limits: 6 built-in templates · pattern editor (points, grading, pieces incl. blank pieces, darts, pleats, notches, seam lines, seam allowance, sewing, trims with a material from 20 presets and kind-specific controls, buttonholes, pins, tacks; edit and remove existing ones; drag trim/buttonhole handles in the 2D view — trim: start along its edge + offset; buttonhole: centre; shift+click and rubber-band multi-select of points, pieces, darts, trims, buttonholes, pins, tacks, pleats and seam allowances with a centre handle (move), a rotation handle 44 px above it and Delete/Backspace, one core edit and one undo step per action; spacing/size/angle/length stay numeric; 3D handles: a drag ring and rotation knob on the selected piece and one handle per selected point/trim/buttonhole (all move in the pattern X/Y plane only); 2D/3D trim and buttonhole geometry; trims painted in the base colour of their 20 fabric presets — 2D sRGB, 3D linear RGB lit with the cloth shader; no texture, sheen or roughness; very light presets (chiffon, organza, tulle, linen, canvas, fleece, cotton poplin) can look near-white, and organza and tulle are close) · UV seam/packing editor on the simulated mesh · manual UV edit used by OBJ (incl. animation frames)/glTF/GLB/FBX/textured exports; manual UV is kept through decimation and remesh; FBX, textured OBJ/MTL/PNG, textured glTF/GLB exports; QEM decimation + uniform remesh with a UV distortion report · .muslin open/save · share links (URL fragment: pattern, or pattern + run settings — steps, fabric, spacing, substeps, iterations, wind, avatar, self-collision; max 8,000 characters; mesh computed, not carried; not manual UV) · simulation in a Web Worker · steps 10–300 in the UI (core allows 1,000) · avatar import (OBJ/glTF/GLB) for body collision, avatar S/M/L sizes and 4 poses, 20 core fabric swatches and core-baked 2D texture preview, validation list with 2D highlight, seam length preview with ease/gathering choice, collision overlay (final frame) · 3D avatar mesh drawing from the core mannequin or imported avatar (same vertices, normals, triangles and centre/scale as the cloth view) · timeline playback from core frames (play/pause, previous/next frame, loop, 0.5x/1x/2x speed, scrub; desktop state names frames, current_frame, playing, loop_playback, playback_speed) · 3D avatar mapping preview from core avatar_wrap_map with the same numbers and error wording as the desktop initial drape placement · animation clips (glTF/GLB import, clip picker, playback posed by the core at the simulated frame times), built-in Walk/Turn body motion that moves the jointed mannequin collision body and the cloth, rig animation (13 joints, walk/turn clips on the frame times), live rig clip preview before export (shared core pose_rig_clip: pick, scrub and play an authored clip to deform the cloth with a skeleton overlay; pose cost measured at 585 vertices), 3D cloth texture mapping · renderer ${esc(state.backend)}`;
   $("status-limits").textContent = "limits: full list in Status (hover)";
   $("status-limits").title = fullLimits;
 }
@@ -4766,7 +4976,32 @@ function rigEditorHtml() {
     </div>
     <div class="tm-btn-row">
       <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-set-key" type="button">Set key</button>
+    </div>
+    ${(() => {
+      const previewClips = clips.map((c) => c.name);
+      const previewClip = previewClips.includes(state.rigPreviewClip) ? state.rigPreviewClip : clipName;
+      const previewDuration = rigPreviewClipDuration(previewClip);
+      const previewTime = Math.max(0, Math.min(Number(state.rigPreviewTime) || 0, previewDuration || 0));
+      const previewOpts = clips.map((c) => `<option value="${esc(c.name)}"${c.name === previewClip ? " selected" : ""}>${esc(c.name)} (${rigPreviewClipDuration(c.name).toFixed(2)} s)</option>`).join("");
+      const speedOpts = [[0.5, "0.5x"], [1, "1x"], [2, "2x"]].map(([v, label]) => `<option value="${v}"${Number(state.rigPreviewSpeed) === v ? " selected" : ""}>${label}</option>`).join("");
+      return `<div class="tm-subhead">Live clip preview (before export)</div>
+    <p class="tm-section-note" id="rig-preview-status">${esc(rigPreviewStatusText())}</p>
+    <div class="tm-edit-row3">
+      <label class="tm-edit-field"><span>Preview clip</span><select class="spectrum-Picker-input" id="rig-preview-clip">${previewOpts}</select></label>
+      <label class="tm-edit-field"><span>Speed</span><select class="spectrum-Picker-input" id="rig-preview-speed">${speedOpts}</select></label>
+    </div>
+    <label class="tm-edit-field"><span>Time (s) · ${previewDuration.toFixed(2)} s clip</span>
+      <div class="tm-row-inputs">
+        <input class="spectrum-Slider-input tm-range" type="range" id="rig-preview-time" min="0" max="${previewDuration || 0}" step="0.01" value="${previewTime}" aria-label="Preview clip time">
+        <input class="spectrum-NumberField-input tm-num" type="number" id="rig-preview-time-n" min="0" max="${previewDuration || 0}" step="0.01" value="${previewTime.toFixed(2)}" aria-label="Preview clip time value">
+      </div>
+    </label>
+    <div class="tm-row-toggle"><label for="rig-preview-skeleton">Show skeleton overlay</label><input class="spectrum-Switch-input tm-switch-input" type="checkbox" id="rig-preview-skeleton"${state.rigPreviewShowSkeleton ? " checked" : ""}></div>
+    <div class="tm-btn-row">
+      <button class="spectrum-Button spectrum-Button--fill spectrum-Button--accent spectrum-Button--sizeS" id="btn-rig-preview-play" type="button">${state.rigPreviewPlaying ? "Pause preview" : "Play preview"}</button>
+      <button class="spectrum-Button spectrum-Button--secondary spectrum-Button--sizeS" id="btn-rig-preview-exit" type="button">Exit preview</button>
     </div>`;
+    })()}`;
 }
 
 function renderPanelBody() {
@@ -5819,6 +6054,7 @@ function switchView(view) {
   $("canvas-wrap").dataset.view = view;
   canvas3d.hidden = view !== "3d";
   $("collision-overlay").hidden = view !== "3d" || !state.showCollision;
+  if ($("rig-overlay")) $("rig-overlay").hidden = view !== "3d" || !state.rigPreview;
   $("collision-readout").hidden = view !== "3d" || !state.showCollision;
   canvas2d.hidden = view !== "2d";
   $("canvas-hint").hidden = view !== "3d";
@@ -5903,6 +6139,12 @@ function rigDo(params) {
     state.rig = res.rig;
     state.rigEditMessage = res.message || "";
     setMessage(res.message || "Rig updated");
+    if (state.rigPreview) {
+      const clip = state.rigPreview.clip;
+      const still = (state.rig.clips || []).some((c) => c.name === clip);
+      if (still) poseRigPreview(clip, state.rigPreview.timeS);
+      else exitRigPreview(true);
+    }
     return res;
   } catch (err) {
     setMessage(String(err.message || err), true);
@@ -5955,6 +6197,42 @@ function bindRigEditor() {
     const res = rigDo({ action: "set_key", clip, joint: $("rig-key-joint").value, time: num("rig-key-time"), rotation: [num("rig-key-qx"), num("rig-key-qy"), num("rig-key-qz", 1), num("rig-key-qw", 1)] });
     if (!res) return;
     state.rigClip = clip;
+    renderPanel(); updateStatus();
+  });
+  // Live clip preview controls (item 3): pick clip, scrub time, play/pause, speed, skeleton.
+  if ($("rig-preview-clip")) $("rig-preview-clip").addEventListener("change", (ev) => {
+    stopRigPreviewPlayback();
+    state.rigPreviewClip = ev.target.value;
+    state.rigPreviewTime = 0;
+    poseRigPreview(state.rigPreviewClip, 0);
+    updateStatus();
+  });
+  if ($("rig-preview-speed")) $("rig-preview-speed").addEventListener("change", (ev) => {
+    state.rigPreviewSpeed = Math.max(0.25, Number(ev.target.value) || 1);
+  });
+  if ($("rig-preview-skeleton")) $("rig-preview-skeleton").addEventListener("change", (ev) => {
+    state.rigPreviewShowSkeleton = ev.target.checked;
+    draw();
+  });
+  const scrubPreview = (value) => {
+    const clip = ($("rig-preview-clip") && $("rig-preview-clip").value) || state.rigPreviewClip || state.rigClip;
+    stopRigPreviewPlayback();
+    state.rigPreviewClip = clip;
+    const t = Math.max(0, Math.min(rigPreviewClipDuration(clip), Number(value) || 0));
+    state.rigPreviewTime = t;
+    poseRigPreview(clip, t);
+    updateStatus();
+  };
+  if ($("rig-preview-time")) $("rig-preview-time").addEventListener("input", (ev) => scrubPreview(ev.target.value));
+  if ($("rig-preview-time-n")) $("rig-preview-time-n").addEventListener("change", (ev) => scrubPreview(ev.target.value));
+  if ($("btn-rig-preview-play")) $("btn-rig-preview-play").addEventListener("click", () => {
+    const clip = ($("rig-preview-clip") && $("rig-preview-clip").value) || state.rigPreviewClip || state.rigClip;
+    if (clip) state.rigPreviewClip = clip;
+    toggleRigPreviewPlayback();
+    updateStatus();
+  });
+  if ($("btn-rig-preview-exit")) $("btn-rig-preview-exit").addEventListener("click", () => {
+    exitRigPreview(true);
     renderPanel(); updateStatus();
   });
 }
@@ -6304,6 +6582,22 @@ window.__muslin = {
     rig: state.rig ? { jointCount: state.rig.jointCount, joints: state.rig.joints, clips: state.rig.clips, ikHandles: state.rig.ikHandles || [] } : null,
     rigEditMessage: state.rigEditMessage || "",
     rigExport: state.rigExport ? { ...state.rigExport } : null,
+    rigPreview: state.rigPreview ? {
+      clip: state.rigPreview.clip,
+      timeS: state.rigPreview.timeS,
+      durationS: state.rigPreview.durationS,
+      elapsedMs: state.rigPreview.elapsedMs,
+      maxDisplacementM: state.rigPreview.maxDisplacementM,
+      movedVertices: state.rigPreview.movedVertices,
+      vertices: state.rigPreview.vertices,
+      joints: state.rigPreview.joints,
+      iterations: state.rigPreview.iterations,
+      jointWorldPositions: state.rigPreview.jointWorldPositions,
+    } : null,
+    rigPreviewClip: state.rigPreviewClip,
+    rigPreviewPlaying: state.rigPreviewPlaying,
+    rigPreviewSpeed: state.rigPreviewSpeed,
+    rigPreviewShowSkeleton: state.rigPreviewShowSkeleton,
     frameIntervalS: state.frameIntervalS,
     playbackIntervalS: frameIntervalSeconds() / Math.max(0.25, state.playback_speed),
     frameTimesS: state.frames.map((f) => f.simulatedTimeS),

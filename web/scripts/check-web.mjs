@@ -4105,6 +4105,170 @@ try {
     await vCtx.close();
   }
 
+  // -------------------------------------------- v2.9.0 item 3: live authored clip driving cloth
+  section("v2.9.0 live authored clip driving cloth before export (default t-shirt size, spacing 40 mm)");
+  {
+    const lcErrors = [];
+    const { context: lcCtx, page: lcp } = await openFreshPage(browser, base, lcErrors);
+    await lcp.locator('.tm-rail-btn[data-panel="pattern"]').click();
+    await lcp.waitForTimeout(150);
+    await lcp.selectOption("#sim-template", "tshirt");
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; });
+    if (!(await lcp.locator("#sim-avatar").isChecked())) await lcp.locator("#sim-avatar").check();
+    if (!(await lcp.locator("#sim-rig").isChecked())) await lcp.locator("#sim-rig").check();
+    await setNumber(lcp, "sim-steps", 20);
+    await setNumber(lcp, "sim-spacing", 40);
+    await lcp.click("#btn-run-panel");
+    const lcBase = await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.joints && s.rig.joints.length === 13 && s.rig.clips && s.rig.clips.length >= 2 && s.frames >= 2 && document.getElementById("busy-msg").hidden; }, 180000);
+    const lcControls = await lcp.evaluate(() => Boolean(document.getElementById("rig-preview-clip") && document.getElementById("rig-preview-time") && document.getElementById("rig-preview-time-n") && document.getElementById("btn-rig-preview-play") && document.getElementById("btn-rig-preview-exit") && document.getElementById("rig-preview-skeleton") && document.getElementById("rig-overlay") && document.getElementById("rig-preview-status")));
+    const timelinePositions = await lcp.evaluate(() => Array.from(window.__muslin.positionsSnapshot()));
+    // Author a clip in the panel: identity at 0 s, 45 degrees about Z on the spine at 0.5 s.
+    await lcp.fill("#rig-new-clip", "live_bend");
+    await lcp.click("#btn-rig-create-clip");
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rig && s.rig.clips.some((c) => c.name === "live_bend" && c.timesS.length === 2); });
+    await lcp.fill("#rig-key-time", "0");
+    await lcp.selectOption("#rig-key-joint", "spine");
+    await lcp.fill("#rig-key-qx", "0");
+    await lcp.fill("#rig-key-qy", "0");
+    await lcp.fill("#rig-key-qz", "0");
+    await lcp.fill("#rig-key-qw", "1");
+    await lcp.click("#btn-rig-set-key");
+    await lcp.fill("#rig-key-time", "0.5");
+    await lcp.selectOption("#rig-key-joint", "spine");
+    await lcp.fill("#rig-key-qx", "0");
+    await lcp.fill("#rig-key-qy", "0");
+    await lcp.fill("#rig-key-qz", "0.3826834323650898");
+    await lcp.fill("#rig-key-qw", "0.9238795325112867");
+    await lcp.click("#btn-rig-set-key");
+    const lcAuthored = await waitStatus(lcp, () => { const s = window.__muslin.status(); const c = s.rig && s.rig.clips.find((x) => x.name === "live_bend"); return c && c.timesS.length === 2 && c.trackCount === 1; });
+    // Pick the authored clip in the live preview. t = 0 is the identity key: cloth is at rest.
+    await lcp.selectOption("#rig-preview-clip", "live_bend");
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rigPreview && s.rigPreview.clip === "live_bend" && Math.abs(s.rigPreview.timeS) < 1e-9; });
+    const restPreview = await lcp.evaluate(() => ({ pose: window.__muslin.status().rigPreview, positions: Array.from(window.__muslin.positionsSnapshot()) }));
+    const maxDiff = (a, b) => { let m = 0; for (let i = 0; i < a.length; i++) { const d = Math.abs(a[i] - b[i]); if (d > m) m = d; } return m; };
+    const restTimelineDiff = maxDiff(restPreview.positions, timelinePositions);
+    // Scrub the number field to 0.5 s: the cloth bends with the spine by live skinning.
+    await lcp.evaluate(() => { const el = document.getElementById("rig-preview-time-n"); el.value = "0.5"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    const midState = await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rigPreview && s.rigPreview.clip === "live_bend" && Math.abs(s.rigPreview.timeS - 0.5) < 1e-9 && s.rigPreview.maxDisplacementM > 0.001; });
+    const midPreview = await lcp.evaluate(() => ({ pose: window.__muslin.status().rigPreview, positions: Array.from(window.__muslin.positionsSnapshot()) }));
+    const midMaxDisp = maxDiff(midPreview.positions, restPreview.positions);
+    let midMoved = 0;
+    for (let i = 0; i < midPreview.positions.length; i += 3) {
+      const dx = midPreview.positions[i] - restPreview.positions[i];
+      const dy = midPreview.positions[i + 1] - restPreview.positions[i + 1];
+      const dz = midPreview.positions[i + 2] - restPreview.positions[i + 2];
+      if (Math.hypot(dx, dy, dz) > 1e-6) midMoved++;
+    }
+    const headIdx = lcBase.rig.joints.findIndex((j) => j.name === "head");
+    const headMove = Math.hypot(
+      midPreview.pose.jointWorldPositions[headIdx][0] - restPreview.pose.jointWorldPositions[headIdx][0],
+      midPreview.pose.jointWorldPositions[headIdx][1] - restPreview.pose.jointWorldPositions[headIdx][1],
+      midPreview.pose.jointWorldPositions[headIdx][2] - restPreview.pose.jointWorldPositions[headIdx][2]);
+    // Scrub with the range input to 0.25 s (interpolated key, halfway between the two poses).
+    await lcp.evaluate(() => { const el = document.getElementById("rig-preview-time"); el.value = "0.25"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rigPreview && Math.abs(s.rigPreview.timeS - 0.25) < 1e-9; });
+    const quarterPositions = await lcp.evaluate(() => Array.from(window.__muslin.positionsSnapshot()));
+    const quarterFromRest = maxDiff(quarterPositions, restPreview.positions);
+    const quarterFromMid = maxDiff(quarterPositions, midPreview.positions);
+    // Cost at the default pattern size: 24 scrubs through the authored clip, core pose time.
+    const poseCost = await lcp.evaluate(async () => {
+      const range = document.getElementById("rig-preview-time");
+      const samples = [];
+      for (let i = 0; i < 24; i++) {
+        range.value = String((i / 24) * 0.5);
+        range.dispatchEvent(new Event("input", { bubbles: true }));
+        samples.push(Number(window.__muslin.status().rigPreview.elapsedMs));
+        await new Promise((r) => requestAnimationFrame(r));
+      }
+      const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
+      return { samples, meanMs: mean, minMs: Math.min(...samples), maxMs: Math.max(...samples), last: window.__muslin.status().rigPreview };
+    });
+    await lcp.evaluate(() => { const el = document.getElementById("rig-preview-time"); el.value = "0.5"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rigPreview && Math.abs(s.rigPreview.timeS - 0.5) < 1e-9; });
+    // Skeleton overlay pixels, and toggle off/on through the checkbox.
+    const overlayPixels = async () => lcp.evaluate(() => {
+      const o = document.getElementById("rig-overlay");
+      if (!o) return null;
+      const ctx = o.getContext("2d");
+      const d = ctx.getImageData(0, 0, o.width, o.height).data;
+      let painted = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 0) painted++;
+      return { hidden: o.hidden, width: o.width, height: o.height, painted };
+    });
+    const overlayOn = await overlayPixels();
+    await lcp.uncheck("#rig-preview-skeleton");
+    const overlayOff = await overlayPixels();
+    await lcp.check("#rig-preview-skeleton");
+    const overlayOnAgain = await overlayPixels();
+    // Play/pause through the real button at 2x speed; time must advance then stop.
+    await lcp.selectOption("#rig-preview-speed", "2");
+    const beforePlay = await lcp.evaluate(() => window.__muslin.status().rigPreview.timeS);
+    await lcp.click("#btn-rig-preview-play");
+    await waitStatus(lcp, () => window.__muslin.status().rigPreviewPlaying === true);
+    await lcp.waitForTimeout(450);
+    const duringPlay = await lcp.evaluate(() => ({ timeS: window.__muslin.status().rigPreview.timeS, playing: window.__muslin.status().rigPreviewPlaying, speed: window.__muslin.status().rigPreviewSpeed }));
+    await lcp.click("#btn-rig-preview-play");
+    await waitStatus(lcp, () => window.__muslin.status().rigPreviewPlaying === false);
+    const playedDelta = Math.abs(duringPlay.timeS - beforePlay);
+    await lcp.evaluate(() => { const el = document.getElementById("rig-preview-time-n"); el.value = "0.5"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+    await waitStatus(lcp, () => { const s = window.__muslin.status(); return s.rigPreview && Math.abs(s.rigPreview.timeS - 0.5) < 1e-9; });
+    const lcScreenshot = path.join(CHECKS, "desktop-rig-live-clip-1440.png");
+    await lcp.screenshot({ path: lcScreenshot });
+    const statusText = ((await lcp.locator("#rig-preview-status").textContent()) || "").replace(/\s+/g, " ");
+    // Exit preview: the timeline frame positions return.
+    await lcp.click("#btn-rig-preview-exit");
+    await waitStatus(lcp, () => window.__muslin.status().rigPreview === null);
+    const afterExit = await lcp.evaluate(() => ({ positions: Array.from(window.__muslin.positionsSnapshot()), status: window.__muslin.status() }));
+    const restoredDiff = maxDiff(afterExit.positions, timelinePositions);
+    // Export reflects the same authored clip: glTF animation and Rig JSON.
+    await lcp.locator('.tm-rail-btn[data-panel="export"]').click();
+    await lcp.waitForTimeout(150);
+    const dlLcGltf = await grabDownload(lcp, () => lcp.click("#btn-export-rig-gltf"));
+    let lcGltf = null;
+    try { lcGltf = JSON.parse(dlLcGltf.buf.toString("utf8")); } catch (e) {}
+    const dlLcJson = await grabDownload(lcp, () => lcp.click("#btn-export-rig-json"));
+    let lcJson = null;
+    try { lcJson = JSON.parse(dlLcJson.buf.toString("utf8")); } catch (e) {}
+    const lcGltfAnims = lcGltf && Array.isArray(lcGltf.animations) ? lcGltf.animations.map((a) => a.name) : [];
+    const lcAnim = lcGltf && Array.isArray(lcGltf.animations) ? lcGltf.animations.find((a) => a.name === "live_bend") : null;
+    const lcAnimChannels = lcAnim && Array.isArray(lcAnim.channels) ? lcAnim.channels.length : 0;
+    const lcJsonClip = lcJson && Array.isArray(lcJson.clips) ? lcJson.clips.find((c) => c.name === "live_bend") : null;
+    const lcJsonTimes = lcJsonClip ? (lcJsonClip.times_s || lcJsonClip.timesS || []) : [];
+    const lcJsonTrack = lcJsonClip && Array.isArray(lcJsonClip.tracks) ? lcJsonClip.tracks.find((t) => t.joint === 1) : null;
+    ok("live clip preview: the panel authors a clip, picks it, scrubs and plays it to deform the cloth before export, shows the skeleton overlay, and restores the timeline on exit",
+      lcControls && lcBase.spacingMm === 40 && lcBase.result.particles === poseCost.last.vertices && restTimelineDiff < 1e-5 && midState.rigPreview.vertices === lcBase.result.particles && midState.rigPreview.joints === 13 && midState.rigPreview.iterations === 1 && midMaxDisp > 0.002 && midMoved > 0 && headMove > 0.01 && quarterFromRest > 0.0002 && quarterFromMid > 0.0002 && overlayOn && !overlayOn.hidden && overlayOn.painted > 0 && overlayOff && overlayOff.hidden && overlayOnAgain && !overlayOnAgain.hidden && overlayOnAgain.painted > 0 && duringPlay.playing && playedDelta > 0.01 && Math.abs(duringPlay.speed - 2) < 1e-9 && restoredDiff < 1e-5 && poseCost.meanMs > 0 && /Live preview 'live_bend'/.test(statusText) && /max move/.test(statusText) && lcErrors.length === 0,
+      `particles ${lcBase.result.particles}, triangles ${lcBase.result.triangles}, joints 13, spacing ${lcBase.spacingMm} mm; t=0 rest diff vs timeline ${restTimelineDiff.toExponential(2)}; t=0.5 max move ${midMaxDisp.toFixed(4)} m on ${midMoved} vertices, head joint moved ${headMove.toFixed(4)} m; t=0.25 max move vs rest ${quarterFromRest.toFixed(4)} m vs mid ${quarterFromMid.toFixed(4)} m; pose cost mean ${poseCost.meanMs.toFixed(3)} ms (min ${poseCost.minMs.toFixed(3)}, max ${poseCost.maxMs.toFixed(3)}) over 24 scrubs; overlay pixels on ${overlayOn.painted}, off hidden ${overlayOff.hidden}, on again ${overlayOnAgain.painted}; play 2x moved ${playedDelta.toFixed(3)} s in 450 ms; exit restored diff ${restoredDiff.toExponential(2)}; status "${statusText.slice(0, 160)}"; errors ${lcErrors.length}`);
+    ok("live clip preview: the same authored clip is in the exported glTF animation and Rig JSON, and the check has no console errors",
+      lcAuthored.rig.clips.some((c) => c.name === "live_bend") && lcGltf && Array.isArray(lcGltf.skins) && lcGltf.skins.length === 1 && lcGltfAnims.includes("live_bend") && lcAnimChannels >= 1 && lcJsonClip && lcJsonTimes.length === 2 && lcJsonTrack && lcJsonTrack.rotations.length === 2 && Math.abs(lcJsonTrack.rotations[1][2] - 0.382683432365) < 1e-6 && lcErrors.length === 0,
+      `glTF ${dlLcGltf.buf.length} bytes animations [${lcGltfAnims.join(", ")}] live_bend channels ${lcAnimChannels} skin joints ${lcGltf && lcGltf.skins ? lcGltf.skins[0].joints.length : 0}; rig JSON ${dlLcJson.buf.length} bytes live_bend keys [${lcJsonTimes.join(", ")}] spine qz ${lcJsonTrack ? lcJsonTrack.rotations[1][2].toFixed(6) : "?"}; page errors ${lcErrors.join(" | ")}`);
+    numbers.rigLiveClip = {
+      particles: lcBase.result.particles,
+      triangles: lcBase.result.triangles,
+      vertices: midState.rigPreview.vertices,
+      joints: midState.rigPreview.joints,
+      spacingMm: lcBase.spacingMm,
+      steps: lcBase.result.steps,
+      simulationWallMs: Math.round(lcBase.lastMs),
+      authoredClip: { name: "live_bend", timesS: lcJsonTimes, keys: lcJsonTrack ? lcJsonTrack.rotations.length : 0 },
+      restTimelineDiffM: restTimelineDiff,
+      maxDisplacementM: midMaxDisp,
+      movedVertices: midMoved,
+      headJointMoveM: headMove,
+      quarterFromRestM: quarterFromRest,
+      quarterFromMidM: quarterFromMid,
+      poseCostMs: { mean: poseCost.meanMs, min: poseCost.minMs, max: poseCost.maxMs, samples: poseCost.samples.length },
+      overlay: { onPainted: overlayOn.painted, offHidden: overlayOff.hidden, onAgainPainted: overlayOnAgain.painted, width: overlayOn.width, height: overlayOn.height },
+      play: { speed: duringPlay.speed, movedS: playedDelta },
+      restoredTimelineDiffM: restoredDiff,
+      statusText,
+      gltf: { name: dlLcGltf.name, bytes: dlLcGltf.buf.length, animations: lcGltfAnims, liveBendChannels: lcAnimChannels },
+      rigJson: { name: dlLcJson.name, bytes: dlLcJson.buf.length },
+      screenshot: path.relative(path.resolve(here, "..", ".."), lcScreenshot).replace(/\\/g, "/"),
+      pageErrors: lcErrors,
+    };
+    await lcCtx.close();
+  }
+
   const report = {
     generatedAt: new Date().toISOString(),
     userAgent: await (async () => { const c = await browser.newContext(); const p = await c.newPage(); const ua = await p.evaluate(() => navigator.userAgent); await c.close(); return ua; })(),

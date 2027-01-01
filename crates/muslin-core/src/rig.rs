@@ -400,6 +400,268 @@ impl RigData {
     }
 }
 
+/// World-space pose of a rig clip sampled at one time, with the skinned cloth vertices.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigClipPose {
+    /// Clip name.
+    pub clip: String,
+    /// Requested sample time in seconds before clamping to the clip range.
+    pub time_s: f64,
+    /// Sample time actually used (clamped to the clip's first and last key times).
+    pub sampled_time_s: f64,
+    /// Clip duration in seconds (last key time minus first key time).
+    pub duration_s: f64,
+    /// World position of each joint at `sampled_time_s`, in metres.
+    pub joint_world_positions_m: Vec<[f64; 3]>,
+    /// World rotation of each joint at `sampled_time_s`, as `[x, y, z, w]` quaternions.
+    pub joint_world_rotations: Vec<[f64; 4]>,
+    /// Skinned cloth vertex positions in metres, same order as the source particles.
+    pub vertices_m: Vec<Vec3>,
+    /// Largest distance between a source vertex and its skinned position, in metres.
+    pub max_displacement_m: f64,
+    /// Number of vertices that moved more than 1e-6 m from the source positions.
+    pub moved_vertices: usize,
+}
+
+fn quat_slerp(a: [f64; 4], b: [f64; 4], t: f64) -> [f64; 4] {
+    let a = quat_normalize(a);
+    let mut b = quat_normalize(b);
+    let mut dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if dot < 0.0 {
+        b = [-b[0], -b[1], -b[2], -b[3]];
+        dot = -dot;
+    }
+    if dot > 0.9995 {
+        return quat_normalize([
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+            a[3] + (b[3] - a[3]) * t,
+        ]);
+    }
+    let theta = dot.clamp(-1.0, 1.0).acos();
+    let sin = theta.sin();
+    let wa = ((1.0 - t) * theta).sin() / sin;
+    let wb = (t * theta).sin() / sin;
+    quat_normalize([
+        a[0] * wa + b[0] * wb,
+        a[1] * wa + b[1] * wb,
+        a[2] * wa + b[2] * wb,
+        a[3] * wa + b[3] * wb,
+    ])
+}
+
+/// Sample one track at `time_s` (already clamped to the clip range). Returns the local
+/// rotation and the optional local translation key; `None` means use the joint's rest local
+/// translation.
+fn sample_track(track: &RigTrack, times_s: &[f64], time_s: f64) -> ([f64; 4], Option<[f64; 3]>) {
+    let n = times_s.len().min(track.rotations.len());
+    if n == 0 {
+        return (IDENTITY, None);
+    }
+    let translation_at = |index: usize| -> [f64; 3] {
+        track
+            .translations
+            .get(index)
+            .copied()
+            .unwrap_or([0.0, 0.0, 0.0])
+    };
+    if time_s <= times_s[0] || n == 1 {
+        return (
+            quat_normalize(track.rotations[0]),
+            if track.translations.is_empty() {
+                None
+            } else {
+                Some(translation_at(0))
+            },
+        );
+    }
+    if time_s >= times_s[n - 1] {
+        return (
+            quat_normalize(track.rotations[n - 1]),
+            if track.translations.is_empty() {
+                None
+            } else {
+                Some(translation_at(n - 1))
+            },
+        );
+    }
+    let mut segment = 0usize;
+    for index in 0..n - 1 {
+        if time_s >= times_s[index] && time_s <= times_s[index + 1] {
+            segment = index;
+            break;
+        }
+    }
+    let span = times_s[segment + 1] - times_s[segment];
+    let t = if span > 1e-12 {
+        ((time_s - times_s[segment]) / span).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let rotation = quat_slerp(track.rotations[segment], track.rotations[segment + 1], t);
+    let translation = if track.translations.is_empty() {
+        None
+    } else {
+        let a = translation_at(segment);
+        let b = translation_at(segment + 1);
+        Some([
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ])
+    };
+    (rotation, translation)
+}
+
+/// Pose a rig clip at `time_s` on the shared skeleton and skin the given cloth positions with
+/// linear blend skinning. Walks the parent hierarchy, slerps rotation keys, lerps translation
+/// keys and clamps `time_s` to the clip range. This is the same evaluation path the desktop
+/// rig panel and the browser live preview use before export; the baked walk/turn export path
+/// is separate and unchanged.
+pub fn pose_rig_clip(
+    rig: &RigData,
+    base_positions: &[Vec3],
+    clip_name: &str,
+    time_s: f64,
+) -> Result<RigClipPose> {
+    if !time_s.is_finite() {
+        return Err(MuslinError::Simulation(
+            "rig clip preview time must be finite".to_owned(),
+        ));
+    }
+    let clip = rig
+        .clips
+        .iter()
+        .find(|clip| clip.name == clip_name)
+        .ok_or_else(|| MuslinError::Simulation(format!("rig clip '{clip_name}' not found")))?;
+    if clip.times_s.is_empty() {
+        return Err(MuslinError::Simulation(format!(
+            "rig clip '{clip_name}' has no key times"
+        )));
+    }
+    if base_positions.len() != rig.vertex_joints.len()
+        || base_positions.len() != rig.vertex_weights.len()
+    {
+        return Err(MuslinError::Simulation(format!(
+            "rig has {} skin entries but {} cloth vertices were given",
+            rig.vertex_joints.len(),
+            base_positions.len()
+        )));
+    }
+    let first = clip.times_s[0];
+    let last = *clip.times_s.last().unwrap_or(&first);
+    let sampled_time_s = time_s.clamp(first.min(last), first.max(last));
+    let duration_s = (last - first).abs();
+    let joint_count = rig.joints.len();
+    let mut local_rotations = vec![IDENTITY; joint_count];
+    let mut local_translations: Vec<[f64; 3]> = rig
+        .joints
+        .iter()
+        .map(|joint| joint.local_translation_m)
+        .collect();
+    for track in &clip.tracks {
+        if track.joint >= joint_count || track.rotations.is_empty() {
+            continue;
+        }
+        let (rotation, translation) = sample_track(track, &clip.times_s, sampled_time_s);
+        local_rotations[track.joint] = rotation;
+        if let Some(translation) = translation {
+            local_translations[track.joint] = translation;
+        }
+    }
+    let mut world_positions = vec![[0.0_f64; 3]; joint_count];
+    let mut world_rotations = vec![IDENTITY; joint_count];
+    let mut done = vec![false; joint_count];
+    for _ in 0..joint_count {
+        let mut progressed = false;
+        for index in 0..joint_count {
+            if done[index] {
+                continue;
+            }
+            let parent = rig.joints[index].parent;
+            let (parent_pos, parent_rot) = match parent {
+                None => (Vec3::zero(), IDENTITY),
+                Some(parent) if parent < joint_count => {
+                    if !done[parent] {
+                        continue;
+                    }
+                    (
+                        vec3_from_array(world_positions[parent]),
+                        world_rotations[parent],
+                    )
+                }
+                Some(parent) => {
+                    return Err(MuslinError::Simulation(format!(
+                        "rig joint {index} parent {parent} is out of range"
+                    )));
+                }
+            };
+            let local = vec3_from_array(local_translations[index]);
+            let world = parent_pos + quat_rotate(parent_rot, local);
+            world_positions[index] = array_from_vec3(world);
+            world_rotations[index] = quat_normalize(quat_mul(parent_rot, local_rotations[index]));
+            done[index] = true;
+            progressed = true;
+        }
+        if done.iter().all(|value| *value) {
+            break;
+        }
+        if !progressed {
+            return Err(MuslinError::Simulation(
+                "rig joint hierarchy has a cycle".to_owned(),
+            ));
+        }
+    }
+    let mut vertices_m = Vec::with_capacity(base_positions.len());
+    let mut max_displacement_m = 0.0_f64;
+    let mut moved_vertices = 0usize;
+    for (vertex_index, base) in base_positions.iter().enumerate() {
+        let mut sum = Vec3::zero();
+        let mut weight_sum = 0.0_f64;
+        for slot in 0..4 {
+            let weight = rig.vertex_weights[vertex_index][slot] as f64;
+            if weight <= 0.0 {
+                continue;
+            }
+            let joint = rig.vertex_joints[vertex_index][slot] as usize;
+            if joint >= joint_count {
+                continue;
+            }
+            let rest = rig.joints[joint].rest_position_m;
+            let rest_vec = vec3_from_array(rest);
+            let posed = vec3_from_array(world_positions[joint])
+                + quat_rotate(world_rotations[joint], *base - rest_vec);
+            sum += posed * weight;
+            weight_sum += weight;
+        }
+        let posed = if weight_sum > 1e-12 {
+            sum * (1.0 / weight_sum)
+        } else {
+            *base
+        };
+        let displacement = (posed - *base).length();
+        if displacement > max_displacement_m {
+            max_displacement_m = displacement;
+        }
+        if displacement > 1e-6 {
+            moved_vertices += 1;
+        }
+        vertices_m.push(posed);
+    }
+    Ok(RigClipPose {
+        clip: clip_name.to_owned(),
+        time_s,
+        sampled_time_s,
+        duration_s,
+        joint_world_positions_m: world_positions,
+        joint_world_rotations: world_rotations,
+        vertices_m,
+        max_displacement_m,
+        moved_vertices,
+    })
+}
+
 /// Joint rest world position as a [`Vec3`].
 pub fn joint_world(joint: &RigJoint) -> Vec3 {
     Vec3::new(
