@@ -81,6 +81,27 @@ A preview artifact is a static snapshot, not a long-lived URL. If a public
 preview URL is needed later, host the unzipped `preview/` folder on a separate
 static host or a separate repository; do not point the stable Pages site at it.
 
+## v3.0.0 round (2027-01-01): hosted preview URL check
+
+- Asked for: a hosted preview URL on GitHub Pages for the web build, not only a
+  workflow artifact, with the "not stable" banner kept.
+- Measured answer: Pages cannot host it for this repository. The Pages API
+  returns one site (`https://opencodepers.github.io/muslin/`, `build_type:
+  workflow`, source `main`); `https://opencodepers.github.io/muslin/preview/`
+  returns HTTP 404; `https://opencodepers.github.io/muslin-preview/` returns
+  HTTP 404; a second deployment on the same site would replace the stable
+  build.
+- What exists instead: `preview.yml` run
+  <https://github.com/opencodepers/muslin/actions/runs/53166561004>
+  (success, `main` `1910624`) and its artifact
+  `muslin-preview-53166561004` (1,245,148 bytes zip, 20 app files, wasm
+  2,959,727 bytes, SHA-256 `5f8e8b29...`), whose `preview/index.html` keeps the
+  banner "PREVIEW BUILD — this is not the stable Muslin Web release." The
+  artifact download needs a GitHub login (HTTP 401 without a token); the run
+  page is public (HTTP 200). The stable site `build.json` stayed at `45d89f1`.
+- Full numbers: `docs/measurements/v3.0.0-item5.md`. A public preview URL needs
+  a separate static host or a separate repository.
+
 ## v2.9.0 round (2027-01-01)
 
 - Stable site: <https://opencodepers.github.io/muslin/> is rebuilt and deployed
