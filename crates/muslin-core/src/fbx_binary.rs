@@ -271,8 +271,11 @@ fn write_array(out: &mut Vec<u8>, type_code: u8, count: usize, raw: &[u8]) -> Re
             return Ok(());
         }
     }
+    // Raw arrays (encoding 0) still declare the payload byte length in the
+    // compressed-length field; third-party readers (Blender) read that many
+    // bytes and do not infer the size from the element count.
     out.extend_from_slice(&0u32.to_le_bytes());
-    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(raw.len() as u32).to_le_bytes());
     out.extend_from_slice(raw);
     Ok(())
 }
@@ -749,22 +752,32 @@ fn s_prop(text: &str) -> FbxProp {
 }
 
 fn obj_name(class: &str, name: &str) -> FbxProp {
-    let mut bytes = class.as_bytes().to_vec();
+    // Standard FBX object name: "Name\x00\x01Class".
+    let mut bytes = name.as_bytes().to_vec();
     bytes.extend_from_slice(b"\x00\x01");
-    bytes.extend_from_slice(name.as_bytes());
+    bytes.extend_from_slice(class.as_bytes());
     FbxProp::String(bytes)
 }
 
-/// Name part after the `\x00\x01` separator of an FBX object name property.
+/// Name part before the `\x00\x01` separator of an FBX object name property.
 fn display_name(bytes: &[u8]) -> String {
     match bytes.windows(2).position(|w| w == b"\x00\x01") {
-        Some(pos) => String::from_utf8_lossy(&bytes[pos + 2..]).into_owned(),
+        Some(pos) => String::from_utf8_lossy(&bytes[..pos]).into_owned(),
         None => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
 
 fn p_node(name: &str, type_name: &str, values: Vec<FbxProp>) -> FbxNode {
-    let mut props = vec![s_prop(name), s_prop(type_name), s_prop(""), s_prop("A")];
+    // The third string is the FBX property label. Standard readers (Blender)
+    // check it: doubles use "Number", ints "Integer", colours "Color"; the
+    // short aliases ("Number", "KTime") carry an empty label.
+    let label = match type_name {
+        "double" => "Number",
+        "int" => "Integer",
+        "KTime" => "Time",
+        _ => "",
+    };
+    let mut props = vec![s_prop(name), s_prop(type_name), s_prop(label), s_prop("A")];
     props.extend(values);
     FbxNode::new("P", props, Vec::new())
 }
@@ -1214,7 +1227,7 @@ pub fn export_fbx_binary_rig(
         document.materials.clone()
     };
     let mut objects: Vec<FbxNode> = Vec::new();
-    let mut connections: Vec<FbxNode> = vec![connection("OO", 0, 0)];
+    let mut connections: Vec<FbxNode> = Vec::new();
     for (gi, group) in groups.iter().enumerate() {
         let geom_id = GEOM_ID_BASE + gi as i64;
         let model_id = MODEL_ID_BASE + gi as i64;
@@ -1438,7 +1451,7 @@ pub fn export_fbx_binary_rig(
                     ],
                 ));
                 cluster_connections.push(connection("OO", cluster_id, SKIN_ID_BASE + gi as i64));
-                cluster_connections.push(connection("OO", cluster_id, joint_model));
+                cluster_connections.push(connection("OO", joint_model, cluster_id));
             }
             if any {
                 let skin_id = SKIN_ID_BASE + gi as i64;
@@ -1566,7 +1579,12 @@ pub fn export_fbx_binary_rig(
                     ],
                 ));
                 connections.push(connection("OO", node_id, layer_id));
-                connections.push(connection("OO", node_id, joint_model));
+                connections.push(property_connection(
+                    "OP",
+                    node_id,
+                    joint_model,
+                    "Lcl Rotation",
+                ));
                 for (axis_index, axis) in ["d|X", "d|Y", "d|Z"].iter().enumerate() {
                     let curve_id = next_curve;
                     next_curve += 1;
@@ -1635,7 +1653,12 @@ pub fn export_fbx_binary_rig(
                         ],
                     ));
                     connections.push(connection("OO", tnode_id, layer_id));
-                    connections.push(connection("OO", tnode_id, joint_model));
+                    connections.push(property_connection(
+                        "OP",
+                        tnode_id,
+                        joint_model,
+                        "Lcl Translation",
+                    ));
                     for (axis_index, axis) in ["d|X", "d|Y", "d|Z"].iter().enumerate() {
                         let curve_id = next_curve;
                         next_curve += 1;
@@ -2161,6 +2184,11 @@ pub fn import_fbx_binary(bytes: &[u8]) -> Result<FbxImport> {
             } else if model_types.get(&edge.parent).map(String::as_str) == Some("LimbNode") {
                 cluster_joint.insert(edge.child, edge.parent);
             }
+        } else if deformer_classes.get(&edge.parent).map(String::as_str) == Some("Cluster")
+            && model_types.get(&edge.child).map(String::as_str) == Some("LimbNode")
+        {
+            // Standard FBX direction: joint Model -> Cluster.
+            cluster_joint.insert(edge.parent, edge.child);
         }
     }
     // Assemble the mesh document in sorted model id order (same as the ASCII importer).
@@ -2601,7 +2629,11 @@ pub fn import_fbx_binary(bytes: &[u8]) -> Result<FbxImport> {
                 let Some(model_id) = edges
                     .iter()
                     .find(|e| {
-                        e.kind == "OO" && e.child == node_id && joint_index.contains_key(&e.parent)
+                        ((e.kind == "OO")
+                            || (e.kind == "OP"
+                                && e.property.as_deref().is_some_and(|p| p.starts_with("Lcl "))))
+                            && e.child == node_id
+                            && joint_index.contains_key(&e.parent)
                     })
                     .map(|e| e.parent)
                 else {
