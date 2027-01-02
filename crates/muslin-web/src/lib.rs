@@ -34,8 +34,6 @@ use muslin_core::sim::{simulate, SimConfig, SimulationResult};
 #[cfg(feature = "threads")]
 mod threads;
 
-/// Marker struct kept so the threaded module has a crate-local item to use.
-pub(crate) struct MuslinJobMarker;
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::texture::{FabricPaint, FabricPattern};
 use muslin_core::uv::{triangle_uvs, uv_island_uv_slots, UvLayout, UvMethod};

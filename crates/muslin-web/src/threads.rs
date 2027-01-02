@@ -10,7 +10,6 @@
 //! `muslin_core::sim::integrate_range`, the same function the single-thread
 //! solver calls, so the arithmetic for every particle is identical.
 
-use crate::MuslinJobMarker;
 use core::cell::UnsafeCell;
 use muslin_core::math::Vec3;
 use muslin_core::sim::{integrate_range, IntegrateJob, IntegrateParams, PressureMode};
@@ -243,7 +242,6 @@ pub extern "C" fn tm_thread_start(workers: u32) -> u32 {
     let count = workers.min(MAX_WORKERS);
     CONTROL.worker_count.store(count, Ordering::SeqCst);
     muslin_core::sim::set_integrate_hook(hook);
-    let _ = MuslinJobMarker;
     count
 }
 
