@@ -10,6 +10,10 @@ repository.workspace = true
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Shared-memory worker pool; needs nightly + build-std with +atomics.
+threads = []
+
 [dependencies]
 muslin-core = { path = "../muslin-core" }
 serde.workspace = true

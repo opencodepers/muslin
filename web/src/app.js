@@ -3670,6 +3670,7 @@ async function runSimulation(overrides) {
       state.engine.loadResult(msg.resultText);
       wall = performance.now() - t0;
       state.simPath = "worker";
+      state.solverMode = msg.solverMode || "single-thread";
     } else {
       data = state.engine.simulate(params);
       wall = performance.now() - t0;
@@ -7369,6 +7370,7 @@ window.__muslin = {
     } : null,
     worker: Boolean(simWorker),
     simPath: state.simPath,
+    solverMode: state.solverMode || (state.simPath === "worker" ? "" : "single-thread"),
     pattern: state.pattern ? (() => {
       const p = state.pattern;
       const darts = [];

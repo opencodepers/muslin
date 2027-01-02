@@ -7,17 +7,80 @@
 <body>
 <pre id="out">loading</pre>
 <script type="module">
-import { detectSolverThreads, planWorkerPool, THREADS_MAX_WORKERS } from "../src/threads.js";
-const detected = detectSolverThreads();
+import { detectSolverThreads, planWorkerPool, THREADS_MAX_WORKERS, loadThreadedEngine } from "../src/threads.js";
+import { loadEngine } from "../src/wasm.js";
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+function vertexBytes(engine) {
+  const result = JSON.parse(new TextDecoder().decode(engine.resultJson()));
+  const flat = new Float64Array(result.positions_m.length * 3);
+  result.positions_m.forEach((p, i) => { flat[i * 3] = p.x; flat[i * 3 + 1] = p.y; flat[i * 3 + 2] = p.z; });
+  return { bytes: new Uint8Array(flat.buffer), count: result.positions_m.length };
+}
+const params = { template: "tshirt", steps: 60, spacingMm: 45, substeps: 1, iterations: 4 };
+async function timedRun(engine) {
+  engine.newPattern({ template: "tshirt" });
+  const t0 = performance.now();
+  const data = engine.simulate(params);
+  const wall = performance.now() - t0;
+  const v = vertexBytes(engine);
+  return { wall, hash: await sha256Hex(v.bytes), vertices: v.count, steps: data.steps, particles: data.particles };
+}
+
+let threadedWasm = false;
+try {
+  const head = await fetch("/dist/muslin_web_threads.wasm", { method: "HEAD" });
+  threadedWasm = head.ok;
+} catch (err) { threadedWasm = false; }
+const detected = detectSolverThreads(globalThis, { threadedWasm });
 const threadedCase = detectSolverThreads(globalThis, { threadedWasm: true });
-window.__probe = {
+const probe = {
   detected,
   threadedCase,
+  threadedWasm,
   hardwareConcurrency: navigator.hardwareConcurrency,
   plannedFor: [1, 2, 4, 8, 16].map((hw) => ({ hw, workers: planWorkerPool(hw) })),
   maxWorkers: THREADS_MAX_WORKERS,
+  solve: null,
+  error: null,
 };
-document.getElementById("out").textContent = JSON.stringify(window.__probe, null, 2);
+if (detected.mode === "multi-thread" && threadedWasm) {
+  try {
+    const single = await loadEngine("/dist/muslin_web.wasm");
+    const threaded = await loadThreadedEngine("/dist/muslin_web_threads.wasm");
+    // Warm both engines, then alternate timed runs to keep JIT warmth equal.
+    await timedRun(single);
+    await timedRun(threaded);
+    const singleRuns = [];
+    const threadedRuns = [];
+    for (let i = 0; i < 5; i += 1) {
+      singleRuns.push(await timedRun(single));
+      threadedRuns.push(await timedRun(threaded));
+    }
+    probe.solve = {
+      params,
+      singleRuns,
+      threadedRuns,
+      singleHash: singleRuns[0].hash,
+      threadedHash: threadedRuns[0].hash,
+      hashesEqual: singleRuns.every((r) => r.hash === threadedRuns[0].hash) && threadedRuns.every((r) => r.hash === singleRuns[0].hash),
+      info: threaded.solverThreads,
+      singleMemoryBytes: single.memoryBytes(),
+      threadedMemoryBytes: threaded.solverThreads.sharedMemoryBytes,
+      vertices: singleRuns[0].vertices,
+      steps: singleRuns[0].steps,
+      particles: singleRuns[0].particles,
+    };
+    threaded.disposeThreads();
+  } catch (err) {
+    probe.error = String((err && err.stack) || err);
+  }
+}
+window.__probe = probe;
+document.getElementById("out").textContent = JSON.stringify(probe, null, 2);
 </script>
 </body>
 </html>

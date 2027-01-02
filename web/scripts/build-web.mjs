@@ -40,6 +40,14 @@ function workspaceVersion() {
 const pkg = readJson(path.join(WEB, "package.json"));
 const wasmPath = findWasm();
 const wasm = fs.readFileSync(wasmPath);
+function findThreadedWasm() {
+  const candidates = [
+    process.env.MUSLIN_THREADED_WASM,
+    path.join(ROOT, "target-threads/wasm32-unknown-unknown/release/muslin_web.wasm"),
+  ].filter(Boolean);
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  return "";
+}
 
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(DIST, { recursive: true });
@@ -50,6 +58,13 @@ fs.cpSync(path.join(WEB, "src"), path.join(DIST, "src"), { recursive: true });
 fs.cpSync(path.join(WEB, "vendor"), path.join(DIST, "vendor"), { recursive: true });
 fs.cpSync(path.join(WEB, "assets"), path.join(DIST, "assets"), { recursive: true });
 fs.copyFileSync(wasmPath, path.join(DIST, "muslin_web.wasm"));
+const threadedPath = findThreadedWasm();
+let threaded = null;
+if (threadedPath) {
+  const bytes = fs.readFileSync(threadedPath);
+  fs.copyFileSync(threadedPath, path.join(DIST, "muslin_web_threads.wasm"));
+  threaded = { bytes: bytes.byteLength, sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+}
 
 const build = {
   name: pkg.name,
@@ -60,6 +75,7 @@ const build = {
   wasmBytes: wasm.byteLength,
   wasmSha256: crypto.createHash("sha256").update(wasm).digest("hex"),
   solver: "muslin-core pattern templates, particle cloth solver and exporters, Rust to wasm32-unknown-unknown",
+  threadedWasm: threaded,
 };
 fs.writeFileSync(path.join(DIST, "build.json"), JSON.stringify(build, null, 2) + "\n");
 

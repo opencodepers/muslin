@@ -1,0 +1,57 @@
+{
+  "measuredAt": "2027-01-02T05:02:02.946Z",
+  "environment": {
+    "browser": "headless Chromium (Playwright)",
+    "hardwareConcurrency": 4,
+    "coopCoepHeaders": true
+  },
+  "pattern": {
+    "template": "tshirt",
+    "steps": 60,
+    "spacingMm": 45,
+    "substeps": 1,
+    "iterations": 4
+  },
+  "steps": 60,
+  "particles": 482,
+  "vertices": 482,
+  "workerThreads": 3,
+  "totalThreads": 4,
+  "workerStacksBytes": 786432,
+  "sharedMemoryBytes": 5046272,
+  "singleWasmMemoryBytes": 8912896,
+  "threadedSharedMemoryBytes": 5046272,
+  "wasmSideMemoryBytes": 5832704,
+  "singleRunsMs": [
+    36.41500000003725,
+    35.61999999987893,
+    35.81999999983236,
+    35.37999999988824,
+    35.53999999980442,
+    35.82000000006519,
+    35.48999999999069,
+    35.46999999997206,
+    34.74500000011176,
+    35.23999999999069
+  ],
+  "threadedRunsMs": [
+    36.93999999994412,
+    36.800000000046566,
+    37.04000000003725,
+    36.20999999996275,
+    36.15500000002794,
+    37.15500000002794,
+    36.37000000011176,
+    36.02000000001863,
+    36,
+    35.61999999987893
+  ],
+  "singleMedianMs": 35.53999999980442,
+  "threadedMedianMs": 36.37000000011176,
+  "singleMeanMs": 35.553999999957156,
+  "threadedMeanMs": 36.43100000000559,
+  "speedupMedian": 0.9771789936677265,
+  "vertexHashSingle": "3d3c5daf17d643d9fa2c6c2dcad647d78fac1d9b82efc54d2342edb80e0670f2",
+  "vertexHashThreaded": "3d3c5daf17d643d9fa2c6c2dcad647d78fac1d9b82efc54d2342edb80e0670f2",
+  "hashesEqual": true
+}
