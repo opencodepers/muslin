@@ -116,6 +116,23 @@ jobs:
       - name: Build the WebAssembly core
         run: cargo build --release --locked -p muslin-web --target wasm32-unknown-unknown
 
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          targets: wasm32-unknown-unknown
+          components: rust-src
+
+      # Shared-memory threaded build: nightly + build-std is needed because
+      # the stable wasm32 std is not compiled with atomics.
+      - name: Build the threaded WebAssembly core
+        env:
+          RUSTFLAGS: >-
+            -C target-feature=+atomics,+bulk-memory,+mutable-globals
+            -C link-arg=--shared-memory
+            -C link-arg=--import-memory
+            -C link-arg=--max-memory=268435456
+            -C link-arg=--export=__stack_pointer
+        run: cargo +nightly build --release --locked --target wasm32-unknown-unknown -Z build-std=std,panic_abort -p muslin-web --features threads --target-dir target-threads
+
       - name: Install web dependencies and Chromium
         working-directory: web
         run: |
@@ -123,6 +140,8 @@ jobs:
           npx playwright install --with-deps chromium
 
       - name: Build the browser app
+        env:
+          MUSLIN_THREADED_WASM: target-threads/wasm32-unknown-unknown/release/muslin_web.wasm
         run: node web/scripts/build-web.mjs
 
       # Static Spectrum 2 checks: generated token layers are current, no Primer
@@ -136,6 +155,11 @@ jobs:
       # exports, 1440 and 390 px, dark and light, WebGL 1 and the console.
       - name: Browser check
         run: node web/scripts/check-web.mjs
+
+      # Threaded solver path: hosted-style fallback without COOP/COEP, then the
+      # real worker pool with shared memory, vertex hash parity and timing.
+      - name: Threaded solver check
+        run: node web/scripts/check-threads-fallback.mjs
 
       - name: Upload screenshots and report
         if: always()

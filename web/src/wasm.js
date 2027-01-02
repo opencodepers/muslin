@@ -9,10 +9,18 @@ export async function loadEngine(url) {
   if (!response.ok) throw new Error(`could not load muslin-core (${response.status} ${response.statusText})`);
   const bytes = await response.arrayBuffer();
   const { instance } = await WebAssembly.instantiate(bytes, {});
+  return createEngine(instance, bytes.byteLength);
+}
+
+/**
+ * Wrap an instantiated muslin-web wasm instance in the engine API.
+ * Shared by the single-thread loader and the shared-memory threaded loader.
+ */
+export function createEngine(instance, wasmByteLength, extras = {}) {
   const ex = instance.exports;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
-  const memory = () => ex.memory.buffer;
+  const memory = () => (extras.__memory ? extras.__memory.buffer : ex.memory.buffer);
 
   function writeInput(data) {
     const buf = typeof data === "string" ? encoder.encode(data) : data;
@@ -23,7 +31,7 @@ export async function loadEngine(url) {
   function message() {
     const len = ex.tm_message_len();
     if (!len) return "";
-    return decoder.decode(new Uint8Array(memory(), ex.tm_message_ptr(), len));
+    return decoder.decode(new Uint8Array(memory(), ex.tm_message_ptr(), len).slice());
   }
   function outputBytes() {
     return new Uint8Array(memory(), ex.tm_output_ptr(), ex.tm_output_len()).slice();
@@ -35,10 +43,12 @@ export async function loadEngine(url) {
     if (code !== 0) throw new Error(message() || "muslin-core rejected the call");
   }
 
-  const version = decoder.decode(new Uint8Array(memory(), ex.tm_version_ptr(), ex.tm_version_len()));
+  const version = decoder.decode(new Uint8Array(memory(), ex.tm_version_ptr(), ex.tm_version_len()).slice());
 
   return {
-    wasmBytes: bytes.byteLength,
+    ...extras,
+    wasmBytes: wasmByteLength,
+    memoryBytes: () => memory().byteLength,
     version,
 
     templates() {

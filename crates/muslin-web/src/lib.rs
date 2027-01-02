@@ -1,3 +1,4 @@
+#![cfg_attr(feature = "threads", feature(stdarch_wasm_atomic_wait))]
 //! Muslin Web: a small C ABI around `muslin-core` for the browser build.
 //!
 //! The desktop editor is a wgpu application. This crate runs the repository's
@@ -29,6 +30,12 @@ use muslin_core::pattern::{
 };
 use muslin_core::pattern_import::{import_pattern_str, PatternFormat, PatternImportOptions};
 use muslin_core::sim::{simulate, SimConfig, SimulationResult};
+
+#[cfg(feature = "threads")]
+mod threads;
+
+/// Marker struct kept so the threaded module has a crate-local item to use.
+pub(crate) struct MuslinJobMarker;
 use muslin_core::templates::{create_pattern, TemplateKind};
 use muslin_core::texture::{FabricPaint, FabricPattern};
 use muslin_core::uv::{triangle_uvs, uv_island_uv_slots, UvLayout, UvMethod};

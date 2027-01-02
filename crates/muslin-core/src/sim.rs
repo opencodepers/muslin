@@ -1384,6 +1384,146 @@ struct TrimBodyRuntime {
     contacts: usize,
 }
 
+/// Parameters for the per-particle integration phase of one substep.
+///
+/// The sequential solver and the optional threaded wasm runner both call
+/// [`integrate_range`], so every particle gets exactly the same arithmetic in
+/// both modes.
+#[derive(Clone, Copy, Debug)]
+pub struct IntegrateParams {
+    /// Gravity along -Y in m/s^2.
+    pub gravity_m_s2: f64,
+    /// Substepsized time step in seconds.
+    pub dt: f64,
+    /// Total wind speed (base + gust) in m/s.
+    pub wind_speed: f64,
+    /// Wind velocity vector in m/s.
+    pub wind_velocity: Vec3,
+    /// Aerodynamic drag coefficient from the simulation config.
+    pub wind_drag_coefficient: f64,
+    /// Whether pressure forces are active this substep.
+    pub pressure_active: bool,
+    /// Pressure in pascals.
+    pub pressure_pa: f64,
+    /// Direct or implicit pressure update.
+    pub pressure_mode: PressureMode,
+    /// Pattern spacing in millimetres (used by the implicit CFL cap).
+    pub spacing_mm: f64,
+}
+
+/// One integration range over the cloth particles.
+pub struct IntegrateJob<'a> {
+    /// Particle count.
+    pub n: usize,
+    /// Current positions.
+    pub positions: &'a mut [Vec3],
+    /// Previous positions (saved before the update).
+    pub previous: &'a mut [Vec3],
+    /// Particle velocities.
+    pub velocities: &'a mut [Vec3],
+    /// Vertex normals for pressure forces (empty when pressure is off).
+    pub normals: &'a [Vec3],
+    /// Inverse masses (zero for pinned particles).
+    pub inv_mass: &'a [f64],
+    /// Particle masses.
+    pub masses: &'a [f64],
+    /// Per-particle cloth area.
+    pub particle_area: &'a [f64],
+    /// Which particles receive pressure.
+    pub pressure_particle: &'a [bool],
+    /// Per-particle pressure scale.
+    pub pressure_scale_particle: &'a [f64],
+    /// Per-particle air drag.
+    pub drag_particle: &'a [f64],
+    /// Integration parameters.
+    pub params: IntegrateParams,
+}
+
+/// Optional runner for the per-particle integration phase.
+pub type IntegrateHook = for<'a, 'b> fn(&'a mut IntegrateJob<'b>);
+
+static INTEGRATE_HOOK: std::sync::OnceLock<IntegrateHook> = std::sync::OnceLock::new();
+
+/// Install an optional runner for the per-particle integration phase. The
+/// default (no hook) runs [`integrate_range`] on the calling thread.
+pub fn set_integrate_hook(hook: IntegrateHook) {
+    let _ = INTEGRATE_HOOK.set(hook);
+}
+
+/// Integrate particles `start..end` for one substep.
+///
+/// This is the single arithmetic path for both the single-thread solver and
+/// the threaded wasm worker pool; do not change one without keeping the other
+/// bit-identical.
+#[allow(clippy::too_many_arguments)]
+pub fn integrate_range(
+    start: usize,
+    end: usize,
+    positions: &mut [Vec3],
+    previous: &mut [Vec3],
+    velocities: &mut [Vec3],
+    normals: &[Vec3],
+    inv_mass: &[f64],
+    masses: &[f64],
+    particle_area: &[f64],
+    pressure_particle: &[bool],
+    pressure_scale_particle: &[f64],
+    drag_particle: &[f64],
+    params: &IntegrateParams,
+) {
+    let config_gravity = params.gravity_m_s2;
+    let dt = params.dt;
+    let wind_speed = params.wind_speed;
+    let wind_velocity = params.wind_velocity;
+    let config_wind_drag_coefficient = params.wind_drag_coefficient;
+    let pressure_active = params.pressure_active;
+    let config_pressure_pa = params.pressure_pa;
+    let config_pressure_mode = params.pressure_mode;
+    let config_spacing_mm = params.spacing_mm;
+    for i in start..end {
+        previous[i] = positions[i];
+        if inv_mass[i] <= 0.0 {
+            continue;
+        }
+        velocities[i].y -= config_gravity * dt;
+        if wind_speed > 0.0 && wind_velocity.length_sq() > 0.5 {
+            let relative = wind_velocity - velocities[i];
+            let relative_len = relative.length();
+            if relative_len > 1e-9 {
+                let coefficient =
+                    0.5 * 1.225 * config_wind_drag_coefficient * particle_area[i] * relative_len
+                        / masses[i];
+                let factor = coefficient * dt;
+                let v = velocities[i];
+                velocities[i] = (v + wind_velocity * factor) * (1.0 / (1.0 + factor));
+            }
+        }
+        if pressure_active && pressure_particle[i] {
+            let normal = normals[i];
+            if normal.length_sq() > 0.25 {
+                let coefficient =
+                    config_pressure_pa * pressure_scale_particle[i] * particle_area[i] / masses[i];
+                let impulse = coefficient * dt;
+                match config_pressure_mode {
+                    PressureMode::Direct => {
+                        velocities[i] += normal * impulse;
+                    }
+                    PressureMode::Implicit => {
+                        let normal_velocity = velocities[i].dot(normal);
+                        let cap = (0.35 * config_spacing_mm / 1000.0 / dt).max(0.05);
+                        let target = (normal_velocity + impulse)
+                            / (1.0 + (impulse.abs() / cap).min(50.0) * 0.05);
+                        let limited = target.clamp(-cap, cap);
+                        velocities[i] += normal * (limited - normal_velocity);
+                    }
+                }
+            }
+        }
+        velocities[i] = velocities[i] * (1.0 / (1.0 + drag_particle[i] * dt));
+        positions[i] += velocities[i] * dt;
+    }
+}
+
 /// Run a cloth simulation for a pattern with the given configuration.
 pub fn simulate(pattern: &Pattern, config: &SimConfig) -> Result<SimulationResult> {
     simulate_with_frames(pattern, config, 0, |_| {})
@@ -1983,55 +2123,53 @@ where
             } else {
                 Vec::new()
             };
-            for i in 0..n {
-                previous[i] = positions[i];
-                if inv_mass[i] <= 0.0 {
-                    continue;
-                }
-                velocities[i].y -= config.gravity_m_s2 * dt;
-                if wind_speed > 0.0 && wind_direction.length_sq() > 0.5 {
-                    let relative = wind_velocity - velocities[i];
-                    let relative_len = relative.length();
-                    if relative_len > 1e-9 {
-                        let coefficient = 0.5
-                            * 1.225
-                            * config.wind_drag_coefficient
-                            * particle_area[i]
-                            * relative_len
-                            / masses[i];
-                        // Backward-Euler drag update: unconditionally stable for light fabric and
-                        // high wind speeds, where the explicit update would overshoot and diverge.
-                        let factor = coefficient * dt;
-                        let v = velocities[i];
-                        velocities[i] = (v + wind_velocity * factor) * (1.0 / (1.0 + factor));
-                    }
-                }
-                if pressure_active && pressure_particle[i] {
-                    let normal = normals[i];
-                    if normal.length_sq() > 0.25 {
-                        let coefficient =
-                            config.pressure_pa * pressure_scale_particle[i] * particle_area[i]
-                                / masses[i];
-                        let impulse = coefficient * dt;
-                        match config.pressure_mode {
-                            PressureMode::Direct => {
-                                velocities[i] += normal * impulse;
-                            }
-                            PressureMode::Implicit => {
-                                // Treat the pressure impulse implicitly with a CFL cap so a large
-                                // pressure on low-density cloth cannot inject unbounded velocity.
-                                let normal_velocity = velocities[i].dot(normal);
-                                let cap = (0.35 * config.spacing_mm / 1000.0 / dt).max(0.05);
-                                let target = (normal_velocity + impulse)
-                                    / (1.0 + (impulse.abs() / cap).min(50.0) * 0.05);
-                                let limited = target.clamp(-cap, cap);
-                                velocities[i] += normal * (limited - normal_velocity);
-                            }
-                        }
-                    }
-                }
-                velocities[i] = velocities[i] * (1.0 / (1.0 + drag_particle[i] * dt));
-                positions[i] += velocities[i] * dt;
+            let integrate_params = IntegrateParams {
+                gravity_m_s2: config.gravity_m_s2,
+                dt,
+                wind_speed,
+                wind_velocity: if wind_direction.length_sq() > 0.5 {
+                    wind_velocity
+                } else {
+                    Vec3::zero()
+                },
+                wind_drag_coefficient: config.wind_drag_coefficient,
+                pressure_active,
+                pressure_pa: config.pressure_pa,
+                pressure_mode: config.pressure_mode,
+                spacing_mm: config.spacing_mm,
+            };
+            if let Some(hook) = INTEGRATE_HOOK.get() {
+                let mut job = IntegrateJob {
+                    n,
+                    positions: &mut positions,
+                    previous: &mut previous,
+                    velocities: &mut velocities,
+                    normals: &normals,
+                    inv_mass: &inv_mass,
+                    masses: &masses,
+                    particle_area: &particle_area,
+                    pressure_particle: &pressure_particle,
+                    pressure_scale_particle: &pressure_scale_particle,
+                    drag_particle: &drag_particle,
+                    params: integrate_params,
+                };
+                hook(&mut job);
+            } else {
+                integrate_range(
+                    0,
+                    n,
+                    &mut positions,
+                    &mut previous,
+                    &mut velocities,
+                    &normals,
+                    &inv_mass,
+                    &masses,
+                    &particle_area,
+                    &pressure_particle,
+                    &pressure_scale_particle,
+                    &drag_particle,
+                    &integrate_params,
+                );
             }
             body_contact.fill(false);
 
