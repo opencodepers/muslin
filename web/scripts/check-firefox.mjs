@@ -52,9 +52,20 @@ try {
   await page.waitForFunction(() => window.__muslin && window.__muslin.status().ready && window.__muslin.status().hasResult, null, { timeout: 120000 });
   const s0 = await page.evaluate(() => window.__muslin.status());
   const gl = await page.evaluate(() => {
-    const c = document.createElement("canvas");
-    const g = c.getContext("webgl2") || c.getContext("webgl");
-    return g ? { ok: true, version: g.getParameter(g.VERSION), renderer: g.getParameter(g.RENDERER) } : { ok: false };
+    const probe = (kind) => {
+      const c = document.createElement("canvas");
+      let statusMessage = "";
+      c.addEventListener("webglcontextcreationerror", (e) => { statusMessage = e.statusMessage || "webglcontextcreationerror with empty statusMessage"; });
+      const g = c.getContext(kind);
+      if (!g) return { ok: false, kind, error: statusMessage || "getContext returned null" };
+      const ext = g.getExtension("WEBGL_debug_renderer_info");
+      return { ok: true, kind, version: g.getParameter(g.VERSION), renderer: ext ? g.getParameter(ext.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER), vendor: ext ? g.getParameter(ext.UNMASKED_VENDOR_WEBGL) : g.getParameter(g.VENDOR) };
+    };
+    const gl2 = probe("webgl2");
+    if (gl2.ok) return gl2;
+    const gl1 = probe("webgl");
+    if (gl1.ok) return gl1;
+    return { ok: false, kind: "webgl2 then webgl", attempts: [gl2, gl1], error: gl2.error };
   });
   ok("Firefox loads the app and runs the core simulation", s0.ready && s0.hasResult && s0.result && s0.result.particles > 0 && s0.result.triangles > 0,
     `${s0.coreVersion}, ${s0.result ? `${s0.result.steps} steps, ${s0.result.particles} particles, ${s0.result.triangles} triangles` : "no result"}`);
@@ -109,7 +120,8 @@ try {
     coreVersion: s0.coreVersion,
     backend: s0.backend,
     webgl: gl,
-    webglNote: gl.ok ? "WebGL context created" : "WebGL context could not be created in this headless environment; the 3D WebGL view was not exercised; the 2D pattern view, simulation, validation, swatches, texture preview, seam preview, collision data and avatar import were checked.",
+    appBackendLabel: s0.backend,
+    webglNote: gl.ok ? `WebGL context created (${gl.kind}, ${gl.version}, ${gl.renderer})` : `WebGL context could not be created in this headless environment: ${gl.error}; the 3D WebGL view was not exercised; the 2D pattern view, simulation, validation, swatches, texture preview, seam preview, collision data and avatar import were checked.`,
     checks,
     passed: checks.length - failed,
     failed,

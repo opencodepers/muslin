@@ -20,7 +20,9 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CHECKS = path.resolve(here, "..", "checks");
+const MEASURE = path.resolve(here, "..", "..", "docs", "measurements");
 fs.mkdirSync(CHECKS, { recursive: true });
+fs.mkdirSync(MEASURE, { recursive: true });
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "muslin-web-check-"));
 
 const results = [];
@@ -210,6 +212,18 @@ try {
   const dErrors = [];
   const { context: dCtx, page } = await boot(browser, base, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 }, dErrors);
 
+  const glRenderer = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    const g = c.getContext("webgl2") || c.getContext("webgl");
+    if (!g) return { ok: false, hardware: false, renderer: "no WebGL context", vendor: "", version: "" };
+    const ext = g.getExtension("WEBGL_debug_renderer_info");
+    const renderer = ext ? g.getParameter(ext.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER);
+    const vendor = ext ? g.getParameter(ext.UNMASKED_VENDOR_WEBGL) : g.getParameter(g.VENDOR);
+    return { ok: true, hardware: !/swiftshader|llvmpipe|software/i.test(String(renderer)), renderer: String(renderer), vendor: String(vendor), version: String(g.getParameter(g.VERSION)) };
+  });
+  numbers.webglRenderer = glRenderer;
+  ok("WebGL renderer recorded (hardware GPU only when the unmasked renderer is not software)", glRenderer.ok,
+    `${glRenderer.version}; vendor ${glRenderer.vendor}; renderer ${glRenderer.renderer}; hardware GPU ${glRenderer.hardware}`);
   const st0 = await waitStatus(page, () => window.__muslin.status().hasResult && window.__muslin.status().result.steps > 0);
   const px0 = await page.evaluate(() => window.__muslin.renderNow());
   const statusLine = await page.locator("#status-line").innerText();
@@ -1532,6 +1546,72 @@ try {
   const layP2 = await layoutScan(phone);
   ok("phone: 2D pattern view draws and light theme keeps the layout", p2d.drawn > 1500 && layP2.scrollWidth <= layP2.innerWidth && layP2.bad.length === 0,
     `2D drawn ${p2d.drawn}, scrollWidth ${layP2.scrollWidth}`);
+  // Phone pass over the cloth panel, the clip editor and the paint view.
+  await setTheme(phone, "dark");
+  await phone.locator('.tm-rail-btn[data-panel="pattern"]').click();
+  await phone.waitForTimeout(150);
+  if (!(await phone.locator("#panel").isVisible())) await phone.locator("#rail-panel-toggle").click();
+  await phone.waitForTimeout(100);
+  await phone.selectOption("#sim-template", "tshirt");
+  await waitStatus(phone, () => { const s = window.__muslin.status(); return s.template === "tshirt" && s.pattern && s.pattern.pieceIds.length === 4; }, 60000);
+  if (!(await phone.locator("#sim-avatar").isChecked())) await phone.locator("#sim-avatar").check();
+  if (!(await phone.locator("#sim-rig").isChecked())) await phone.locator("#sim-rig").check();
+  await setNumber(phone, "sim-steps", 20);
+  await phone.locator("#btn-run-panel").scrollIntoViewIfNeeded();
+  await phone.click("#btn-run-panel");
+  const phoneCloth = await waitStatus(phone, () => { const s = window.__muslin.status(); return s.result && s.rig && s.rig.clips && s.rig.clips.length >= 2 && s.rig.joints && s.rig.joints.length === 13; }, 180000);
+  const clothLayout = await layoutScan(phone);
+  const clothControls = await phone.evaluate(() => Boolean(document.getElementById("sim-template") && document.getElementById("sim-fabric") && document.getElementById("sim-steps") && document.getElementById("btn-run-panel") && document.getElementById("rig-editor")));
+  ok("phone cloth panel: runs avatar+drape with the rig, shows its controls and keeps the layout at 390 px",
+    clothControls && phoneCloth.result.steps === 20 && phoneCloth.rig.jointCount === 13 && clothLayout.scrollWidth <= clothLayout.innerWidth && clothLayout.bodyScrollWidth <= clothLayout.innerWidth && clothLayout.bad.length === 0,
+    `${phoneCloth.result.steps} steps, ${phoneCloth.result.particles} particles, rig ${phoneCloth.rig.jointCount} joints, scrollWidth ${clothLayout.scrollWidth}/${clothLayout.innerWidth}, issues ${clothLayout.bad.join("; ") || "none"}`);
+  await phone.screenshot({ path: path.join(CHECKS, "phone-cloth-panel-390.png") });
+  await phone.screenshot({ path: path.join(MEASURE, "v3.1.0-r6-item3-phone-390-cloth-panel.png") });
+  // Clip editor.
+  await phone.locator("#rig-editor").scrollIntoViewIfNeeded();
+  await phone.waitForTimeout(100);
+  await phone.selectOption("#rig-clip", "turn");
+  await phone.fill("#rig-new-clip", "phoneclip");
+  await phone.locator("#btn-rig-create-clip").scrollIntoViewIfNeeded();
+  await phone.click("#btn-rig-create-clip");
+  const phoneClip = await waitStatus(phone, () => { const s = window.__muslin.status(); return s.rig && s.rig.clips.some((c) => c.name === "phoneclip"); }, 60000);
+  const clipLayout = await layoutScan(phone);
+  const clipControls = await phone.evaluate(() => {
+    const ids = ["rig-clip", "rig-new-clip", "btn-rig-create-clip", "rig-key-joint", "rig-key-time", "btn-rig-set-key", "btn-rig-delete-clip"];
+    return ids.every((id) => Boolean(document.getElementById(id)));
+  });
+  ok("phone clip editor: creates a clip through the panel and keeps the layout at 390 px",
+    clipControls && phoneClip.rig.clips.map((c) => c.name).includes("phoneclip") && clipLayout.scrollWidth <= clipLayout.innerWidth && clipLayout.bodyScrollWidth <= clipLayout.innerWidth && clipLayout.bad.length === 0,
+    `clips [${phoneClip.rig.clips.map((c) => c.name).join(", ")}], scrollWidth ${clipLayout.scrollWidth}/${clipLayout.innerWidth}, issues ${clipLayout.bad.join("; ") || "none"}`);
+  await phone.screenshot({ path: path.join(CHECKS, "phone-clip-editor-390.png") });
+  await phone.screenshot({ path: path.join(MEASURE, "v3.1.0-r6-item3-phone-390-clip-editor.png") });
+  // Paint view: turn on paint mode in the panel and drag on the 3D cloth.
+  await phone.locator("#rig-paint-joint").scrollIntoViewIfNeeded();
+  await phone.selectOption("#rig-paint-joint", "left_upper_arm");
+  await phone.locator("#rig-paint-mode").scrollIntoViewIfNeeded();
+  if (!(await phone.locator("#rig-paint-mode").isChecked())) await phone.locator("#rig-paint-mode").check();
+  await phone.locator('.tm-view-tab[data-view="3d"]').click();
+  await phone.waitForTimeout(200);
+  const pBox = await phone.locator("#viewport3d").boundingBox();
+  const pPaint = { x: pBox.x + pBox.width / 2, y: pBox.y + pBox.height / 2 };
+  await phone.mouse.move(pPaint.x, pPaint.y);
+  await phone.mouse.down();
+  await phone.mouse.move(pPaint.x + 12, pPaint.y - 6, { steps: 3 });
+  await phone.mouse.up();
+  await phone.waitForTimeout(300);
+  const phoneSkin = await phone.evaluate(() => window.__muslin.rigSkinState());
+  const paintLayout = await layoutScan(phone);
+  ok("phone paint view: paints skin weights on the 3D cloth and keeps the layout at 390 px",
+    phoneSkin.paintMode === true && phoneSkin.paintJoint === "left_upper_arm" && phoneSkin.strokes >= 1 && phoneSkin.report && phoneSkin.report.affectedVertices > 0 && paintLayout.scrollWidth <= paintLayout.innerWidth && paintLayout.bodyScrollWidth <= paintLayout.innerWidth && paintLayout.bad.length === 0,
+    `strokes ${phoneSkin.strokes}, affected ${phoneSkin.report ? phoneSkin.report.affectedVertices : 0} vertices, max delta ${phoneSkin.report ? phoneSkin.report.maxWeightDelta.toFixed(4) : "?"}, viewport ${Math.round(pBox.width)}x${Math.round(pBox.height)}, scrollWidth ${paintLayout.scrollWidth}/${paintLayout.innerWidth}, issues ${paintLayout.bad.join("; ") || "none"}`);
+  await phone.screenshot({ path: path.join(CHECKS, "phone-paint-view-390.png") });
+  await phone.screenshot({ path: path.join(MEASURE, "v3.1.0-r6-item3-phone-390-paint-view.png") });
+  numbers.phone390 = {
+    viewport: { width: 390, height: 844, deviceScaleFactor: 2 },
+    cloth: { steps: phoneCloth.result.steps, particles: phoneCloth.result.particles, triangles: phoneCloth.result.triangles, rigJoints: phoneCloth.rig.jointCount, clips: phoneCloth.rig.clips.map((c) => c.name), layout: clothLayout },
+    clipEditor: { clips: phoneClip.rig.clips.map((c) => c.name), layout: clipLayout },
+    paint: { strokes: phoneSkin.strokes, report: phoneSkin.report, layout: paintLayout },
+  };
   ok("phone page has no console errors", pErrors.length === 0, pErrors.join(" | "));
   await pCtx.close();
 
