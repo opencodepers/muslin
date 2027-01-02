@@ -10,6 +10,11 @@
 //! - `GET /api/share/<id>` returns `{"id":"<id>","payload":"<payload>"}` as JSON.
 //! - `GET /health` returns `{"ok":true}`.
 //!
+//! Short links expire after a TTL (default 7 days, `ServerOptions::ttl`, 0
+//! seconds disables) and get `410 Gone` after expiry. Requests are rate limited
+//! per client address (default 600 per 60 s, `rate_limit` / `rate_window`) and
+//! get `429 Too Many Requests` with `Retry-After` above the limit.
+//!
 //! Every response carries `access-control-allow-origin: *` so a browser app on another
 //! origin can create and fetch links. The server binds loopback (`127.0.0.1:8787`) by default.
 //! With `--data-dir DIR` payloads are written to one file per id (atomic temp + rename), so
@@ -23,18 +28,24 @@ use muslin_core::{
 use serde_json::json;
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default lifetime of a stored short link.
+pub const DEFAULT_TTL: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// Default request limit per client address and rate window.
+pub const DEFAULT_RATE_LIMIT: u32 = 600;
+/// Default rate-limit window.
+pub const DEFAULT_RATE_WINDOW: Duration = Duration::from_secs(60);
 
 /// Options for [`bind`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct ServerOptions {
     /// Listen address (`host:port`); empty uses [`SHARE_SERVER_DEFAULT_BIND`].
     pub bind: String,
@@ -43,17 +54,53 @@ pub struct ServerOptions {
     pub base_url: String,
     /// Optional folder for one payload file per id.
     pub data_dir: Option<PathBuf>,
+    /// Lifetime of a stored short link; `None` disables expiry.
+    pub ttl: Option<Duration>,
+    /// Requests allowed per client address per `rate_window`; 0 disables the limit.
+    pub rate_limit: u32,
+    /// Window for `rate_limit`.
+    pub rate_window: Duration,
+}
+
+impl Default for ServerOptions {
+    fn default() -> Self {
+        Self {
+            bind: String::new(),
+            base_url: String::new(),
+            data_dir: None,
+            ttl: Some(DEFAULT_TTL),
+            rate_limit: DEFAULT_RATE_LIMIT,
+            rate_window: DEFAULT_RATE_WINDOW,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Stored {
+    payload: String,
+    created: SystemTime,
+}
+
+/// Result of looking up a short id.
+pub enum Lookup {
+    /// The payload is stored and not expired.
+    Found(String),
+    /// The payload was stored but its TTL has passed (and it was removed).
+    Expired,
+    /// No payload is stored under this id.
+    Missing,
 }
 
 /// Stored payloads: an in-memory map plus optional files under `data_dir`.
 pub struct ShareStore {
-    memory: Mutex<HashMap<String, String>>,
+    memory: Mutex<HashMap<String, Stored>>,
     data_dir: Option<PathBuf>,
+    ttl: Option<Duration>,
 }
 
 impl ShareStore {
     /// Create a store; when `data_dir` is set the folder is created if needed.
-    pub fn new(data_dir: Option<PathBuf>) -> Result<Self, String> {
+    pub fn new(data_dir: Option<PathBuf>, ttl: Option<Duration>) -> Result<Self, String> {
         if let Some(dir) = &data_dir {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot create data dir {}: {e}", dir.display()))?;
@@ -61,6 +108,7 @@ impl ShareStore {
         Ok(Self {
             memory: Mutex::new(HashMap::new()),
             data_dir,
+            ttl,
         })
     }
 
@@ -70,34 +118,82 @@ impl ShareStore {
             .map(|dir| dir.join(format!("{id}.txt")))
     }
 
-    /// Fetch the payload stored under `id`, if any.
-    pub fn get(&self, id: &str) -> Option<String> {
-        if !validate_short_id(id) {
-            return None;
+    fn expired(&self, created: SystemTime) -> bool {
+        match self.ttl {
+            None => false,
+            Some(ttl) => SystemTime::now()
+                .duration_since(created)
+                .map(|age| age > ttl)
+                .unwrap_or(false),
         }
-        if let Some(hit) = self
+    }
+
+    /// Look up `id`, removing an expired entry (memory and file).
+    pub fn lookup(&self, id: &str) -> Lookup {
+        if !validate_short_id(id) {
+            return Lookup::Missing;
+        }
+        let hit = self
             .memory
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(id)
-            .cloned()
-        {
-            return Some(hit);
+            .cloned();
+        if let Some(stored) = hit {
+            if self.expired(stored.created) {
+                // Keep a tombstone in memory so repeated fetches also get 410.
+                if let Some(path) = self.payload_path(id) {
+                    let _ = std::fs::remove_file(path);
+                }
+                return Lookup::Expired;
+            }
+            return Lookup::Found(stored.payload);
         }
         if let Some(path) = self.payload_path(id) {
             if let Ok(bytes) = std::fs::read(&path) {
+                let created = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or_else(|_| SystemTime::now());
+                if self.expired(created) {
+                    let _ = std::fs::remove_file(&path);
+                    self.memory
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(
+                            id.to_owned(),
+                            Stored {
+                                payload: String::new(),
+                                created,
+                            },
+                        );
+                    return Lookup::Expired;
+                }
                 if let Ok(text) = String::from_utf8(bytes) {
                     if validate_share_payload(&text).is_ok() {
                         self.memory
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .insert(id.to_owned(), text.clone());
-                        return Some(text);
+                            .insert(
+                                id.to_owned(),
+                                Stored {
+                                    payload: text.clone(),
+                                    created,
+                                },
+                            );
+                        return Lookup::Found(text);
                     }
                 }
             }
         }
-        None
+        Lookup::Missing
+    }
+
+    /// Fetch the payload stored under `id`, if any (expired entries return `None`).
+    pub fn get(&self, id: &str) -> Option<String> {
+        match self.lookup(id) {
+            Lookup::Found(payload) => Some(payload),
+            Lookup::Expired | Lookup::Missing => None,
+        }
     }
 
     /// Store one validated payload and return its new short id. The same payload gives the
@@ -106,10 +202,10 @@ impl ShareStore {
         validate_share_payload(payload).map_err(|e| e.to_string())?;
         for attempt in 0..64_u64 {
             let id = share_short_id(payload, attempt);
-            match self.get(&id) {
-                Some(existing) if existing != payload => continue,
-                Some(_) => return Ok(id),
-                None => {
+            match self.lookup(&id) {
+                Lookup::Found(existing) if existing != payload => continue,
+                Lookup::Found(_) => return Ok(id),
+                Lookup::Expired | Lookup::Missing => {
                     if let Some(path) = self.payload_path(&id) {
                         let tmp = path.with_extension("txt.tmp");
                         std::fs::write(&tmp, payload)
@@ -120,12 +216,54 @@ impl ShareStore {
                     self.memory
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .insert(id.clone(), payload.to_owned());
+                        .insert(
+                            id.clone(),
+                            Stored {
+                                payload: payload.to_owned(),
+                                created: SystemTime::now(),
+                            },
+                        );
                     return Ok(id);
                 }
             }
         }
         Err("could not allocate a short id for this payload".to_owned())
+    }
+}
+
+struct RateLimiter {
+    limit: u32,
+    window: Duration,
+    hits: Mutex<HashMap<IpAddr, (Instant, u32)>>,
+}
+
+impl RateLimiter {
+    fn new(limit: u32, window: Duration) -> Self {
+        Self {
+            limit,
+            window,
+            hits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Returns `Ok(())` when the request may run, or the seconds to wait.
+    fn check(&self, ip: IpAddr) -> Result<(), u64> {
+        if self.limit == 0 || self.window.is_zero() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let slot = hits.entry(ip).or_insert((now, 0));
+        if now.duration_since(slot.0) >= self.window {
+            *slot = (now, 0);
+        }
+        if slot.1 >= self.limit {
+            let elapsed = now.duration_since(slot.0);
+            let remaining = self.window.saturating_sub(elapsed);
+            return Err(remaining.as_secs().max(1));
+        }
+        slot.1 += 1;
+        Ok(())
     }
 }
 
@@ -169,7 +307,8 @@ pub fn bind(options: ServerOptions) -> Result<BoundShareServer, String> {
     } else {
         Some(normalize_share_base(&options.base_url).map_err(|e| e.to_string())?)
     };
-    let store = Arc::new(ShareStore::new(options.data_dir.clone())?);
+    let store = Arc::new(ShareStore::new(options.data_dir.clone(), options.ttl)?);
+    let limiter = Arc::new(RateLimiter::new(options.rate_limit, options.rate_window));
     let listener =
         TcpListener::bind(&bind_addr).map_err(|e| format!("cannot listen on {bind_addr}: {e}"))?;
     let addr = listener
@@ -183,14 +322,17 @@ pub fn bind(options: ServerOptions) -> Result<BoundShareServer, String> {
     let join = thread::spawn(move || {
         while !flag.load(Ordering::SeqCst) {
             match listener.accept() {
-                Ok((stream, _peer)) => {
+                Ok((stream, peer)) => {
                     // Accepted sockets can inherit non-blocking mode from the listener on
                     // macOS/BSD (not on Linux), which would make the first read return
                     // WouldBlock before the client's bytes arrive. Always block.
                     let _ = stream.set_nonblocking(false);
                     let store = store.clone();
                     let base = base_override.clone();
-                    thread::spawn(move || handle_connection(stream, store, addr, base));
+                    let limiter = limiter.clone();
+                    thread::spawn(move || {
+                        handle_connection(stream, store, addr, base, limiter, peer.ip());
+                    });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5));
@@ -234,11 +376,29 @@ fn handle_connection(
     store: Arc<ShareStore>,
     local_addr: SocketAddr,
     base_override: Option<String>,
+    limiter: Arc<RateLimiter>,
+    peer_ip: IpAddr,
 ) {
     let _ = stream.set_read_timeout(Some(REQUEST_READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(REQUEST_READ_TIMEOUT));
     let response = match read_request(&mut stream) {
-        Ok(request) => route(&request, &store, local_addr, base_override.as_deref()),
+        Ok(request) => match limiter.check(peer_ip) {
+            Ok(()) => route(&request, &store, local_addr, base_override.as_deref()),
+            Err(retry_after) => {
+                let mut response = error_response(
+                    429,
+                    format!(
+                        "rate limit exceeded: {} requests per {} s from this address",
+                        limiter.limit,
+                        limiter.window.as_secs().max(1)
+                    ),
+                );
+                response
+                    .extra_headers
+                    .push(("retry-after".to_owned(), retry_after.to_string()));
+                response
+            }
+        },
         Err(response) => response,
     };
     let _ = write_response(&mut stream, &response);
@@ -421,14 +581,15 @@ fn route(
             "invalid short id: use 4 to 32 ASCII letters, digits, '_' or '-'",
         );
     }
-    match store.get(id) {
-        Some(payload) => HttpResponse {
+    match store.lookup(id) {
+        Lookup::Found(payload) => HttpResponse {
             status: 200,
             content_type: "text/plain; charset=utf-8".to_owned(),
             body: payload,
             extra_headers: Vec::new(),
         },
-        None => error_response(404, format!("no share link stored under '{id}'")),
+        Lookup::Expired => error_response(410, format!("share link under '{id}' has expired")),
+        Lookup::Missing => error_response(404, format!("no share link stored under '{id}'")),
     }
 }
 
@@ -530,8 +691,8 @@ fn fetch_link_json(id: &str, store: &ShareStore) -> HttpResponse {
             "invalid short id: use 4 to 32 ASCII letters, digits, '_' or '-'",
         );
     }
-    match store.get(id) {
-        Some(payload) => HttpResponse {
+    match store.lookup(id) {
+        Lookup::Found(payload) => HttpResponse {
             status: 200,
             content_type: "application/json; charset=utf-8".to_owned(),
             body: serde_json::to_string(&ShareFetchResponse {
@@ -541,7 +702,8 @@ fn fetch_link_json(id: &str, store: &ShareStore) -> HttpResponse {
             .unwrap_or_else(|_| "{}".to_owned()),
             extra_headers: Vec::new(),
         },
-        None => error_response(404, format!("no share link stored under '{id}'")),
+        Lookup::Expired => error_response(410, format!("share link under '{id}' has expired")),
+        Lookup::Missing => error_response(404, format!("no share link stored under '{id}'")),
     }
 }
 
@@ -553,9 +715,11 @@ fn reason_phrase(status: u16) -> &'static str {
         400 => "Bad Request",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        410 => "Gone",
         408 => "Request Timeout",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
+        429 => "Too Many Requests",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         _ => "Error",

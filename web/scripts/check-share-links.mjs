@@ -47,9 +47,9 @@ function freePort() {
   });
 }
 
-async function startShareServer(port, dataDir) {
+async function startShareServer(port, dataDir, extraArgs = []) {
   if (!fs.existsSync(SERVER_BIN)) throw new Error(`missing share server binary ${SERVER_BIN} (run cargo build -p muslin-share-server)`);
-  const child = spawn(SERVER_BIN, ["--bind", `127.0.0.1:${port}`, "--base-url", `http://127.0.0.1:${port}`, "--data-dir", dataDir], {
+  const child = spawn(SERVER_BIN, ["--bind", `127.0.0.1:${port}`, "--base-url", `http://127.0.0.1:${port}`, "--data-dir", dataDir, ...extraArgs], {
     stdio: ["ignore", "pipe", "pipe"],
   });
   let out = "";
@@ -289,6 +289,59 @@ try {
     `"${unreachableMsg.slice(0, 130)}"`);
   await ctx3.close();
   await ctx2.close();
+
+  // Server hardening (expiry, rate limit, over-cap 413) against two fresh
+  // instances of the real binary, driven directly with HTTP from Node.
+  const expiryPort = await freePort();
+  const expiryDir = path.join(tmpDir, "share-expiry");
+  const expiryServer = await startShareServer(expiryPort, expiryDir, ["--ttl-seconds", "1"]);
+  const ratePort = await freePort();
+  const rateDir = path.join(tmpDir, "share-rate");
+  const rateServer = await startShareServer(ratePort, rateDir, ["--rate-limit", "4", "--rate-window-seconds", "60"]);
+  numbers.hardeningServers = { expiry: expiryServer.line, rate: rateServer.line };
+  try {
+    const expiryBase = `http://127.0.0.1:${expiryPort}`;
+    const expPayload = "http://example.test/#run=v5z.round6-expiry";
+    const expCreate = await fetch(`${expiryBase}/api/share`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payload: expPayload }) });
+    const expCreated = await expCreate.json();
+    const expUrl = `${expiryBase}/${expCreated.id}`;
+    const before = await fetch(expUrl);
+    await sleep(1300);
+    const expired = await fetch(expUrl);
+    const expiredBody = await expired.text();
+    const expiredJson = await fetch(`${expiryBase}/api/share/${expCreated.id}`);
+    const expiredJsonBody = await expiredJson.text();
+    const recreate = await fetch(`${expiryBase}/api/share`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payload: expPayload }) });
+    const recreated = await recreate.json();
+    numbers.expiry = { id: expCreated.id, ttlSeconds: 1, beforeStatus: before.status, expiredStatus: expired.status, expiredBody, expiredJsonStatus: expiredJson.status, expiredJsonBody, recreateStatus: recreate.status };
+    ok("server expiry: a short link older than the TTL is refused with 410 (text and JSON) and can be created again",
+      before.status === 200 && expired.status === 410 && /has expired/.test(expiredBody) && expiredJson.status === 410 && recreate.status === 201 && recreated.id === expCreated.id,
+      `before ${before.status}, after 1.3 s ${expired.status} "${expiredBody}", JSON ${expiredJson.status}, recreate ${recreate.status} id ${recreated.id}`);
+    const overPayload = "a".repeat(64001);
+    const overRes = await fetch(`${expiryBase}/api/share`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ payload: overPayload }) });
+    const overBody = await overRes.text();
+    numbers.overCapServer = { chars: overPayload.length, status: overRes.status, body: overBody };
+    ok("server over-cap: a 64,001-character payload is refused with 413 and the length named",
+      overRes.status === 413 && /64001 characters/.test(overBody) && /64000-character cap/.test(overBody),
+      `HTTP ${overRes.status} "${overBody.slice(0, 110)}"`);
+    const rateBase = `http://127.0.0.1:${ratePort}`;
+    const statuses = [];
+    let retryAfter = "";
+    let rateBody = "";
+    for (let i = 0; i < 6; i += 1) {
+      const res = await fetch(`${rateBase}/health`);
+      statuses.push(res.status);
+      if (res.status === 429) { retryAfter = res.headers.get("retry-after") || ""; rateBody = await res.text(); }
+      else await res.text();
+    }
+    numbers.rateLimit = { limitPerWindow: 4, windowSeconds: 60, statuses, retryAfter, body: rateBody };
+    ok("server rate limit: requests above the per-address limit are refused with 429 and Retry-After",
+      statuses.join(",") === "200,200,200,200,429,429" && /rate limit exceeded/.test(rateBody) && Number(retryAfter) >= 1,
+      `statuses ${statuses.join(",")}, retry-after ${retryAfter}, body "${rateBody.slice(0, 100)}"`);
+  } finally {
+    try { expiryServer.child.kill(); } catch (e) {}
+    try { rateServer.child.kill(); } catch (e) {}
+  }
 
   // The 413 response and the unreachable-port connection are deliberate test cases; Chromium logs
   // every failed request to the console, so filter those two expected lines only.

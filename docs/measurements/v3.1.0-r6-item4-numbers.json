@@ -1,0 +1,161 @@
+{
+  "generatedAt": "2027-01-02T05:06:22.543Z",
+  "passed": 14,
+  "failed": 0,
+  "total": 14,
+  "numbers": {
+    "shareServerStart": "muslin-share-server listening on http://127.0.0.1:36949 (base http://127.0.0.1:36949, data dir /tmp/muslin-share-check-Js3RwK/share-data, ttl 604800s, rate limit 600/60)",
+    "longRunLinkChars": 36243,
+    "longRunLinkPayloadBytes": 62773,
+    "shortUrl": "http://127.0.0.1:36949/1d80efpniobjp",
+    "shortUrlChars": 36,
+    "shortPayloadChars": 36243,
+    "historyLocalStorageBytes": 239,
+    "longHistoryEntryChars": 36243,
+    "shortHistoryEntryChars": 36,
+    "webRoundTrip": {
+      "id": "1d80efpniobjp",
+      "post": {
+        "medianMs": 5.100000000093132,
+        "minMs": 3.9000000001396984,
+        "maxMs": 6.399999999906868,
+        "runs": 50
+      },
+      "get": {
+        "medianMs": 5.099999999860302,
+        "minMs": 3.8999999999068677,
+        "maxMs": 5.399999999906868,
+        "runs": 50
+      }
+    },
+    "overCap": {
+      "length": 126051,
+      "cap": 64000,
+      "overBy": 62051,
+      "refused": "share link is 126051 characters, above the 64,000-character cap",
+      "moduleRefused": "share payload is 126051 characters, above the 64000-character cap",
+      "moduleOverCapError": "share payload is 64001 characters, above the 64000-character cap",
+      "serverStatus": 413,
+      "serverBody": "{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}"
+    },
+    "hardeningServers": {
+      "expiry": "muslin-share-server listening on http://127.0.0.1:46833 (base http://127.0.0.1:46833, data dir /tmp/muslin-share-check-Js3RwK/share-expiry, ttl 1s, rate limit 600/60)",
+      "rate": "muslin-share-server listening on http://127.0.0.1:45987 (base http://127.0.0.1:45987, data dir /tmp/muslin-share-check-Js3RwK/share-rate, ttl 604800s, rate limit 4/60)"
+    },
+    "expiry": {
+      "id": "2vyvi6n9x99kw",
+      "ttlSeconds": 1,
+      "beforeStatus": 200,
+      "expiredStatus": 410,
+      "expiredBody": "{\"error\":\"share link under '2vyvi6n9x99kw' has expired\",\"ok\":false}",
+      "expiredJsonStatus": 410,
+      "expiredJsonBody": "{\"error\":\"share link under '2vyvi6n9x99kw' has expired\",\"ok\":false}",
+      "recreateStatus": 201
+    },
+    "overCapServer": {
+      "chars": 64001,
+      "status": 413,
+      "body": "{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}"
+    },
+    "rateLimit": {
+      "limitPerWindow": 4,
+      "windowSeconds": 60,
+      "statuses": [
+        200,
+        200,
+        200,
+        200,
+        429,
+        429
+      ],
+      "retryAfter": "59",
+      "body": "{\"error\":\"rate limit exceeded: 4 requests per 60 s from this address\",\"ok\":false}"
+    },
+    "pageErrors": {
+      "first": [
+        "console: Failed to load resource: the server responded with a status of 413 (Payload Too Large)"
+      ],
+      "reopen": [],
+      "paste": [
+        "console: Failed to load resource: net::ERR_UNSAFE_PORT"
+      ]
+    },
+    "unexpectedPageErrors": {
+      "first": [],
+      "reopen": [],
+      "paste": []
+    }
+  },
+  "results": [
+    {
+      "name": "web fallback: with no base URL configured the long link stays, no short link is made and nothing is stored",
+      "ok": true,
+      "detail": "state \"No short-link server base URL configured: the long link is used (offline fallback). Nothing was sent.\", history 0"
+    },
+    {
+      "name": "web short link: Create short link stores the real v5 run link on the local server and shows the short URL",
+      "ok": true,
+      "detail": "short http://127.0.0.1:36949/1d80efpniobjp (36 chars) for the 36243-char v5 run link; id 1d80efpniobjp"
+    },
+    {
+      "name": "web history: the made short link is stored in localStorage and listed with a Reopen button",
+      "ok": true,
+      "detail": "entries 1, entry chars 237, list bytes 239"
+    },
+    {
+      "name": "web history: copying the long link adds a long entry (newest first) next to the short one",
+      "ok": true,
+      "detail": "entries 2: long 36243 chars, short 36 chars"
+    },
+    {
+      "name": "web round trip: POST create and GET fetch against the local server return the exact payload every run",
+      "ok": true,
+      "detail": "POST median 5.100 ms (min 3.900, max 6.400, 50 runs), GET median 5.100 ms (min 3.900, max 5.400, 50 runs)"
+    },
+    {
+      "name": "over-cap refusal: a payload over the 64,000-character cap is still refused by the long-link builder, the short-link module and the server",
+      "ok": true,
+      "detail": "over-cap link 126051 chars (62051 over), decode error \"share link is 126051 characters, above the 64,000-character cap\", module error \"share payload is 64001 characters, above the 64000-character cap\", server HTTP 413 \"{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}\""
+    },
+    {
+      "name": "web history reopen: Reopen on the short entry fetches the payload from the server and restores the run link",
+      "ok": true,
+      "detail": "rows 2: \"short run · 36 chars · 2027-01-02 05:06:18 UTC · http://127.0.0.1:3694\"; state \"Reopened short run from history (36 characters).\""
+    },
+    {
+      "name": "web history reopen: Reopen on the long entry opens the stored long link without any server",
+      "ok": true,
+      "detail": "state \"Reopened long run from history (36243 characters).\""
+    },
+    {
+      "name": "web short link open: pasting the short URL into Open a pasted link fetches GET /<id> and opens the same v5 run link",
+      "ok": true,
+      "detail": "short http://127.0.0.1:36949/1d80efpniobjp opened with 4 pieces; message \"Opened shared v5 link: restored the full pattern, final drape, 7 timeline frames, 2 rig clips and th\"; panel note \"\""
+    },
+    {
+      "name": "web short link failure: an unreachable short-link server gives a named error and the page keeps working",
+      "ok": true,
+      "detail": "\"Not opened: short link not opened: Failed to fetch\""
+    },
+    {
+      "name": "server expiry: a short link older than the TTL is refused with 410 (text and JSON) and can be created again",
+      "ok": true,
+      "detail": "before 200, after 1.3 s 410 \"{\"error\":\"share link under '2vyvi6n9x99kw' has expired\",\"ok\":false}\", JSON 410, recreate 201 id 2vyvi6n9x99kw"
+    },
+    {
+      "name": "server over-cap: a 64,001-character payload is refused with 413 and the length named",
+      "ok": true,
+      "detail": "HTTP 413 \"{\"error\":\"simulation error: share payload is 64001 characters, above the 64000-character cap\",\"ok\":false}\""
+    },
+    {
+      "name": "server rate limit: requests above the per-address limit are refused with 429 and Retry-After",
+      "ok": true,
+      "detail": "statuses 200,200,200,200,429,429, retry-after 59, body \"{\"error\":\"rate limit exceeded: 4 requests per 60 s from this address\",\"ok\":false}\""
+    },
+    {
+      "name": "web short links: no unexpected console or page errors in the three browser sessions",
+      "ok": true,
+      "detail": "unexpected 0 of 2 logged lines (expected 413 / unreachable-port lines filtered)"
+    }
+  ]
+}

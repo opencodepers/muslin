@@ -212,7 +212,7 @@ fn base_url_option_is_used_in_short_links() {
     let server = bind(ServerOptions {
         bind: "127.0.0.1:0".to_owned(),
         base_url: "https://share.example.test/".to_owned(),
-        data_dir: None,
+        ..ServerOptions::default()
     })
     .expect("bind");
     let created = post_json(
@@ -226,4 +226,60 @@ fn base_url_option_is_used_in_short_links() {
         .unwrap()
         .starts_with("https://share.example.test/"));
     assert!(!json["url"].as_str().unwrap().ends_with("//"));
+}
+
+#[test]
+fn expired_links_are_refused_with_410_and_can_be_created_again() {
+    let server = bind(ServerOptions {
+        ttl: Some(Duration::from_millis(600)),
+        ..test_options()
+    })
+    .expect("bind");
+    let addr = server.addr();
+    let payload = "http://example.test/#run=v5z.expiring";
+    let body = serde_json::json!({ "payload": payload }).to_string();
+    let created = post_json(addr, &body);
+    assert_eq!(created.status, 201, "{}", created.body);
+    let json: serde_json::Value = serde_json::from_str(&created.body).expect("json");
+    let id = json["id"].as_str().expect("id").to_owned();
+    assert_eq!(get(addr, &format!("/{id}")).status, 200);
+    std::thread::sleep(Duration::from_millis(800));
+    let expired = get(addr, &format!("/{id}"));
+    assert_eq!(expired.status, 410, "{}", expired.body);
+    assert!(expired.body.contains("has expired"), "{}", expired.body);
+    let expired_json = get(addr, &format!("/api/share/{id}"));
+    assert_eq!(expired_json.status, 410, "{}", expired_json.body);
+    // The same payload can be stored again after expiry.
+    let again = post_json(addr, &body);
+    assert_eq!(again.status, 201, "{}", again.body);
+    let json: serde_json::Value = serde_json::from_str(&again.body).expect("json");
+    assert_eq!(json["id"].as_str(), Some(id.as_str()));
+    assert_eq!(get(addr, &format!("/{id}")).status, 200);
+}
+
+#[test]
+fn rate_limit_refuses_requests_above_the_limit_with_429() {
+    let server = bind(ServerOptions {
+        rate_limit: 3,
+        rate_window: Duration::from_secs(60),
+        ..test_options()
+    })
+    .expect("bind");
+    let addr = server.addr();
+    for _ in 0..3 {
+        assert_eq!(get(addr, "/health").status, 200);
+    }
+    let refused = get(addr, "/health");
+    assert_eq!(refused.status, 429, "{}", refused.body);
+    assert!(
+        refused.body.contains("rate limit exceeded"),
+        "{}",
+        refused.body
+    );
+    assert!(
+        refused.headers.contains("retry-after:"),
+        "{}",
+        refused.headers
+    );
+    assert!(refused.headers.contains("access-control-allow-origin: *"));
 }
