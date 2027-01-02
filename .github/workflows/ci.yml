@@ -95,6 +95,23 @@ jobs:
           cargo run --quiet --locked -p muslin-app -- --screenshot "${RUNNER_TEMP}/muslin-editor-validation.png" --width 800 --height 600 --mode 2d --pattern "${RUNNER_TEMP}/muslin-tshirt.muslin" --ui-demo validation
           test -s "${RUNNER_TEMP}/muslin-editor-validation.png"
 
+  fbx-blender:
+    name: Binary FBX check in headless Blender
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender 4.2.9 LTS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libsm6 libice6 libxrender1 libxi6 libxxf86vm1 libxfixes3 libgl1
+          curl -fsSL -o /tmp/blender.tar.xz https://download.blender.org/release/Blender4.2/blender-4.2.9-linux-x64.tar.xz
+          tar -xf /tmp/blender.tar.xz -C /tmp
+      - name: Import exported FBX fixtures
+        run: |
+          /tmp/blender-4.2.9-linux-x64/blender --background --factory-startup \
+            --python scripts/check-fbx-blender.py -- examples/fbx docs/measurements/v3.1.0-r6-item5-blender.json
+
   web:
     name: Web app (WASM core + browser check)
     runs-on: ubuntu-latest

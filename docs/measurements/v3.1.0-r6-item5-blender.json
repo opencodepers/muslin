@@ -1,0 +1,60 @@
+{
+  "mesh_v31.fbx": {
+    "ok": true,
+    "objects": 2,
+    "meshes": 2,
+    "vertices": 7,
+    "polygons": 3,
+    "armatures": 0,
+    "bones": 0,
+    "vertex_groups": 0,
+    "actions": 0,
+    "action_ranges": []
+  },
+  "rigmesh_v31.fbx": {
+    "ok": true,
+    "objects": 3,
+    "meshes": 2,
+    "vertices": 7,
+    "polygons": 3,
+    "armatures": 1,
+    "bones": 14,
+    "vertex_groups": 5,
+    "actions": 2,
+    "action_ranges": [
+      [
+        1.0,
+        26.0
+      ],
+      [
+        1.0,
+        26.0
+      ]
+    ]
+  },
+  "euler_only_v31.fbx": {
+    "ok": true,
+    "objects": 3,
+    "meshes": 2,
+    "vertices": 7,
+    "polygons": 3,
+    "armatures": 1,
+    "bones": 14,
+    "vertex_groups": 5,
+    "actions": 2,
+    "action_ranges": [
+      [
+        1.0,
+        26.0
+      ],
+      [
+        1.0,
+        26.0
+      ]
+    ]
+  },
+  "bad_offsets_v31.fbx": {
+    "ok": false,
+    "error": "Error: Couldn't open file 'examples/fbx/bad_offsets_v31.fbx' (failed to read nested block sentinel, expected all bytes to be 0)\n"
+  }
+}
